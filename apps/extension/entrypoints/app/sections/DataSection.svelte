@@ -273,7 +273,9 @@
             })
             const skipped = result?.skipped?.length ?? 0
             const stayed = result?.stayed ?? 0
-            restoreStayed = stayed ? ` Kept ${stayed} ${stayed === 1 ? "title" : "titles"} added or changed since.` : ""
+            restoreStayed = stayed
+                ? ` Kept ${stayed} ${stayed === 1 ? "title" : "titles"} added or changed since. The ones you already had are back as they were then.`
+                : ""
             backupMessage = `Backup restored.${skipped ? ` ${skipped} skipped (invalid records).` : ""}${restoreStayed}`
             backupRestoreConfirm = null
             await load()

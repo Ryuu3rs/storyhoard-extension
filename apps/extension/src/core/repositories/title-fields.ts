@@ -157,8 +157,8 @@ const TOUCHED_FIELDS = [...fieldsOf("read", "status", "user"), "progressResetAt"
     field => !NOT_BY_READER.includes(field as TitleField)
 ) as TitleField[]
 
-// What the reader has on a title, to tell later whether they did anything to it since. Not its site: that also changes
-// by itself, and a site the reader picks takes the import mark away.
+// What the reader has on a title, to tell later whether they did anything to it since. Not its site, which also changes
+// by itself: one the reader picks says so in the mark (see touchedMark).
 export const readerValues = (row: Partial<LibraryManga>): string =>
     JSON.stringify(
         TOUCHED_FIELDS.map(field => [field, row[field]] as const).filter(
@@ -169,6 +169,13 @@ export const readerValues = (row: Partial<LibraryManga>): string =>
 
 // Whether the reader did nothing to a title since an import added it, as far as the title itself says.
 export const isAsImported = (row: Partial<LibraryManga>): boolean => row.imported?.as === readerValues(row)
+
+// The mark of an imported title the reader did something to that its values do not tell. A mark is never taken away: a
+// title without one counts as one that came another way, and goes when a title of the same name comes back.
+export const touchedMark = (mark: NonNullable<LibraryManga["imported"]>): NonNullable<LibraryManga["imported"]> => ({
+    ...mark,
+    as: ""
+})
 
 // A title an import adds, marked with the restore point made before it. Without one the import cannot be undone.
 export const markImported = (row: LibraryManga, point: number | undefined, at = Date.now()): LibraryManga =>

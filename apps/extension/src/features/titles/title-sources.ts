@@ -2,6 +2,7 @@ import { SourceError } from "@amr/source-sdk"
 import { db, isHttpUrl, trackKeys, type LibraryManga } from "../../core/db/database"
 import { deleteVersion, listVersionsByWork } from "../../core/repositories/versions"
 import { listWorkOverrides } from "../../core/repositories/sources"
+import { markTouched } from "../../core/repositories/titles"
 import {
     findSource,
     getCachedOfficialSites,
@@ -233,6 +234,7 @@ export async function linkAnotherSite(mangaId: string, rawUrl: string): Promise<
     const id = versionIdFor(candidate.sourceId, candidate.sourceMangaId, candidate.mangaUrl)
     const saved = await db.versions.get(id)
     if (!saved) throw new SourceError("invalid-input", "That address could not be recorded")
+    await markTouched(mangaId)
     return listTitleSources(mangaId)
 }
 

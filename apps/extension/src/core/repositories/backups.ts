@@ -38,7 +38,7 @@ import {
     historyEventSchema,
     pageBookmarkSchema
 } from "../validate"
-import { FIELD_GROUPS, RESET_STAMPS, isAsImported, markImported } from "./title-fields"
+import { FIELD_GROUPS, RESET_STAMPS, isAsImported, markImported, touchedMark } from "./title-fields"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { mergeTitleRows } from "./titles"
 import { incomingArchProfileRow } from "./sources"
@@ -1155,7 +1155,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                     return
                 }
                 const restored: Record<string, unknown> = { ...current, sourceRestoredAt: now }
-                delete restored["imported"]
+                if (current.imported) restored["imported"] = touchedMark(current.imported)
                 for (const field of SOURCE_FIELDS) {
                     if (manga[field] === undefined) delete restored[field]
                     else restored[field] = manga[field]
@@ -1187,7 +1187,7 @@ async function withOtherTitles(
     { envelope }: LibraryBackup,
     point: number,
     held: readonly LibraryManga[]
-): Promise<{ envelope: LibraryBackup["envelope"]; stayed: number }> {
+): Promise<{ envelope: LibraryBackup["envelope"]; stayed: number; marks: LibraryBackup["imported"] }> {
     const { data } = envelope
     const inPoint = new Set(data.manga.map(title => title.id))
     const others = held.filter(title => !inPoint.has(title.id))
@@ -1211,6 +1211,7 @@ async function withOtherTitles(
     const sites = new Set(manga.map(title => title.sourceId))
     return {
         stayed: manga.length,
+        marks: Object.fromEntries(manga.flatMap(({ id, imported }) => (imported ? [[id, imported]] : []))),
         envelope: {
             ...envelope,
             data: {
@@ -1282,11 +1283,12 @@ export async function restoreBackup(id: number, account: AccountSide = NO_ACCOUN
         () =>
             trackAllTitles(async () => {
                 const { createdAt: since, imported } = backup
-                const before = { titles: await db.manga.toArray(), since, imported }
-                const { envelope, stayed } = backup.marksAdded
-                    ? await withOtherTitles(backup, id, before.titles)
-                    : { envelope: backup.envelope, stayed: 0 }
+                const titles = await db.manga.toArray()
+                const { envelope, stayed, marks } = backup.marksAdded
+                    ? await withOtherTitles(backup, id, titles)
+                    : { envelope: backup.envelope, stayed: 0, marks: {} }
                 await clearImportableTables()
+                const before = { titles, since, imported: { ...imported, ...marks } }
                 const result = await importDatabase(envelope, {}, { before, account })
                 // Covers/downloads are deliberately outside the backup envelope (see
                 // clearImportableTables), so a title present locally but absent from the backup

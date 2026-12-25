@@ -34,7 +34,7 @@ import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
 import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
-import { isAsImported, markImported, readerValues } from "./title-fields"
+import { isAsImported, markImported, readerValues, touchedMark } from "./title-fields"
 import { renewedMark, storedUses, untouchedImports } from "./import-marks"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
@@ -367,10 +367,7 @@ async function rekeyRows(
         ],
         async () => {
             // The reader picked the site, so the title stays when the import that added it is undone.
-            if (relinked) {
-                next = { ...next }
-                delete next.imported
-            }
+            if (relinked && next.imported) next = { ...next, imported: touchedMark(next.imported) }
             if (next.id === oldId) {
                 // Same ID - plain update, no migration needed
                 await db.manga.put(next)
@@ -1254,8 +1251,8 @@ export async function switchMangaSource(input: {
                 if (current.imported && (!input.found || isAsImported(current))) {
                     const as = readerValues((await db.manga.get(input.mangaId))!)
                     await db.manga.update(input.mangaId, {
-                        imported: input.found ? { ...current.imported, as } : undefined
-                    } as Partial<LibraryManga>)
+                        imported: input.found ? { ...current.imported, as } : touchedMark(current.imported)
+                    })
                 }
                 written = true
             }),
