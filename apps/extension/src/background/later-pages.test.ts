@@ -188,29 +188,18 @@ describe.each(BARE)("a page of a site that writes %s", name => {
         expect([rowsOf(device, "manga"), rowsOf(device, "archProfiles")]).toEqual([[], []])
     })
 
-    it("belongs to the chapter the library has, whatever it says", async () => {
+    it.each([
+        ["84", () => at(84)],
+        ["the first page of 84", () => address("lantern-keeper", form.page(84, 1))]
+    ])("belongs to the series the library has with chapter %s, whatever it says", async (_, first) => {
         const worker = await startWorker(ENTRY, web)
-        await worker.visit(at(86))
-        says = "nothing"
-        await worker.visit(at(86, 3))
-        expect(titlesOf(await worker.save())).toEqual([
-            [`detected:${HOST}:manga:lantern-keeper`, expect.any(String), 86]
-        ])
-    })
-})
-
-it.each(BARE.filter(form => !form.includes("behind")))(
-    "a page of a site that writes %s belongs to the series the library has, whatever it says",
-    async name => {
-        form = FORMS[name]!
-        const worker = await startWorker(ENTRY, web)
-        await worker.visit(address("lantern-keeper", "84/1"))
+        await worker.visit(first())
         says = "nothing"
         await worker.visit(at(86, 3))
         await added(worker, at(87, 5))
         expect(titlesOf(await worker.save())).toEqual([[`${HOST}:manga:lantern-keeper`, "Lantern Keeper", 87]])
-    }
-)
+    })
+})
 
 // The same two numbers behind a language can be a volume and its chapter.
 describe("a volume without a word behind a language", () => {
@@ -230,7 +219,11 @@ describe("a volume without a word behind a language", () => {
             const links = chapters.map(([, n]) => ({ href: at(n!, series), text: `Chapter ${n}` }))
             if (!title) return undefined
             if (volume === undefined) return { title, links }
-            return { title: `${title} Vol. ${volume} Chapter ${chapter}`, links: [], reader: true }
+            return {
+                title: says === "nothing" ? title : `${title} Vol. ${volume} Chapter ${chapter}`,
+                links: [],
+                reader: true
+            }
         }
     }
 
@@ -242,6 +235,7 @@ describe("a volume without a word behind a language", () => {
             [`detected:${HOST}:manga:iron-harbor`, expect.any(String), 2],
             [`detected:${HOST}:manga:lantern-keeper`, expect.any(String), 3]
         ])
+        says = "nothing"
         await added(worker, at(4))
         await worker.visit(at(4, "lantern-keeper", "/7"))
         await worker.visit(at(3, "iron-harbor"))

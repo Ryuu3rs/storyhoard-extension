@@ -100,9 +100,10 @@ function isSiteDirectory(
 // the chapter (isChapterPost), then at most two segments of the words above, or one that marks its first page: a
 // site can write that on every chapter ("/chapter-4/page-1"), and a shape drafted from it reads no later page.
 // Undefined for an address that goes on (a second page of the chapter, its comments), that the pattern does not read,
-// or that is the one of a title ("/manga/lantern-chapter-5" can be a series beside "/manga/lantern"). Keyed so a code or hash the site changes on its own does not make it another series. Only for telling
-// whether a page is a chapter of a known series; which title a chapter is filed under is decided by exact
-// matching elsewhere. `titleAddresses` are the series addresses of the site's titles in the library.
+// or that is the one of a title ("/manga/lantern-chapter-5" can be a series beside "/manga/lantern"). Keyed so a code or
+// hash the site changes on its own does not make it another series. Only for telling whether a page is a chapter of a
+// known series; which title a chapter is filed under is decided by exact matching elsewhere. `titleAddresses` are the
+// series addresses of the site's titles in the library.
 export function seriesKeyOfChapterAddress(
     chapterMatch: string,
     pathname: string,
@@ -117,9 +118,10 @@ export function seriesKeyOfChapterAddress(
     if (titleAddresses.some(address => seriesPath(address) === pathname.replace(/\/+$/, ""))) return undefined
     if (isSiteDirectory(slug, pathname.slice(0, slugStart + slug.length), titleAddresses)) return undefined
     if (readsPageAsChapter(pathname, slug, slugStart, numberStart, titleAddresses)) return undefined
-    // Two numbers behind a language can be a chapter and its page as well as a volume and its chapter.
+    // Two numbers behind a language are a chapter and its page unless a title has the address of a volume there.
     const paged = chapterOfPage(pathname)
-    if (paged && paged.folder !== paged.series) return undefined
+    const isVolume = (path = "") => /^\d+$/.test(path.replace(`${paged?.folder}/`, ""))
+    if (paged && paged.folder !== paged.series && !titleAddresses.map(seriesPath).some(isVolume)) return undefined
     const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
     if (rest && !isChapterPost(rest)) return undefined
     const tail = after.filter(Boolean)

@@ -148,10 +148,17 @@ export async function chapterShownAt(
     const titles = await db.manga.where("sourceId").anyOf(ids).toArray()
     const holds = (series: string) =>
         titles.some(({ mangaUrl = "" }) => URL.canParse(mangaUrl) && pathOf(mangaUrl) === series)
-    // Behind a language both are of one series, and only a chapter the library has by now tells which.
+    // Behind a language both are of one series, and the chapters the library has of it tell which.
     const isOneSeries = read.folder !== read.series
-    const isSeries = isOneSeries ? await isHeld(new URL(read.chapter, url)) : holds(read.series)
-    const isNumbered = isOneSeries ? await isHeld(url) : holds(read.chapter)
+    const front = `${url.origin}${read.folder}/`
+    const rows = isOneSeries ? await db.chapters.where("url").startsWith(front).toArray() : []
+    const isNumberedAt = (at: 0 | 1) =>
+        rows.some(({ url: address, sortKey }) => {
+            const numbers = address.slice(front.length).split("/").filter(Boolean).map(Number)
+            return numbers[at] === sortKey && numbers[1 - at] !== sortKey
+        })
+    const isSeries = isOneSeries ? isNumberedAt(0) : holds(read.series)
+    const isNumbered = isOneSeries ? isNumberedAt(1) : holds(read.chapter)
     // Releases up to 0.35.3 made a title of a chapter read from its second page on, so holding both says nothing.
     const page = isSeries && !isNumbered ? undefined : await readPage()
     const isPage =
@@ -162,11 +169,6 @@ export async function chapterShownAt(
     // Without a page it is the chapter on any site, unless the site writes the first one too.
     if (!/\/0*1$/.test(path)) url.pathname = read.chapter
     return { url: url.toString(), firstPage: `${read.chapter}/1` }
-}
-
-const isHeld = async ({ origin, pathname }: URL): Promise<boolean> => {
-    const address = origin + pathname.replace(/\/+$/, "")
-    return (await db.chapters.where("url").anyOf(address, `${address}/`).count()) > 0
 }
 
 // The folders and name of the series an address is in, whatever volume or language stands behind the name.

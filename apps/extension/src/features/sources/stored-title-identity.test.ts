@@ -137,6 +137,7 @@ const STYLES: (Named & { style: string; added?: Named; at: (name: string, n: num
         style: "a language and volume folder",
         id: "0",
         series: "/read/lantern/en/0",
+        added: { id: "lantern", series: "/read/lantern" },
         at: (name: string, n: number) => `/read/${name}/en/0/${n}/`
     },
     {
