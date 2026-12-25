@@ -32,6 +32,6 @@ export async function applyImageRefererRule(): Promise<void> {
             addRules: [imageRefererRule(extensionInitiatorHost())]
         })
     } catch (error) {
-        console.error("[AMR] Image referer rule failed", error)
+        console.error("[StoryHoard] Image referer rule failed", error)
     }
 }

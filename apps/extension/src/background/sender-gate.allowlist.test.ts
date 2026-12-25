@@ -85,7 +85,7 @@ describe("sender gate allowlist", () => {
         expect(owners.sort()).toMatchInlineSnapshot(`
           [
             "account:status -> accountHandlers",
-            "analytics:record -> downloadsBookmarksAnalyticsHandlers",
+            "analytics:record -> analyticsHandlers",
             "chapter:siblings -> readerHandlers",
             "chapter:track -> readerHandlers",
             "handoff:code -> handoffHandlers",

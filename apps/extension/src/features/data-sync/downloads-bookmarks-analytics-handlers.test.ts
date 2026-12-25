@@ -22,7 +22,7 @@ vi.mock("../../core/config", async importOriginal => ({
 }))
 
 import { resolveChapterUrl } from "../sources/sources"
-import { downloadsBookmarksAnalyticsHandlers } from "./downloads-bookmarks-analytics-handlers"
+import { analyticsHandlers, downloadsBookmarksHandlers } from "./downloads-bookmarks-analytics-handlers"
 
 const ctx = {} as HandlerContext
 
@@ -74,7 +74,7 @@ describe("chapter:download library guard", () => {
         )
         vi.stubGlobal("fetch", fetchMock)
 
-        const handler = downloadsBookmarksAnalyticsHandlers["chapter:download"]!
+        const handler = downloadsBookmarksHandlers["chapter:download"]!
         await expect(
             handler({ type: "chapter:download", url: "https://mangadex.org/chapter/1" }, ctx)
         ).rejects.toThrow()
@@ -92,7 +92,7 @@ describe("chapter:download library guard", () => {
         )
         vi.stubGlobal("fetch", fetchMock)
 
-        const handler = downloadsBookmarksAnalyticsHandlers["chapter:download"]!
+        const handler = downloadsBookmarksHandlers["chapter:download"]!
         const url = "https://mangadex.org/chapter/1"
         const [a, b] = await Promise.all([
             handler({ type: "chapter:download", url }, ctx),
@@ -115,7 +115,7 @@ describe("offline downloads turned off", () => {
 
     it("saves nothing and asks no site", async () => {
         await expect(
-            downloadsBookmarksAnalyticsHandlers["chapter:download"]!(
+            downloadsBookmarksHandlers["chapter:download"]!(
                 { type: "chapter:download", url: "https://demo.example/chapter/1" },
                 ctx
             )
@@ -127,9 +127,9 @@ describe("offline downloads turned off", () => {
     it("keeps a chapter saved before readable and removable", async () => {
         const saved = { chapterId: chapter.id, mangaId: manga.id, pageCount: 1, pageBlobs: [], downloadedAt: 1 }
         await db.downloads.put(saved)
-        const read = downloadsBookmarksAnalyticsHandlers["chapter:download:get"]!
+        const read = downloadsBookmarksHandlers["chapter:download:get"]!
         expect(await read({ type: "chapter:download:get", chapterId: chapter.id }, ctx)).toMatchObject(saved)
-        const remove = downloadsBookmarksAnalyticsHandlers["chapter:download:remove"]!
+        const remove = downloadsBookmarksHandlers["chapter:download:remove"]!
         await remove({ type: "chapter:download:remove", chapterId: chapter.id }, ctx)
         expect(await db.downloads.count()).toBe(0)
     })
@@ -149,7 +149,7 @@ describe("fetchPageBlob (via chapter:download)", () => {
         })
         vi.stubGlobal("fetch", fetchMock)
 
-        const handler = downloadsBookmarksAnalyticsHandlers["chapter:download"]!
+        const handler = downloadsBookmarksHandlers["chapter:download"]!
         const result = (await handler({ type: "chapter:download", url: "https://mangadex.org/chapter/1" }, ctx)) as {
             chapterId: string
             pageCount: number
@@ -167,7 +167,7 @@ describe("fetchPageBlob (via chapter:download)", () => {
         const fetchMock = vi.fn(async () => ({ ok: false, status: 404 }) as Response)
         vi.stubGlobal("fetch", fetchMock)
 
-        const handler = downloadsBookmarksAnalyticsHandlers["chapter:download"]!
+        const handler = downloadsBookmarksHandlers["chapter:download"]!
         await expect(
             handler({ type: "chapter:download", url: "https://mangadex.org/chapter/1" }, ctx)
         ).rejects.toThrow()
@@ -197,7 +197,7 @@ describe("chapter:download expired-URL re-resolve", () => {
         })
         vi.stubGlobal("fetch", fetchMock)
 
-        const handler = downloadsBookmarksAnalyticsHandlers["chapter:download"]!
+        const handler = downloadsBookmarksHandlers["chapter:download"]!
         const result = (await handler({ type: "chapter:download", url: "https://mangadex.org/chapter/1" }, ctx)) as {
             chapterId: string
             pageCount: number
@@ -237,7 +237,7 @@ describe("chapter:download expired-URL re-resolve", () => {
         })
         vi.stubGlobal("fetch", fetchMock)
 
-        const handler = downloadsBookmarksAnalyticsHandlers["chapter:download"]!
+        const handler = downloadsBookmarksHandlers["chapter:download"]!
         const result = (await handler({ type: "chapter:download", url: "https://mangadex.org/chapter/1" }, ctx)) as {
             chapterId: string
             pageCount: number
@@ -248,7 +248,7 @@ describe("chapter:download expired-URL re-resolve", () => {
         // No stale-list URL survives into the completed download.
         expect(fetched).toContain("https://cdn.example/f0.jpg")
         expect(fetched).toContain("https://cdn.example/f1.jpg")
-        const getHandler = downloadsBookmarksAnalyticsHandlers["chapter:download:get"]!
+        const getHandler = downloadsBookmarksHandlers["chapter:download:get"]!
         const stored = (await getHandler({ type: "chapter:download:get", chapterId: result.chapterId }, ctx)) as {
             pageCount: number
         } | null
@@ -264,7 +264,7 @@ describe("chapter:download expired-URL re-resolve", () => {
         const fetchMock = vi.fn(async () => ({ ok: false, status: 410 }) as Response)
         vi.stubGlobal("fetch", fetchMock)
 
-        const handler = downloadsBookmarksAnalyticsHandlers["chapter:download"]!
+        const handler = downloadsBookmarksHandlers["chapter:download"]!
         await expect(
             handler({ type: "chapter:download", url: "https://mangadex.org/chapter/1" }, ctx)
         ).rejects.toThrow()
@@ -286,7 +286,7 @@ describe("chapter:download page cap", () => {
         )
         vi.stubGlobal("fetch", fetchMock)
 
-        const handler = downloadsBookmarksAnalyticsHandlers["chapter:download"]!
+        const handler = downloadsBookmarksHandlers["chapter:download"]!
         const result = (await handler({ type: "chapter:download", url: "https://mangadex.org/chapter/1" }, ctx)) as {
             chapterId: string
             pageCount: number
@@ -305,8 +305,8 @@ describe("chapter:download page cap", () => {
 
 describe("bookmark:toggle / bookmark:pages", () => {
     it("toggling the same page twice results in net removal and bookmark:pages reflects it", async () => {
-        const toggleHandler = downloadsBookmarksAnalyticsHandlers["bookmark:toggle"]!
-        const pagesHandler = downloadsBookmarksAnalyticsHandlers["bookmark:pages"]!
+        const toggleHandler = downloadsBookmarksHandlers["bookmark:toggle"]!
+        const pagesHandler = downloadsBookmarksHandlers["bookmark:pages"]!
 
         const request = {
             type: "bookmark:toggle" as const,
@@ -334,7 +334,7 @@ describe("bookmark:toggle / bookmark:pages", () => {
 
 describe("analytics:record", () => {
     it("returns immediately without waiting on the DB write, and the event eventually lands", async () => {
-        const handler = downloadsBookmarksAnalyticsHandlers["analytics:record"]!
+        const handler = analyticsHandlers["analytics:record"]!
 
         // Gate db.analyticsEvents.add() so it stays pending until we release it.
         // If the handler awaited recordAnalyticsEvent, `handler(...)` below would
@@ -378,10 +378,9 @@ describe("log:export (bughunt regression)", () => {
             storage: { local: { get: vi.fn(async () => Promise.reject(new Error("IDB read failed"))) } }
         }
         try {
-            const res = (await downloadsBookmarksAnalyticsHandlers["log:export"]!(
-                { type: "log:export" } as never,
-                ctx
-            )) as { text: string }
+            const res = (await analyticsHandlers["log:export"]!({ type: "log:export" } as never, ctx)) as {
+                text: string
+            }
             expect(res.text).toContain("listed 9 chapters")
             expect(res.text).toContain("extension version: 9.9.9")
         } finally {
@@ -426,10 +425,9 @@ describe("log:export redaction", () => {
             autoSync: true
         })
         try {
-            const res = (await downloadsBookmarksAnalyticsHandlers["log:export"]!(
-                { type: "log:export" } as never,
-                ctx
-            )) as { text: string }
+            const res = (await analyticsHandlers["log:export"]!({ type: "log:export" } as never, ctx)) as {
+                text: string
+            }
             expect(res.text).toContain("sync failed")
             expect(res.text).not.toContain(deviceToken)
             expect(res.text).not.toContain(accountId)
@@ -443,7 +441,7 @@ describe("chapter:download (bughunt regression)", () => {
     it("does not save a download when the chapter resolves to zero pages", async () => {
         vi.mocked(resolveChapterUrl).mockResolvedValue(makeResolved([]))
         await expect(
-            downloadsBookmarksAnalyticsHandlers["chapter:download"]!(
+            downloadsBookmarksHandlers["chapter:download"]!(
                 { type: "chapter:download", url: "https://mangadex.org/chapter/1" } as never,
                 ctx
             )

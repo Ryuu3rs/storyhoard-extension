@@ -7,6 +7,6 @@ export async function lockStorageToExtension(): Promise<void> {
     try {
         await local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
     } catch (error) {
-        console.error("[AMR] Could not limit storage to the extension", error)
+        console.error("[StoryHoard] Could not limit storage to the extension", error)
     }
 }

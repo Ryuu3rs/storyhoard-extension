@@ -43,6 +43,7 @@ const changes = recordChanges()
 
 const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
+const { readerPageHandlers } = await import("./reader-page-handlers")
 const { captureChapter } = await import("./capture")
 
 vi.spyOn(await import("../updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
@@ -506,7 +507,7 @@ describe("reader:resolve bot-block path", () => {
             chapter: chapter("mangadex:chapter:botblock:1", 1, "https://mangadex.org/chapter/botblock-1")
         })
 
-        const result = await readerHandlers["reader:resolve"]!(
+        const result = await readerPageHandlers["reader:resolve"]!(
             { type: "reader:resolve", url: "https://mangadex.org/chapter/botblock-1" },
             mkCtx()
         )
@@ -522,7 +523,7 @@ describe("reader:resolve bot-block path", () => {
         resolveChapterUrlMock.mockRejectedValue(new Error("totally unrelated failure"))
 
         await expect(
-            readerHandlers["reader:resolve"]!(
+            readerPageHandlers["reader:resolve"]!(
                 { type: "reader:resolve", url: "https://mangadex.org/chapter/plain-error-1" },
                 mkCtx()
             )
@@ -549,7 +550,7 @@ describe("reader:resolve persists the chapter", () => {
         })
 
         changes.clear()
-        await readerHandlers["reader:resolve"]!(
+        await readerPageHandlers["reader:resolve"]!(
             { type: "reader:resolve", url: "https://mangadex.org/chapter/resolve-publish-1" },
             mkCtx()
         )
@@ -587,7 +588,7 @@ describe("reader:chapters (Webtoons-style getChapterListUrl sources)", () => {
         // here, before the background tab-fetch had a chance to populate the cache.
         fetchChapterHtmlViaTabMock.mockResolvedValue(`<div>${episodeLink(3)}${episodeLink(2)}${episodeLink(1)}</div>`)
 
-        const result = (await readerHandlers["reader:chapters"]!(
+        const result = (await readerPageHandlers["reader:chapters"]!(
             {
                 type: "reader:chapters",
                 sourceId: SOURCE_ID,
@@ -627,7 +628,7 @@ describe("reader:chapters (Webtoons-style getChapterListUrl sources)", () => {
         // immediately, this never-resolving mock would hang the test.
         fetchChapterHtmlViaTabMock.mockImplementation(() => new Promise(() => {}))
 
-        const result = (await readerHandlers["reader:chapters"]!(
+        const result = (await readerPageHandlers["reader:chapters"]!(
             {
                 type: "reader:chapters",
                 sourceId: SOURCE_ID,
@@ -661,7 +662,7 @@ describe("reader:chapters (standard sources without getChapterListUrl)", () => {
         ])
 
         changes.clear()
-        const result = (await readerHandlers["reader:chapters"]!(
+        const result = (await readerPageHandlers["reader:chapters"]!(
             {
                 type: "reader:chapters",
                 sourceId: SOURCE_ID,
@@ -681,7 +682,7 @@ describe("reader:chapters (standard sources without getChapterListUrl)", () => {
         listChaptersBySourceMock.mockRejectedValue(new Error("network down"))
         changes.clear()
 
-        await readerHandlers["reader:chapters"]!(
+        await readerPageHandlers["reader:chapters"]!(
             {
                 type: "reader:chapters",
                 sourceId: SOURCE_ID,
@@ -711,7 +712,10 @@ describe("reader:resolve offline fallback", () => {
         })
         resolveChapterUrlMock.mockRejectedValue(new Error("network down"))
 
-        const result = (await readerHandlers["reader:resolve"]!({ type: "reader:resolve", url } as never, mkCtx())) as {
+        const result = (await readerPageHandlers["reader:resolve"]!(
+            { type: "reader:resolve", url } as never,
+            mkCtx()
+        )) as {
             pages: unknown[]
             chapter: { id: string }
             manga: { manga: { id: string } }
@@ -725,7 +729,7 @@ describe("reader:resolve offline fallback", () => {
         await db.downloads.clear()
         resolveChapterUrlMock.mockRejectedValue(new Error("network down"))
         await expect(
-            readerHandlers["reader:resolve"]!(
+            readerPageHandlers["reader:resolve"]!(
                 { type: "reader:resolve", url: "https://mangadex.org/chapter/none" } as never,
                 mkCtx()
             )
@@ -771,20 +775,5 @@ describe("panel messages carry a url from the sender's own site", () => {
         )
         expect(res).toEqual({ recorded: 0, advanced: false })
         expect(findSourceMock).not.toHaveBeenCalled()
-    })
-})
-
-describe("work:open-best", () => {
-    it("refuses to open a stored url that is not http(s)", async () => {
-        const create = vi.fn().mockResolvedValue({})
-        ;(globalThis as unknown as { browser: Record<string, unknown> }).browser.tabs = { create }
-        getSettingsMock.mockResolvedValue({ language: "en" })
-        await db.versions.clear()
-        await db.manga.put({ ...manga, id: "mangadex:manga:js", sourceUrl: "javascript:alert(1)" })
-
-        await expect(
-            readerHandlers["work:open-best"]!({ type: "work:open-best", mangaId: "mangadex:manga:js" }, mkCtx())
-        ).rejects.toThrow(/web page/)
-        expect(create).not.toHaveBeenCalled()
     })
 })

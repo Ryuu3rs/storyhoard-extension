@@ -34,6 +34,6 @@ export async function notifyNewChapters(titles: readonly string[]): Promise<void
             message
         })
     } catch (error) {
-        console.warn("[AMR] Failed to show new-chapter notification", error)
+        console.warn("[StoryHoard] Failed to show new-chapter notification", error)
     }
 }
