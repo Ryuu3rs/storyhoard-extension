@@ -81,6 +81,19 @@ describe("what an earlier version stored", () => {
     const storeOf = (device: SavedDevice, store: string) =>
         device.databases.flatMap(({ stores }) => stores).find(({ name }) => name === store)!.rows
 
+    it("the page stopped at stays when the chapter is opened again on a site that is not added", async () => {
+        const first = await startWorker(ENTRY, { page })
+        await first.visit(site.at("11"))
+        const device = await first.save()
+        Object.assign(rowsOf<object>(device, "progress")[0]!, { pageIndex: 4, pageCount: 7 })
+        const second = await startWorker(ENTRY, { page }, device)
+        for (const ending of ["11", "12", "11"]) await second.visit(site.at(ending))
+        const places = rowsOf<{ chapterId: string }>(await second.save(), "progress")
+        expect(places.filter(({ chapterId }) => chapterId.endsWith(":ch-11"))).toMatchObject([
+            { pageIndex: 4, pageCount: 7 }
+        ])
+    })
+
     it("the page stopped at, a bookmark and a saved copy go along when the row of their chapter does", async () => {
         const first = await startWorker(ENTRY, { page })
         await first.visit(site.at("11"))

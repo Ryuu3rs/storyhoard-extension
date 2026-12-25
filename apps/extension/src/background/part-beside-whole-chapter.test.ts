@@ -218,3 +218,42 @@ describe("a chapter that 0.35.3 numbered by the id in its address", () => {
         }
     )
 })
+
+describe("a half that is the first page opened of its series after the site was added", () => {
+    const titled: Chapter[] = [
+        ["1-the-calm", 1],
+        ["1-5-homecoming", 1.5],
+        ["2-the-end", 2]
+    ]
+    it.each(["", "?style=paged", "?from=chapter-3", "?ref=ch-3", "?ref=latest", "#comments"])(
+        "is the half and not its whole chapter, opened with '%s' behind the address",
+        async behind => {
+            const [, site] = named("first-half", titled)
+            const page = listedNow([site])
+            const worker = await startWorker(ENTRY, { page: address => page(address.split(/[?#]/)[0]!) })
+            await addFrom(worker, site.at("2-the-end"))
+            await worker.visit(site.at("1-5-homecoming") + behind)
+            await worker.check()
+            expect(readOf(await worker.save(), site)).toEqual([
+                ["1-5-homecoming", 1.5],
+                ["2-the-end", 2]
+            ])
+        }
+    )
+
+    it("is the half where the page in its address has the number of the whole chapter", async () => {
+        const site: ReaderSite = {
+            ...siteOf("page", "first-half"),
+            before: [
+                ["1-read-online", 1],
+                ["1_5-read-online", 1.5],
+                ["2-read-online", 2]
+            ],
+            after: []
+        }
+        const worker = await startWorker(ENTRY, { page: listedNow([site]) })
+        await addFrom(worker, site.at("1_5-read-online"))
+        await worker.check()
+        expect(readOf(await worker.save(), site)).toEqual([["1_5-read-online", 1.5]])
+    })
+})

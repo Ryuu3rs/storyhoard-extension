@@ -1,4 +1,11 @@
-import { ADDRESS_DATE, ADDRESS_DECIMAL, CHAPTER_WORDS, addressDecimalText, parseChapterLabel } from "@amr/source-sdk"
+import {
+    ADDRESS_DATE,
+    ADDRESS_DECIMAL,
+    CHAPTER_WORDS,
+    addressDecimalText,
+    parseChapterLabel,
+    pathToChapter
+} from "@amr/source-sdk"
 import { chapterBehindPath, chapterPage, deriveSlug, isOtherPageOfSite, isVisitRow } from "./chapter-urls"
 
 // The chapter number an address names, read from a word for a chapter in its path. A series slug can
@@ -94,6 +101,15 @@ export function misreadFrom(address: string, wrong: number, right: number): "dat
     return /^[-_]./.test(rest) ? "title" : undefined
 }
 
+// The parts of the path without the page a chapter is open at, where the address also tells the series. What stands in
+// front of the last number can be the series otherwise: "/manga/episode-2-5-demo/2", "/chapter/episode-2-5-demo/2".
+function partsToChapter(url: URL): string[] {
+    const first = new URL(url)
+    first.pathname = pathToChapter(url.pathname)
+    const [parts, series] = [first.pathname.split("/").filter(Boolean), deriveSlug(first)]
+    return series && series !== parts.at(-1) ? parts : url.pathname.split("/").filter(Boolean)
+}
+
 // Where the path of an address names this chapter: the last part that has the number. Undefined when the chapter is
 // named behind the path or in an earlier part, as that part can then be the series' name. Unless it ends the address
 // it can be that anyway: it needs a word for "chapter" in front of the number and a place that is not the series'.
@@ -105,7 +121,7 @@ function whereChapterIsNamed(url: URL, chapter: number): RegExpExecArray | undef
     // Any parameter counts here, "?page=2" too: a wrong read mark is worse than a misread number not recognised.
     const values = [...url.searchParams.values(), url.hash.slice(1)]
     if (values.some(value => Number(CHAPTER_VALUE.exec(value)?.[1]) === chapter)) return undefined
-    const parts = url.pathname.split("/").filter(Boolean)
+    const parts = partsToChapter(url)
     const index = parts.findLastIndex(part => namesIn(part).length > 0)
     const [part = "", front = ""] = [parts[index], parts[index - 1]]
     const names = namesIn(part)

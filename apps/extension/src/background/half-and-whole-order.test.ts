@@ -141,19 +141,16 @@ describe("a half chapter and its whole one at addresses that end differently", (
     })
 })
 
-// Not to be guessed: "/2-5-demo/3" can be a series and its chapter, so a part that also names the series says nothing
-// while any page number follows it (see misreadFrom).
-it.fails.each([1, 3])(
-    "known to be wrong: a half without a series folder keeps its row with page %i in its address",
-    async page => {
-        const site = siteOf("flat-ending", "late")
-        const worker = await startWorker(ENTRY, { page: pageOf([site]) })
-        listShown = false
-        await worker.visit(site.at("11-5-vf", { page }))
-        await worker.visit(site.at("11-vf", { page: 1 }))
-        expect(keptOf(await worker.save(), site).chapters).toHaveLength(2)
-    }
-)
+// Without a word for a chapter behind the name of the series it is not to be guessed: "/2-5-demo/3" can be a series and
+// its chapter (see misreadFrom).
+it.each([1, 3])("a half without a series folder keeps its row with page %i in its address", async page => {
+    const site = siteOf("flat-ending", "late")
+    const worker = await startWorker(ENTRY, { page: pageOf([site]) })
+    listShown = false
+    await worker.visit(site.at("11-5-vf", { page }))
+    await worker.visit(site.at("11-vf", { page: 1 }))
+    expect(keptOf(await worker.save(), site).chapters).toHaveLength(2)
+})
 
 // A site can call a second upload by the number of the first and list only that one. When the address gives the number,
 // a list, a visit and the split all read it there, so they agree and no round adds anything.

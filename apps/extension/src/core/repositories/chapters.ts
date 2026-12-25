@@ -1,10 +1,12 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import {
+    CHAPTER_WORDS,
     halvesByEnding,
     isNumberedChapter,
     isPlainerAddress,
     latestNumberedChapter,
     partNumbersIn,
+    pathToChapter,
     sanitizePageText
 } from "@amr/source-sdk"
 import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
@@ -753,8 +755,12 @@ function partsNamedIn(address: string, whole: number): number[] {
     return [...partNumbersIn(address, whole), ...halvesInFiles(address, whole).map(Number)]
 }
 
-// What an address says of the place its link stood in, never of the chapter: "?ref=latest", "#comments".
-const LINK_PLACE = /(?<=[?&])(?:ref|referrer|from)=[^&#\d]*(?=[&#]|$)|#[a-z_-]+$/gi
+// What an address says of the place its link stood in or of how a chapter is shown, never of the chapter: "?ref=latest",
+// "?from=chapter-3", "?style=paged", "#comments".
+const LINK_PLACE = new RegExp(
+    String.raw`(?<=[?&])(?:(?:ref|referrer|from)=(?:${CHAPTER_WORDS})[-_]?\d[^&#]*|(?:ref|referrer|from|style|view|mode|layout)=[^&#\d]*(?=[&#]|$))|#[a-z_-]+$`,
+    "gi"
+)
 
 const isPartNamedIn = (address: string, whole: number, part: number) =>
     partsNamedIn(address, whole).includes(part) || misreadFrom(address, part, whole) === "title"
@@ -765,19 +771,22 @@ const isPartNamedIn = (address: string, whole: number, part: number) =>
 export function partsAmong(
     listed: readonly ChapterRecord[]
 ): (row: Pick<ChapterRecord, "url" | "sortKey">) => ChapterRecord | undefined {
-    const keyOf = (url: string, whole: number) => {
-        const address = chapterAddressKey(url.replace(LINK_PLACE, ""))
+    const placeOf = (url: string) => url.replace(LINK_PLACE, "").replace(/^[^?#]*/, path => pathToChapter(path))
+    const keyOf = (place: string, whole: number) => {
+        const address = chapterAddressKey(place)
         return address && `${whole} ${address}`
     }
     const parts = new Map<string, ChapterRecord>()
     for (const chapter of listed) {
         const [part, whole] = [chapter.sortKey, Math.trunc(chapter.sortKey)]
-        const key = part === whole ? undefined : keyOf(chapter.url, whole)
-        if (key && !parts.has(key) && isPartNamedIn(chapter.url, whole, part)) parts.set(key, chapter)
+        if (part === whole) continue
+        const place = placeOf(chapter.url)
+        const key = keyOf(place, whole)
+        if (key && !parts.has(key) && isPartNamedIn(place, whole, part)) parts.set(key, chapter)
     }
     return ({ url, sortKey }) => {
-        const key = parts.size > 0 && keyOf(url, sortKey)
-        // Also opened at a later page: "/chapter-12-5-the-extra/3".
+        const key = parts.size > 0 && keyOf(placeOf(url), sortKey)
+        // Also opened at a later page: "/chapter/12-5-the-extra/3".
         return key ? (parts.get(key) ?? parts.get(key.replace(/\/\d{1,3}$/, ""))) : undefined
     }
 }
@@ -1557,10 +1566,9 @@ export async function trackExternalChapter(input: {
             const current = whole.length > 0 ? await db.manga.get(manga.id) : undefined
             if (current) await foldVisitRows(current, whole, visited)
         }
-        // A visit recorded against a row the list gave, which may already hold a reading position, keeps the
-        // furthest page rather than resetting it.
+        // A visit to a chapter that already holds a reading position keeps its page rather than resetting it.
         if (input.readingPosition !== false) {
-            const prior = listed.length === 1 ? await db.progress.get(chapterId) : undefined
+            const prior = await db.progress.get(chapterId)
             const progress = {
                 mangaId: manga.id,
                 chapterId,

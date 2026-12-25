@@ -93,7 +93,9 @@ describe("misreadFrom", () => {
         ["/manga/x/chapter-12-105", 12.105, 12, "digits"],
         ["/manga/x/c12-105/", 12.105, 12, "digits"],
         ["/manga/x/12-105", 12.105, 12, "digits"],
-        ["/manga/7-12-things/chapter-7-12-more", 7.12, 7, "title"]
+        ["/manga/7-12-things/chapter-7-12-more", 7.12, 7, "title"],
+        ["/manga/x/chapter-1_5-read-online/1", 1.5, 1, "title"],
+        ["/x-chapter-1-5-read-online/1", 1.5, 1, "title"]
     ])("%s read as %d is a misreading of %d (%s)", (path, wrong, right, kind) => {
         expect(misreadFrom(at(path), wrong, right)).toBe(kind)
     })
@@ -107,6 +109,9 @@ describe("misreadFrom", () => {
         ["/manga/x/chapter-14-2-years-later", 14.2, 13],
         ["/manga/x/chapter-14-2-years-later", 14, 14],
         ["/manga/x/chapter-12-5/2", 12.5, 12],
+        ["/manga/episode-2-5-demo/2", 2.5, 2],
+        ["/chapter/episode-2-5-demo/2", 2.5, 2],
+        ["/episode-2-5-demo/2", 2.5, 2],
         ["/manga/x/chapter-112-105", 12.105, 12],
         ["/manga/x/chapter-12-1055", 12.105, 12],
         ["/manga/x/5e8a14-2-years-later", 14.2, 14],

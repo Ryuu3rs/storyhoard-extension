@@ -623,6 +623,9 @@ describe("a chapter published in parts", () => {
         it.each([
             ["5-part-2?ref=latest", "5-part-2", 5.2, true],
             ["5-part-2#comments", "5-part-2", 5.2, true],
+            ["5-part-2?style=paged", "5-part-2", 5.2, true],
+            ["5-part-2?from=chapter-4", "5-part-2?ref=ch-6", 5.2, true],
+            ["12-5-the-extra/3", "12-5-the-extra/1", 12.5, true],
             ["12-5.html?id=3", "12-5.html?ref=latest&id=3", 12.5, true],
             ["12-5.html?id=3", "12-5.html?id=4", 12.5, false],
             ["5", "5?from=chapter-5-part-2", 5.2, false],
@@ -635,6 +638,20 @@ describe("a chapter published in parts", () => {
             const part = { url: ORIGIN + at(listed), sortKey: number } as ChapterRecord
             expect(partsAmong([part])(visit)).toBe(same ? part : undefined)
         })
+
+        it.each(["?ref=", "?from=ch-", "?from=ch-1&", "#a-", "/ch-1", "&style=a", "/"])(
+            "a list of long addresses is compared quickly: %s",
+            text => {
+                const long = Array.from({ length: 500 }, (_, at) => ({
+                    url: `${ORIGIN}/manga/demo/chapter-5-part-2-t${at}${text.repeat(1900 / text.length)}`,
+                    sortKey: 5.2
+                })) as ChapterRecord[]
+                const started = process.cpuUsage()
+                const partOf = partsAmong(long)
+                for (const row of long) partOf({ ...row, sortKey: 5 })
+                expect(process.cpuUsage(started).user / 1000).toBeLessThan(2000)
+            }
+        )
 
         it("stays too where the chapter is named behind the path", async () => {
             const at = (chapter: string) => `/read/lantern-keeper?chapter=${chapter}`
