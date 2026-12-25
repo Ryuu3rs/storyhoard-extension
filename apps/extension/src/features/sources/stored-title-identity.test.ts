@@ -102,28 +102,29 @@ async function addFromTab(path: string, chapters: string[]) {
     const request = { type: "source:add-from-tab" as const, url: tab.url, tabId: 7 }
     expect(await addSourceHandlers["source:add-from-tab"]!(request, popup)).toMatchObject({ ok: true })
 }
-async function turnOnFromLibrary(sourceId: string, mayRefuse = false) {
+async function turnOnFromLibrary(sourceId: string) {
     const profile = await librarySiteProfile(sourceId)
-    if (mayRefuse && !profile) return
     expect(profile).toBeDefined()
     await saveLibrarySiteProfile(profile!)
     registerProfile(profile!)
 }
 
-// The id and address version 0.35.3 files each kind of chapter address under.
-const STYLES = [
+// The id and address version 0.35.3 files each kind of chapter address under, and those the site has them under now once
+// it is added.
+type Named = { id: string; series: string }
+const STYLES: (Named & { style: string; added?: Named; at: (name: string, n: number) => string })[] = [
     {
         style: "a volume in front of the chapter",
         id: "volume-3",
         series: "/lantern/volume-3",
+        added: { id: "lantern", series: "/lantern" },
         at: (name: string, n: number) => `/${name}/volume-3-chapter-${n}`
     },
     {
         style: "a volume folder",
-        // Its rows name no series a site can be turned on by, so that may be refused.
-        namesNoSeries: true,
         id: "volume-3",
         series: "/manga/lantern/volume-3",
+        added: { id: "lantern", series: "/manga/lantern" },
         at: (name: string, n: number) => `/manga/${name}/volume-3/${n}`
     },
     {
@@ -281,23 +282,25 @@ describe.each(STYLES)("a title version 0.35.3 stored from $style", style => {
             )
             await captureChapter(ORIGIN + style.at("lantern", 14))
             await markRead(style.at("lantern", 15))
-            const moved = id.replace("detected:", "")
-            expect(await identityOf(moved)).toEqual({ ...before, id: moved, sourceId: "reader.example" })
+            // The site names the series, and not the volume of it that was read.
+            const { id: sourceMangaId, series } = style.added ?? style
+            const moved = `reader.example:manga:${sourceMangaId}`
+            const now = { id: moved, sourceId: "reader.example", sourceMangaId, mangaUrl: ORIGIN + series }
+            expect(await identityOf(moved)).toEqual({ ...before, ...now })
             expect(await db.manga.count()).toBe(1)
         })
     })
 
-    it("keeps its id, address and name when its site is turned on from the library", async () => {
+    it("keeps its id and name when its site is turned on from the library", async () => {
         const { id } = await storeOlderTitle(style, ROWS.visits, "old-site")
         await db.chapters.clear()
         const before = await identityOf(id)
-        const namesNoSeries = "namesNoSeries" in style
-        await turnOnFromLibrary("old-site", namesNoSeries)
+        await turnOnFromLibrary("old-site")
         await captureChapter(ORIGIN + style.at("lantern", 14))
         await markRead(style.at("lantern", 15))
-        expect(await identityOf(id)).toEqual(before)
+        const { id: sourceMangaId, series } = style.added ?? style
+        expect(await identityOf(id)).toEqual({ ...before, sourceMangaId, mangaUrl: ORIGIN + series })
         expect(await db.manga.count()).toBe(1)
-        if (namesNoSeries) return
         expect(Math.trunc((await db.manga.get(id))!.lastReadChapterNumber!)).toBe(15)
     })
 })

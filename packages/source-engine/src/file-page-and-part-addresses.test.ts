@@ -23,6 +23,7 @@ describe("a chapter in a page file", () => {
         ["/manga/lantern-keeper/chapter-12.5.html", "lantern-keeper", 12.5],
         ["/manga/lantern-keeper/lantern-keeper-chapter-12-5.html", "lantern-keeper", 12.5],
         ["/manga/lantern-keeper/volume-3/chapter-12.html", "lantern-keeper", 12],
+        ["/lantern-keeper/volume-3-chapter-12.html", "lantern-keeper", 12],
         ["/lantern-keeper-chapter-12.html", "lantern-keeper", 12],
         ["/lantern-keeper/episode-12.PHP", "lantern-keeper", 12]
     ])("%s is %s, chapter %d", (path, slug, number) => {
@@ -30,7 +31,6 @@ describe("a chapter in a page file", () => {
     })
 
     it.each([
-        "/lantern-keeper/volume-3-chapter-12.html",
         "/toon/lantern-keeper/season-2/episode-12.html",
         "/manga/volume-3/chapter-12.html",
         "/manga/lantern-keeper/chapter-12.jpg",
@@ -110,12 +110,10 @@ describe("a chapter published in parts", () => {
     )
 })
 
-// Volumes, seasons and folders with an id keep the series they were always filed under: a title in the library has that
-// id and address, here and on the account's other devices.
+// Seasons and folders with an id keep the series they were always filed under: a title in the library has that id and
+// address, here and on the account's other devices.
 describe("the series an address is filed under", () => {
     it.each<[string, string, number, string]>([
-        ["/lantern-keeper/volume-3-chapter-12", "volume-3", 12, "/lantern-keeper/{slug}"],
-        ["/manga/lantern-keeper/volume-3/12", "volume-3", 12, "/manga/lantern-keeper/{slug}"],
         ["/manga/lantern_keeper/vTBD/c085/1.html", "vTBD", 85, "/manga/lantern_keeper/{slug}"],
         ["/toon/lantern-keeper/season-2/episode-5", "season-2", 5, "/toon/lantern-keeper/{slug}"],
         ["/lantern-keeper/season-2-episode-5", "season-2", 5, "/lantern-keeper/{slug}"],

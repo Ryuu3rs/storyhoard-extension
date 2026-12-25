@@ -7,6 +7,7 @@ import { addressNumberText, deriveChapterShape, isNonReaderHost, readChapterAddr
 import type { SourcePageMatch } from "@amr/source-sdk"
 import { detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../../core/config"
+import { db } from "../../core/db/database"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 
 // Rows tracked on a detected site are filed under this namespace. The namespace is what keeps them
@@ -22,7 +23,7 @@ export type DetectedPage = {
     sourceId: string
     // The series slug read from the chapter URL.
     sourceMangaId: string
-    // The series page address, built from the URL shape.
+    // The series page address, built from the URL shape as releases up to 0.35.3 write it.
     mangaUrl: string
     // The page's own origin and its www/apex twin, as host patterns.
     allowedOrigins: string[]
@@ -79,10 +80,7 @@ export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
         const value = text === undefined ? undefined : Number(text)
         return value !== undefined && Number.isFinite(value) ? value : undefined
     }
-    const mangaUrl = new URL(
-        shape.seriesTemplate.replace("{slug}", () => shape.slug),
-        url.origin
-    ).toString()
+    const mangaUrl = new URL(shape.writtenSeries, url.origin).toString()
 
     return {
         sourceId: detectedSourceIdFor(host),
@@ -99,3 +97,78 @@ export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
         numberFromUrl: !shape.opaqueId
     }
 }
+
+const pathOf = (address: string): string => new URL(address).pathname.replace(/\/+$/, "")
+
+// The folders and name of the series an address is in, whatever volume or language stands behind the name.
+function seriesOf(address: string): string | undefined {
+    const shape = deriveChapterShape(`${pathOf(address)}/chapter-1`)
+    return shape && [...shape.folders, shape.slug].join("/")
+}
+
+// The volume in a chapter address, and none for a language.
+const volumeOf = (address: string): string | undefined =>
+    /\/(?:v|vol|volume)[-_.]?0*(\d{1,4})(?=[-_/])/i.exec(new URL(address).pathname)?.[1]
+
+// The same page under the id its title already has here: releases up to 0.35.3 named a title after the volume or language
+// behind the series, and two ids would split what the reader has read. The title that lists this chapter comes first, then
+// the one whose address holds this one, then one of the same series, then one the reader moved to another site. A series
+// that counts from 1 again in every volume gets a title for each of them, as a chapter would take the place of another.
+export async function detectedPageIn(rawUrl: string): Promise<DetectedPage | undefined> {
+    const page = detectedPageFor(rawUrl)
+    if (!page) return undefined
+    const { sourceId } = page
+    const written = pathOf(page.mangaUrl).split("/").at(-1)!
+    const [listed, all] = await Promise.all([
+        db.chapters.where("url").equals(rawUrl).toArray(),
+        db.manga.where("sourceId").equals(sourceId).toArray()
+    ])
+    const titles = all.flatMap(({ id, sourceMangaId, mangaUrl, lastReadChapterNumber: read = -1 }) =>
+        sourceMangaId && mangaUrl ? [{ id, sourceMangaId, mangaUrl, read }] : []
+    )
+    const listing = titles.filter(({ id }) => listed.some(row => row.mangaId === id))
+    const holding = titles
+        .filter(({ mangaUrl }) => pathOf(mangaUrl) !== "" && `${pathOf(rawUrl)}/`.startsWith(`${pathOf(mangaUrl)}/`))
+        .sort((a, b) => b.mangaUrl.length - a.mangaUrl.length)
+    const series = seriesOf(page.mangaUrl)
+    const same = titles
+        .filter(({ mangaUrl }) => seriesOf(mangaUrl) === series)
+        .sort((a, b) => b.read - a.read || (a.id < b.id ? -1 : 1))
+    const volume = volumeOf(rawUrl)
+    let split = same.length > 1
+    let title: { sourceMangaId: string; mangaUrl: string } | undefined =
+        (listing.length === 1 ? listing[0] : undefined) ?? holding[0]
+    if (!title && same[0]) {
+        const number = page.numberOf(new URL(rawUrl))
+        const isCountedAgain =
+            volume !== undefined &&
+            (await chaptersOf(same[0].id)).some(
+                ({ sortKey, url }) => sortKey === number && (volumeOf(url) ?? volume) !== volume
+            )
+        split ||= isCountedAgain
+        title = isCountedAgain ? { sourceMangaId: written, mangaUrl: page.mangaUrl } : same[0]
+    }
+    if (!title) {
+        const id = `${sourceId}:manga:${written}`
+        const moved = await db.manga.get(id)
+        const isOfSeries = ({ url }: { url: string }) => {
+            const from = detectedPageFor(url)
+            return from?.sourceId === sourceId && from.sourceMangaId === page.sourceMangaId
+        }
+        if (!moved || moved.sourceId === sourceId || !(await chaptersOf(id)).some(isOfSeries)) return page
+        title = { sourceMangaId: written, mangaUrl: page.mangaUrl }
+    }
+    const { sourceMangaId, mangaUrl } = title
+    return {
+        ...page,
+        sourceMangaId,
+        mangaUrl,
+        ownerOf: candidate => {
+            const owner = page.ownerOf(candidate)
+            if (owner !== page.sourceMangaId) return owner
+            return split && volumeOf(candidate.toString()) !== volume ? undefined : sourceMangaId
+        }
+    }
+}
+
+const chaptersOf = (mangaId: string) => db.chapters.where("mangaId").equals(mangaId).toArray()

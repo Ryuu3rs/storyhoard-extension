@@ -796,7 +796,15 @@ async function addFromPage({
         return abort(fail("unsupported", "This site can't be added."))
     }
 
-    const tiered = await probeListTier(draftProfile, draft.seriesUrl)
+    let tiered = await probeListTier(draftProfile, draft.seriesUrl)
+    if (draft.otherSeries && (!tiered.ok || tiered.tier === "on-visit")) {
+        const { url: seriesUrl, template } = draft.otherSeries
+        const other = await probeListTier(
+            { ...draftProfile, series: { ...draftProfile.series, urlTemplate: template } },
+            seriesUrl
+        )
+        if (other.ok && (!tiered.ok || other.tier !== "on-visit")) tiered = other
+    }
     if (!tiered.ok) return abort(describeProbeFailure(tiered.report))
     const { tier } = tiered
 

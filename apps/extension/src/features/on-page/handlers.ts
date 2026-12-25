@@ -25,6 +25,7 @@ import {
     chaptersForLanguage,
     DETECTED_SOURCE_PREFIX,
     detectedPageFor,
+    detectedPageIn,
     fetchChapterHtmlViaTab,
     findSource,
     getCachedOfficialSites,
@@ -257,7 +258,7 @@ async function recordDetectedList(request: {
     items: Array<{ url: string; text: string }>
 }): Promise<{ recorded: number; advanced: boolean }> {
     const none = { recorded: 0, advanced: false }
-    const page = detectedPageFor(request.url)
+    const page = await detectedPageIn(request.url)
     if (!page) return none
     let manga = request.mangaId ? await db.manga.get(request.mangaId) : undefined
     if (manga && manga.sourceId !== page.sourceId) manga = undefined
@@ -744,6 +745,7 @@ export const readerHandlers: HandlerMap = {
         // recreates the detected title a move has emptied, and this no longer rests on transaction ordering.
         const tracked = await holdPromotion(page.sourceId, async () => {
             if (findSource(parsedUrl)) return undefined
+            const { sourceMangaId, mangaUrl } = (await detectedPageIn(request.url)) ?? page
             // The site's own source records this chapter on its own address (a page number in the address aside), so a
             // detected title left from before it was added still gets the reading, and none is created. A twin page
             // the site does not read as a chapter is kept here.
@@ -756,7 +758,7 @@ export const readerHandlers: HandlerMap = {
                     completed: request.markRead === true ? true : settings.markReadOnVisit,
                     createIfMissing: mayAdd,
                     ...(mayAdd ? { autoAdded: true } : {}),
-                    mangaInfo: { sourceMangaId: page.sourceMangaId, mangaUrl: page.mangaUrl },
+                    mangaInfo: { sourceMangaId, mangaUrl },
                     ...(number !== undefined ? { number } : {})
                 })
             const result =

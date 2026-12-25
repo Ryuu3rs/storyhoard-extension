@@ -1,5 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { stripSlugHash } from "@amr/source-engine"
+import { isBehindSeries, stripSlugHash } from "@amr/source-engine"
 import {
     SourceChallengeError,
     SourceRequestError,
@@ -589,6 +589,8 @@ export function isPlaceholderTitle(title: string, sourceMangaId: string): boolea
     if (slug.length === 0) return false
     const own = loose(title)
     if (own === slug || own === loose(stripSlugHash(decodedSlug(sourceMangaId)))) return true
+    // Releases up to 0.35.3 named a series after the volume or language behind it: "Volume 4", "En".
+    if (isBehindSeries(own.replaceAll(" ", "-"))) return true
     // Older Webtoons rows were named from the title_no key: "Title No:5656".
     const squash = (value: string): string => value.toLocaleLowerCase("en").replace(/[^\p{L}\p{N}]+/gu, "")
     return squash(title) === `titleno${squash(sourceMangaId)}`

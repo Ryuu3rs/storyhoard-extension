@@ -17,7 +17,7 @@ export {
     sourceAddressFor
 } from "./arch-sources"
 export { forgetOpened } from "./every-chapter-form"
-export { DETECTED_SOURCE_PREFIX, detectedPageFor, isDetectedSourceId } from "./detected-site"
+export { DETECTED_SOURCE_PREFIX, detectedPageFor, detectedPageIn, isDetectedSourceId } from "./detected-site"
 export { isHostnameTitle } from "./fix-it-groups"
 export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"
 export {

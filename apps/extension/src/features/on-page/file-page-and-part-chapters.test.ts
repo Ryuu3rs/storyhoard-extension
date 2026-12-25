@@ -874,7 +874,7 @@ describe("a site that counts its chapters from 1 in every volume", () => {
         for (const path of read) await visitUnadded(path)
         expect((await rows()).map(([, path]) => path).sort()).toEqual(read)
         expect((await db.progress.toArray()).map(row => row.completed)).toEqual([true, true])
-        expect(await titles()).toEqual(["vol-2 read 2", "vol-3 read 2"])
+        expect(await titles()).toEqual(["demo read 2", "vol-3 read 2"])
     })
 })
 

@@ -4,7 +4,13 @@
 // once the user grants it, write a minimal recognition-only row under the existing source id. No hostname
 // comes from the bundle.
 
-import { draftProfileFromChapterPage, parseProfile, type SiteProfile } from "@amr/source-engine"
+import {
+    deriveChapterShape,
+    draftProfileFromChapterPage,
+    parseProfile,
+    seriesSlugKey,
+    type SiteProfile
+} from "@amr/source-engine"
 import { isProfileSource, narrowedSeedProfile } from "./arch-sources"
 import { db, type LibraryManga } from "../../core/db/database"
 import { putArchProfile } from "../../core/repositories/sources"
@@ -12,7 +18,7 @@ import { OFFICIAL_SITES_DEFAULT, isOfficialHost } from "./official-sources"
 import { isStillSample } from "../../core/sample-rows"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 import { getSourceById } from "./sources"
-import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
+import { seriesAddressesOf, seriesKeyOfChapterAddress } from "./chapter-address"
 
 const MAX_ROWS_READ = 50
 
@@ -36,14 +42,19 @@ function escapeRegExp(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-// "/manga/demo" -> match "^/manga/([^/]+)/?$", template "/manga/{slug}". Undefined for a bare "/x".
-function seriesShape(mangaUrl: URL): { manga: string; urlTemplate: string } | undefined {
+// "/manga/demo" -> match "^/manga/([^/]+)/?$", template "/manga/{slug}". Undefined for a bare "/x". A volume or language
+// that releases up to 0.35.3 took for the name ("/manga/demo/volume-4") is not one.
+function seriesShape(mangaUrl: URL): { manga: string; urlTemplate: string; slug: string } | undefined {
     const segments = mangaUrl.pathname.split("/").filter(Boolean)
+    const read = deriveChapterShape(`/${segments.join("/")}/chapter-1`)
+    if (read && read.folders.length + 1 < segments.length)
+        return { manga: read.mangaMatch, urlTemplate: read.seriesTemplate, slug: read.slug }
     if (segments.length < 2) return undefined
     const prefix = segments.slice(0, -1).map(escapeRegExp)
     return {
         manga: `^/${prefix.join("/")}/([^/]+)/?$`,
-        urlTemplate: `/${segments.slice(0, -1).join("/")}/{slug}`
+        urlTemplate: `/${segments.slice(0, -1).join("/")}/{slug}`,
+        slug: segments.at(-1)!
     }
 }
 
@@ -109,7 +120,7 @@ function profileFromRow(
     const mangaUrl = addableUrl(manga.mangaUrl)
     const shape = mangaUrl && bareHostOf(mangaUrl) === host ? seriesShape(mangaUrl) : undefined
     const seriesFromUrl = shape ? { urlTemplate: shape.urlTemplate, titlePattern: SERIES_TITLE_PATTERN } : undefined
-    const ownSeries = shape ? seriesKeyOfSeriesAddress(shape.manga, manga.mangaUrl) : undefined
+    const ownSeries = shape && seriesSlugKey(shape.slug)
     if (from === "own-series" && ownSeries === undefined) return undefined
     const chapter =
         from === "none"
