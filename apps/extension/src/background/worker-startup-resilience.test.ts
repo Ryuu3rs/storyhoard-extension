@@ -117,7 +117,8 @@ const LISTENER_STEPS: [string, string][] = [
     ["alarm listener", "alarms.onAlarm"],
     ["notification click listener", "notifications.onClicked"],
     ["tab update listener", "tabs.onUpdated"],
-    ["tab close listener", "tabs.onRemoved"]
+    ["tab close listener", "tabs.onRemoved"],
+    ["tab replace listener", "tabs.onReplaced"]
 ]
 
 // Events added by steps late in startup: still registered after an earlier step failed.

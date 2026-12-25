@@ -16,9 +16,18 @@ import {
 } from "../sources"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { getSettings } from "../../settings"
-import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
+import { captureChapter, clearAddAvailableBadge, inBackground, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
-import { chapterSourceOf, forgetVisit, isChapterPage, noteVisit, tabChange, takeVisit } from "./unrecorded-visits"
+import {
+    chapterSourceOf,
+    forgetVisit,
+    isChapterPage,
+    moveVisit,
+    noteVisit,
+    tabChange,
+    takeVisit,
+    visitMayAdd
+} from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
@@ -139,7 +148,10 @@ async function offerAddIfReader(tabId: number, rawUrl: string): Promise<void> {
 async function followIfOptedIn(tabId: number, rawUrl: string): Promise<void> {
     const settings = await getSettings().catch(() => undefined)
     if (settings?.autoFollowDetected !== true) return
-    await addSourceFromTab({ url: rawUrl, tabId }).catch(() => undefined)
+    const mayAdd = await visitMayAdd(tabId, rawUrl)
+    const added = await addSourceFromTab({ url: rawUrl, tabId }).catch(() => undefined)
+    // The add leaves the chapter on screen to the popup it is asked from, and nothing asked here.
+    if (added?.ok) void captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
 }
 
 async function offerAfterSettle(tabId: number, rawUrl: string): Promise<void> {
@@ -179,6 +191,20 @@ async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
     await injectPanelForTab(tabId, rawUrl)
 }
 
+// Turning a site on can find dozens of its chapters open, so they are read a few at a time.
+const READS_AT_ONCE = 3
+const readers = Array.from({ length: READS_AT_ONCE }, () => Promise.resolve())
+let nextReader = 0
+function captureInTurn(tabId: number, rawUrl: string): void {
+    const reader = nextReader++ % READS_AT_ONCE
+    const turn = readers[reader]!
+    const read = takeVisit(tabId, rawUrl, turn).then(
+        mayAdd => mayAdd && captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
+    )
+    readers[reader] = read.then(() => turn)
+    inBackground(read)
+}
+
 // A site was added or turned on from one tab: its chapters already open in other tabs get no event of their own, so
 // they get the site's panel here. The page the add was asked from is handled by the add itself, and a page still
 // loading by its "complete" event.
@@ -195,7 +221,8 @@ export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; ur
             if (chapterSourceOf(url)?.manifest.id !== sourceId) return
             forgetTab(id)
             await clearAddAvailableBadge(id).catch(() => {})
-            await showFollowedPage(id, url).catch(() => {})
+            captureInTurn(id, url)
+            await injectPanelForTab(id, url).catch(() => {})
         })
     )
 }
@@ -325,6 +352,15 @@ export function forgetTab(tabId: number): void {
 export function closeTab(tabId: number): void {
     forgetTab(tabId)
     void forgetVisit(tabId)
+}
+
+// The browser swapped a tab for another one, as when it wakes a tab it had put to sleep. Its page can be another one
+// than the tab before it showed, and there is no address change to say so.
+export async function replaceTab(addedTabId: number, removedTabId: number): Promise<void> {
+    forgetTab(removedTabId)
+    await moveVisit(removedTabId, addedTabId)
+    const tab = await browser.tabs.get(addedTabId).catch(() => undefined)
+    if (tab?.url) await handleTabUpdated(addedTabId, { url: tab.url, status: tab.status }, tab)
 }
 
 // A grant or setting changed what an already loaded page is offered (the popup's one-click setup), so the

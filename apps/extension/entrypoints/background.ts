@@ -14,7 +14,7 @@ import { parseRuntimeRequest, type RuntimeRequest, type RuntimeResponse } from "
 import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
-import { closeTab, handleTabUpdated, listenForTabUpdates } from "../src/features/on-page/tab-updated"
+import { closeTab, handleTabUpdated, listenForTabUpdates, replaceTab } from "../src/features/on-page/tab-updated"
 import { startVisits } from "../src/features/on-page/unrecorded-visits"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
 import { noteSiteAccess } from "../src/features/sources/site-approvals"
@@ -411,6 +411,14 @@ export default defineBackground(() => {
         })
     )
     void startStep("tab close listener", () => browser.tabs.onRemoved.addListener(closeTab))
+    // Not every browser swaps tabs.
+    void startStep("tab replace listener", () =>
+        browser.tabs.onReplaced?.addListener((added, removed) => {
+            void replaceTab(added, removed).catch(error => {
+                console.warn("[StoryHoard] Tab update handling failed", error)
+            })
+        })
+    )
     void startStep("open chapter pages", startVisits)
     if (import.meta.env.PERF_HARNESS) perfMark("amr:sw-eval-end")
 })

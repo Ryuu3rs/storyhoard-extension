@@ -97,6 +97,7 @@ let fixItHandlers: Background["fixItHandlers"]
 let libraryHandlers: Background["libraryHandlers"]
 let dataSyncSettingsHandlers: Background["dataSyncSettingsHandlers"]
 let closeTab: Background["closeTab"]
+let replaceTab: Background["replaceTab"]
 let startVisits: Background["startVisits"]
 let handleTabUpdated: Background["handleTabUpdated"]
 let backgroundWorkSettled: Background["backgroundWorkSettled"]
@@ -115,6 +116,7 @@ const run = (background: Background) =>
         libraryHandlers,
         dataSyncSettingsHandlers,
         closeTab,
+        replaceTab,
         startVisits,
         handleTabUpdated,
         backgroundWorkSettled,
@@ -868,6 +870,11 @@ describe("a title that left the library while its chapter is on screen", () => {
         "is there when the site is turned off and on": async () => {
             await switchOff()
             await turnOnFromFirstTab()
+        },
+        "is woken in a tab of another number": async () => {
+            openTabs.delete(SECOND_TAB)
+            openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "complete" })
+            await replaceTab(THIRD_TAB, SECOND_TAB)
         }
     }
     const pairs = (speaks: string[]) =>
@@ -979,6 +986,100 @@ describe("a title that left the library while its chapter is on screen", () => {
         expect(await db.manga.toCollection().primaryKeys()).toEqual([primaryId])
         expect(await db.manga.get(primaryId)).toMatchObject({ lastReadChapterNumber: 9 })
     })
+})
+
+describe("a tab the browser puts in the place of another", () => {
+    const wake = async (url: string) => {
+        openTabs.delete(SECOND_TAB)
+        openTabs.set(THIRD_TAB, { url, status: "complete" })
+        await replaceTab(THIRD_TAB, SECOND_TAB)
+        await settle()
+    }
+
+    it("takes its visit along: nothing is recorded twice, and one not recorded yet still is", async () => {
+        await siteSwitchedOff()
+        await open()
+        await loaded()
+        await wake(SECOND_URL)
+        expect(await keptPages()).toMatchObject([[THIRD_TAB, { page: SECOND_URL, recorded: false }]])
+        await turnOnFromFirstTab()
+        expect(await secondTab()).toMatchObject({ titles: [SECOND_TITLE], read: 1 })
+        expect(panelOn(THIRD_TAB)).toBe("followed")
+    })
+
+    it("has its own chapter recorded when it shows another page", async () => {
+        await addFromFirstTab()
+        await open()
+        await loaded()
+        await wake(`https://${HOST}/manga/third-title/chapter-4`)
+        expect(await db.manga.get(`${HOST}:manga:third-title`)).toMatchObject({ lastReadChapterNumber: 4 })
+        expect(panelOn(THIRD_TAB)).toBe("followed")
+    })
+})
+
+describe("the chapter on screen when its site is followed automatically", () => {
+    beforeEach(() => {
+        settings.autoFollowDetected = true
+    })
+
+    it("is recorded, with the site's panel", async () => {
+        await open()
+        await loaded()
+        expect(sourceRegistry.get(HOST)).toBeDefined()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("is recorded once when the panel had reported it", async () => {
+        settings.autoFollowDetected = false
+        await open()
+        await loaded()
+        await panelReport()
+        settings.autoFollowDetected = true
+        await handleTabUpdated(SECOND_TAB, { status: "loading" }, { url: SECOND_URL })
+        await loaded()
+        expect(await secondTab()).toEqual(RECORDED_ONCE)
+    })
+
+    it("does not bring back a title removed from the open page", async () => {
+        settings.autoFollowDetected = false
+        await open()
+        await loaded()
+        await panelReport()
+        await remove(`detected:${HOST}:manga:other-title`)
+        settings.autoFollowDetected = true
+        await handleTabUpdated(SECOND_TAB, { status: "loading" }, { url: SECOND_URL })
+        await loaded()
+        expect(sourceRegistry.get(HOST)).toBeDefined()
+        expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
+    })
+})
+
+it("reads a few chapters at once when a site with sixty of them open is turned on", async () => {
+    await siteSwitchedOff()
+    const chapters = Array.from({ length: 60 }, (_, i) => `https://${HOST}/manga/shelf-${i}x/chapter-3`)
+    for (const [i, url] of chapters.entries()) await openIn(100 + i, url)
+    let reading = 0
+    let most = 0
+    const match = sourceRegistry.match.bind(sourceRegistry)
+    vi.spyOn(sourceRegistry, "match").mockImplementation(url => {
+        const source = match(url)
+        if (!source) return undefined
+        const resolveChapter: typeof source.resolveChapter = async (...input) => {
+            most = Math.max(most, ++reading)
+            await new Promise(resolve => setTimeout(resolve, 1))
+            reading--
+            return await source.resolveChapter(...input)
+        }
+        return { ...source, resolveChapter }
+    })
+    await turnOnFromFirstTab()
+    for (const i of chapters.keys()) await vi.waitFor(() => expect(panelOn(100 + i)).toBe("followed"))
+    await settle()
+    expect(most).toBe(3)
+    expect((await db.chapters.where("url").anyOf(chapters).toArray()).map(row => row.url).sort()).toEqual(
+        chapters.sort()
+    )
+    for (const i of chapters.keys()) closeTab(100 + i)
 })
 
 describe("tabs the browser restored when it started", () => {

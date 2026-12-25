@@ -40,6 +40,22 @@ describe("visits nothing has recorded yet", () => {
         expect([first?.(), second]).toEqual([true, undefined])
     })
 
+    it("stay open for others while a caller waits for its turn, and are its own once the tab has moved on", async () => {
+        const worker = await freshWorker()
+        await worker.noteVisit(1, PAGE, false)
+        await worker.noteVisit(2, PAGE, false)
+        await worker.noteVisit(3, PAGE, false)
+        let start = () => {}
+        const turn = new Promise<void>(resolve => (start = resolve))
+        const waiting = [1, 2, 3].map(id => worker.takeVisit(id, PAGE, turn))
+        expect((await worker.takeVisit(1, PAGE))?.()).toBe(true)
+        await worker.noteVisit(2, NEXT, false)
+        expect((await (await freshWorker()).takeVisit(3, PAGE))?.()).toBe(true)
+        start()
+        const [taken, movedOn] = await Promise.all(waiting)
+        expect([taken, movedOn?.()]).toEqual([undefined, true])
+    })
+
     it("are the same visit while only the fragment changes, and a new one on another page", async () => {
         const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
         await noteVisit(1, PAGE, false)

@@ -152,12 +152,29 @@ export async function forgetVisit(tabId: number, change = tabChange(tabId)): Pro
     return mayAddSince(change)
 }
 
-// Hands this page's visit to the one caller that records it. Undefined when it is recorded already.
-export async function takeVisit(tabId: number, url: string): Promise<MayAdd | undefined> {
+// The browser put another tab in the place of one, with the same visit until its page says otherwise.
+export async function moveVisit(from: number, to: number): Promise<void> {
+    const last = lastChange.get(from)
+    if (last) lastChange.set(to, { ...last, order: ++changes })
+    tabChange(from)
+    const held = await visits()
+    const visit = held.get(from)
+    if (!visit) return
+    held.delete(from)
+    held.set(to, visit)
+    void save(held)
+}
+
+// Hands this page's visit to the one caller that records it. Undefined when it is recorded already. A caller that has
+// to wait gives its `turn`: until then the visit stays open, for another caller or for the next worker.
+export async function takeVisit(tabId: number, url: string, turn?: Promise<void>): Promise<MayAdd | undefined> {
     const held = await visits()
     const visit = held.get(tabId)
     if (!visit || visit.recorded || visit.page !== pageOf(url)) return undefined
-
+    if (turn) {
+        await turn
+        if (visit.recorded) return undefined
+    }
     visit.recorded = true
     void save(held)
     return mayAddOn(visit)
