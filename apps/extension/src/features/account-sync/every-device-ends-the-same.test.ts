@@ -350,10 +350,16 @@ async function startOver() {
     account.now = () => Date.now() - clockOff
 }
 
+// The account takes the next push, but the device never hears back.
+let losePush = false
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.spyOn(console, "warn").mockImplementation(() => undefined)
     fetchMock.mockImplementation(async (input, init) => {
+        if (losePush && init?.method === "POST") {
+            losePush = false
+            account.loseNextAnswer = true
+        }
         const answer = accountAnswer(account, new URL(String(input)), init)
         if (account.loseNextAnswer) {
             account.loseNextAnswer = false
@@ -806,6 +812,95 @@ describe("the source of a title changes", () => {
     )
 })
 
+describe("a title is merged into another one, or moved onto it, on A", () => {
+    // The note of each before, and what the reader makes of the two after it.
+    const edits = [
+        ["old", undefined, "new"],
+        ["old", undefined, ""],
+        ["old", "mine", "mine"],
+        ["old", "mine", ""],
+        [undefined, "mine", ""],
+        ["old", undefined, "old and new"]
+    ] as const
+    for (const how of ["merged", "relinked"] as const) {
+        const target = how === "merged" ? "p" : RELINKED
+        const moves = (a: Device) => (how === "merged" ? merge(a, "p", "l") : relink(a, "l"))
+        scenario(
+            `a note changed after it was ${how} stays as the reader left it`,
+            async (random, seed) => {
+                const [old, mine, text] = edits[seed % 6]!
+                const held = [
+                    title("l", { lastReadChapterNumber: 2, ...(old ? { notes: old } : {}) }),
+                    ...(how === "merged" ? [title("p", mine ? { notes: mine } : {})] : [])
+                ]
+                const [a, b] = (await sharing(["A", "B"], ...held)) as [Device, Device]
+                if (random() < 0.5) await readTo(b, "l", 5)
+                if (random() < 0.7) await sync(b)
+                if (random() < 0.5) await sync(a)
+                await moves(a)
+                await note(a, target, text)
+                await syncTimes(1, ...shuffled([a, b], random))
+                await syncTimes(2, a, b)
+                const notes = everywhere(target, "notes", a, b).map(value => value || null)
+                return { right: all(notes, text || null), ended: [notes, titlesEverywhere(a, b)] }
+            },
+            { orders: Array.from({ length: 24 }, (_, i) => i) }
+        )
+    }
+
+    // The account may have taken a push whose answer never came.
+    for (const how of ["merged", "relinked", "moved under its added site"] as const) {
+        const { id, target, moves } = {
+            merged: { id: "l", target: "p", moves: (a: Device) => merge(a, "p", "l") },
+            relinked: { id: "l", target: RELINKED, moves: (a: Device) => relink(a, "l") },
+            "moved under its added site": { id: HARBOR_DETECTED, target: HARBOR, moves: addSite }
+        }[how]
+        scenario(
+            `a note cleared after it was ${how} stays cleared, also when an answer got lost before`,
+            async random => {
+                const held = [title("l", { notes: "old" }), title("p"), { ...harbor(DETECTED, 3), notes: "old" }]
+                const [a] = (await sharing(["A"], ...held)) as [Device]
+                await note(a, id, "later")
+                if (random() < 0.5) {
+                    losePush = true
+                    tick()
+                    expect((await on(a, runAccountSync)).syncProblem).toBeDefined()
+                }
+                await moves(a)
+                await note(a, target, "")
+                for (let i = 0; i < 2; i++) await withSiteAdded(() => sync(a))
+                const notes = everywhere(target, "notes", a).map(value => value || null)
+                return ends(notes, null)
+            }
+        )
+    }
+
+    scenario("read again under its own id it is the same title everywhere, whatever B did to it", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("l", { notes: "old" }), title("p"))) as [Device, Device]
+        await merge(a, "p", "l")
+        for (const step of shuffled([() => rate(b, "l", 5), () => readTo(b, "l", 3)], random)) await step()
+        await on(a, () => (tick(), db.manga.put(title("l"))))
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        const ended = ["rating", "notes", "lastReadChapterNumber"].map(field =>
+            everywhere("l", field, a, b).map(value => value || null)
+        )
+        return { right: ended.every(values => all(values, values[0])), ended }
+    })
+
+    scenario("its note and one B wrote for the title both added are joined", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("l", { notes: "of l" }))) as [Device, Device]
+        for (const device of [a, b]) {
+            tick()
+            titlesOf(device).push(title("p"))
+        }
+        for (const act of shuffled([() => merge(a, "p", "l"), () => note(b, "p", "from B")], random)) await act()
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(everywhere("p", "notes", a, b), "from B\n\nof l")
+    })
+})
+
 describe("a title with no site on A and with one on B", () => {
     const sites = (...devices: Device[]) =>
         devices.flatMap(device =>
@@ -918,17 +1013,6 @@ describe("one value changed on both devices", () => {
         for (const device of [a, b, a, b]) await syncs(device, false)
         return ends(everywhere("t", "rating", a, b), last)
     }
-    let losePush = false
-    beforeEach(() => {
-        const online = fetchMock.getMockImplementation()!
-        fetchMock.mockImplementation((input, init) => {
-            if (losePush && init?.method === "POST") {
-                losePush = false
-                account.loseNextAnswer = true
-            }
-            return online(input, init)
-        })
-    })
 
     scenario("the last rating stands, clocks minutes apart", random => lastRating(random, { apart: true }), {
         open: "no ticket yet",

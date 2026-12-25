@@ -154,11 +154,11 @@ function notesWrittenApart(
 // since the account last showed that one (`was`) stands, and of two changes neither is lost.
 export function noteAfterMove(
     mine: string | null = null,
-    was: string | null = null,
+    was: KnownAccount | undefined,
     theirs: string | null = null
 ): string | null {
-    if (same(theirs, was)) return mine
-    if (same(mine, was)) return theirs
+    if (same(theirs, was?.notes) || wasSent(was, "notes", theirs)) return mine
+    if (same(mine, was?.notes)) return theirs
     return notesWrittenApart({ notes: mine }, undefined, { notes: theirs }) ?? (mine || theirs)
 }
 
@@ -242,6 +242,10 @@ export type KnownAccount = SyncValues & {
     relinked?: true
 }
 
+// Whether the account shows what a push of this device held whose answer never came.
+const wasSent = (known: KnownAccount | undefined, field: MergedField, value: unknown): boolean =>
+    !!known?.sent && field in known.sent && same(value, known.sent[field])
+
 // Whether a difference in a field is this device's edit rather than the account's. The side that still holds what
 // the account is known to hold did not change, so the other one's value stands: an account showing what was last
 // sent to it has no edit of its own, and a value here that the account once showed is no edit here. Known to hold
@@ -255,7 +259,7 @@ function isLocalEdit(
     localUpdatedAt: number,
     remoteIsNewer: boolean
 ): boolean {
-    if (known?.sent && field in known.sent && same(remote[field], known.sent[field])) return true
+    if (wasSent(known, field, remote[field])) return true
     if (known && (known.outdated !== "rewritten" || known.intact?.includes(field))) {
         const editedHere = !same(local[field], known[field])
         // Edits made while signed out are pushed late, so one made since on another device may be the newer.

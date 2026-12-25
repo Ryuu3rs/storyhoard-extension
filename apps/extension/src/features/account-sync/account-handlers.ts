@@ -398,7 +398,7 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
     const shown = { ...values, ...(item.sourceId ? { accountSourceId: item.sourceId } : {}) } as SyncShadow
     let notes = values.notes ?? null
     const changed = await mergeSyncedManga(there.id, withEarlierNotes(shown, was), local => {
-        notes = noteAfterMove(local.notes, was?.notes, values.notes)
+        notes = noteAfterMove(local.notes, was, values.notes)
         if (same(notes, local.notes)) return {}
         return { notes: notes ?? undefined }
     })
@@ -473,13 +473,16 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     }
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
     // replaces, so it must not be merged into the new one.
-    const parkedRemoval = (await getTombstones())[item.clientId]
-    if (parkedRemoval !== undefined && placedHereAt(present) > parkedRemoval) return false
+    const parkedAt = await getTombstones()
+    const placed = placedHereAt(present)
+    if (placed > (parkedAt[item.clientId] ?? Infinity)) return false
     const stored = await db.syncShadow.get(item.clientId)
     const held = stored?.gone ? undefined : stored
     const shadow = liveShadow(held)
+    // Not one the reader merged into this title, which placed it again after that removal was parked: the account's copy
+    // of this title was never that one.
     const movedFrom = Object.entries(await getTombstoneMoves()).flatMap(([from, to]) =>
-        to === item.clientId ? from : []
+        to === item.clientId && placed < (parkedAt[from] ?? 0) ? from : []
     )
     const was = (await db.syncShadow.bulkGet(movedFrom)).find(earlier => earlier?.notes)
     // A device that moved the title before it had pulled its last note sends the one from before that, or none (null),
