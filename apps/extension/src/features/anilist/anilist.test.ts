@@ -217,6 +217,40 @@ describe("resolveStatusSync", () => {
         ).toEqual({ action: "none" })
     })
 
+    it("a hold or drop taken back here after it was set there is replaced by CURRENT, nothing else is", () => {
+        const decide = (status: string, clearedAt: number, pull: boolean) =>
+            resolveStatusSync({
+                local: { kind: "reading", ts: clearedAt, explicit: false, clearedAt },
+                remote: { status, ts: 5 },
+                push: true,
+                pull
+            })
+        for (const status of ["PAUSED", "DROPPED"]) {
+            expect(decide(status, 6, true)).toEqual({ action: "push", status: "CURRENT" })
+            expect(decide(status, 6, false)).toEqual({ action: "push", status: "CURRENT" })
+            // Cleared before it was set there, or taken over from there.
+            for (const clearedAt of [4, 5]) {
+                expect(decide(status, clearedAt, true)).toEqual({ action: "pullLocal", status })
+                expect(decide(status, clearedAt, false)).toEqual({ action: "none" })
+            }
+        }
+        for (const status of ["COMPLETED", "REPEATING"]) {
+            expect(decide(status, 6, true)).toEqual({ action: "pullLocal", status })
+        }
+    })
+
+    it("a status taken over from AniList, which has AniList's time, is not sent back", () => {
+        const decide = (ts: number) =>
+            resolveStatusSync({
+                local: { kind: "completed", ts, explicit: false },
+                remote: { status: "CURRENT", ts: 5 },
+                push: true,
+                pull: true
+            })
+        expect(decide(5)).toEqual({ action: "pullLocal", status: "CURRENT" })
+        expect(decide(6)).toEqual({ action: "push", status: "COMPLETED" })
+    })
+
     it("derived completed does not push over a deliberate remote DROPPED", () => {
         expect(
             resolveStatusSync({

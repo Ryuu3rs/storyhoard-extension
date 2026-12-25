@@ -4,11 +4,13 @@
 // sees only a token-free status view. Public metadata reads live separately in
 // metadata/anilist.ts and need no token.
 
-import type { MangaStatus } from "../metadata"
+import { aniListRefusal, type MangaStatus } from "../metadata"
 import { isPlaceholderCoverUrl } from "../../core/cover-url"
-import { getProtected, setProtected } from "../../core/protected-store"
+import { getProtected, updateProtected } from "../../core/protected-store"
+import { aniListStatusOf, type AniListRound, type AniListStatus } from "./round"
 
 const GRAPHQL = "https://graphql.anilist.co"
+const ANSWER_TIMEOUT_MS = 60_000
 
 export type AniListConfig = {
     token?: string
@@ -24,13 +26,32 @@ export type AniListConfig = {
     // default - like syncMembership they mutate state beyond plain progress.
     statusPush?: boolean
     statusPull?: boolean
-    lastSyncAt?: number
+    // The account the token belongs to, once AniList has named it.
+    viewerName?: string | undefined
+    // When a sync last had gone through every title, and how many of them AniList did not take. A sync of which it took
+    // none leaves the time as it was.
+    lastSyncAt?: number | undefined
+    missed?: number | undefined
+    // When the last sync that went through every title began.
+    syncedFrom?: number | undefined
+    // The sync that still has titles to do.
+    round?: AniListRound | undefined
     // The anilistIds the user has actually had on their AniList list, carried across
     // syncs. Reconcile treats a title as a genuine removal ONLY when its id is in this
-    // set AND absent from the current remote list - so metadata enrichment stamping an
-    // anilistId on a title the user never tracked can never trigger an auto-drop.
-    knownMembership?: number[]
+    // set, or on the list read for the round, AND AniList has no entry for it at its turn -
+    // so metadata enrichment stamping an anilistId on a title the user never tracked can
+    // never trigger an auto-drop.
+    knownMembership?: number[] | undefined
+    // Ids that went off the list since the open round began: the reader took them off there, or removed the title here.
+    gone?: number[] | undefined
+    // Ids the reader took off their list. An unread title among them is not added again.
+    offList?: number[] | undefined
+    // Which status each title had on AniList when a sync with statuses last looked, and since when.
+    statuses?: Record<number, StatusThere> | undefined
 }
+
+// `sent`: this device put it there, when, and over which other one, if that was older.
+export type StatusThere = { status: string; at: number; sent?: { at: number; over?: string | undefined } }
 
 const defaultConfig: AniListConfig = { autoSync: false, syncMembership: false }
 
@@ -38,10 +59,18 @@ export async function getAniListConfig(): Promise<AniListConfig> {
     return { ...defaultConfig, ...(await getProtected<Partial<AniListConfig>>("anilistConfig")) }
 }
 
-export async function setAniListConfig(patch: Partial<AniListConfig>): Promise<AniListConfig> {
-    const next = { ...(await getAniListConfig()), ...patch }
-    await setProtected("anilistConfig", next)
-    return next
+type ConfigPatch = Partial<AniListConfig>
+
+// `onlyFor` is the token a sync ran with: what it learned is dropped when that account is no longer the linked one.
+export async function setAniListConfig(
+    patch: ConfigPatch | ((held: AniListConfig) => ConfigPatch),
+    onlyFor?: string
+): Promise<AniListConfig> {
+    return await updateProtected<AniListConfig>("anilistConfig", held => {
+        const current = { ...defaultConfig, ...held }
+        if (onlyFor !== undefined && current.token !== onlyFor) return current
+        return { ...current, ...(typeof patch === "function" ? patch(current) : patch) }
+    })
 }
 
 // The set of anilistIds the user has actually had on their AniList list as of the last
@@ -51,28 +80,13 @@ export async function getKnownMembership(): Promise<number[]> {
     return c.knownMembership ?? []
 }
 
-export async function setKnownMembership(ids: number[]): Promise<void> {
-    await setAniListConfig({ knownMembership: ids })
+export async function setKnownMembership(ids: number[], onlyFor?: string): Promise<void> {
+    await setAniListConfig({ knownMembership: ids }, onlyFor)
 }
 
 // Token-free view for the UI - never ship the token back to the page.
-export async function getAniListStatus(): Promise<{
-    hasToken: boolean
-    autoSync: boolean
-    syncMembership: boolean
-    statusPush: boolean
-    statusPull: boolean
-    lastSyncAt?: number
-}> {
-    const c = await getAniListConfig()
-    return {
-        hasToken: Boolean(c.token),
-        autoSync: c.autoSync,
-        syncMembership: c.syncMembership,
-        statusPush: c.statusPush ?? false,
-        statusPull: c.statusPull ?? false,
-        ...(c.lastSyncAt ? { lastSyncAt: c.lastSyncAt } : {})
-    }
+export async function getAniListStatus(): Promise<AniListStatus> {
+    return aniListStatusOf(await getAniListConfig())
 }
 
 async function anilistFetch<T>(token: string, query: string, variables: Record<string, unknown>): Promise<T> {
@@ -84,9 +98,14 @@ async function anilistFetch<T>(token: string, query: string, variables: Record<s
             Accept: "application/json"
         },
         body: JSON.stringify({ query, variables }),
-        credentials: "omit"
+        credentials: "omit",
+        // A request that is never answered would keep a sync running, and an extension update waiting, for ever.
+        signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS)
     })
-    if (!res.ok) throw new Error(`AniList API ${res.status}`)
+    if (!res.ok) {
+        const answer = (await res.json().catch(() => undefined)) as { errors?: { message?: string }[] } | undefined
+        throw aniListRefusal(res, answer?.errors?.[0]?.message)
+    }
     const json = (await res.json()) as { data?: T; errors?: { message: string }[] }
     if (json.errors?.length) throw new Error(`AniList: ${json.errors[0]?.message ?? "error"}`)
     if (json.data === undefined || json.data === null) throw new Error("AniList: empty response")
@@ -96,12 +115,13 @@ async function anilistFetch<T>(token: string, query: string, variables: Record<s
 // The authed user's current progress for a media, or undefined when they have no
 // list entry for it yet. Used to avoid ever lowering remote progress.
 export async function getViewerProgress(token: string, mediaId: number): Promise<number | undefined> {
-    const data = await anilistFetch<{ Media: { mediaListEntry: { progress: number } | null } | null }>(
+    const data = await anilistFetch<{ Media: { mediaListEntry: { progress: number | null } | null } | null }>(
         token,
         `query ($mediaId: Int) { Media(id: $mediaId, type: MANGA) { mediaListEntry { progress } } }`,
         { mediaId }
     )
-    return data.Media?.mediaListEntry?.progress ?? undefined
+    const entry = data.Media?.mediaListEntry
+    return entry ? (entry.progress ?? 0) : undefined
 }
 
 // The user's full list entry for a media: progress, list status, and when the entry was
@@ -212,6 +232,9 @@ export type StatusSyncDecision =
 // hold/drop - reading one chapter of a title the user PAUSED or DROPPED on AniList should adopt that hold locally (when pull is on), never silently
 // un-pause it by pushing CURRENT. This is the last-writer tiebreak's blind spot: reading
 // activity churns the local timestamp but is not a status-change intent.
+//
+// Taking a hold or a drop back here IS one, although it leaves no status behind, only its time (`local.clearedAt`):
+// later than the remote change, it wins over the hold or drop there.
 const DERIVED_PUSH_BLOCKED: Record<string, Set<string>> = {
     // A local re-read (derived "reading") leaves a remote hold/drop/finish alone.
     reading: new Set(["PAUSED", "DROPPED", "COMPLETED", "REPEATING"]),
@@ -222,7 +245,7 @@ const DERIVED_PUSH_BLOCKED: Record<string, Set<string>> = {
     planning: new Set(["CURRENT", "PAUSED", "DROPPED", "COMPLETED", "REPEATING"])
 }
 export function resolveStatusSync(input: {
-    local: { kind: SyncStatusKind; ts: number; explicit: boolean }
+    local: { kind: SyncStatusKind; ts: number; explicit: boolean; clearedAt?: number | undefined }
     remote: { status?: string; ts: number }
     push: boolean
     pull: boolean
@@ -230,16 +253,26 @@ export function resolveStatusSync(input: {
     const localAsAniList = localStatusToAniList(input.local.kind)
     if (localAsAniList === input.remote.status) return { action: "none" }
     const remote = input.remote.status
+    const takenBack =
+        (remote === "PAUSED" || remote === "DROPPED") && (input.local.clearedAt ?? -Infinity) > input.remote.ts
 
     // Guard: a derived local status may not push over a deliberate remote status it must
     // respect. Adopt the remote status locally when pull is enabled; otherwise leave both.
-    if (input.push && !input.local.explicit && remote && DERIVED_PUSH_BLOCKED[input.local.kind]?.has(remote)) {
+    if (
+        input.push &&
+        !input.local.explicit &&
+        !takenBack &&
+        remote &&
+        DERIVED_PUSH_BLOCKED[input.local.kind]?.has(remote)
+    ) {
         if (input.pull) return { action: "pullLocal", status: remote }
         return { action: "none" }
     }
 
+    // A status taken over from AniList carries AniList's own time here, so the same time on both sides is no change of
+    // the reader's here.
     let dir: "push" | "pull" | undefined
-    if (input.push && input.pull) dir = input.local.ts >= input.remote.ts ? "push" : "pull"
+    if (input.push && input.pull) dir = !remote || input.local.ts > input.remote.ts ? "push" : "pull"
     else if (input.push) dir = "push"
     else if (input.pull) dir = "pull"
     if (dir === "push") return { action: "push", status: localAsAniList }
@@ -282,14 +315,21 @@ export async function getMediaListEntryId(token: string, mediaId: number): Promi
 }
 
 // Adds/ensures the title on the user's list with a status (e.g. PLANNING for an
-// unread library title). Does not touch progress.
-export async function saveMediaStatus(token: string, mediaId: number, status: string): Promise<void> {
+// unread library title). Progress goes with it in the same change when it is given, and is not touched otherwise: sent
+// on its own first, it would stamp the entry as changed just now, newer than the status that belongs with it.
+export async function saveMediaStatus(
+    token: string,
+    mediaId: number,
+    status: string,
+    progress?: number
+): Promise<void> {
+    const [declared, given] = progress === undefined ? ["", ""] : [", $progress: Int", ", progress: $progress"]
     await anilistFetch(
         token,
-        `mutation ($mediaId: Int, $status: MediaListStatus) {
-            SaveMediaListEntry(mediaId: $mediaId, status: $status) { id }
+        `mutation ($mediaId: Int, $status: MediaListStatus${declared}) {
+            SaveMediaListEntry(mediaId: $mediaId, status: $status${given}) { id }
         }`,
-        { mediaId, status }
+        { mediaId, status, progress }
     )
 }
 

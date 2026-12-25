@@ -979,13 +979,19 @@ describe("what AniList gives a title", () => {
 
     it("dropRemovedFromAniList drops the title with the status's own stamp and keeps the row clock", async () => {
         await db.manga.put(title("t", { readingStatus: "paused", readingStatusUpdatedAt: 10 }))
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(true)
         expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
     })
 
     it("dropRemovedFromAniList on a title that is gone creates nothing", async () => {
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(false)
         expect(await db.manga.count()).toBe(0)
+    })
+
+    it("markCompletedFromAniList with AniList's older time does not move the latest's own time back", async () => {
+        await db.manga.put(title("t", { latestChapterNumber: 12, latestChapterAt: 6000 }))
+        await intents.markCompletedFromAniList("t", 50, 5000)
+        expect(await row()).toMatchObject({ latestChapterNumber: 50, latestChapterAt: 6000 })
     })
 
     it.each([
@@ -1005,10 +1011,29 @@ describe("what AniList gives a title", () => {
         expect((await row()).lastReadChapterNumber).toBe(read)
     })
 
+    // AniList says "completed" on every sync, also long after the reader set the title back here.
+    it.each([
+        ["after the entry was completed", 4000, 10],
+        ["before the entry was completed", 2999, 50]
+    ] as const)("weighs a reset %s against the entry, not against the sync", async (_name, resetAt, read) => {
+        await db.manga.put(title("t", { lastReadChapterNumber: 10, latestChapterNumber: 50, progressResetAt: resetAt }))
+        await intents.markCompletedFromAniList("t", 50, 5000, 3000)
+        expect((await row()).lastReadChapterNumber).toBe(read)
+    })
+
+    it("markCompletedFromAniList does not write a title that already is what AniList says", async () => {
+        const finished = title("t", { status: "completed", lastReadChapterNumber: 50, latestChapterNumber: 50 })
+        for (const stored of [finished, { ...finished, lastReadChapterNumber: 10, progressResetAt: 4000 }]) {
+            await db.manga.put(stored)
+            await intents.markCompletedFromAniList("t", 50, 5000, 3000)
+            expect(await row()).toEqual(stored)
+        }
+    })
+
     it("dropRemovedFromAniList leaves a status set after its time as it is", async () => {
         const stored = title("t", { readingStatus: "paused", readingStatusUpdatedAt: 5010 })
         await db.manga.put(stored)
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(false)
         expect(await row()).toEqual(stored)
     })
 })
