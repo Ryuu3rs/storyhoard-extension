@@ -1297,8 +1297,10 @@ export async function applyUpdateCheckResult(input: {
                     ? current.latestChapterNumber
                     : input.previousLatestChapterNumber
                 const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
-                const { lastReadChapterId, lastReadChapterNumber: read } =
-                    (await db.manga.get(input.mangaId)) ?? current
+                // A number the reader typed may follow another count than the site's: only a chapter that was read counts.
+                const { lastReadChapterId } = (await db.manga.get(input.mangaId)) ?? current
+                const readRow = lastReadChapterId && (await db.chapters.get(lastReadChapterId))
+                const read = readRow && isNumberedChapter(readRow.sortKey) ? readRow.sortKey : undefined
                 const isBelow = (known: number | undefined): known is number =>
                     input.profileListed === true &&
                     latest !== undefined &&

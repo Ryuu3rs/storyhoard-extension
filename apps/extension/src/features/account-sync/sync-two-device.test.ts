@@ -6636,6 +6636,11 @@ describe("a site's list that ends below the chapter one device read", () => {
             const [a, b] = await startWith(
                 title(id, { sourceMangaId: "m", mangaUrl: series, lastReadChapterNumber: 10, lastReadAt: 1 })
             )
+            for (const device of [a, b])
+                await on(device, async () => {
+                    await db.chapters.put(chapter(10))
+                    await db.manga.update(id, { lastReadChapterId: chapter(10).id })
+                })
             let end = 3
             const announced = new Map<Device, number[]>([
                 [a, []],

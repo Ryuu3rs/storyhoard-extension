@@ -2105,15 +2105,17 @@ describe("an update check against the run's snapshot and earlier writes", () => 
     it.each(
         KNOWN.flatMap(latest =>
             [undefined, 5, 12, 25].flatMap(read =>
-                ENDS.flatMap(end => [true, false].map(profile => ({ latest, read, end, profile })))
+                ENDS.flatMap(end => [true, false].map(profile => ({ latest, read, typed: undefined, end, profile })))
             )
-        )
+        ).concat(ENDS.map(end => ({ latest: 10, read: undefined, typed: 45, end, profile: true })) as never)
     )(
-        "latest $latest, read $read, a list to $end (of an added site: $profile)",
-        async ({ latest, read, end, profile }) => {
+        "latest $latest, read $read, number typed $typed, a list to $end (of an added site: $profile)",
+        async ({ latest, read, typed, end, profile }) => {
+            if (read !== undefined) await db.chapters.put(at(read))
             await db.manga.put(
                 plain(ID, {
                     ...(latest === undefined ? {} : { latestChapterNumber: latest, latestChapterId: at(latest).id }),
+                    ...(typed === undefined ? {} : { lastReadChapterNumber: typed }),
                     ...(read === undefined ? {} : { lastReadChapterNumber: read, lastReadChapterId: at(read).id })
                 })
             )
@@ -2124,7 +2126,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
             const now = (await db.manga.get(ID))!
             const kept = latest === undefined ? known : latest
             expect(now.latestChapterNumber).toBe(profile ? Math.max(kept, end) : end)
-            expect(now.lastReadChapterNumber).toBe(read)
+            expect(now.lastReadChapterNumber).toBe(read ?? typed)
             // The next chapter after both is news, whatever the list said before.
             const next = Math.max(known, end) + 1
             expect((await checkWithSnapshot(now, upTo(next), at(next), profile)).advanced).toBe(true)
