@@ -676,7 +676,7 @@ describe("the source of a title changes", () => {
             await syncTimes(2, c, b, a)
             return ends(everywhere(id, "sourceId", a, b, c), "demo")
         },
-        { open: "WEEB-83", orders: [1] }
+        { orders: [1] }
     )
 })
 

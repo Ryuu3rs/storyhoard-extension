@@ -298,11 +298,11 @@ async function promoteQueued(queued: Map<string, string>): Promise<boolean> {
 
 // "present" when a title with this id was added here after the caller looked, so nothing was written.
 async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean | "present"> {
-    // A title added by its Work id alone has no site: its id says which Work it is, so it is rebuilt
-    // from that id whatever source the pulled copy names.
+    // A title added by its Work id alone has no site until one is found for it: its id says which Work it is, so
+    // until then it is rebuilt from that id.
     const rowWorkId = workIdOfRowId(item.clientId)
     const site =
-        rowWorkId !== undefined
+        rowWorkId !== undefined && (!values.sourceId || !values.mangaUrl || hasNoSite({ sourceId: values.sourceId }))
             ? { sourceId: WORK_SOURCE_ID, sourceUrl: workRowUrl(rowWorkId), manualTracking: true }
             : values.sourceId && values.mangaUrl
               ? {
