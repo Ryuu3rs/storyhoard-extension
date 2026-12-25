@@ -1115,6 +1115,22 @@ describe("a tab the browser puts in the place of another", () => {
         expect(await db.manga.get(`${HOST}:manga:third-title`)).toMatchObject({ lastReadChapterNumber: 4 })
         expect(panelOn(THIRD_TAB)).toBe("followed")
     })
+
+    it.each(["the same", "the next"])("is not read again when it is put to sleep, by %s worker", async worker => {
+        const { setReadingStatus } = await import("../../core/repositories/titles")
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        await setReadingStatus(SECOND_TITLE, "dropped")
+        const before = await db.manga.get(SECOND_TITLE)
+        if (worker === "the next") await restartWorker()
+        openTabs.delete(SECOND_TAB)
+        openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "unloaded" })
+        await new Promise(resolve => setTimeout(resolve, 5))
+        await replaceTab(THIRD_TAB, SECOND_TAB)
+        await settle()
+        expect(await db.manga.get(SECOND_TITLE)).toEqual(before)
+    })
 })
 
 describe("the chapter on screen when its site is followed automatically", () => {

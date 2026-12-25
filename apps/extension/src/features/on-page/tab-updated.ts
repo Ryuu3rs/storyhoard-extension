@@ -22,6 +22,7 @@ import {
     chapterSourceOf,
     forgetVisit,
     isChapterPage,
+    isOnVisit,
     moveVisit,
     noteVisit,
     onVisit,
@@ -366,13 +367,16 @@ export function closeTab(tabId: number, { isWindowClosing }: { isWindowClosing?:
     void forgetVisit(tabId, undefined, isWindowClosing)
 }
 
-// The browser swapped a tab for another one, as when it wakes a tab it had put to sleep. Its page can be another one
-// than the tab before it showed, and there is no address change to say so.
+// The browser swapped a tab for another one. Its page can be another one than the tab before it showed, and there is no
+// address change to say so. On the same page, as when the browser puts a tab to sleep, nobody opened a chapter. In a
+// private window nothing is known of the page before.
 export async function replaceTab(addedTabId: number, removedTabId: number): Promise<void> {
     forgetTab(removedTabId)
     await moveVisit(removedTabId, addedTabId)
     const tab = await browser.tabs.get(addedTabId).catch(() => undefined)
-    if (tab?.url) await handleTabUpdated(addedTabId, { url: tab.url, status: tab.status }, tab)
+    if (!tab?.url) return
+    const isSamePage = tab.incognito || (await isOnVisit(addedTabId, tab.url))
+    await handleTabUpdated(addedTabId, { url: isSamePage ? undefined : tab.url, status: tab.status }, tab)
 }
 
 // A grant or setting changed what an already loaded page is offered (the popup's one-click setup), so the
