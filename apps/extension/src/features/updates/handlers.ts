@@ -183,6 +183,8 @@ type UpdateProgress = {
 // updates:check handler. Leaves done/total/startedAt intact for display.
 export async function clearStaleUpdateProgress(): Promise<void> {
     const stored = (await browser.storage.local.get("updateProgress"))["updateProgress"] as UpdateProgress | undefined
+    // What the check found before it was stopped is told now, as at the end of every check.
+    await announceFound().catch(() => {})
     // Re-check the in-memory guard AFTER the async get: a start fires this unawaited
     // while an overdue alarm can start a real check in the same fresh worker moments
     // later. If that check is now running, its progress record is live - clearing it
@@ -296,6 +298,25 @@ async function readSchedule(): Promise<Schedule> {
         return (value !== null && typeof value === "object" ? { ...value } : {}) as T
     }
     return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refused: read(REFUSED_KEY) }
+}
+
+// The titles a check stored a new chapter of and the reader was not told about yet. Kept as each one is found, because
+// the browser can stop the background at any time.
+const TO_ANNOUNCE_KEY = "updateToAnnounce"
+
+const titlesToAnnounce = async () =>
+    ((await browser.storage.local.get(TO_ANNOUNCE_KEY))[TO_ANNOUNCE_KEY] as string[] | undefined) ?? []
+
+// Tells the reader once, and only of what is still unread by then. A check that is under way does it at its end.
+async function announceFound(): Promise<void> {
+    const ids = await titlesToAnnounce()
+    if (ids.length === 0) return
+    const titles = await db.manga.bulkGet(ids)
+    if (updateCheckRunning) return
+    await browser.storage.local.set({ [TO_ANNOUNCE_KEY]: [] })
+    const isUnread = (title: LibraryManga) =>
+        (title.latestChapterNumber ?? Infinity) > (title.lastReadChapterNumber ?? -1)
+    await notifyNewChapters(titles.flatMap(title => (title && isUnread(title) ? [title.title] : [])))
 }
 
 async function writeSchedule({ lastChecked, backoff, refused }: Schedule): Promise<void> {
@@ -1113,6 +1134,11 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (advanced) {
                         updated += 1
                         updatedTitles.push(item.title)
+                        // Not after a check of one site: the reader who asked for it is looking at it.
+                        if (!sourceIds) {
+                            const found = new Set(await titlesToAnnounce()).add(item.id)
+                            await browser.storage.local.set({ [TO_ANNOUNCE_KEY]: [...found] }).catch(() => {})
+                        }
                         diag.info("update-check", `new chapter: ${item.title}`, {
                             sourceId: item.sourceId,
                             prev: item.latestChapterNumber ?? null,
@@ -1342,10 +1368,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 shortLists: Object.fromEntries(shortListCounts)
             }
         )
-        // Notify only on a full, non-aborted check (same gate as the library-wide status)
-        // or a retry of what one left out, so a single-source refresh doesn't fire, and only when
-        // something actually advanced. Best-effort - never blocks or throws into the caller.
-        if (!sourceIds && !updateCheckAborted) void notifyNewChapters(updatedTitles)
         return status
     } catch (error) {
         // A throw escaped the per-title try/catch - e.g. db.sourceLinks.get(item.id) or

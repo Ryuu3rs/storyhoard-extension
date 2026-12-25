@@ -494,6 +494,63 @@ describe("titles stopped by their site", () => {
     })
 })
 
+describe("a new chapter found by a check", () => {
+    const abort = async () => (await load()).abortLongRunningTasks()
+    const failToSaveProgress = () => {
+        const { local } = browser.storage
+        const set = local.set.bind(local)
+        local.set = async (items: Record<string, unknown>) => {
+            const { currentTitle } = (items["updateProgress"] ?? {}) as { currentTitle?: string }
+            if (currentTitle !== "b") return set(items)
+            local.set = set
+            throw new Error("no room")
+        }
+    }
+    it.each([
+        ["that ends", "all", () => {}],
+        ["that ends", "alarm", () => {}],
+        ["that ends", "retry", () => {}],
+        ["that is stopped for an update of the extension", "all", abort],
+        ["that is stopped for an update of the extension", "alarm", abort],
+        ["that is stopped for an update of the extension", "retry", abort],
+        ["that breaks", "all", failToSaveProgress],
+        ["of one site, whose reader asked for it and sees it", "site", () => {}]
+    ] as const)("%s is announced once (%s)", async (_, kind, end) => {
+        const { checkUpdates, checkScheduledUpdates } = await load()
+        const { notifyNewChapters } = await import("./notifications")
+        vi.mocked(notifyNewChapters).mockClear()
+        const announced = () => vi.mocked(notifyNewChapters).mock.calls.flatMap(([titles]) => titles)
+        for (const id of ["a", "b"]) {
+            await seed(id)
+            await db.manga.update(id, { latestChapterId: `${id}-1`, latestChapterNumber: 1 })
+        }
+        m.list.mockImplementation(async ({ id }: LibraryManga) => {
+            asked.push(id)
+            if (asked.length === 1) await end()
+            return [
+                {
+                    id: `${id}-2`,
+                    mangaId: id,
+                    sourceId: "s-one",
+                    title: "",
+                    url: `https://s-one.test/${id}/2`,
+                    sortKey: 2
+                }
+            ]
+        })
+        const run = () => {
+            if (kind === "alarm") return checkScheduledUpdates()
+            return checkUpdates(kind === "site" ? ["s-one"] : undefined, kind === "retry" ? ["a", "b"] : undefined)
+        }
+        await run()
+        const found = (await db.manga.toArray()).filter(title => title.latestChapterNumber === 2)
+        expect(found.map(title => title.id)).toEqual(end === abort || end === failToSaveProgress ? ["a"] : ["a", "b"])
+        expect(announced()).toEqual(kind === "site" ? [] : found.map(title => title.id))
+        m.now += 7 * HOUR
+        await run()
+        expect(announced()).toEqual(kind === "site" ? [] : ["a", "b"])
+    })
+})
 // Sites in changing moods, checked in every way there is. What the status counts and what each title says must be what
 // happened to that title when it was last checked.
 const random = (seed: number) => () => {

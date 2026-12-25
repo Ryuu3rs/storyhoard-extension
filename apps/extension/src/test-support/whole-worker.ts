@@ -34,6 +34,9 @@ export type SavedDevice = { at: number; databases: SavedDatabase[]; storage: Rec
 export type WebPage = { title: string; links: { href: string; text: string }[]; reader?: boolean }
 export type Web = {
     page: (url: string) => WebPage | undefined
+    // A page that never answers. Saved while the background waits for it, a device is as the browser leaves it when it
+    // stops the background there.
+    hangs?: (url: string) => boolean
     // The account server, asked for every address under /api/.
     api?: (url: URL, init: RequestInit | undefined) => unknown
 }
@@ -146,6 +149,7 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
     fakeBrowser.reset()
     await fakeBrowser.storage.local.set(structuredClone(device?.storage ?? {}))
 
+    const notices: string[] = []
     let open: { id: number; url: string; status: string } | undefined
     let panel: { url: string; detected: boolean } | undefined
     const listeners = installBrowser({
@@ -159,6 +163,7 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
         "tabs.get": async () => open,
         "tabs.query": async () => (open ? [open] : []),
         "tabs.create": async () => Promise.reject(new Error("this browser opens no tabs")),
+        "notifications.create": async (_id: string, { message }: { message: string }) => void notices.push(message),
         "scripting.executeScript": async ({ args }: { args?: unknown[] }) => {
             if (args && open && args[0] === open.url) panel = { url: open.url, detected: args[4] === "detected" }
             if (args || !open) return [{ result: undefined }]
@@ -175,6 +180,7 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
                 headers: { "content-type": "application/json" }
             })
         }
+        if (web.hangs?.(url.href)) return new Promise(() => {})
         const page = web.page(url.href)
         const response = page
             ? new Response(htmlOf(page), { status: 200, headers: { "content-type": "text/html" } })
@@ -209,6 +215,8 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
 
     return {
         ask,
+        // What the browser showed the reader.
+        notices,
         // The browser tells a new version that it replaced an older one.
         async updated(): Promise<void> {
             emit("runtime.onInstalled", { reason: "update", previousVersion: "0.35.3" })
