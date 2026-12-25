@@ -201,6 +201,31 @@ describe.each(BARE)("a page of a site that writes %s", name => {
     })
 })
 
+// The address says nothing of the number, which is known from the page's label and from the list.
+describe("a chapter with an id for its number", () => {
+    const chapter = (n: number, page = "") => address("lantern-keeper", `chapter/${11100000 + n}${page}`)
+    const web = {
+        page: (url: string): WebPage | undefined => {
+            const id = /\/chapter\/(\d+)/.exec(url)?.[1]
+            if (id) return { title: `Lantern Keeper Chapter ${Number(id) - 11100000}`, links: [], reader: true }
+            const links = [4, 3, 2, 1].map(n => ({ href: chapter(n), text: `Chapter ${n}` }))
+            return { title: "Lantern Keeper", links }
+        }
+    }
+
+    it("stays one row when its pages are turned", async () => {
+        const worker = await startWorker(ENTRY, web)
+        await added(worker, chapter(2))
+        await worker.visit(chapter(3))
+        await worker.visit(chapter(3, "/2"))
+        await worker.check()
+        const device = await worker.save()
+        const rows = rowsOf<Row>(device, "chapters").filter(({ url }) => url === chapter(3))
+        expect(rows.map(row => row["sortKey"])).toEqual([3])
+        expect(titlesOf(device)).toEqual([[`${HOST}:manga:lantern-keeper`, "Lantern Keeper", 3]])
+    })
+})
+
 // The same two numbers behind a language can be a volume and its chapter.
 describe("a volume without a word behind a language", () => {
     const chapters = [

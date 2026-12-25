@@ -57,8 +57,9 @@ import { nameAsOnceCut, seriesNameFromPage, type PageNameSignals } from "./serie
 // (e.g. rapid navigation events or the same URL from multiple listener paths).
 const capturingUrls = new Map<string, { mayAdd: () => boolean; done: Promise<unknown> }>()
 
-// A page turn in a reader that keeps the page in its address is the same chapter, so it costs no request
-// until this wait has passed. A chapter that failed gets a shorter wait, so a page that recovers still counts.
+// A page turn in a reader that keeps the page in its address is the same chapter, so it costs no request and writes no
+// second row until this wait has passed, whichever page was opened first. A chapter that failed gets a shorter wait, so
+// a page that recovers still counts.
 const PAGE_TURN_WAIT_MS = 10 * 60_000
 const FAILED_PAGE_TURN_WAIT_MS = 60_000
 const pageTurnWaitUntil = new Map<string, number>()
@@ -107,12 +108,9 @@ export async function captureChapter(rawUrl: string, mayAdd: () => boolean = () 
     try {
         inBackground(capture.then(() => undefined))
         const result = await capture
-        if (isPageTurn) {
-            pageTurnWaitUntil.set(
-                chapterUrl,
-                Date.now() + (result.supported && result.added ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS)
-            )
-        }
+        const isRecorded = result.supported && result.added
+        if (isPageTurn || isRecorded)
+            pageTurnWaitUntil.set(chapterUrl, Date.now() + (isRecorded ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS))
         return result
     } finally {
         capturingUrls.delete(chapterUrl)
