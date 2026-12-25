@@ -2,7 +2,8 @@ import { vi } from "vitest"
 import { startWorker, type SavedDevice, type Web, type WholeWorker } from "./whole-worker"
 
 // How Firefox starts and stops the background, for the whole-worker tests. Read in its source (ext-runtime.js,
-// ExtensionParent.sys.mjs and ext-backgroundPage.js), not measured in a running one.
+// ExtensionParent.sys.mjs and ext-backgroundPage.js) and seen in a running Firefox 150: when it stops the background,
+// what keeps it awake, and an update at a browser start (firefox-update-at-start.js in tooling/browser-tests).
 
 const HOUR = 60 * 60_000
 export const FIREFOX_STOPS_AFTER_MS = 30_000
