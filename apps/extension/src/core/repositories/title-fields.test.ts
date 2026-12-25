@@ -1789,9 +1789,10 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
     })
 
     it("a chapter removed and then put back at the same id is not announced a second time", async () => {
-        await db.manga.put(caughtUp())
+        const unread = plain(ID, { latestChapterNumber: 50, latestChapterId: `${ID}:chapter:50` })
+        await db.manga.put(unread)
         await db.chapters.bulkPut(upTo(50))
-        expect((await check(49, caughtUp())).advanced).toBe(false)
+        expect((await check(49, unread)).advanced).toBe(false)
         expect((await check(50, (await db.manga.get(ID))!)).advanced).toBe(false)
         expect((await check(51, (await db.manga.get(ID))!)).advanced).toBe(true)
     })
