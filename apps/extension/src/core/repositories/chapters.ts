@@ -7,8 +7,7 @@ import {
     partNumbersIn,
     sanitizePageText
 } from "@amr/source-sdk"
-import type { Collection } from "dexie"
-import { trackTitles, db, type HistoryEvent, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
+import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
 import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
 import {
@@ -33,13 +32,7 @@ import {
     type SeriesMatchers
 } from "../chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../config"
-import {
-    chapterNumberInAddress,
-    chapterNumberInPath,
-    chapterTextInPath,
-    misreadFrom,
-    realHalfOf
-} from "../chapter-number"
+import { chapterNumberInAddress, chapterTextInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { recordFirstTitleAdded } from "./analytics"
 
@@ -55,16 +48,6 @@ export const CHAPTER_TABLES = [
     db.pageBookmarks
 ] as const
 const CHAPTER_STORES = ["chapters", "progress", "historyEvents", "downloads", "pageBookmarks"] as const
-
-// A chapter is started once and finished once: of two entries of one kind for it the first stays.
-async function joinHistory(events: Collection<HistoryEvent, number | undefined>): Promise<void> {
-    const kept = new Set<string>()
-    const more = (await events.sortBy("occurredAt")).filter(({ chapterId, type }) => {
-        const key = `${type} ${chapterId}`
-        return kept.size === kept.add(key).size
-    })
-    if (more.length > 0) await db.historyEvents.bulkDelete(more.map(event => event.id))
-}
 
 // Re-points one fallback-created "loser" manga's read progress/history onto the
 // canonical chapter list, per CHAPTER rather than blindly re-pointing everything to a
@@ -155,9 +138,23 @@ export async function remapExternalChapterProgress(
                 // simply re-pointed - scoped to THIS specific ext chapter id, not the whole loser.
                 await db.historyEvents.where("chapterId").equals(extChapter.id).modify({ chapterId: canonical.id })
 
-                // Two losers can map onto the SAME canonical chapter, and a second completed row for it would count
-                // as one more chapter read in getLocalStats (readingDays, streaks, chaptersToday).
-                await joinHistory(db.historyEvents.where("chapterId").equals(canonical.id))
+                // Two losers mapping onto the SAME canonical chapter each re-point their own
+                // completed/started row here, leaving duplicate history rows for one logical chapter.
+                // getLocalStats counts completed history rows for readingDays/streaks/chaptersToday
+                // (unlike completedChapters, which dedups), so those duplicates inflate the stats and
+                // can manufacture a phantom active day. Collapse to the earliest row per (chapterId,
+                // type); the earliest occurredAt is the true first read.
+                const canonHistory = await db.historyEvents.where("chapterId").equals(canonical.id).toArray()
+                const keepByType = new Map<string, (typeof canonHistory)[number]>()
+                for (const ev of canonHistory) {
+                    const cur = keepByType.get(ev.type)
+                    if (!cur || ev.occurredAt < cur.occurredAt) keepByType.set(ev.type, ev)
+                }
+                const keepIds = new Set([...keepByType.values()].map(e => e.id))
+                const dupeIds = canonHistory
+                    .filter(e => e.id !== undefined && !keepIds.has(e.id))
+                    .map(e => e.id as number)
+                if (dupeIds.length > 0) await db.historyEvents.bulkDelete(dupeIds)
             }
             return translated
         },
@@ -808,14 +805,12 @@ export async function foldMisreadRows(
 // The same for every chapter a list has: a row filed for it under a misread number is that chapter, not another one
 // beside it, and so is a second row whose id only differs in the zeros of the number. A number that opens a title is only
 // misread here when the list has another chapter with it: the list has the row's own number otherwise (see
-// underTheirHalves). Runs before the list is stored, as that other chapter can have the row's id. Entries an older
-// release left twice in the history when two rows became one are joined here too.
+// underTheirHalves). Runs before the list is stored, as that other chapter can have the row's id.
 export async function foldMisreadList(
     manga: Parameters<typeof moveChapterRows>[0],
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    await joinHistory(db.historyEvents.where("mangaId").equals(manga.id))
     const listedAt = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
     const folded: [string, ChapterRecord][] = []
     for (const { id, url, sortKey } of stored) {
@@ -968,11 +963,24 @@ async function moveChapterRows(
         if (manga.latestChapterId === fromId) patch.latestChapterId = toId
     }
     await db.progress.bulkPut([...landed.values()])
+    // A chapter that was read and is then opened again under its other row was read once. An earlier reading stays beside
+    // the one the row has, as an imported file can bring one.
+    const events = await db.historyEvents
+        .where("chapterId")
+        .anyOf([...fromIds, ...targets])
+        .sortBy("occurredAt")
+    const known = new Set<string>()
+    const again: number[] = []
+    for (const { id, chapterId, type } of events) {
+        const toId = moves.get(chapterId)
+        if (toId === undefined) known.add(`${type} ${chapterId}`)
+        else if (known.has(`${type} ${toId}`)) again.push(id!)
+    }
+    await db.historyEvents.bulkDelete(again)
     await db.historyEvents
         .where("chapterId")
         .anyOf(fromIds)
         .modify(event => void (event.chapterId = moves.get(event.chapterId)!))
-    await joinHistory(db.historyEvents.where("chapterId").anyOf([...targets]))
     const marks = await db.pageBookmarks.where("chapterId").anyOf(fromIds).toArray()
     await db.pageBookmarks.bulkDelete(marks.map(mark => mark.id))
     await db.pageBookmarks.bulkPut(

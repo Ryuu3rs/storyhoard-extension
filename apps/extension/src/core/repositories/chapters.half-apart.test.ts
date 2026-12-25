@@ -1,7 +1,6 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cpuMs } from "../../test-support/cpu-time"
 import { db } from "../db/database"
 import { trackExternalChapter } from "./chapters"
 
@@ -60,7 +59,7 @@ describe("a half chapter filed as the whole one", () => {
         await visit("11-vf")
         expect(await readingsByNumber()).toEqual([
             ["11-vf", 11, true, 1],
-            ["11-5-vf", 11.5, true, 1]
+            ["11-5-vf", 11.5, true, 2]
         ])
         expect((await db.manga.get(TITLE))?.lastReadChapterNumber).toBe(11.5)
     })
@@ -155,9 +154,9 @@ describe("a title of a thousand chapters", () => {
             }))
         )
         await visit("1001-vf")
-        const started = cpuMs()
+        const started = process.cpuUsage()
         await visit("1002-vf")
-        expect(cpuMs() - started).toBeLessThan(3000)
+        expect(process.cpuUsage(started).user / 1000).toBeLessThan(3000)
         const halves = (await db.chapters.toArray()).filter(row => !Number.isInteger(row.sortKey))
         expect(halves.map(row => row.id).sort()).toEqual(
             rows

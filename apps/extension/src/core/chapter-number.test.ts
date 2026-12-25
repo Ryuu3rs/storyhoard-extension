@@ -8,7 +8,6 @@ import {
     realHalfOf
 } from "./chapter-number"
 import { chapterAddressKey, chapterPage } from "./chapter-urls"
-import { cpuMs } from "../test-support/cpu-time"
 
 describe("chapterNumberInPath", () => {
     it("reads the chapter keyword after a series name that starts with a number", () => {
@@ -136,9 +135,9 @@ describe("addresses full of numbers and slashes", () => {
             ["chapterAddressKey", chapterAddressKey]
         ]
         for (const [name, read] of readers) {
-            const started = cpuMs()
+            const started = process.cpuUsage()
             addresses.forEach(address => read(address))
-            expect(cpuMs() - started, name).toBeLessThan(500)
+            expect(process.cpuUsage(started).user / 1000, name).toBeLessThan(500)
         }
     })
 })

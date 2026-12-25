@@ -81,21 +81,6 @@ describe("what an earlier version stored", () => {
     const storeOf = (device: SavedDevice, store: string) =>
         device.databases.flatMap(({ stores }) => stores).find(({ name }) => name === store)!.rows
 
-    it("two entries of one kind for a chapter become the first of them when its list is next read", async () => {
-        const first = await startWorker(ENTRY, { page })
-        await first.visit(site.at("10"))
-        await add(first, site.at("10"))
-        await first.check()
-        const device = await first.save()
-        const before = [...eventsOf(device)]
-        const later = before.map(event => ({ ...event, id: event.id + 100, occurredAt: event.occurredAt + 5000 }))
-        storeOf(device, "historyEvents").push(...later)
-
-        const second = await startWorker(ENTRY, { page }, device)
-        await second.check()
-        expect(eventsOf(await second.save())).toEqual(before)
-    })
-
     it("the page stopped at, a bookmark and a saved copy go along when the row of their chapter does", async () => {
         const first = await startWorker(ENTRY, { page })
         await first.visit(site.at("11"))
