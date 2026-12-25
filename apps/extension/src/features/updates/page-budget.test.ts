@@ -50,14 +50,14 @@ const open = async (key: string, turn: PageTurn, brought: PageBrought = "more") 
 }
 
 // Every title asks at every check, one check each hour. Answers when the pages of each were opened.
-async function run(all: string[], days: number, brought: (key: string) => PageBrought = () => "more") {
+async function run(all: string[], days: number, brought: (key: string) => PageBrought = () => "more", every = HOUR) {
     const sharing = new Set(all)
     const opened = new Map(all.map(key => [key, [] as number[]]))
     const pages: { site: string; at: number }[] = []
     let most = 0
     let mostOfASite = 0
     const end = now + days * DAY
-    for (; now < end; now += HOUR) {
+    for (; now < end; now += every) {
         for (const key of all) {
             if (!(await open(key, { sharing }, brought(key)))) continue
             opened.get(key)!.push(now)
@@ -76,6 +76,7 @@ async function run(all: string[], days: number, brought: (key: string) => PageBr
         most,
         mostOfASite,
         opened: (within: number) => pages.filter(({ at }) => at < START + within).length,
+        since: (from: number) => all.map(key => opened.get(key)!.find(at => at >= from) ?? Infinity),
         wait: (keys: string[]) => Math.max(...keys.map(longestWait))
     }
 }
@@ -109,7 +110,55 @@ describe("the budget of pages opened in the background", () => {
         expect(wait(good)).toBeLessThanOrEqual(days)
     })
 
-    it("counts only the titles that are checked and asked for a page in the last two days", async () => {
+    it.each([
+        [40, 1, 50],
+        [40, 1, 72],
+        [100, 1, 7 * 24],
+        [40, 1, 45 * 24],
+        [80, 4, 72],
+        [200, 10, 7 * 24]
+    ])(
+        "reaches every one of %i titles on %i sites in turn when a check comes only every %i hours",
+        async (count, sites, hours) => {
+            const all = Array.from({ length: sites }, (_, site) => titles(`site-${site}`, count / sites)).flat()
+            const rounds = Math.ceil(count / Math.min(PAGES_PER_DAY, sites * PAGES_PER_SITE))
+            const { wait } = await run(all, (4 * rounds * hours) / 24, () => "more", hours * HOUR)
+            expect(wait(all)).toBeLessThanOrEqual((rounds * hours) / 24)
+        }
+    )
+
+    it.each<[PageBrought, number, number]>([
+        ["nothing", 20, 1],
+        ["nothing", 40, 2],
+        ["failed", 40, 2],
+        ["nothing", 60, 3]
+    ])(
+        "reads a site again soon after no page of it brought a list for four days: %s, %i titles",
+        async (brought, count, days) => {
+            const all = titles("one", count)
+            const back = START + 7.5 * DAY
+            const isDown = () => now >= START + 3.5 * DAY && now < back
+            const { since } = await run(all, 20, () => (isDown() ? brought : "more"), 12 * HOUR)
+            expect(Math.max(...since(back)) - back).toBeLessThanOrEqual(days * DAY)
+        }
+    )
+
+    it("lets the reader who asks for a title or its site have the page of one that brought nothing", async () => {
+        const all = titles("one", 6)
+        const sharing = new Set(all)
+        for (const brought of ["more", "nothing", "nothing", "nothing"] as const) {
+            for (const key of all) expect(await open(key, { sharing, isAskedFor: true }, brought)).toBe(true)
+            now += DAY
+        }
+        now -= DAY - HOUR
+        expect(await open(all[0]!, { sharing })).toBe(false)
+        for (const key of all) expect(await open(key, { sharing, isAskedFor: true })).toBe(true)
+        // One that worked is no older for it.
+        now += HOUR
+        expect(await open(all[0]!, { sharing, isAskedFor: true })).toBe(false)
+    })
+
+    it("counts only the titles that are checked and have asked for a page lately", async () => {
         const mine = titleKey("one", "mine")
         const others = titles("one", 24)
         const askedAt = async (asked: number) => {

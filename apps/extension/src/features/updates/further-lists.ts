@@ -6,7 +6,7 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { isReadOnSeries } from "../../core/repositories/chapters"
 import { isProfileSource, isTabListSource } from "../sources"
 import { listChaptersViaRenderedTab } from "./chapter-cache"
-import { changeState, hasRested, isWaiting, readState, STEPS, titleKey, type State } from "./page-budget"
+import { changeState, hasRested, isWaiting, readState, STEPS, titleKey, type PageTurn, type State } from "./page-budget"
 
 // A page can link only a part of its title's chapters. The links are the list while they reach what the title has. When
 // they do not, or when another title showed that this site's links end early, the check looks further: in the page's own
@@ -108,19 +108,20 @@ export async function listRenderedChapters(
     link: SourceLinkRecord,
     chapters: SourceChapter[],
     look: FurtherLook | undefined,
-    { sharing, isBlocked }: { sharing: ReadonlySet<string>; isBlocked: boolean }
+    turn: PageTurn
 ): Promise<SourceChapter[] | undefined> {
     const source = sourceRegistry.get(link.sourceId)
     if (!source) return undefined
     const sourceMangaId = seriesIdOf(link)
     if (!sourceMangaId) return chapters
     const above = topOf(chapters)
-    const turn = { above, sharing, isBlocked }
-    const rendered = await listChaptersViaRenderedTab(item, source, sourceMangaId, link.url, turn).catch(error => {
-        // A page that stays on a bot check is the reader's to open only when there is no list at all.
-        if (chapters.length === 0) throw error
-        return []
-    })
+    const rendered = await listChaptersViaRenderedTab(item, source, sourceMangaId, link.url, { ...turn, above }).catch(
+        error => {
+            // A page that stays on a bot check is the reader's to open only when there is no list at all.
+            if (chapters.length === 0) throw error
+            return []
+        }
+    )
     if (look && rendered && rendered.length > 0) look.page = "nothing"
     if (!rendered || (chapters.length > 0 && topOf(rendered) <= above)) return rendered && chapters
     if (look) look.page = "more"

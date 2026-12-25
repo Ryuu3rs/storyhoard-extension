@@ -260,6 +260,18 @@ export async function startWorker(
         databases: await saveDatabases(factory)
     })
 
+    // Until the check for new chapters that was just started has ended, and what is stored then.
+    async function checkEnds() {
+        for (;;) {
+            await quiet()
+            const stored = (await fakeBrowser.storage.local.get()) as {
+                updateProgress?: { running: boolean }
+                updateStatus?: Record<string, unknown>
+            }
+            if (!stored.updateProgress?.running) return stored
+        }
+    }
+
     return {
         ask,
         copy,
@@ -316,26 +328,28 @@ export async function startWorker(
             await quiet()
             return answer
         },
-        // A full check for new chapters some time later, what it says of itself, the titles it found one for and how
-        // many of them the browser told the reader of.
-        async check(minutes = 360): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
+        // A check for new chapters some time later, what it says of itself, the titles it found one for and how many of
+        // them the browser told the reader of. Of the whole library, or of the `sites` named.
+        async check(
+            minutes = 360,
+            sites?: string[]
+        ): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
             announced = []
             const before = notices.length
             moveClockTo(Date.now() + minutes * MINUTE)
-            await ask({ type: "updates:check" })
-            for (;;) {
-                await quiet()
-                const stored = (await fakeBrowser.storage.local.get()) as {
-                    updateProgress?: { running: boolean }
-                    updateStatus?: Record<string, unknown>
-                }
-                if (stored.updateProgress?.running) continue
-                const told = notices.slice(before).map(notice => {
-                    const [names, more] = notice.split(/, and (?=\d+ more$)/)
-                    return names!.split(", ").length + Number.parseInt(more ?? "0")
-                })
-                return { status: stored.updateStatus ?? {}, announced, told: told.reduce((a, b) => a + b, 0) }
-            }
+            await ask({ type: "updates:check", ...(sites ? { sourceIds: sites } : {}) })
+            const { updateStatus = {} } = await checkEnds()
+            const told = notices.slice(before).map(notice => {
+                const [names, more] = notice.split(/, and (?=\d+ more$)/)
+                return names!.split(", ").length + Number.parseInt(more ?? "0")
+            })
+            return { status: updateStatus, announced, told: told.reduce((a, b) => a + b, 0) }
+        },
+        // The check on the schedule, started by the browser at this time.
+        async checkOnSchedule(at: number): Promise<void> {
+            moveClockTo(at)
+            emit("alarms.onAlarm", { name: "check-manga-updates" })
+            await checkEnds()
         },
         async save(): Promise<SavedDevice> {
             await quiet()

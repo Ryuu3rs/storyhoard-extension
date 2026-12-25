@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
     addedFrom,
+    DAY,
     HOUR,
     latestOf,
     range,
@@ -17,6 +18,7 @@ import { rowsOf, startWorker, type SavedDevice } from "../test-support/whole-wor
 // title has ten chapters and gets the eleventh in the test.
 
 const ENTRY = () => import("../../entrypoints/background")
+const SITE = "reader.example"
 const ONLY_OPENED: Shown = { out: 10, linked: 0, rest: "page" }
 
 afterEach(() => vi.restoreAllMocks())
@@ -100,6 +102,54 @@ describe("a new chapter of titles that only an opened page shows", () => {
         now.rendered = rendered!
         await worker.check()
         expect(await upToDate(worker, all)).toBe(5)
+    }, 120_000)
+
+    it("reaches every one of 40 when the browser is opened only every third day", async () => {
+        const { web, device, all } = await library({ big: 40 })
+        const worker = await startWorker(ENTRY, web, device)
+        const from = Date.now()
+        for (const day of [3, 6, 9, 12]) await worker.checkOnSchedule(from + day * DAY)
+        const times = all.map(name => worker.openedPages.filter(url => url === seriesUrl(name)).length)
+        expect([Math.min(...times), worker.openedPages.length]).toEqual([2, 4 * 24])
+    }, 240_000)
+
+    it("reaches all 24 of a site every day when the check comes at the same time, or a little early", async () => {
+        const { web, device } = await library({ big: 24 })
+        const worker = await startWorker(ENTRY, web, device)
+        const from = Date.now()
+        const opened = []
+        for (const day of [1, 2, 3, 4]) {
+            const before = worker.openedPages.length
+            await worker.checkOnSchedule(from + day * (DAY - 20_000))
+            opened.push(worker.openedPages.length - before)
+        }
+        expect(opened).toEqual([24, 24, 24, 24])
+    }, 240_000)
+})
+
+describe("a site that shows no list until the reader signs in again", () => {
+    it.each([1, 2, 3])(
+        "is read at once when the reader did and checks it, after %i empty checks",
+        async checks => {
+            const { shelf, web, device, all, site } = await library({ big: 5 })
+            const worker = await startWorker(ENTRY, web, device)
+            nextIsOut(shelf)
+            site.isSlow = true
+            for (let check = 0; check < checks; check++) await worker.check(24 * 60, [SITE])
+            expect(await upToDate(worker, all)).toBe(0)
+            site.isSlow = false
+            await worker.check(60, [SITE])
+            expect(await upToDate(worker, all)).toBe(5)
+        },
+        120_000
+    )
+
+    it("gets no more than its pages of a day, however often the reader checks it", async () => {
+        const { web, device, site } = await library({ big: 10 })
+        const worker = await startWorker(ENTRY, web, device)
+        site.isSlow = true
+        for (let check = 0; check < 8; check++) await worker.check(35, [SITE])
+        expect(worker.openedPages).toHaveLength(24)
     }, 120_000)
 })
 

@@ -5,14 +5,17 @@ import { diag } from "../../core/log"
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
-// Pages opened in any 24 hours, for one site and for all of them. Titles whose page brought nothing get at most four
-// of a site's pages a day after that, and the first page of one that never loaded takes up a quarter of the site's day,
-// so titles that cannot be read this way leave the others their turn.
+// How long a page counts. Less than a day by more than a check takes, so that one at the same time every day finds them
+// all free again and not only those that were opened first.
+const COUNTS_FOR = DAY - HOUR / 2
+// Pages opened a day, for one site and for all of them. Titles whose page brought nothing get at most four of a site's
+// pages a day after that, and the first page of one that never loaded takes up a quarter of the site's day, so titles
+// that cannot be read this way leave the others their turn.
 export const PAGES_PER_SITE = 24
 export const PAGES_PER_DAY = 48
 const REPEATS_PER_SITE = 4
 const SHORTEST_WAIT = 4 * HOUR
-// How long a title that asked for a page and did not get one keeps its place before the others.
+// A title that asked for a page and did not get one keeps its place before one that last asked up to this much later.
 const KEEPS_PLACE_FOR = 2 * DAY
 const SITE_IS_SHORT_FOR = 30 * DAY
 const MAX_LOOKS = 2000
@@ -46,7 +49,7 @@ export const titleKey = (sourceId: string, sourceMangaId: string): string => `${
 const siteOf = (key: string): string => key.slice(0, key.indexOf(":"))
 
 // Whether what brought nothing before may be asked again: after 1, 2, 4, 8 and then every 16 days, or every day when it
-// once brought something. An hour less, so that a check at the same time of the day is not a few minutes early.
+// once brought something. An hour less, for a check at the same time every day.
 export const hasRested = ({ at, misses, since }: Tries): boolean =>
     misses < 1 || Date.now() - at >= DAY * 2 ** Math.min(misses - 1, since ? 0 : 4) - HOUR
 
@@ -62,14 +65,14 @@ export async function readState(): Promise<State> {
     // A time ahead of the clock was written while the clock was wrong and says nothing.
     const now = Date.now()
     const isPast = (at: number | undefined, within = Infinity) => at !== undefined && at <= now && at > now - within
-    const kept: State = { looks: {}, pages: pages.filter(page => isPast(page.at, DAY)), short: {} }
+    const kept: State = { looks: {}, pages: pages.filter(page => isPast(page.at, COUNTS_FOR)), short: {} }
     for (const [key, look] of Object.entries(looks)) {
         const { page, address, asked, seen } =
             typeof look === "number" ? ({ page: { at: look, misses: 0 } } as Look) : (look as Look)
         kept.looks[key] = {
             ...(page && isPast(page.at) ? { page } : {}),
             ...(address && isPast(address.at) ? { address } : {}),
-            ...(isPast(asked, KEEPS_PLACE_FOR) ? { asked: asked! } : {}),
+            ...(isPast(asked) ? { asked: asked! } : {}),
             ...(seen ? { seen } : {})
         }
     }
@@ -105,16 +108,20 @@ export type PageTurn = {
     isFirstList?: boolean
     // The site answered with a bot check, so nothing can be read there but with a page that gets past it.
     isBlocked?: boolean
+    // The reader asked for this title or its site by itself, so one whose last page brought nothing waits no longer.
+    isAskedFor?: boolean
 }
 
-const hasWaited = (page: Tries): boolean =>
-    page.misses < 0 || (hasRested(page) && Date.now() - page.at >= SHORTEST_WAIT)
+const hasWaited = (page: Tries, isAskedFor = false): boolean =>
+    page.misses < 0 ||
+    (isAskedFor && (page.misses > 0 || !!page.since)) ||
+    (hasRested(page) && Date.now() - page.at >= SHORTEST_WAIT)
 const readAt = ({ at, misses, since }: Tries): number => (misses < 0 ? 0 : (misses < 1 && since) || at)
 
 // A title goes when it has waited long enough and fewer of the titles that also want a page were read longer ago than
 // there is room for, on its site and in the whole day.
 function hasTurn({ looks, pages }: State, key: string, page: Tries, turn: PageTurn): boolean {
-    const { sharing, isFirstList, isBlocked } = turn
+    const { sharing, isFirstList, isBlocked, isAskedFor } = turn
     const now = Date.now()
     const site = siteOf(key)
     const roomOn = (site: string) =>
@@ -126,19 +133,23 @@ function hasTurn({ looks, pages }: State, key: string, page: Tries, turn: PageTu
     // One page every few hours, whoever's it is, shows whether the bot check still stands.
     if (isBlocked && dayRoom > 0 && !pages.some(page => siteOf(page.key) === site && page.at > now - SHORTEST_WAIT))
         return true
-    if (!hasWaited(page) || roomOn(site) < 1 || dayRoom < 1) return false
+    if (!hasWaited(page, isAskedFor) || roomOn(site) < 1 || dayRoom < 1) return false
+    // Counted from when this title last asked, however long ago that is, or the others would lose their place whenever
+    // nothing was checked for some days.
+    const placesFrom = (looks[key]?.asked ?? now) - KEEPS_PLACE_FOR
     const repeats: Record<string, number> = {}
     const before: Record<string, { read: number; missed: number }> = { [site]: { read: 0, missed: 0 } }
     for (const [other, { page: its, asked }] of Object.entries(looks)) {
         if (!its) continue
         const on = siteOf(other)
-        if (its.misses > 1 && its.at > now - DAY) repeats[on] = (repeats[on] ?? 0) + 1
-        if (other === key || !sharing?.has(other) || !asked || !hasWaited(its) || readAt(its) >= readAt(page)) continue
+        if (its.misses > 1 && its.at > now - COUNTS_FOR) repeats[on] = (repeats[on] ?? 0) + 1
+        if (other === key || !sharing?.has(other) || !asked || asked <= placesFrom) continue
+        if (!hasWaited(its) || readAt(its) >= readAt(page)) continue
         before[on] ??= { read: 0, missed: 0 }
         before[on][its.misses > 0 ? "missed" : "read"]++
     }
     const repeatsOn = (site: string) => Math.max(0, REPEATS_PER_SITE - (repeats[site] ?? 0))
-    if (page.misses > 0 && before[site]!.missed >= repeatsOn(site)) return false
+    if (page.misses > 0 && !isAskedFor && before[site]!.missed >= repeatsOn(site)) return false
     let ahead = 0
     for (const [on, { read, missed }] of Object.entries(before)) {
         const room = roomOn(on)
@@ -195,7 +206,13 @@ export async function takePage(
             const look = state.looks[key]
             const opened = state.pages.find(page => page.key === key && page.at === at)
             if (look?.page?.at === at) {
-                if (brought === "more") look.page = { at, misses: 0 }
+                if (brought === "more") {
+                    look.page = { at, misses: 0 }
+                    // It worked, then missed at least twice, and works again: the site was at fault, not its titles.
+                    if (earlier.misses > 0 && earlier.since)
+                        for (const [other, { page }] of Object.entries(state.looks))
+                            if (page?.since && siteOf(other) === siteOf(key)) page.misses = 0
+                }
                 if (brought === "blocked" || brought === "unopened") look.page = earlier
             }
             if (opened && brought === "failed" && earlier.misses < 0) opened.cost = PAGES_PER_SITE / 4

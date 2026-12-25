@@ -1062,7 +1062,7 @@ async function runUpdateCheck(
                         if (!isLeftToVisits) {
                             sharing ??= titlesSharing(await checkedLinks())
                             const isBlocked = seenChallenge !== undefined
-                            const turn = { sharing, isBlocked }
+                            const turn = { sharing, isBlocked, isAskedFor: !!(sourceIds ?? retryIds) }
                             const rendered = await listRenderedChapters(item, link, chapters, look, turn)
                             isWaiting = rendered === undefined && !look?.hasMissed
                             if (rendered === undefined && chapters.length === 0) {
