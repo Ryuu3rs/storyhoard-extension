@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { chapterNumberInPath, matchReadChapterId, misreadFrom, readThrough, realHalfOf } from "./chapter-number"
+import {
+    chapterNumberInPath,
+    halfNamedBy,
+    matchReadChapterId,
+    misreadFrom,
+    readThrough,
+    realHalfOf
+} from "./chapter-number"
 
 describe("chapterNumberInPath", () => {
     it("reads the chapter keyword after a series name that starts with a number", () => {
@@ -109,6 +116,36 @@ describe("misreadFrom", () => {
 
     it("does not read an address that is not one", () => {
         expect(misreadFrom("chapter-6-2024-01-05", 6.2024, 6)).toBeUndefined()
+    })
+})
+
+describe("halfNamedBy", () => {
+    const at = (path: string) => `https://reader.example${path}`
+
+    it.each([
+        ["/manga/x/chapter-13-1-the-gate", "Chapter 13.1 (14.2 MB)", 13.1],
+        ["/manga/2-5-dimensional-demo/chapter-13-1-the-gate", "2.5 Dimensional Demo Chapter 13.1", 13.1],
+        ["/2-5-dimensional-demo-chapter-13-1-the-gate", "Chapter 13.1", 13.1],
+        ["/2-5-dimensional-demo-chapter-2-1-the-gate", "2.5 Dimensional Demo Chapter 2.1", 2.1]
+    ])("%s with '%s' is %d", (path, label, half) => {
+        expect(halfNamedBy(label, at(path), Math.trunc(half))).toBe(half)
+    })
+
+    it.each([
+        ["/manga/2-5-dimensional-demo/chapter-2", 2],
+        ["/manga/2-5-dimensional-demo/chapter-2-the-start", 2],
+        ["/manga/2-5-dimensional-demo/2", 2],
+        ["/manga/2-5-dimensional-demo/2-the-start", 2],
+        ["/manga/2-5-dimensional-demo/chapter-2/1", 2],
+        ["/2-5-dimensional-demo-chapter-2", 2],
+        ["/2-5-dimensional-demo-chapter-13-the-gate", 13],
+        ["/title/2-5-dimensional-demo/chapter/9475193", 9475193]
+    ])("the name of the series says nothing about %s", (path, read) => {
+        expect(halfNamedBy("2.5 Dimensional Demo", at(path), read)).toBeUndefined()
+    })
+
+    it.each(["14.2 MB", "14.2MB", "14.2K views", "Chapter 14 (14.2 MB)"])("'%s' is a size or a count", label => {
+        expect(halfNamedBy(label, at("/manga/x/chapter-14-2-years-later"), 14)).toBeUndefined()
     })
 })
 

@@ -58,7 +58,7 @@ vi.stubGlobal(
 
 const { notifyNewChapters } = await import("../updates/notifications")
 const { db } = await import("../../core/db/database")
-const { trackExternalChapter } = await import("../../core/repositories/chapters")
+const { isPartFiledWhole, trackExternalChapter } = await import("../../core/repositories/chapters")
 const { readerHandlers } = await import("./handlers")
 const { captureChapter } = await import("./capture")
 const { registerProfile } = await import("../sources/arch-sources")
@@ -601,6 +601,21 @@ describe("a chapter published in parts", () => {
                 expect(await readTo()).toBe(5.2)
             }
         )
+
+        it.each([
+            ["5-part-2?ref=latest", "5-part-2", 5.2, true],
+            ["5-part-2#comments", "5-part-2", 5.2, true],
+            ["12-5.html?id=3", "12-5.html?ref=latest&id=3", 12.5, true],
+            ["12-5.html?id=3", "12-5.html?id=4", 12.5, false],
+            ["5", "5?from=chapter-5-part-2", 5.2, false],
+            ["5-part-2?story=one", "5-part-2?story=two", 5.2, false],
+            ["5-part-2?story=one", "5-part-2", 5.2, false],
+            ["5-part-2?ref=13", "5-part-2?ref=14", 5.2, false],
+            ["5-part-2#ch-13", "5-part-2#ch-14", 5.2, false]
+        ])("a row at %s is the part listed at %s as %d: %s", (row, listed, number, same) => {
+            const visit = { url: ORIGIN + at(row), sortKey: Math.trunc(number) }
+            expect(isPartFiledWhole(visit, { url: ORIGIN + at(listed), sortKey: number })).toBe(same)
+        })
 
         it("stays too where the chapter is named behind the path", async () => {
             const at = (chapter: string) => `/read/lantern-keeper?chapter=${chapter}`

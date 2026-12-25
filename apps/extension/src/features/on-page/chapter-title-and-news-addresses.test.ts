@@ -4,7 +4,8 @@ import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
 
-vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+const notifyNewChapters = vi.hoisted(() => vi.fn())
+vi.mock("../updates/notifications", () => ({ notifyNewChapters }))
 const settings = vi.hoisted(() => ({
     language: "en",
     autoAdd: true,
@@ -107,6 +108,7 @@ beforeEach(async () => {
     await Promise.all(db.tables.map(table => table.clear()))
     _resetRefreshCooldownForTests()
     store.clear()
+    notifyNewChapters.mockClear()
     clearSourceResponseCaches()
     settings.autoAdd = true
 })
@@ -217,6 +219,90 @@ describe("a titled half chapter on a site that is not added, which the page call
         await visitUnaddedSite(path, label)
         await recordPageList(path, [path], [label])
         expect(await read()).toEqual([[14, path, true]])
+    })
+})
+
+describe("a half chapter that was first seen without its name, on a site that is not added", () => {
+    const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
+    const [HERE, PART, NEXT] = ["12-the-calm", "13-1-the-gate", "14-the-sea"].map(at) as [string, string, string]
+    const WHOLE = at("13-homecoming")
+    const NAMES = new Map([
+        [HERE, "Chapter 12 - The Calm"],
+        [PART, "Chapter 13.1 - The Gate"],
+        [WHOLE, "Chapter 13 - Homecoming"],
+        [NEXT, "Chapter 14 - The Sea"]
+    ])
+    const recordNames = (...paths: string[]) =>
+        recordPageList(
+            HERE,
+            paths,
+            paths.map(path => NAMES.get(path)!)
+        )
+    const read = async () => {
+        const marks = new Set((await db.progress.toArray()).flatMap(row => (row.completed ? [row.chapterId] : [])))
+        const found = (await db.chapters.toArray()).sort((a, b) => a.sortKey - b.sortKey)
+        return found.map(({ id, sortKey }) => [sortKey, marks.has(id)])
+    }
+    const title = async () => (await db.manga.toArray())[0]!
+    const WAYS = [PART, `${PART}/`, `${PART}?ref=latest`, `${PART}#comments`]
+
+    it.each(WAYS)("%s opened, then named by the list: one chapter, read", async opened => {
+        await visitUnaddedSite(HERE)
+        await visitUnaddedSite(opened)
+        await recordNames(HERE, PART, NEXT)
+        expect(await read()).toEqual([
+            [12, true],
+            [13.1, true],
+            [14, false]
+        ])
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 13.1, latestChapterNumber: 14 })
+    })
+
+    it.each(WAYS)("%s listed without its name and read, then named: one chapter, read, not announced", async first => {
+        await visitUnaddedSite(HERE)
+        await recordPageList(HERE, [HERE, first], ["Chapter 12 - The Calm", "Latest"])
+        await visitUnaddedSite(first)
+        expect(await read()).toEqual([
+            [12, true],
+            [13, true]
+        ])
+        await recordNames(HERE, PART)
+        expect(await read()).toEqual([
+            [12, true],
+            [13.1, true]
+        ])
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 13.1, latestChapterNumber: 13.1 })
+        expect((await db.historyEvents.toArray()).map(event => event.chapterId)).toContain(
+            (await title()).lastReadChapterId
+        )
+        expect(notifyNewChapters).not.toHaveBeenCalled()
+    })
+
+    it.each(WAYS)("%s leaves a chapter 13 at a page of its own alone", async first => {
+        await visitUnaddedSite(HERE)
+        await visitUnaddedSite(WHOLE)
+        await recordNames(HERE, WHOLE, PART)
+        await visitUnaddedSite(first)
+        expect(await read()).toEqual([
+            [12, true],
+            [13, true],
+            [13.1, true]
+        ])
+        expect((await db.chapters.toArray()).find(({ sortKey }) => sortKey === 13)!.url).toBe(ORIGIN + WHOLE)
+    })
+
+    it("read at one address stays apart from a half that only a word behind it tells from it", async () => {
+        const [one, two] = ["one", "two"].map(story => `${PART}?story=${story}`) as [string, string]
+        await visitUnaddedSite(HERE)
+        await visitUnaddedSite(one)
+        await recordPageList(HERE, [HERE, two, NEXT], ["Chapter 12", "Chapter 13.1 - The Gate", "Chapter 14"])
+        expect(await read()).toEqual([
+            [12, true],
+            [13, true],
+            [13.1, false],
+            [14, false]
+        ])
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 13 })
     })
 })
 

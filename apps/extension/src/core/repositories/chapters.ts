@@ -721,6 +721,9 @@ function partsNamedIn(address: string, whole: number): number[] {
     return [...partNumbersIn(address, whole), ...halvesInFiles(address, whole).map(Number)]
 }
 
+// What an address says of the place its link stood in, never of the chapter: "?ref=latest", "#comments".
+const LINK_PLACE = /(?<=[?&])(?:ref|referrer|from)=[^&#\d]*(?=[&#]|$)|#[a-z_-]+$/gi
+
 // Whether a visit was filed under the whole number of a chapter published in parts ("chapter-5-part-2" once read as 5),
 // or of a half chapter whose site was not known yet to end every address in the same words ("chapter-12-5-vf"), and
 // this is that part or half.
@@ -729,7 +732,7 @@ export function isPartFiledWhole(
     chapter: { url: string; sortKey: number }
 ): boolean {
     if (visit.sortKey === chapter.sortKey || Math.trunc(chapter.sortKey) !== visit.sortKey) return false
-    const [address, own] = [chapterAddressKey(visit.url), chapterAddressKey(chapter.url)]
+    const [address, own] = [visit.url, chapter.url].map(url => chapterAddressKey(url.replace(LINK_PLACE, "")))
     return (
         own !== undefined &&
         // Also opened at a later page: "/chapter-12-5-the-extra/3".

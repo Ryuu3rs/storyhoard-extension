@@ -286,18 +286,10 @@ describe("list pagination", () => {
         expect(chapters.map(c => c.sourceChapterId)).toEqual(["3", "2", "1"])
     })
 
-    it.each([
-        ["alone", ""],
-        ["beside a chapter 13", "13-homecoming"]
-    ])("lists a half %s once, whichever page names it and however often it is linked", async (_, whole) => {
-        const link = (ending: string, words: string) => `<a href="/read/${ending}">${words}</a>`
-        const latest = link("13-1-the-gate", "Latest")
-        const pages = [
-            latest + link("12-the-calm", "12"),
-            latest + (whole && link(whole, "13")) + link("13-1-the-gate", "13.1"),
-            link("13-1-the-gate/", "Latest") + link("14-the-sea", "14"),
-            latest
-        ]
+    const link = (ending: string, words: string) => `<a href="/read/${ending}">${words}</a>`
+
+    // The chapters of a titled list, whose links can name a half chapter.
+    async function titledList(pages: string[]) {
         const profile = pagProfile()
         profile.list!.itemPattern = `<a href="(?<chapterUrl>/read/(?<chapterNumber>[0-9]+)[a-z0-9-]*/?)"`
         const manga = {
@@ -319,11 +311,34 @@ describe("list pagination", () => {
             { manga },
             pagContext(Object.fromEntries(pages.map((html, i) => [`/series/x?page=${i + 1}`, html])))
         )
-        expect(chapters.map(c => [c.sortKey, c.url.split("/").pop()]).toSorted()).toEqual([
+        return chapters.map(c => [c.sortKey, c.url.split("/").pop()]).toSorted()
+    }
+
+    it.each([
+        ["alone", ""],
+        ["beside a chapter 13", "13-homecoming"]
+    ])("lists a half %s once, whichever page names it and however often it is linked", async (_, whole) => {
+        const latest = link("13-1-the-gate", "Latest")
+        const pages = [
+            latest + link("12-the-calm", "12"),
+            latest + (whole && link(whole, "13")) + link("13-1-the-gate", "13.1"),
+            link("13-1-the-gate/", "Latest") + link("14-the-sea", "14"),
+            latest
+        ]
+        expect(await titledList(pages)).toEqual([
             [12, "12-the-calm"],
             ...(whole ? [[13, whole]] : []),
             [13.1, "13-1-the-gate"],
             [14, "14-the-sea"]
+        ])
+    })
+
+    it("gives the last link of a page that ends too early no words from the next page", async () => {
+        const cut = link("15-the-sea", "15") + `<a href="/read/14-2-years-later">`
+        expect(await titledList([cut, "14.2</a>" + link("12-the-calm", "12"), "none"])).toEqual([
+            [12, "12-the-calm"],
+            [14, "14-2-years-later"],
+            [15, "15-the-sea"]
         ])
     })
 
