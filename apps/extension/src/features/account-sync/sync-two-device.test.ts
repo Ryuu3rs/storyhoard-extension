@@ -89,7 +89,8 @@ const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult, useListedLatest } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
-const { abortAniListSync, runAniListImport, runAniListSync, runDueAniListSync } = await import("../anilist/handlers")
+const { abortAniListSync, runAniListImport, runAniListSync, runDueAniListSync, sendRemovals } =
+    await import("../anilist/handlers")
 const { aniListStatusToLocal, resolveStatusSync } = await import("../anilist/anilist")
 const { anilistAlarmName, configureAccountAlarm, configureAniListAlarm } = await import("../../background/alarms")
 const { detectedPageFor } = await import("../sources")
@@ -3917,6 +3918,111 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             expect(statuses(a, b)).toEqual([all, all])
             expect(list.get(7)).toMatchObject({ progress: 12, status: "CURRENT" })
         })
+
+        // Until the network was not asked for a while. An AniList entry goes some time after its title was removed.
+        async function idle() {
+            for (let turns = 0, asked = 0; turns < 1000; turns++) {
+                if (fetchMock.mock.calls.length > asked) turns = 0
+                asked = fetchMock.mock.calls.length
+                await new Promise(resolve => setImmediate(resolve))
+            }
+        }
+        // A step on a device and all it starts there. Its account alarm is what the background makes of it.
+        const step = (device: Device, run: () => Promise<unknown>) =>
+            part(device, undefined, undefined, async () => {
+                await run()
+                await idle()
+            })
+        const accountAlarm = async () => {
+            await runAccountSync()
+            await sendRemovals()
+        }
+        const gone = (a: Device, b: Device, list: Map<number, unknown>) => {
+            const onlyOne = [["one", undefined]]
+            expect(statuses(a, b)).toEqual([onlyOne, onlyOne])
+            expect([...account.live().keys()]).toEqual(["one"])
+            expect([...list.keys()]).toEqual([1])
+        }
+
+        it.each(["hears of it at once", "is down until B has synced with AniList"])(
+            "removed on A while the account %s: it does not come back as dropped by B",
+            async how => {
+                const { a, b, list } = await known()
+                const answers = fetchMock.getMockImplementation()!
+                if (how.startsWith("is down")) {
+                    fetchMock.mockImplementation(async (input, init) =>
+                        String(input).includes("/api/sync") ? json({ error: "bad gateway" }, 502) : answers(input, init)
+                    )
+                }
+                await step(a, () => removeHere("t"))
+                vi.setSystemTime(Date.now() + 300_000)
+                await step(b, runAniListSync)
+                fetchMock.mockImplementation(answers)
+                for (const device of [b, a, b, a]) await step(device, accountAlarm)
+                for (const device of [a, b]) await finish(device)
+                for (const device of [a, b]) await step(device, accountAlarm)
+                gone(a, b, list)
+            }
+        )
+
+        it("removed on A while a sync of B is halfway: B drops it only until it hears of that", async () => {
+            const { a, b, list } = await known()
+            await part(b, { requests: 99, how: "silent" }, async () => {
+                const at = Date.now()
+                account.apply([{ clientId: "t", title: "t", normalizedTitle: "t", deleted: true, clientUpdatedAt: at }])
+                list.delete(7)
+            })
+            expect(statuses(b)).toEqual([
+                [
+                    ["one", undefined],
+                    ["t", "dropped"]
+                ]
+            ])
+            await converge(b, a)
+            for (const device of [a, b]) await finish(device)
+            await converge(a, b)
+            gone(a, b, list)
+        })
+
+        // Invariant 3, for AniList too: both sides sync whenever their alarms go off, and the account can be out of
+        // reach at any time.
+        it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+            "removed on A: it is gone everywhere in the end, whoever syncs when (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const { a, b, list } = await known()
+                const answers = fetchMock.getMockImplementation()!
+                let down = false
+                fetchMock.mockImplementation(async (input, init) =>
+                    down && String(input).includes("/api/sync")
+                        ? json({ error: "bad gateway" }, 502)
+                        : answers(input, init)
+                )
+                const steps: Record<string, () => Promise<unknown>> = {
+                    "A removes it": () => step(a, () => removeHere("t")),
+                    "the account goes down": async () => (down = true),
+                    "the account is back": async () => (down = false),
+                    "account sync of A": () => step(a, accountAlarm),
+                    "account sync of B": () => step(b, accountAlarm),
+                    "AniList sync of A": () => step(a, runAniListSync),
+                    "AniList sync of B": () => step(b, runAniListSync),
+                    "AniList sync of B by its alarm": () => step(b, runDueAniListSync)
+                }
+                const order = shuffle([...Object.keys(steps), "AniList sync of B", "account sync of B"], random)
+                for (const name of order) {
+                    vi.setSystemTime(Date.now() + 60_000 * (1 + Math.floor(random() * 90)))
+                    await steps[name]!()
+                }
+                down = false
+                for (let round = 0; round < 2; round++) {
+                    for (const device of [b, a, b, a]) await step(device, accountAlarm)
+                    for (const device of [a, b]) await finish(device)
+                }
+                for (const device of [a, b, a]) await step(device, accountAlarm)
+                gone(a, b, list)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
 
         it("marked dropped, and set back to Reading on A: B does not drop it again", async () => {
             const { a, b, list } = await known()

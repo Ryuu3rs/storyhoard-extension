@@ -70,7 +70,7 @@ import {
 } from "../src/features/updates/handlers"
 import { runCommunitySync } from "../src/features/community/handlers"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
-import { runDueAniListSync } from "../src/features/anilist/handlers"
+import { runDueAniListSync, sendRemovals } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
 import {
@@ -405,7 +405,11 @@ export default defineBackground(() => {
             if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
                 guard("update check", checkScheduledUpdates)
             if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
-            if (alarm.name === accountAlarmName) guard("account sync", runAccountSync)
+            if (alarm.name === accountAlarmName)
+                guard("account sync", async () => {
+                    await runAccountSync()
+                    void sendRemovals()
+                })
             if (alarm.name === syncAlarmName) guard("gist auto-push", autoPush)
             if (alarm.name === anilistAlarmName) guard("AniList sync", runDueAniListSync)
             if (alarm.name === extensionUpdateAlarmName) guard("extension-update check", checkExtensionUpdate)

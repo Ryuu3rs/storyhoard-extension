@@ -46,6 +46,8 @@ export type AniListConfig = {
     gone?: number[] | undefined
     // Ids the reader took off their list. An unread title among them is not added again.
     offList?: number[] | undefined
+    // Titles removed here whose entry still has to go from the list: the id each one had here, by AniList id.
+    leaving?: Record<number, string> | undefined
     // Which status each title had on AniList when a sync with statuses last looked, and since when.
     statuses?: Record<number, StatusThere> | undefined
 }
