@@ -885,7 +885,7 @@ export async function importDatabase(
                     const readIds = new Set([...stored, ...historyToWrite].map(reading => reading.chapterId))
                     const rowsHere = byId(await db.chapters.bulkGet([...readIds]))
                     const rowsInFile = byId(data.chapters)
-                    const { added, renamed, sameAs } = matchReadings(
+                    const { added, gone, sameAs } = matchReadings(
                         historyToWrite,
                         stored,
                         id => rowsInFile.get(id),
@@ -914,7 +914,7 @@ export async function importDatabase(
                             )
                         )
                     }
-                    if (renamed.length > 0) await db.historyEvents.bulkPut(renamed)
+                    if (gone.length > 0) await db.historyEvents.bulkDelete(gone.map(reading => reading.id!))
                     if (added.length > 0) await db.historyEvents.bulkAdd(added)
                     // The rows of the site a title is not on, now that everything read of them is in.
                     const fromFile = new Set(chaptersToWrite.map(row => row.id))

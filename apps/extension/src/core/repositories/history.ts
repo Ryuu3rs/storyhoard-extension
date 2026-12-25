@@ -14,6 +14,9 @@ export async function clearHistory(): Promise<void> {
 type Reading = Omit<HistoryEvent, "id">
 type RowOf = (chapterId: string) => ChapterRecord | undefined
 
+// The site a chapter's id begins with, which is all that is left of a chapter without a row.
+const siteInId = (chapterId: string): string | undefined => /^(?:detected:)?[^:]+(?=:)/.exec(chapterId)?.[0]
+
 // Which readings of a file the library does not have yet (`added`). History carries no stable natural key, so taking
 // the same file or cloud copy again would otherwise multiply events and inflate stats.
 //
@@ -22,17 +25,17 @@ type RowOf = (chapterId: string) => ChapterRecord | undefined
 // lists has the page and number it has there. Two readings of the file are the same by id only, so a stored one stands
 // for one of them, and for the one with its own id when the file has that.
 //
-// What was read before a change of source names a chapter with no row left on the device that made the change, while
-// others hold it under a chapter of the new site. So when one of two readings of a moment has no row anywhere and
-// nothing else stands for them, they are the same one; several of one moment are counted off. The chapter with a row is
-// the one to keep: `renamed` are the stored readings that name it from now on, and `sameAs` gives the chapter to use
-// for one without a row.
+// What was read before a change of source can name a chapter with no row left, while another device holds it under a
+// chapter of the new site. So a reading without a row is one with another of its moment on the other side, preferably
+// one with a row. Up to version 0.35.3 a library took it from there a second time: where one side has more readings of a
+// moment than the other, two of them from different sites are one too. Of the library's readings the ones to drop are in
+// `gone`, and `sameAs` gives the chapter to use for one without a row.
 export function matchReadings(
     inFile: readonly Reading[],
     stored: readonly HistoryEvent[],
     rowInFile: RowOf,
     rowHere: RowOf
-): { added: Reading[]; renamed: HistoryEvent[]; sameAs: Map<string, string> } {
+): { added: Reading[]; gone: HistoryEvent[]; sameAs: Map<string, string> } {
     const momentOf = (reading: Reading) => `${reading.mangaId}|${reading.type}|${reading.occurredAt}`
     const namesOf = (reading: Reading, row?: ChapterRecord) =>
         [reading.chapterId]
@@ -49,44 +52,67 @@ export function matchReadings(
         const names = namesOf(reading, isInFile ? undefined : heldRowOf(reading.chapterId))
         for (const name of names) known.set(name, { reading, names })
     }
-    const left = new Set(stored)
+    const onlyHere = new Set<Reading>(stored)
     const unknown = inFile.filter(reading => {
         const names = namesOf(reading, rowOf(reading.chapterId))
         if (!ownNames.delete(names[0]!)) return false
         const same = names.map(name => known.get(name)).find(Boolean)
         for (const name of same?.names ?? []) known.delete(name)
-        if (same) left.delete(same.reading)
+        if (same) onlyHere.delete(same.reading)
         return !same
     })
 
-    const free = new Map<string, { withRow: HistoryEvent[]; without: HistoryEvent[] }>()
-    for (const reading of [...left].reverse()) {
-        const at = free.get(momentOf(reading)) ?? { withRow: [], without: [] }
-        at[heldRowOf(reading.chapterId) ? "withRow" : "without"].push(reading)
-        free.set(momentOf(reading), at)
-    }
+    const onlyInFile = new Set<Reading>(unknown)
     const added: Reading[] = []
-    const renamed: HistoryEvent[] = []
+    const gone: HistoryEvent[] = []
     const others = new Map<string, string>()
     const idOf = (chapterId: string): string => {
         let id = chapterId
         for (let next = others.get(id); next !== undefined; next = others.get(id)) id = next
         return id
     }
-    const replace = (chapterId: string, by: string) => {
-        const id = idOf(by)
-        if (id !== chapterId && !others.has(chapterId)) others.set(chapterId, id)
+    const moments = new Set(inFile.map(momentOf))
+    const here = stored.filter(reading => moments.has(momentOf(reading)))
+    for (const readings of Map.groupBy([...here, ...unknown], momentOf).values()) {
+        const countHere = readings.filter(reading => !onlyInFile.has(reading)).length
+        const countInFile = readings.filter(reading => !onlyHere.has(reading)).length
+        const isOneTwice = countHere !== countInFile && countHere > 0 && countInFile > 0
+        // Two readings that share one of these are two.
+        const sidesOf = (reading: Reading): string[] => {
+            const { chapterId } = reading
+            const site = isOneTwice ? (heldRowOf(chapterId)?.sourceId ?? siteInId(chapterId)) : ""
+            return [
+                ...(onlyInFile.has(reading) ? [] : [`here|${site}`]),
+                ...(onlyHere.has(reading) ? [] : [`file|${site}`])
+            ]
+        }
+        const listed = readings.filter(reading => heldRowOf(reading.chapterId))
+        const kept = listed.map(reading => ({ reading, sides: new Set(sidesOf(reading)) }))
+        const from = new Map<string, number>()
+        // One that both sides have stands for itself, so it comes after those that need another.
+        const unlisted = readings
+            .filter(reading => !heldRowOf(reading.chapterId))
+            .map(reading => ({ reading, sides: sidesOf(reading) }))
+            .sort((a, b) => a.sides.length - b.sides.length)
+        for (const { reading, sides } of unlisted) {
+            let at = Math.max(...sides.map(side => from.get(side) ?? 0))
+            while (sides.some(side => kept[at]?.sides.has(side))) at += 1
+            const same = kept[at] ?? { reading, sides: new Set<string>() }
+            kept[at] = same
+            for (const side of sides) {
+                same.sides.add(side)
+                from.set(side, at + 1)
+            }
+            if (same.reading === reading) continue
+            if (!onlyInFile.has(reading)) gone.push(reading)
+            const id = idOf(same.reading.chapterId)
+            if (id !== reading.chapterId && !others.has(reading.chapterId)) others.set(reading.chapterId, id)
+        }
+        for (const { reading } of kept) if (onlyInFile.has(reading)) added.push(reading)
     }
-    for (const reading of unknown) {
-        const { chapterId } = reading
-        const at = free.get(momentOf(reading))
-        const isListed = rowOf(chapterId) !== undefined
-        const same = (isListed ? undefined : at?.withRow.pop()) ?? at?.without.pop()
-        if (!same) added.push(reading)
-        else if (isListed) {
-            renamed.push({ ...same, chapterId })
-            replace(same.chapterId, chapterId)
-        } else replace(chapterId, same.chapterId)
+    return {
+        added: added.map(reading => ({ ...reading, chapterId: idOf(reading.chapterId) })),
+        gone,
+        sameAs: new Map([...others.keys()].map(id => [id, idOf(id)]))
     }
-    return { added, renamed, sameAs: new Map([...others.keys()].map(id => [id, idOf(id)])) }
 }

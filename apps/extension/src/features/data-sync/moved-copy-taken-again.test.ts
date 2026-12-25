@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { importAs0353 } from "../../test-support/import-as-0353"
 
 // Change source replaces the chapters of the former site. What was read there goes to the chapters of the new one. Up to
 // version 0.35.3 it stayed with chapters that the library, and so a copy of it, no longer listed, while a library that
@@ -209,6 +210,77 @@ describe.each([
         const { progress, stats } = await seen()
         expect(progress).toEqual(["new:1 1 true", "new:2 2 true", "new:3 8 true"])
         expect(stats).toMatchObject({ completedChapters: 3 })
+    })
+})
+
+// That version knew a reading by its chapter alone, so everything read before the move came in a second time.
+describe("what version 0.35.3 took twice from the copy of a moved title is counted once again", () => {
+    const twice = [...READ, ...READ].sort()
+    const doubled: Record<string, (moved: unknown) => Promise<unknown>> = {
+        "it took the copy": moved => importAs0353(db, moved),
+        "it took the copy and moved the title too": async moved => {
+            await importAs0353(db, moved)
+            await changeSourceAsBefore()
+        },
+        "it had moved the title too": async moved => {
+            await changeSourceAsBefore()
+            await importAs0353(db, moved)
+        },
+        "it took the copy, moved the title and took it again": async moved => {
+            await importAs0353(db, moved)
+            await changeSourceAsBefore()
+            await importAs0353(db, moved)
+        }
+    }
+    const libraries = async (way: string) => {
+        await onOldSite()
+        const before = await library()
+        await changeSource()
+        const [here, moved] = [await library(), await copy()]
+        await open(before)
+        await doubled[way]!(moved)
+        expect(await db.historyEvents.count()).toBe(twice.length)
+        return { here, moved }
+    }
+
+    it.each(Object.keys(doubled))("where the title was moved, when it takes the copy of that device: %s", async way => {
+        const { here } = await libraries(way)
+        const back = await copy()
+        await open(here)
+        for (const _ of ["first", "second"]) {
+            await take(back)
+            expect(await seen()).toMatchObject(allOn("new"))
+        }
+    })
+
+    it.each(Object.keys(doubled))("on that device, when it is updated and takes the copy again: %s", async way => {
+        const { moved } = await libraries(way)
+        for (const _ of ["first", "second"]) {
+            await take(moved)
+            expect(await seen()).toMatchObject(allOn("new"))
+        }
+    })
+
+    it("on that device, when the update puts the title on one site", async () => {
+        await libraries("it took the copy")
+        await restoreSourceLink(ID)
+        expect(await seen()).toMatchObject(allOn("new"))
+    })
+
+    it.each(["old", "new"] as const)("on that device, when it is moved to the site %s after the update", async site => {
+        await libraries("it took the copy")
+        await changeSource(site)
+        expect(await seen()).toMatchObject(allOn(site))
+    })
+
+    it("but two uploads read at one moment stay two", async () => {
+        const upload = { ...list("old", 1)[0]!, id: "old:1-b", url: at("old", "/1-b") }
+        alsoListed = site => (site === "old" ? [upload] : [])
+        await onOldSite()
+        await db.chapters.put(upload)
+        await db.historyEvents.add({ mangaId: ID, chapterId: upload.id, type: "completed", occurredAt: 2001 })
+        await changeSource()
+        expect((await seen()).events).toEqual(["completed 1", ...READ])
     })
 })
 

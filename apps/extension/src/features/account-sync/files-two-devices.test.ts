@@ -5,6 +5,7 @@ import type { ChapterRecord } from "@amr/contracts"
 import type { LibraryManga } from "../../core/db/database"
 import { accountAnswer, FakeAccount } from "../../test-support/fake-account"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
+import { importAs0353 } from "../../test-support/import-as-0353"
 
 // Two devices of one account that import files, restore, move titles and add from Discover, in shuffled orders.
 
@@ -332,11 +333,13 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
     )
 
     // What was read goes by the chapters of the site a title is on. Up to version 0.35.3 a move left it with chapters
-    // that had no row any more, as in every other order here.
-    it.each(Array.from({ length: 32 }, (_, i) => i + 1))(
+    // that had no row any more, as in every other order here, and a copy taken there brought it in a second time, as on
+    // the second device in the later orders. Both are updated in the end.
+    it.each(Array.from({ length: 64 }, (_, i) => i + 1))(
         "what was read counts once and keeps its number, however often they move it and take copies (%i)",
         async seed => {
             const isAsBefore = seed % 2 === 0
+            const isOneOlder = seed > 32
             const [a, b] = await twoDevices()
             const readAt = new Map<number, number>()
             const copies: unknown[] = []
@@ -359,10 +362,12 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                 if (envelope)
                     await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope } as never, ctx)
             }
-            const move = async () => {
+            const takeAsBefore = async () => {
+                if (copies.length > 0) await importAs0353(db, copies.at(-1))
+            }
+            const moveAsBefore = async () => {
                 const [progress, events] = [await db.progress.toArray(), await db.historyEvents.toArray()]
                 await steps.move()
-                if (!isAsBefore) return
                 await db.progress.clear()
                 await db.progress.bulkPut(progress)
                 await db.historyEvents.bulkPut(events)
@@ -382,9 +387,14 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                     ctx
                 )
             }
+            const move = isAsBefore ? moveAsBefore : steps.move
             const everyone = [share, share, take, take, take]
             const onA = [read(1), read(2), read(3), move, ...(seed % 3 ? [] : [moveBack]), ...everyone]
-            const onB = [read(4), read(5), read(6), tryAnother, ...(seed % 4 < 2 ? [move] : []), ...everyone]
+            const movesToo = seed % 4 < 2
+            const onB = isOneOlder
+                ? [share, share, takeAsBefore, takeAsBefore, takeAsBefore, ...(movesToo ? [moveAsBefore] : [])]
+                : [tryAnother, ...(movesToo ? [move] : []), ...everyone]
+            onB.push(read(4), read(5), read(6))
             const work = [
                 ...onA.map(step => () => on(a, step)),
                 ...onB.map(step => () => on(b, step)),
@@ -408,7 +418,8 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                     const events = (await db.historyEvents.toArray()).filter(event => event.type === "completed")
                     expect(events.map(event => event.occurredAt).sort()).toEqual([...readAt.keys()].sort())
                     for (const { chapterId, occurredAt } of events) {
-                        const number = numbers.get(chapterId) ?? (isAsBefore ? readAt.get(occurredAt) : undefined)
+                        const number =
+                            numbers.get(chapterId) ?? (isAsBefore || isOneOlder ? readAt.get(occurredAt) : undefined)
                         expect(number).toBe(readAt.get(occurredAt))
                     }
                     const stats = await libraryHandlers["stats:get"]!({ type: "stats:get" }, ctx)

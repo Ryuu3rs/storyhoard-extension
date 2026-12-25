@@ -116,6 +116,31 @@ const CASES: [name: string, library: Kept[], file: Kept[], events: number][] = [
         "its own double with no row",
         [row("a", "chapter-11", 11)],
         [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)],
+        1
+    ],
+    [
+        "itself, when the library has its double with no row",
+        [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)],
+        [row("a", "chapter-11", 11)],
+        1
+    ],
+    [
+        "both of one moment, one of them with no row",
+        [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)],
+        [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)],
+        2
+    ],
+    ["nothing, with another with no row", [], [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)], 2],
+    [
+        "another of its site with no row",
+        [row("a", "chapter-11", 11)],
+        [{ id: "reader.example:gone", at: 5 }, row("a", "chapter-11", 11)],
+        2
+    ],
+    [
+        "itself, when the library has another of its site with no row",
+        [{ id: "reader.example:gone", at: 5 }, row("a", "chapter-11", 11)],
+        [row("a", "chapter-11", 11)],
         2
     ],
     [

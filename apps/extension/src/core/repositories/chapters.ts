@@ -7,7 +7,7 @@ import {
     partNumbersIn,
     sanitizePageText
 } from "@amr/source-sdk"
-import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
+import { trackTitles, db, type HistoryEvent, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
 import { captureTitle, applyLatest, isOnAnotherSite } from "./titles"
 import {
@@ -694,20 +694,42 @@ export async function foldRowsOnto(
         if (target === undefined) unlisted.push(row)
         else moves.set(row.id, target)
     }
-    const ids = unlisted.map(row => row.id)
-    const progress = await db.progress.bulkGet(ids)
+    const progress = await db.progress.bulkGet(unlisted.map(row => row.id))
     const read = new Set(progress.flatMap(row => row?.chapterId ?? []))
-    for (const event of await db.historyEvents.where("chapterId").anyOf(ids).toArray()) read.add(event.chapterId)
+    const events = await db.historyEvents.where("mangaId").equals(title.id).toArray()
+    for (const event of events) read.add(event.chapterId)
     const stays = (row: ChapterRecord) => row.id === title.lastReadChapterId || read.has(row.id) || isRead(row)
     await trackTitles(
         [title.id],
         async () => {
             await db.chapters.bulkDelete(unlisted.filter(row => !stays(row)).map(row => row.id))
+            await db.historyEvents.bulkDelete(readingsHeldTwice(events, moves, [...old, ...listed]))
             await moveChapterRows(title, moves)
         },
         ["chapters", "progress", "historyEvents"]
     )
     return unlisted.filter(stays)
+}
+
+// The readings to drop when rows move onto others (`moves`). Up to version 0.35.3 a reading was known by its chapter
+// alone, so a library took it once more from a copy that names the chapter of the site the title had moved to. Readings
+// of one moment that end up at one chapter are the same one, but only across sites: two chapters of one site were two.
+function readingsHeldTwice(
+    events: readonly HistoryEvent[],
+    moves: ReadonlyMap<string, string>,
+    rows: readonly ChapterRecord[]
+): number[] {
+    const siteOf = new Map(rows.map(row => [row.id, row.sourceId]))
+    const counts = new Map<string, number>()
+    return events.flatMap(({ id, chapterId, type, occurredAt }) => {
+        const reading = `${type}|${occurredAt}|${moves.get(chapterId) ?? chapterId}`
+        const onSite = `${siteOf.get(chapterId)}|${reading}`
+        const count = (counts.get(onSite) ?? 0) + 1
+        counts.set(onSite, count)
+        if (count <= (counts.get(reading) ?? 0)) return id!
+        counts.set(reading, count)
+        return []
+    })
 }
 
 // Puts a site's list in the place of `old`, rows of the title that go because its site changes. What was read of them
