@@ -26,7 +26,7 @@ export function requestSyncData(origins?: string[]): Promise<boolean> {
     const request = { data_collection: ["browsingActivity"], ...(origins ? { origins } : {}) } as never
     return browser.permissions.request(request).catch(error => {
         // A request that fails is not the user saying no, so what Firefox holds decides.
-        console.warn("[AMR] Firefox could not ask for the data permission", error)
+        console.warn("[StoryHoard] Firefox could not ask for the data permission", error)
         return browser.permissions.contains(request).catch(() => false)
     })
 }

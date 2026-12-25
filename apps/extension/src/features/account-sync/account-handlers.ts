@@ -983,7 +983,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     await browser.alarms.clear(accountAlarmName)
                     return updateAccountProfile({ invalid: true })
                 }
-                console.warn("[AMR] Account sync failed", error)
+                console.warn("[StoryHoard] Account sync failed", error)
                 return updateAccountProfile({
                     syncProblem: error instanceof AccountSuspendedError ? "suspended" : "failed"
                 })
