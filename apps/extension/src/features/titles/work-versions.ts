@@ -2,7 +2,14 @@ import { sourceRegistry } from "@amr/sources"
 import { getCachedOfficialSites, isVerifiedOfficialHost, type OfficialSite } from "../sources"
 import { hasNoSite } from "./find-source"
 import { workKeyOf } from "../../core/work-identity"
-import { db, isHttpUrl, trackKeys, type LibraryManga, type VersionRecord } from "../../core/db/database"
+import {
+    db,
+    isHttpUrl,
+    trackKeys,
+    type LibraryManga,
+    type VersionRecord,
+    type WorkOverride
+} from "../../core/db/database"
 import { listWorkOverrides, putWorkOverride } from "../../core/repositories/sources"
 import { listAllVersions, putVersions } from "../../core/repositories/versions"
 import { holdersOfFormerKeys } from "./stored-sites"
@@ -65,6 +72,20 @@ export function keptSourceVersion(
     return { ...ownSourceVersion(m, officialSites, now), observedVia: "mirror-check" }
 }
 
+// A pin written before its title's key changed names only the old key; it gets the title itself as well.
+async function tiePinsToTheirTitles(holders: ReadonlyMap<string, LibraryManga>): Promise<void> {
+    if (holders.size === 0) return
+    const tied = (pin: WorkOverride): WorkOverride[] => {
+        const holder = pin.preferredSourceId ? holders.get(pin.members[0] ?? "") : undefined
+        return holder && !pin.members.includes(holder.id) ? [{ ...pin, members: [...pin.members, holder.id] }] : []
+    }
+    if ((await listWorkOverrides()).flatMap(tied).length === 0) return
+    // Read again where it is written, so a pin the reader cleared meanwhile stays cleared.
+    await db.transaction("rw", db.workOverrides, async () => {
+        for (const pin of (await listWorkOverrides()).flatMap(tied)) await putWorkOverride(pin)
+    })
+}
+
 // Keep every library row's own-source version row present AND current, and none for a title that has
 // left the library (removed, relinked, merged or synced away), so it neither ranks nor keeps its source
 // listed. `rows` must be the whole library. Reads the pool once and writes only rows that are new or
@@ -88,12 +109,7 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
         v.observedVia !== "own-source" &&
         ((v.isOfficialAtObservation === true) !== officialNow(v) || keyNow(v) !== v.workKey)
     const outdated = [...existing.values()].filter(isOutdated)
-    for (const pin of holders.size > 0 ? await listWorkOverrides() : []) {
-        const holder = pin.preferredSourceId ? holders.get(pin.members[0] ?? "") : undefined
-        if (holder && !pin.members.includes(holder.id)) {
-            await putWorkOverride({ ...pin, members: [...pin.members, holder.id] })
-        }
-    }
+    await tiePinsToTheirTitles(holders)
     const now = Date.now()
     const toWrite: { mangaId: string; version: VersionRecord }[] = []
     const ownIds = new Set<string>()

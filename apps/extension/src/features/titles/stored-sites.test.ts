@@ -177,6 +177,14 @@ describe("a library in which they were lost already", () => {
         expect([await db.versions.toArray(), await db.workOverrides.toArray()]).toEqual(written)
     })
 
+    it("leaves a choice cleared while the library opens cleared", async () => {
+        const opened = openLibrary()
+        await prefer(null)
+        await opened
+        expect(await db.workOverrides.count()).toBe(0)
+        expect((await sources()).preferred).toBeUndefined()
+    })
+
     it("does not give them to one of two works that share the name, and keeps them stored", async () => {
         await db.manga.put(title("gamma", { anilistId: 9 }))
         await openLibrary()
