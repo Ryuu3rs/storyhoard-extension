@@ -15,7 +15,7 @@ const seriesUrl = (name: string) => `${SITE}/manga/${name}`
 const chapterUrl = (name: string, n: number) => `${seriesUrl(name)}/chapter-${n}`
 
 type Rest = "data" | "address" | "page" | "nowhere"
-type Shown = { out: number; linked: number; rest?: Rest; answers?: number | "nothing" }
+type Shown = { out: number; linked: number; rest?: Rest; answers?: number }
 type Shelf = Record<string, Shown>
 
 const linksTo = (name: string, to: number) =>
@@ -35,7 +35,7 @@ function siteOf(shelf: Shelf) {
             if (!shown) return undefined
             if (rest.startsWith("chapter-")) return { title: `${name} ${rest}`, links: [], reader: true }
             if (rest) {
-                if (typeof shown.answers === "number") return { title: "", links: [], status: shown.answers }
+                if (shown.answers) return { title: "", links: [], status: shown.answers }
                 return shown.rest === "address" ? { title: "", links: linksTo(name, shown.out) } : undefined
             }
             const script =
@@ -50,8 +50,7 @@ function siteOf(shelf: Shelf) {
             const name = url.split("/").at(-1)!
             const shown = shelf[name]!
             return { title: name, links: linksTo(name, shown.rest === "page" ? shown.out : shown.linked) }
-        },
-        hangs: url => shelf[url.split("/")[4] ?? ""]?.answers === "nothing" && url.includes("/ajax/")
+        }
     }
     return { web, asked }
 }
