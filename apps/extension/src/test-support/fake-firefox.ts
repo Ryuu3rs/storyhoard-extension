@@ -70,14 +70,24 @@ export class FakeFirefox {
         private readonly browserApis: Record<string, unknown> = {}
     ) {}
 
-    // The browser starts at `at`, with what the device held. `event` is what it tells the background, if anything.
-    async start(device: SavedDevice | undefined, at?: number, event?: string): Promise<WholeWorker> {
+    // The browser starts at `at`, with what the device held. It tells the background of `events` as soon as that listens.
+    async start(
+        device: SavedDevice | undefined,
+        at?: number,
+        ...events: [event: string, detail?: unknown][]
+    ): Promise<WholeWorker> {
         this.alarms.clear()
+        const told = events.map(([event, detail]) => [
+            `${event}.addListener`,
+            (listener: (detail: unknown) => void) => void setTimeout(() => listener(detail))
+        ])
         // startWorker starts a saved device an hour later.
         const then = device && at !== undefined ? { ...device, at: at - HOUR } : device
-        const worker = await startWorker(this.load, this.web, then, { ...this.apis, ...this.browserApis })
-        if (event) await worker.tell(event)
-        return worker
+        return startWorker(this.load, this.web, then, {
+            ...this.apis,
+            ...this.browserApis,
+            ...(Object.fromEntries(told) as Record<string, unknown>)
+        })
     }
 
     // The browser stays open for so long, with nobody using it. What is due rings.

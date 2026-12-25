@@ -73,11 +73,14 @@ import { runAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
 import {
+    finishUpdate,
     installBeforeSleep,
     noteWaitingUpdate,
     reopenAfterUpdate,
     stopTakenBack,
-    whileBusy
+    updateLeft,
+    whileBusy,
+    type RanVersion
 } from "../src/features/self-update"
 import { handlers } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
@@ -210,6 +213,40 @@ function armAlarms(): void {
 // One-time, additive seed of generic-engine profiles for the sources in THIS library (see
 // src/features/sources/seed-register.ts). A failure must never break install/update housekeeping.
 const migrationSeed = (): Promise<boolean> => startStep("source migration seed", runSourceMigrationSeed)
+const genreBackfill = (): Promise<boolean> => startStep("genre backfill", backfillMangaGenres)
+
+let updateSteps: Promise<void> | undefined
+
+// What the first start of a new version does, once, however it learned of the update.
+function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest().version }): Promise<void> {
+    updateSteps ??= (async () => {
+        // force=true: bypass 24h throttle and clear the stale banner
+        void startStep("extension-update check", () => checkExtensionUpdate(true))
+        void startStep("stale analytics install id", dropStaleAnalyticsInstallId)
+        void startStep("usage window restart", restartUsageWindowOnUpdate)
+        void startStep("open chapter panels", renewOpenPanels)
+        void startStep("app after the update", reopenAfterUpdate)
+        void startStep("notice after the update", showKeptNotice)
+        // Snapshot the library the first time a new version runs, so a bad update (or
+        // a migration/sync that goes wrong afterwards) is always recoverable from
+        // Data -> Restore. The browser can't run our code BEFORE it swaps in the new
+        // version, so this first-run snapshot is the earliest safe point. Sample cleanup, the seed and
+        // the genre backfill run AFTER the snapshot resolves, so it holds the untouched library and their
+        // writes don't race its read of the same tables (Bug 23).
+        await startStep("pre-update snapshot and clean-up", () =>
+            finishUpdate(
+                left,
+                () => createBackup("pre-update"),
+                async backedUp => {
+                    await startStep("sample library cleanup", () => removeUntouchedSamples({ backedUp }))
+                    await migrationSeed()
+                }
+            )
+        )
+        void genreBackfill()
+    })()
+    return updateSteps
+}
 
 export default defineBackground(() => {
     if (import.meta.env.PERF_HARNESS) void startStep("perf harness", () => installWorkerPerf(db, browser))
@@ -247,10 +284,21 @@ export default defineBackground(() => {
     // Nor did it mark its update check as ended, so a page would wait for that check for ever.
     void startStep("stale update progress", clearStaleUpdateProgress)
     void startStep("analytics prune", pruneAnalyticsIfOverdue)
+    // Whatever changes the library by itself waits for this: after an update, its safety copy comes first.
+    const updateDone: Promise<unknown> =
+        import.meta.env.BROWSER === "firefox"
+            ? startStep("last version", () =>
+                  whileBusy(async () => {
+                      const left = await updateLeft(async () => (await db.manga.count()) > 0)
+                      if (left) await afterUpdate(left)
+                  })
+              )
+            : Promise.resolve()
     // The repair reads only the library, never a site. It still waits for a start where the added sources loaded,
     // so it never removes anything while the worker started broken.
     void startStep("site-wide placeholder repair", async () => {
-        if (await userSourcesRegistered()) await repairSiteWideStubs()
+        const [registered] = await Promise.all([userSourcesRegistered(), updateDone])
+        if (registered) await repairSiteWideStubs()
     })
 
     // Without a listener Firefox installs an update the moment it is there: it closes the open StoryHoard pages
@@ -274,8 +322,6 @@ export default defineBackground(() => {
         browser.runtime.onInstalled.addListener(details => {
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
-            // force=true: bypass 24h throttle and clear stale banner on every install/update
-            void startStep("extension-update check", () => checkExtensionUpdate(true))
             if (details.reason === "install") {
                 // H34 onboarding funnel + welcome flow, on a genuine first install only (never a browser
                 // or shared-module update). openWelcomeOnInstall is itself gated on the linkHandoff flag
@@ -285,33 +331,11 @@ export default defineBackground(() => {
                 if (import.meta.env.FIREFOX) void startStep("install data choice", noteInstallDataChoice)
             }
             if (details.reason === "update") {
-                void startStep("stale analytics install id", dropStaleAnalyticsInstallId)
-                void startStep("usage window restart", restartUsageWindowOnUpdate)
-                void startStep("open chapter panels", renewOpenPanels)
-                void startStep("app after the update", reopenAfterUpdate)
-                void startStep("notice after the update", showKeptNotice)
-                // Snapshot the library the first time a new version runs, so a bad update (or
-                // a migration/sync that goes wrong afterwards) is always recoverable from
-                // Data -> Restore. The browser can't run our code BEFORE it swaps in the new
-                // version, so this first-run snapshot is the earliest safe point. Chain the
-                // genre backfill AFTER the snapshot resolves so the backfill's writes don't
-                // race the snapshot's read of the same tables (Bug 23).
-                void startStep("pre-update snapshot and backfill", () =>
-                    createBackup("pre-update")
-                        .then(
-                            () => true,
-                            () => false
-                        )
-                        // Sample cleanup and the seed run AFTER the snapshot, so the pre-update backup captures
-                        // the untouched library.
-                        .then(backedUp => removeUntouchedSamples({ backedUp }))
-                        .catch(error => diag.error("startup", "Sample library cleanup failed", error))
-                        .then(() => migrationSeed())
-                        .then(() => backfillMangaGenres())
-                )
+                void afterUpdate()
             } else {
-                void migrationSeed()
-                void startStep("genre backfill", backfillMangaGenres)
+                void startStep("extension-update check", () => checkExtensionUpdate(true))
+                void updateDone.then(migrationSeed)
+                void updateDone.then(genreBackfill)
             }
         })
     )
@@ -344,8 +368,8 @@ export default defineBackground(() => {
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
             void startStep("extension-update check", () => checkExtensionUpdate())
-            void startStep("genre backfill", backfillMangaGenres)
-            void migrationSeed()
+            void updateDone.then(genreBackfill)
+            void updateDone.then(migrationSeed)
             // Clear any "ADD" badge left stuck by a capture whose clear-timeout never ran
             // because the worker was suspended.
             void startStep("added badge clear", clearAddedBadge)
