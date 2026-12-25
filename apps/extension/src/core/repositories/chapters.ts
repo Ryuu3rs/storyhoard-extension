@@ -216,9 +216,10 @@ async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> 
 // Chapters read as whole numbers, each under the row the title already holds it by when that can be a real half or part
 // ("chapter-12-5-the-extra", see misreadFrom) or its own rows show that the words after the number are the site's (see
 // halvesByEnding), and the list has no other chapter with that number. A visit without a list (`listed` is empty) moves
-// one row it is about, so there the row has to be a real half (see realHalfOf). A chapter whose number is written with
-// zeros in one place and without them in another (":003" and ":3") keeps the id it is stored by at that address: "chapter-00"
-// and "chapter-0" are two chapters. Every list and visit goes through this before it is stored.
+// one row it is about, so there the row has to be a real half (see realHalfOf), and a visit that has no number belongs to
+// the row a list gave that page. A chapter whose number is written with zeros in one place and without them in another
+// (":003" and ":3") keeps the id it is stored by at that address: "chapter-00" and "chapter-0" are two chapters. Every
+// list and visit goes through this before it is stored.
 export function underTheirHalves<T extends ChapterRecord>(
     chapters: readonly T[],
     stored: readonly ChapterRecord[],
@@ -231,7 +232,9 @@ export function underTheirHalves<T extends ChapterRecord>(
     const keyOf = (id: string, url: string) => withoutZeros(id) + (chapterAddressKey(url) ?? id)
     const ids = new Map(stored.map(({ id, url }) => [keyOf(id, url), id]))
     const heldAs = ({ url, sortKey }: T) => {
-        if (listed.length === 0) return realHalfOf(url, sortKey, stored)
+        if (listed.length === 0) {
+            return isNumberedChapter(sortKey) ? realHalfOf(url, sortKey, stored) : numberedRowAt(url, stored)
+        }
         const row = heldAt.size > 0 ? heldAt.get(chapterPage(url)) : undefined
         return row && misreadFrom(row.url, row.sortKey, sortKey) === "title" ? row : undefined
     }
@@ -250,6 +253,11 @@ export function underTheirHalves<T extends ChapterRecord>(
 }
 
 const withoutZeros = (id: string) => id.replace(/:0+(?=\d[\d.]*$)/, ":")
+
+function numberedRowAt(url: string, rows: readonly ChapterRecord[]): ChapterRecord | undefined {
+    const page = chapterPage(url)
+    return rows.find(row => isNumberedChapter(row.sortKey) && chapterPage(row.url) === page)
+}
 
 // Returns the visited chapter as it was stored, or false when nothing was.
 export async function saveResolvedChapter<T extends ChapterRecord>(input: {
@@ -714,10 +722,14 @@ async function dropOldSiteRows(
     await trackTitles([title.id], () => moveChapterRows(title, moves), CHAPTER_STORES)
 }
 
-// The listed parts of a chapter the title holds under the whole number: chapters it had already, not new ones.
+// The listed chapters a title holds already: parts of one it has under the whole number, and one that was opened at an
+// address that says no number.
 export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readonly ChapterRecord[]): ChapterRecord[] {
     const held = new Set(stored.map(partsAmong(listed)))
-    return listed.filter(chapter => held.has(chapter))
+    const unnumbered = new Set(stored.flatMap(row => (isNumberedChapter(row.sortKey) ? [] : [row.url])))
+    return listed.filter(
+        chapter => held.has(chapter) || (isNumberedChapter(chapter.sortKey) && unnumbered.has(chapter.url))
+    )
 }
 
 // The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which

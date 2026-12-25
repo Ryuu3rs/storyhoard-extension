@@ -252,6 +252,33 @@ describe("a half chapter with a title of its own", () => {
     })
 })
 
+// The address holds only the id the site gave the chapter, and the number is in the words of its link.
+it.each(["6 7 8 check", "8 list check", "8 list 8 check", "8 list 7 8 check", "7 list 8 check"])(
+    "has a chapter once and read, whose address says no number: %s",
+    async steps => {
+        const chapters: Chapter[] = [5, 6, 7, 8].map(number => [String(9475000 + number), number])
+        const site: ReaderSite = { ...siteOf("word-as-folder", "ids"), before: chapters, after: [] }
+        let listed = steps.includes("list") ? chapters.slice(0, 2) : chapters
+        const page = webOf([site], () => listed)
+        const web = { page: (address: string) => page(address) ?? { title: "", links: [], reader: true } }
+        const worker = await startWorker(ENTRY, web)
+        await worker.visit(site.at(chapters[0]![0]))
+        expect(await worker.add(site.at(chapters[0]![0]))).toMatchObject({ ok: true })
+        const read = new Set<number>()
+        for (const step of `5 ${steps}`.split(" ")) {
+            if (step === "list") listed = chapters
+            else if (step === "check") await worker.check()
+            else {
+                await worker.visit(site.at(chapters[Number(step) - 5]![0]))
+                read.add(Number(step))
+            }
+        }
+        const { chapters: rows, position, latest } = keptOf(await worker.save(), site)
+        expect({ position, latest }).toEqual({ position: 8, latest: 8 })
+        expect(rows).toEqual(chapters.map(chapter => [...chapter, read.has(chapter[1]), read.has(chapter[1])]))
+    }
+)
+
 // Two uploads that differ only in the zeros of their number are two chapters, each with its own mark.
 it("has 00 beside 0 and 01 beside 1 as rows of their own", async () => {
     const chapters: Chapter[] = [
