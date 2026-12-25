@@ -180,7 +180,10 @@ describe("source:add-from-tab", () => {
         expect(sourceRegistry.get(PROFILE_ID)).toBeDefined()
         const stored = await db.archProfiles.get(PROFILE_ID)
         expect((stored?.profile as { name: string }).name).toBe("Example Reader")
-        expect(probeSourceMock.mock.calls[0]![2]).toEqual({ seriesUrl: "https://reader.example/manga/demo-title" })
+        expect(probeSourceMock.mock.calls[0]![2]).toEqual({
+            seriesUrl: "https://reader.example/manga/demo-title",
+            known: 2
+        })
     })
 
     it("forgets what the site answered about covers before", async () => {

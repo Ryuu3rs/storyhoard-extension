@@ -131,6 +131,36 @@ describe("probeListTier against a script-built chapter list", () => {
         }
     )
 
+    const upTo = (last: number) =>
+        `${SHELL}${Array.from({ length: last }, (_, i) => `<a href="/manga/demo-title/chapter-${i + 1}">${i + 1}</a>`).join("")}`
+    it.each([
+        ["goes further", async () => upTo(100), "tab", 100],
+        ["shows no more", async () => upTo(63), "fetch", 63],
+        ["does not load", async () => Promise.reject(new Error("Tab load timed out")), "fetch", 63]
+    ])(
+        "looks for a list that reaches the open chapter when the plain one ends below it: the rendered page %s",
+        async (_what, rendered, tier, last) => {
+            stubFetch(() => ({ body: upTo(63) }))
+            fetchChapterHtmlViaTabMock.mockImplementation(rendered)
+
+            const decision = await probeListTier(draftedProfile(), SERIES_URL, false, 70)
+
+            expect(decision).toMatchObject({ ok: true, tier })
+            expect(decision.report!.chapters).toHaveLength(last)
+            expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(1)
+        }
+    )
+
+    it.each([
+        ["the plain list reaches the open chapter", upTo(70)],
+        ["the page's own data does", `${upTo(63)}<script>self.list=["/manga/demo-title/chapter-70"]</script>`]
+    ])("opens no tab when %s", async (_what, body) => {
+        stubFetch(() => ({ body }))
+
+        expect(await probeListTier(draftedProfile(), SERIES_URL, false, 70)).toMatchObject({ ok: true, tier: "fetch" })
+        expect(fetchChapterHtmlViaTabMock).not.toHaveBeenCalled()
+    })
+
     it("falls to on-visit when neither the fetch nor the rendered tab shows a list", async () => {
         stubFetch(() => ({ body: SHELL }))
         fetchChapterHtmlViaTabMock.mockResolvedValue(SHELL)

@@ -2,10 +2,17 @@
 // source with one click. Detect infers a source from the page; add-from-tab health-checks it and
 // registers it. Nothing is stored or registered unless the user grants the site's host access.
 
-import { halvesByEnding, matchesSourceDomain, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
+import {
+    halvesByEnding,
+    latestNumberedChapter,
+    matchesSourceDomain,
+    type SourceAdapter,
+    type SourceChapter
+} from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import {
     addressNumberText,
+    createAdapterFromProfile,
     deriveChapterShape,
     draftProfileFromChapterPage,
     isInAnotherFile,
@@ -280,13 +287,19 @@ type TierDecision = { ok: true; tier: ListSource; report: ProbeReport } | { ok: 
 //     file, can be left over beside a list a script builds, so then the rendered page is taken if it lists more chapters
 //     and has some written like the site's own
 //   * the fetch comes back empty or refused but the page rendered in a background tab lists them
-//     (a JS/AJAX-built list, or a bot check that a real tab passes): "tab"
+//     (a JS/AJAX-built list, or a bot check that a real tab passes): "tab". So is a site whose fetched list ends before
+//     `known`, a chapter the title has, when the rendered page goes further
 //   * the title page opens but neither route finds a list: "on-visit". The site is still added, and its
 //     chapters are recorded from the user's own tab when they open it.
 // A site whose title page cannot be opened at all, by either route, is not added.
 // onVisit: nobody asked for this check, so on Android it opens no tab.
-export async function probeListTier(profile: SiteProfile, seriesUrl: string, onVisit = false): Promise<TierDecision> {
-    const probeOptions = { seriesUrl }
+export async function probeListTier(
+    profile: SiteProfile,
+    seriesUrl: string,
+    onVisit = false,
+    known?: number
+): Promise<TierDecision> {
+    const probeOptions = { seriesUrl, known }
     const attempt = async (context: ReturnType<typeof buildProbeContext>) => {
         try {
             return { report: await probeSource(profile, context, probeOptions) }
@@ -300,14 +313,19 @@ export async function probeListTier(profile: SiteProfile, seriesUrl: string, onV
         const itemPattern = profile.list?.itemPattern ?? ""
         return chapters.length > 0 && chapters.every(({ url }) => isInAnotherFile(itemPattern, url))
     }
+    const topOf = (report: ProbeReport | undefined) => latestNumberedChapter(report?.chapters ?? [])?.sortKey ?? -1
     const fetched = viaFetch.report?.ok ? viaFetch.report : undefined
-    if (fetched && !inFiles(viaFetch)) return { ok: true, tier: "fetch", report: fetched }
+    const endsEarly = known !== undefined && !!fetched?.chapters?.length && topOf(fetched) < known
+    if (fetched && !inFiles(viaFetch) && !endsEarly) return { ok: true, tier: "fetch", report: fetched }
     const viaTab =
         onVisit && (await onAndroid())
             ? { report: undefined, error: "not opened on Android" }
             : await attempt(buildTabProbeContext(profile, seriesUrl))
-    const inTab = viaTab.report?.ok && !inFiles(viaTab) ? (viaTab.report.chapters?.length ?? 0) : 0
-    if (fetched && inTab <= fetched.chapters!.length) return { ok: true, tier: "fetch", report: fetched }
+    const inTab = viaTab.report?.ok && !inFiles(viaTab) ? viaTab.report : undefined
+    const isMore = endsEarly
+        ? topOf(inTab) > topOf(fetched)
+        : (inTab?.chapters?.length ?? 0) > (fetched?.chapters?.length ?? 0)
+    if (fetched && !isMore) return { ok: true, tier: "fetch", report: fetched }
     const summary = (tier: string) =>
         diag.info("add-site", `chapter list route: ${tier}`, {
             origin: profile.origin,
@@ -329,6 +347,10 @@ export async function probeListTier(profile: SiteProfile, seriesUrl: string, onV
     summary("none")
     return { ok: false, report: viaFetch.report ?? viaTab.report }
 }
+
+// The chapter the reader has open, which a complete list of its title reaches.
+const chapterNumberAt = (profile: SiteProfile, url: URL): number | undefined =>
+    createAdapterFromProfile(profile).chapterNumberOf?.(url)
 
 // A list only a rendered tab shows is read on the update schedule, but not on Android.
 async function updateModeHere(mode: UpdateMode, inTab: boolean): Promise<UpdateMode> {
@@ -407,7 +429,7 @@ export async function deriveSeedList(
     const candidate = withDerivedList(seed, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
-    const tiered = await probeListTier(candidate, identity.mangaUrl, onVisit)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, onVisit, chapterNumberAt(candidate, url))
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     if (tiered.tier === "on-visit" || !seedListHoldsUp(seed, source, url, identity, tiered.report.chapters)) {
         return fail(
@@ -438,7 +460,7 @@ async function reprobeOnVisitSite(site: SiteProfile, url: URL): Promise<SourceAd
         return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
     }
     const { listSource: _onVisit, ...candidate } = readingEveryForm(site)
-    const tiered = await probeListTier(candidate, identity.mangaUrl, true)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, true, chapterNumberAt(candidate, url))
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, tiered.report.chapters)) {
         return fail(
@@ -536,13 +558,14 @@ async function healSource(target: HealTarget, url: URL, signals: CaptureSignals)
     const candidate = healCandidate(target, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
-    const tiered = await probeListTier(candidate, identity.mangaUrl, true)
+    const stored = await storedLatestChapter(target.profile.id, identity.sourceMangaId)
+    const known = Math.max(stored ?? -1, chapterNumberAt(candidate, url) ?? -1)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, true, known)
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     const chapters = tiered.report.chapters
     if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, chapters)) {
         return fail("unverified", "Found this title's page but no chapter list in it, so the earlier list is kept.")
     }
-    const stored = await storedLatestChapter(target.profile.id, identity.sourceMangaId)
     if (stored !== undefined) {
         const listed = (chapters ?? []).map(chapter => chapter.sortKey).filter(n => Number.isFinite(n))
         if (listed.length === 0 || Math.max(...listed) < stored) {
@@ -804,7 +827,7 @@ async function addFromPage({
         return abort(fail("unsupported", "This site can't be added."))
     }
 
-    const tiered = await probeListTier(draftProfile, draft.seriesUrl)
+    const tiered = await probeListTier(draftProfile, draft.seriesUrl, false, chapterNumberAt(draftProfile, url))
     if (!tiered.ok) return abort(describeProbeFailure(tiered.report))
     const { tier } = tiered
 

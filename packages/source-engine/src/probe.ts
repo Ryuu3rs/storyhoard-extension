@@ -60,7 +60,8 @@ export async function probeSource(
     context: SourceContext,
     // `seriesUrl` drives the series -> chapters stages directly for a profile with no `search` (a
     // drafted source): without it there is nothing to start from and the probe reports no stages.
-    opts?: { sampleQuery?: string; seriesUrl?: string }
+    // `known`: a chapter that series is known to have, for a page that lists only a part (see listChapters).
+    opts?: { sampleQuery?: string; seriesUrl?: string; known?: number | undefined }
 ): Promise<ProbeReport> {
     const query = opts?.sampleQuery ?? "a"
     const stages: ProbeReport["stages"] = []
@@ -106,7 +107,8 @@ export async function probeSource(
             const manga = await adapter.resolveManga({ url: firstUrl }, context)
             stages.push({ stage: "series", ok: manga.manga.title.length > 0, detail: manga.manga.title })
             try {
-                const chapters = await adapter.listChapters({ manga }, context)
+                const known = opts?.known === undefined ? {} : { knownLatestSortKey: opts.known }
+                const chapters = await adapter.listChapters({ manga, ...known }, context)
                 listed = chapters
                 stages.push({ stage: "chapters", ok: chapters.length > 0, detail: `${chapters.length} chapter(s)` })
                 // Page-image extraction is only probed when the profile declares `pages` (format-1
