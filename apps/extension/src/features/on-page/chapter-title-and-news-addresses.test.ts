@@ -220,6 +220,24 @@ describe("a titled half chapter on a site that is not added, which the page call
     })
 })
 
+describe("the latest chapter of a title on a site that is not added", () => {
+    const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
+    // Only the next chapter opened shows that the first was a part or a half, so that one moves on its visit.
+    it.each([
+        ["12-the-calm", ["13-2-the-gate", "13-1-the-gate"], 13.2],
+        ["12-the-calm", ["13-1-the-gate", "13-2-the-gate"], 13.2],
+        ["12-the-calm", ["13-3-the-gate", "13-2-the-gate", "13-1-the-gate"], 13.3],
+        ["2-vf", ["4-5-vf", "3-vf"], 4.5]
+    ])("%s listed, then %j opened: is the last of them, as is the one read", async (listed, opened, last) => {
+        await visitUnaddedSite(at(listed))
+        await recordPageList(at(listed), [at(listed)])
+        for (const ending of opened) await visitUnaddedSite(at(ending))
+        const [title] = await db.manga.toArray()
+        expect(title).toMatchObject({ lastReadChapterNumber: last, latestChapterNumber: last })
+        expect(await db.chapters.get(title!.latestChapterId!)).toMatchObject({ sortKey: last })
+    })
+})
+
 describe("a flat site whose addresses all end in the same words", () => {
     const at = (number: string) => `/demo-title-chapter-${number}-bahasa-indonesia`
     const EACH = ["11", "12", "12-5", "13"].map(at)

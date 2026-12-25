@@ -1500,7 +1500,7 @@ export async function trackExternalChapter(input: {
             // latest chapter, within the step a list is trusted with. A title with no latest yet is left alone so
             // its first list stays the baseline and announces nothing. One on a site the title was moved away from
             // says nothing about the site it is on now.
-            const known = manga.latestChapterNumber
+            const known = (await db.manga.get(manga.id))?.latestChapterNumber
             if (
                 !otherSite &&
                 number !== undefined &&

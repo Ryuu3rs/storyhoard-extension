@@ -29,10 +29,11 @@ vi.mock("../updates/notifications", () => ({
     notifyNewChapters: (...args: unknown[]) => notifyNewChaptersMock(...args)
 }))
 let rendered: string[] | undefined
-// The words of a link, where they are more than "read".
-let texts: Record<string, string> = {}
-const rowsOf = (endings: string[]) =>
-    `<title>Demo Title</title>${endings.map(ending => `<a href="/manga/demo-title/${ending}">${texts[ending] ?? "read"}</a>`).join("")}`
+// The words of a link, where they are more than "read", or of each link to the same chapter.
+let texts: Record<string, string | string[]> = {}
+const linksTo = (ending: string) =>
+    [texts[ending] ?? "read"].flat().map(words => `<a href="/manga/demo-title/${ending}">${words}</a>`)
+const rowsOf = (endings: string[]) => `<title>Demo Title</title>${endings.flatMap(linksTo).join("")}`
 vi.mock("./tab-fetch", () => ({
     fetchChapterHtmlViaTab: async () => (rendered ? rowsOf(rendered) : Promise.reject(new Error("no tab")))
 }))
@@ -605,6 +606,109 @@ describe("a site whose list names its chapters, with titles in their addresses",
         const half = (await db.chapters.toArray()).find(row => row.sortKey === 6.5)!
         expect(await title()).toMatchObject({ lastReadChapterId: half.id, lastReadChapterNumber: 6.5 })
         expect((await db.historyEvents.toArray()).map(event => event.chapterId)).toEqual([half.id])
+    })
+
+    // A picture and a name can each link to a chapter, and "Latest" above the list links to it once more.
+    describe("and link to a part more than once", () => {
+        const [BEFORE, PART, AFTER, WHOLE] = [
+            "chapter-12-the-calm",
+            "chapter-13-1-the-gate",
+            "chapter-14-the-sea",
+            "chapter-13-homecoming"
+        ]
+        const WORDS = { [BEFORE]: "Chapter 12", [WHOLE]: "Chapter 13 - Homecoming", [AFTER]: "Chapter 14" }
+        const PICTURE = `<img src="/thumb.webp" alt="">`
+        const NAME = "Chapter 13.1 - The Gate"
+        const LINKS = [
+            [PICTURE, NAME],
+            [NAME, PICTURE],
+            ["Latest", PICTURE, NAME]
+        ]
+        const links = LINKS.flatMap(words => [false, true].map(newestFirst => [words, newestFirst] as const))
+        const list = (words: string[], newestFirst: boolean, ...endings: string[]) => {
+            texts = { ...WORDS, [PART]: words }
+            published = newestFirst ? endings.toReversed() : endings
+        }
+
+        it.each(links)("%j, newest first %s: is one new chapter", async (words, newestFirst) => {
+            list(words, newestFirst, BEFORE)
+            await add(at(BEFORE))
+            await captureChapter(at(BEFORE))
+            await check()
+            notifyNewChaptersMock.mockClear()
+            list(words, newestFirst, BEFORE, PART)
+            for (let i = 0; i < 2; i++) {
+                await check()
+                expect(await chapters()).toEqual([
+                    [12, BEFORE, true],
+                    [13.1, PART, false]
+                ])
+                expect(await title()).toMatchObject({ latestChapterNumber: 13.1 })
+                expect(announced()).toBe(1)
+            }
+            await captureChapter(at(PART))
+            await check()
+            expect(await chapters()).toEqual([
+                [12, BEFORE, true],
+                [13.1, PART, true]
+            ])
+            expect(await title()).toMatchObject({ lastReadChapterNumber: 13.1, latestChapterNumber: 13.1 })
+            expect(announced()).toBe(1)
+        })
+
+        it.each(links)("%j, newest first %s: chapter 13 at its own address stays", async (words, newestFirst) => {
+            const four = [BEFORE, WHOLE, PART, AFTER] as const
+            list(words, newestFirst, ...four)
+            await add(at(BEFORE))
+            await captureChapter(at(BEFORE))
+            await check()
+            const right = (...read: string[]) =>
+                four.map((ending, i) => [[12, 13, 13.1, 14][i], ending, read.includes(ending)])
+            expect(await chapters()).toEqual(right(BEFORE))
+            for (const ending of newestFirst ? [PART, WHOLE] : [WHOLE, PART]) await captureChapter(at(ending))
+            await check()
+            expect(await chapters()).toEqual(right(BEFORE, WHOLE, PART))
+        })
+
+        // What a check stored for the page before: 13 alone, or 13 and 13.1, with either of them read or none.
+        it.each([
+            ["13", [13], undefined],
+            ["13, read", [13], 13],
+            ["13 and 13.1", [13, 13.1], undefined],
+            ["13 and 13.1, the first read", [13, 13.1], 13],
+            ["13 and 13.1, the last read", [13, 13.1], 13.1]
+        ])("stored as %s: a check leaves one, and it is no new chapter", async (_, stored, read) => {
+            list([PICTURE, NAME], true, BEFORE)
+            await add(at(BEFORE))
+            await captureChapter(at(BEFORE))
+            await check()
+            const [row, mark] = [(await db.chapters.toArray())[0]!, (await db.progress.toArray())[0]!]
+            const idOf = (number: number) => `${HOST}:chapter:demo-title:${number}`
+            await db.chapters.bulkPut(
+                stored.map(n => ({ ...row, id: idOf(n), title: `Ch.${n}`, url: at(PART), sortKey: n }))
+            )
+            if (read) await db.progress.put({ ...mark, chapterId: idOf(read) })
+            const latest = stored.at(-1)!
+            await db.manga.update(TITLE, {
+                latestChapterId: idOf(latest),
+                latestChapterNumber: latest,
+                ...(read && { lastReadChapterId: idOf(read), lastReadChapterNumber: read })
+            })
+            notifyNewChaptersMock.mockClear()
+            list([PICTURE, NAME], true, BEFORE, PART)
+            for (let i = 0; i < 2; i++) {
+                await check()
+                expect(await chapters()).toEqual([
+                    [12, BEFORE, true],
+                    [13.1, PART, read !== undefined]
+                ])
+                expect(await title()).toMatchObject({
+                    lastReadChapterNumber: read ? 13.1 : 12,
+                    latestChapterNumber: 13.1
+                })
+                expect(announced()).toBe(0)
+            }
+        })
     })
 })
 
