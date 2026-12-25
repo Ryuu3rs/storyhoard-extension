@@ -17,6 +17,7 @@ import {
     detectedTitleLinks,
     followMovedSeries,
     getMangaChapters,
+    hiddenTabOpen,
     inSlowLane,
     isDetectedSourceId,
     isProfileSource,
@@ -40,6 +41,7 @@ import {
     type ProfileRunObservation
 } from "../sources"
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
+import { abortAniListSync } from "../anilist"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
@@ -59,9 +61,11 @@ import {
 import {
     AMO_ADDON_API_URL,
     amoListingUrl,
+    installNow,
     isNewerVersion,
     parseAmoAddon,
     selfUpdateAllowed,
+    whileBusy,
     type FirefoxStoreUpdate
 } from "../self-update"
 import {
@@ -95,7 +99,7 @@ import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
 import { titleRows } from "../../core/views/title-rows"
 import { changeBus } from "../../core/events"
 import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
-import { notifyNewChapters } from "./notifications"
+import { keepNotice, notifyNewChapters } from "./notifications"
 
 // Failed titles kept in the stored status, enough for the fix-it page to list each one.
 const ERROR_ROWS_CAP = 200
@@ -114,43 +118,17 @@ let updateCheckAborted = false
 let genreBackfillRunning = false
 let genreBackfillAborted = false
 
-// Persistent "an extension update is waiting to be applied" latch. Set from
-// background.ts's onUpdateAvailable and read by the long background loops below.
-// abortLongRunningTasks() only stops a task that is CURRENTLY running; if the update
-// arrives while the worker is idle, the next alarm-driven checkUpdates/backfill would
-// otherwise start a fresh multi-minute loop and keep the worker busy, re-deferring the
-// update indefinitely. This latch makes both loops early-return so the worker idles and
-// the browser applies the pending update. Persisted (storage.local, not a module
-// boolean) so it survives a service-worker restart between onUpdateAvailable and the
-// update landing; cleared on the next onStartup/onInstalled once the new version runs.
-const UPDATE_PENDING_KEY = "extensionUpdatePending"
-
-export async function markUpdatePending(): Promise<void> {
-    await browser.storage.local.set({ [UPDATE_PENDING_KEY]: true })
-}
-
-export async function clearUpdatePending(): Promise<void> {
-    await browser.storage.local.remove(UPDATE_PENDING_KEY)
-}
-
-async function isUpdatePending(): Promise<boolean> {
-    return Boolean((await browser.storage.local.get(UPDATE_PENDING_KEY))[UPDATE_PENDING_KEY])
-}
-
 // How long to wait before the metadata pass re-tries a title it already checked, so a
 // permanent no-match (or a source with no genres) isn't re-queried every startup.
 const META_RETRY_MS = 7 * 24 * 60 * 60 * 1000
 
 // Signal any running long, rate-limited background loop to stop at its next
-// between-items boundary. Used when an extension update is waiting to be applied: a
-// multi-minute loop keeps the service worker busy, which defers the update (the case
-// that wedged installs). Both the update check AND the genre backfill are per-item
-// loops with a ~350ms delay each, so both must yield. Aborting lets the worker go idle
-// so the browser applies the pending update on its own - we intentionally do NOT force
-// runtime.reload() (see the onUpdateAvailable listener in background.ts for why).
-export function abortLongRunningTasks(): void {
+// between-items boundary. Both the update check AND the genre backfill are per-item
+// loops with a ~350ms delay each, so both must yield. Answers whether one still runs.
+export function abortLongRunningTasks(): boolean {
     if (updateCheckRunning) updateCheckAborted = true
     if (genreBackfillRunning) genreBackfillAborted = true
+    return updateCheckRunning || genreBackfillRunning
 }
 
 // A crashed check (service worker killed mid-loop - browser closed, SW
@@ -618,9 +596,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     try {
         // An alarm can cold-start the worker; bucket library rows only once added sources are registered.
         await userSourcesReady()
-        // An extension update is waiting to be applied - idle so the browser can apply it
-        // instead of starting a multi-minute loop that keeps the worker busy (Bug 22).
-        if (await isUpdatePending()) return
         let manga: LibraryManga[]
         let language: string
         try {
@@ -886,8 +861,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             }
             const listed = pulled.item
             let item = listed
-            // Between-titles abort point: an extension update is waiting and needs the
-            // worker idle. Stop cleanly here (never mid-transaction) and let the finally
+            // Between-titles abort point: the reader installs a waiting extension update, which
+            // ends the worker. Stop cleanly here (never mid-transaction) and let the finally
             // below mark progress not-running so the UI doesn't show a wedged check.
             if (updateCheckAborted) break
             checkedIds.add(item.id)
@@ -1203,7 +1178,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         }
 
         await writeSchedule(schedule).catch(() => {})
-        if (scheduled && !updateCheckAborted && (capped || (budgetStopped && queue.size > 0))) {
+        // A run stopped for an update goes on soon too, should that update not go in after all.
+        if (updateCheckAborted || (scheduled && (capped || (budgetStopped && queue.size > 0)))) {
             await scheduleUpdateContinuation().catch(() => {})
         }
 
@@ -1340,10 +1316,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 shortLists: Object.fromEntries(shortListCounts)
             }
         )
-        // Notify only on a full, non-aborted check (same gate as the library-wide status)
-        // or a retry of what one left out, so a single-source refresh doesn't fire, and only when
-        // something actually advanced. Best-effort - never blocks or throws into the caller.
-        if (!sourceIds && !updateCheckAborted) void notifyNewChapters(updatedTitles)
+        // Notify only on a full check or a retry of what one left out, so a single-source refresh doesn't fire,
+        // and only when something actually advanced. A stopped check announces what it found too: those chapters
+        // are stored, so no later check does. Best-effort - never blocks or throws into the caller.
+        if (!sourceIds) void whileBusy(() => notifyNewChapters(updatedTitles))
         return status
     } catch (error) {
         // A throw escaped the per-title try/catch - e.g. db.sourceLinks.get(item.id) or
@@ -1585,9 +1561,6 @@ function downloadFileName(name: string | undefined, url: string): string {
 
 export async function backfillMangaGenres(): Promise<void> {
     if (genreBackfillRunning) return
-    // Same pending-update latch as checkUpdates: idle so the browser can apply a waiting
-    // extension update rather than starting a long rate-limited loop (Bug 22).
-    if (await isUpdatePending()) return
     genreBackfillRunning = true
     genreBackfillAborted = false
     try {
@@ -1882,8 +1855,6 @@ export const updatesSourcesHandlers: HandlerMap = {
                 updateProgress: { ...storedProgress, running: false } satisfies UpdateProgress
             })
         }
-        // The run would end at once and leave nothing behind for the page to see.
-        if (await isUpdatePending()) return { started: false, updatePending: true }
         // Another run may have claimed the guard while the stored state was read.
         if (updateCheckRunning) return { started: false, alreadyRunning: true }
         const sourceIds = request.sourceIds ?? (request.sourceId ? [request.sourceId] : undefined)
@@ -1920,6 +1891,11 @@ export const updatesSourcesHandlers: HandlerMap = {
                 | undefined) ?? null
         )
     },
+    "extension-update:install": async () =>
+        await installNow(
+            () => [abortLongRunningTasks(), abortAniListSync(), hiddenTabOpen()].some(Boolean),
+            keepNotice
+        ),
     "extension-update:download": async () => {
         // Download the release zip (resolved during the update check) into the user's Downloads
         // folder. This is the closest MV3 gets to a self-update: an extension cannot install a

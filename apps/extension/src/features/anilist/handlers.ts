@@ -36,9 +36,10 @@ import { isDefaultStatus } from "../../core/repositories/title-fields"
 let anilistSyncRunning = false
 let anilistSyncAborted = false
 
-// Signal a running sync to stop at the next title boundary (pending extension update).
-export function abortAniListSync(): void {
+// Signal a running sync to stop at the next title boundary. Answers whether one still runs.
+export function abortAniListSync(): boolean {
     if (anilistSyncRunning) anilistSyncAborted = true
+    return anilistSyncRunning
 }
 
 export type AniListSyncResult = {

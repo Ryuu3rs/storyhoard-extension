@@ -125,7 +125,13 @@ export async function quiet(): Promise<void> {
     await databaseQuiet()
 }
 
-export async function startWorker(load: () => Promise<unknown>, web: Web, device?: SavedDevice) {
+// `browserApis` are answers of the browser a test wants to give or watch itself, by path ("runtime.reload").
+export async function startWorker(
+    load: () => Promise<unknown>,
+    web: Web,
+    device?: SavedDevice,
+    browserApis: Record<string, unknown> = {}
+) {
     skipPauses(LONGEST_PAUSE_MS)
     moveClockTo(device ? device.at + 60 * MINUTE : FIRST_DAY)
     storageReturnsCopies()
@@ -159,12 +165,19 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
         "tabs.get": async () => open,
         "tabs.query": async () => (open ? [open] : []),
         "tabs.create": async () => Promise.reject(new Error("this browser opens no tabs")),
-        "scripting.executeScript": async ({ args }: { args?: unknown[] }) => {
+        "scripting.executeScript": async ({ args, world }: { args?: unknown[]; world?: string }) => {
+            // A new version takes the panel of the one before off an open page, and asks whether one stood there.
+            if (args?.[0] === "__amr-chapter-prompt__" && world !== "MAIN") {
+                const stood = panel !== undefined
+                panel = undefined
+                return [{ result: stood }]
+            }
             if (args && open && args[0] === open.url) panel = { url: open.url, detected: args[4] === "detected" }
             if (args || !open) return [{ result: undefined }]
             const page = web.page(open.url)
             return page ? [{ result: signalsOf(open.url, page) }] : []
-        }
+        },
+        ...browserApis
     })
     vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input))
@@ -209,10 +222,26 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
 
     return {
         ask,
-        // The browser tells a new version that it replaced an older one.
-        async updated(): Promise<void> {
+        // Something the browser tells the worker, and all the work that starts.
+        async tell(event: string, ...args: unknown[]): Promise<void> {
+            emit(event, ...args)
+            await quiet()
+        },
+        // Firefox is about to stop the idle worker. It waits for what the listeners return; later work is lost.
+        async sleeps(): Promise<void> {
+            await Promise.all((listeners.get("runtime.onSuspend") ?? []).map(listener => listener()))
+        },
+        // The browser tells a new version that it replaced an older one. `left` is the page still open in the tab with
+        // the dead panel of the old version. Answers with the panel this version put in its place.
+        async updated(left?: { url: string; detected: boolean }): Promise<{ detected: boolean } | undefined> {
+            if (left) open = { id: TAB, url: left.url, status: "complete" }
+            panel = left
             emit("runtime.onInstalled", { reason: "update", previousVersion: "0.35.3" })
             await quiet()
+            if (!panel || panel === left) return undefined
+            await panelLoads(panel.url)
+            await quiet()
+            return panel
         },
         // The page is opened in the tab and its panel, if it got one, does what it does by itself.
         async visit(url: string, { withPanel = true } = {}): Promise<{ detected: boolean } | undefined> {

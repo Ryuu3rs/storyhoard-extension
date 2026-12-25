@@ -159,6 +159,16 @@ describe("worker startup survives a failing step", { timeout: 60_000 }, () => {
         expect(loggedFailure("tab update listener")).toBe(true)
     })
 
+    it("a Firefox that refuses the suspend listener still answers pages", async () => {
+        vi.stubEnv("BROWSER", "firefox")
+        const listeners = await startWorker({ "runtime.onSuspend.addListener": broke })
+        vi.unstubAllEnvs()
+
+        expect(await ask(listeners, { type: "settings:get" })).toMatchObject({ ok: true })
+        for (const event of LATE_EVENTS) expect(listeners.get(event), event).toBeDefined()
+        expect(loggedFailure("suspend listener")).toBe(true)
+    })
+
     it("answers when source registration rejects", async () => {
         breakExport("../features/sources/arch-sources", "initUserSources", () => Promise.reject(new Error("no db")))
 

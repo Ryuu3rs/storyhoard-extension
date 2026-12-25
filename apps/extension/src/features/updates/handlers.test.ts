@@ -2153,6 +2153,26 @@ describe("abortLongRunningTasks covers backfillMangaGenres", () => {
         expect(resolveGenresForMock).toHaveBeenCalledTimes(1)
     })
 
+    it("says that the pass and a check still run until they have ended", async () => {
+        const { backfillMangaGenres, checkUpdates, abortLongRunningTasks } = await import("./handlers")
+        await db.manga.put(makeManga({ id: "g-0", mangaUrl: "https://example.test/0", genres: [] }))
+        await db.sourceLinks.put(makeLink("g-0"))
+        const running: boolean[] = []
+        resolveGenresForMock.mockImplementation(async () => {
+            running.push(abortLongRunningTasks())
+            return []
+        })
+        listMangaChaptersMock.mockImplementation(async () => {
+            running.push(abortLongRunningTasks())
+            return []
+        })
+        await backfillMangaGenres()
+        expect(abortLongRunningTasks()).toBe(false)
+        await checkUpdates()
+        expect(abortLongRunningTasks()).toBe(false)
+        expect(running).toEqual([true, true])
+    })
+
     it("does not run the cover fetch for a title whose genre fetch triggered the abort", async () => {
         const { backfillMangaGenres, abortLongRunningTasks } = await import("./handlers")
 
@@ -2247,14 +2267,14 @@ describe("checkUpdates concurrency guard", () => {
         expect(listMangaChaptersMock, "alarm run and manual run both fetched the title").toHaveBeenCalledTimes(1)
     })
 
-    it("releases the guard when a pending extension update stops the run before it starts", async () => {
-        const { checkUpdates } = await import("./handlers")
+    it("releases the guard when a scheduled run ends before it starts because checks are off", async () => {
+        const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m-1" }))
         await db.sourceLinks.put(makeLink("m-1"))
         listMangaChaptersMock.mockResolvedValue([])
-        storageLocal.store.set("extensionUpdatePending", true)
-        await checkUpdates()
-        storageLocal.store.delete("extensionUpdatePending")
+        storageLocal.store.set("settings", { updateIntervalMinutes: 0 })
+        await checkScheduledUpdates()
+        expect(listMangaChaptersMock).not.toHaveBeenCalled()
 
         await checkUpdates()
 
@@ -2596,60 +2616,32 @@ describe("checkUpdates mid-loop throw leaves persisted progress not-running (Bug
     })
 })
 
-// Bug 22: an extension update that arrives while the worker is idle sets a persistent
-// latch; the next alarm-driven checkUpdates/backfillMangaGenres must early-return so the
-// worker stays idle and the browser applies the update, instead of starting a fresh
-// multi-minute loop that re-defers it.
-describe("pending-update latch (Bug 22)", () => {
-    it("checkUpdates early-returns without touching the library when an update is pending", async () => {
-        const { checkUpdates, markUpdatePending } = await import("./handlers")
-
-        const manga = makeManga({ id: "m-1" })
-        await db.manga.put(manga)
-        await db.sourceLinks.put(makeLink(manga.id))
+// Versions up to 0.35.3 stored this value when an update arrived and then checked nothing until the browser restarted.
+describe("a value left by an older version that waited for its update", () => {
+    beforeEach(async () => {
+        storageLocal.store.set("extensionUpdatePending", true)
+        await db.manga.put(makeManga({ id: "m-1", mangaUrl: "https://reader.example/title/a", genres: [] }))
+        await db.sourceLinks.put(makeLink("m-1"))
         listMangaChaptersMock.mockResolvedValue([])
-
-        await markUpdatePending()
-        await checkUpdates()
-
-        expect(listMangaChaptersMock).not.toHaveBeenCalled()
-    })
-
-    it("backfillMangaGenres early-returns when an update is pending", async () => {
-        const { backfillMangaGenres, markUpdatePending } = await import("./handlers")
-
-        await db.manga.put(makeManga({ id: "m-1", mangaUrl: "https://mangadex.org/title/a", genres: [] }))
         resolveGenresForMock.mockResolvedValue(["Action"])
-
-        await markUpdatePending()
-        await backfillMangaGenres()
-
-        expect(resolveGenresForMock).not.toHaveBeenCalled()
     })
 
-    it("tells the page that no check started, because none would leave a result", async () => {
-        const { markUpdatePending, updatesSourcesHandlers } = await import("./handlers")
-        await markUpdatePending()
+    it("stops neither the scheduled check nor the one asked for", async () => {
+        const { checkScheduledUpdates, updatesSourcesHandlers } = await import("./handlers")
+
+        await checkScheduledUpdates()
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
 
         expect(await updatesSourcesHandlers["updates:check"]!({ type: "updates:check" }, { sender: {} })).toEqual({
-            started: false,
-            updatePending: true
+            started: true
         })
+        await vi.waitFor(() => expect(listMangaChaptersMock).toHaveBeenCalledTimes(2))
     })
 
-    it("clearUpdatePending re-enables the checks", async () => {
-        const { checkUpdates, markUpdatePending, clearUpdatePending } = await import("./handlers")
-
-        const manga = makeManga({ id: "m-1" })
-        await db.manga.put(manga)
-        await db.sourceLinks.put(makeLink(manga.id))
-        listMangaChaptersMock.mockResolvedValue([])
-
-        await markUpdatePending()
-        await clearUpdatePending()
-        await checkUpdates()
-
-        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+    it("does not stop the pass that fills in genres", async () => {
+        const { backfillMangaGenres } = await import("./handlers")
+        await backfillMangaGenres()
+        expect(resolveGenresForMock).toHaveBeenCalledTimes(1)
     })
 })
 

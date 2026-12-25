@@ -16,13 +16,14 @@ import { success, failure, type HandlerContext } from "../src/background/handler
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
 import { closeTab, handleTabUpdated, listenForTabUpdates } from "../src/features/on-page/tab-updated"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
+import { renewOpenPanels } from "../src/features/on-page/panel-injection"
 import { noteSiteAccess } from "../src/features/sources/site-approvals"
 import { onSiteGrantAdded } from "../src/features/sources/site-grant"
 import { applyClientIdentityRule } from "../src/background/client-identity"
 import { applyImageRefererRule } from "../src/background/image-referer"
 import { applyCoverCookieRules } from "../src/background/cover-cookies"
 import { beginUserSourcesInit, userSourcesReady, userSourcesRegistered } from "../src/background/user-sources-ready"
-import { NEW_CHAPTERS_NOTIFICATION_ID } from "../src/features/updates/notifications"
+import { keepNotice, NEW_CHAPTERS_NOTIFICATION_ID, showKeptNotice } from "../src/features/updates/notifications"
 import { db } from "../src/core/db/database"
 import { createBackup } from "../src/core/repositories/backups"
 import { recordAnalyticsEvent } from "../src/core/repositories/analytics"
@@ -43,6 +44,7 @@ import {
     officialSitesAlarmName,
     configureAccountAlarm,
     configureUpdateAlarm,
+    scheduleUpdateContinuation,
     configureSyncAlarm,
     configureCommunityAlarm,
     configureAniListAlarm,
@@ -62,21 +64,25 @@ import {
     checkExtensionUpdate,
     backfillMangaGenres,
     clearStaleUpdateProgress,
-    abortLongRunningTasks,
-    markUpdatePending,
-    clearUpdatePending,
     siteAccessChanged,
     watchSettledTitles
 } from "../src/features/updates/handlers"
 import { runCommunitySync } from "../src/features/community/handlers"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
-import { runAniListSync, abortAniListSync } from "../src/features/anilist/handlers"
+import { runAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
+import {
+    installBeforeSleep,
+    noteWaitingUpdate,
+    reopenAfterUpdate,
+    stopTakenBack,
+    whileBusy
+} from "../src/features/self-update"
 import { handlers } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
-import { closeLeftoverInternalTabs } from "../src/features/sources/tab-fetch"
+import { closeLeftoverInternalTabs, hiddenTabOpen } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/core/protected-store"
 import { diag } from "../src/core/log"
@@ -115,7 +121,9 @@ function answerMessage(message: unknown, sender: HandlerContext["sender"]): Prom
             const handler = handlers[request.type]
             const ctx: HandlerContext = { sender }
             const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
-            const data = await (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+            const run = () => (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+            // "Update now" waits for every other request, so it must not wait for itself.
+            const data = await (request.type === "extension-update:install" ? run() : whileBusy(run))
             if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
             return success(data)
         } catch (error) {
@@ -186,6 +194,9 @@ function acceptSearchPort(port: Port): void {
 
 function armAlarms(): void {
     void startStep("update alarm", configureUpdateAlarm)
+    // An update drops every alarm, and Firefox drops them whenever the browser closes. A new one waits a whole period,
+    // so the titles that were due meanwhile are checked in a minute. With checks off the step above takes this back.
+    void startStep("due update check", scheduleUpdateContinuation)
     void startStep("sync alarm", configureSyncAlarm)
     void startStep("community alarm", configureCommunityAlarm)
     void startStep("account alarm", configureAccountAlarm)
@@ -242,33 +253,25 @@ export default defineBackground(() => {
         if (await userSourcesRegistered()) await repairSiteWideStubs()
     })
 
-    // When an extension update is downloaded and waiting, the browser holds it back
-    // until the worker goes idle. A long rate-limited update check keeps the worker
-    // busy for minutes, deferring the update - and force-updating mid-check could wedge
-    // the install until a full restart. Aborting the check lets the worker idle so the
-    // browser applies the pending update on its own, at a safe point. We deliberately do
-    // NOT call runtime.reload() here: a forced reload would abort an in-flight import,
-    // restore, or sync-pull (silently rolling the whole transaction back) and tear down
-    // any open reader/dashboard tabs mid-use. Letting the browser's own hold-until-idle
-    // apply the update avoids yanking active work; clearStaleUpdateProgress then resets
-    // any progress record the killed check left behind.
+    // Without a listener Firefox installs an update the moment it is there: it closes the open StoryHoard pages
+    // and cuts off an import, restore or sync. Nothing is stopped for the update meanwhile, so chapter checks go on.
     void startStep("update-available listener", () =>
-        browser.runtime.onUpdateAvailable.addListener(() => {
-            // Latch first (persistent), then abort. abortLongRunningTasks only stops a task
-            // that is running RIGHT NOW; the latch also blocks the NEXT alarm-driven check or
-            // backfill from starting, so an update that arrives while idle isn't re-deferred
-            // by a fresh long loop. Cleared on the next onStartup/onInstalled.
-            void startStep("pending-update latch", markUpdatePending)
-            void startStep("abort long tasks", abortLongRunningTasks)
-            void startStep("abort AniList sync", abortAniListSync)
-        })
+        browser.runtime.onUpdateAvailable.addListener(
+            details => void startStep("waiting update", () => noteWaitingUpdate(details))
+        )
     )
+    // Chromium installs it by itself once no StoryHoard page is open and the worker has stopped. Firefox waits for the
+    // promise this listener returns before it stops the background.
+    if (import.meta.env.BROWSER === "firefox")
+        void startStep("suspend listener", () => {
+            browser.runtime.onSuspend.addListener(() =>
+                startStep("install before sleep", () => installBeforeSleep(hiddenTabOpen, keepNotice))
+            )
+            browser.runtime.onSuspendCanceled.addListener(stopTakenBack)
+        })
 
     void startStep("install listener", () =>
         browser.runtime.onInstalled.addListener(details => {
-            // The new version is now running, so any pending-update latch has served its
-            // purpose - clear it before the backfill reads it, or a leftover flag would skip
-            // the backfill forever.
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
             // force=true: bypass 24h throttle and clear stale banner on every install/update
@@ -284,6 +287,9 @@ export default defineBackground(() => {
             if (details.reason === "update") {
                 void startStep("stale analytics install id", dropStaleAnalyticsInstallId)
                 void startStep("usage window restart", restartUsageWindowOnUpdate)
+                void startStep("open chapter panels", renewOpenPanels)
+                void startStep("app after the update", reopenAfterUpdate)
+                void startStep("notice after the update", showKeptNotice)
                 // Snapshot the library the first time a new version runs, so a bad update (or
                 // a migration/sync that goes wrong afterwards) is always recoverable from
                 // Data -> Restore. The browser can't run our code BEFORE it swaps in the new
@@ -301,12 +307,11 @@ export default defineBackground(() => {
                         .then(backedUp => removeUntouchedSamples({ backedUp }))
                         .catch(error => diag.error("startup", "Sample library cleanup failed", error))
                         .then(() => migrationSeed())
-                        .then(() => clearUpdatePending())
                         .then(() => backfillMangaGenres())
                 )
             } else {
                 void migrationSeed()
-                void startStep("genre backfill", () => clearUpdatePending().then(() => backfillMangaGenres()))
+                void startStep("genre backfill", backfillMangaGenres)
             }
         })
     )
@@ -339,10 +344,7 @@ export default defineBackground(() => {
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
             void startStep("extension-update check", () => checkExtensionUpdate())
-            // Clear any stale pending-update latch before the backfill reads it (the update
-            // applied, or was abandoned when the browser restarted), so a leftover flag can't
-            // skip the backfill forever.
-            void startStep("genre backfill", () => clearUpdatePending().then(() => backfillMangaGenres()))
+            void startStep("genre backfill", backfillMangaGenres)
             void migrationSeed()
             // Clear any "ADD" badge left stuck by a capture whose clear-timeout never ran
             // because the worker was suspended.
@@ -357,7 +359,7 @@ export default defineBackground(() => {
             // try) would otherwise surface as an unhandled promise rejection. Wrap each uniformly
             // so one flaky read is logged, not thrown into the SW's global handler.
             const guard = (name: string, run: () => Promise<unknown>) =>
-                void run().catch(error => console.error(`[StoryHoard] Scheduled ${name} crashed`, error))
+                void whileBusy(run).catch(error => console.error(`[StoryHoard] Scheduled ${name} crashed`, error))
             if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
                 guard("update check", checkScheduledUpdates)
             if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
@@ -404,7 +406,7 @@ export default defineBackground(() => {
     // internally.
     void startStep("tab update listener", () =>
         listenForTabUpdates((tabId, changeInfo, tab) => {
-            void handleTabUpdated(tabId, changeInfo, tab).catch(error => {
+            void whileBusy(() => handleTabUpdated(tabId, changeInfo, tab)).catch(error => {
                 console.warn("[StoryHoard] Tab update handling failed", error)
             })
         })
