@@ -1255,6 +1255,10 @@ export async function switchMangaSource(input: {
 // site and drops the old site's rows. Writing the old list after that would bring those rows back and
 // re-point the title at the old site, so nothing is written and the result says superseded.
 //
+// linksEndAt: the list goes on past this chapter for the first time, where the links of the title's page end. The chapters
+// above it have been out for an unknown time, so they are stored without being reported as new, unless the title already
+// has a listed chapter up there that was never opened.
+//
 // matchers: how the source that was read tells a series by an address.
 export async function applyUpdateCheckResult(input: {
     mangaId: string
@@ -1266,6 +1270,7 @@ export async function applyUpdateCheckResult(input: {
     previousLatestChapterNumber: number | undefined
     purgeStaleMangahub?: (freshChapterIds: Set<string>) => Promise<void>
     profileListed?: boolean
+    linksEndAt?: number | undefined
 }): Promise<{ advanced: boolean; stoppedShort: boolean; superseded: boolean }> {
     let advanced = false
     let stoppedShort = false
@@ -1329,7 +1334,9 @@ export async function applyUpdateCheckResult(input: {
                     const baseline =
                         input.profileListed === true &&
                         (current.listBaselinePending === true ||
-                            (previousNumber === undefined && previousId === undefined))
+                            (previousNumber === undefined && previousId === undefined) ||
+                            (latest.sortKey > (input.linksEndAt ?? Infinity) &&
+                                !(await hasListedPast(stored, input.linksEndAt!))))
                     const knownTo = Math.max(previousNumber ?? -1, read ?? -1, ...parts.map(part => part.sortKey))
                     advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > knownTo)
                     // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
@@ -1349,7 +1356,7 @@ export async function applyUpdateCheckResult(input: {
                         updatedAt: now
                     })
                 }
-                if (current.listBaselinePending && input.chapters.length > 0) {
+                if (current.listBaselinePending && input.chapters.length > 0 && !stoppedShort) {
                     await db.manga.update(input.mangaId, {
                         listBaselinePending: undefined
                     } as unknown as Partial<LibraryManga>)
@@ -1358,6 +1365,16 @@ export async function applyUpdateCheckResult(input: {
         ["chapters"]
     )
     return { advanced, stoppedShort, superseded }
+}
+
+// Whether a list has shown a title's chapters past this one before. Rows of chapters that were opened, or shown on a
+// chapter page, do not say so.
+async function hasListedPast(rows: ChapterRecord[], number: number): Promise<boolean> {
+    const listed = rows.filter(
+        row => isNumberedChapter(row.sortKey) && row.sortKey > number && "sourceChapterId" in row
+    )
+    const opened = await db.progress.bulkGet(listed.map(row => row.id))
+    return opened.some(row => row === undefined)
 }
 
 // The reader says the latest chapter saved for a title is not real: the title goes back to `number`, the last one its
