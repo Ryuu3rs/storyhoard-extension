@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { siteOf, webOf } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
+import { moveClockTo } from "../test-support/skip-pauses"
 import { quiet, startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
 
 // "Update now" in the app, on the real background. The reload it ends in cuts off whatever still runs, so it may only
@@ -150,6 +151,61 @@ describe("Update now", { timeout: 60_000 }, () => {
         release()
         expect(await worker.ask(INSTALL)).toEqual({ started: true })
         expect(reload).toHaveBeenCalledTimes(1)
+    })
+
+    it("goes on with the check it stopped when it gives up, and every new chapter is announced", async () => {
+        const sites = ["a", "b", "c", "d"].map(name => siteOf("plain", `resumed-${name}`))
+        let listed = site.before
+        const pages = webOf(sites, () => listed)
+        let onList = () => {}
+        const alarms = new Map<string, unknown>()
+        const notices: string[] = []
+        let chapter = ""
+        const worker = await startWorker(
+            load,
+            {
+                page: address => {
+                    if (!address.includes("/chapter-")) onList()
+                    return pages(address)
+                }
+            },
+            undefined,
+            {
+                "runtime.reload": reload,
+                "alarms.create": async (name: string, info: unknown) => void alarms.set(name, info),
+                "notifications.create": async (_id: string, { message }: { message: string }) =>
+                    void notices.push(message),
+                "tabs.create": async () => ({ id: 99 }),
+                "tabs.get": async (id: number) =>
+                    id === 99 ? { id, status: "loading" } : { id, url: chapter, status: "complete" }
+            }
+        )
+        for (const one of sites) {
+            chapter = one.at(one.before[0]![0])
+            await worker.visit(chapter)
+            await worker.add(chapter)
+        }
+        await worker.check()
+        await worker.tell(...arrive)
+        moveClockTo(Date.now() + 25 * 60 * MINUTE)
+        listed = [...site.before, ...site.after]
+        alarms.clear()
+
+        const { fetchChapterHtmlViaTab } = await import("../features/sources/tab-fetch")
+        const hidden = fetchChapterHtmlViaTab("https://hidden.example/manga/demo/chapter-1")
+        let asked: Promise<unknown> | undefined
+        onList = () => void (asked ??= worker.ask(INSTALL))
+        await worker.tell("alarms.onAlarm", { name: "check-manga-updates" })
+        expect(await asked).toEqual({ started: false })
+        expect(reload).not.toHaveBeenCalled()
+        expect(notices.join().split(",").length).toBeLessThan(sites.length)
+        expect(alarms.get("check-manga-updates-continue")).toEqual({ delayInMinutes: 1 })
+
+        await worker.tell("tabs.onUpdated", 99, { status: "complete" }, { id: 99, url: "https://hidden.example/" })
+        await hidden
+        await worker.tell("alarms.onAlarm", { name: "check-manga-updates-continue" })
+        await quiet()
+        expect(notices.join(", ").split(", ").sort()).toEqual(sites.map(({ title }) => title))
     })
 
     it("stops a running check at the next title and waits for its end", async () => {

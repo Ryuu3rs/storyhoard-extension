@@ -65,6 +65,7 @@ import {
     isNewerVersion,
     parseAmoAddon,
     selfUpdateAllowed,
+    whileBusy,
     type FirefoxStoreUpdate
 } from "../self-update"
 import {
@@ -860,8 +861,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             }
             const listed = pulled.item
             let item = listed
-            // Between-titles abort point: an extension update is waiting and needs the
-            // worker idle. Stop cleanly here (never mid-transaction) and let the finally
+            // Between-titles abort point: the reader installs a waiting extension update, which
+            // ends the worker. Stop cleanly here (never mid-transaction) and let the finally
             // below mark progress not-running so the UI doesn't show a wedged check.
             if (updateCheckAborted) break
             checkedIds.add(item.id)
@@ -1177,7 +1178,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         }
 
         await writeSchedule(schedule).catch(() => {})
-        if (scheduled && !updateCheckAborted && (capped || (budgetStopped && queue.size > 0))) {
+        // A run stopped for an update goes on soon too, should that update not go in after all.
+        if (updateCheckAborted || (scheduled && (capped || (budgetStopped && queue.size > 0)))) {
             await scheduleUpdateContinuation().catch(() => {})
         }
 
@@ -1314,10 +1316,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 shortLists: Object.fromEntries(shortListCounts)
             }
         )
-        // Notify only on a full, non-aborted check (same gate as the library-wide status)
-        // or a retry of what one left out, so a single-source refresh doesn't fire, and only when
-        // something actually advanced. Best-effort - never blocks or throws into the caller.
-        if (!sourceIds && !updateCheckAborted) void notifyNewChapters(updatedTitles)
+        // Notify only on a full check or a retry of what one left out, so a single-source refresh doesn't fire,
+        // and only when something actually advanced. A stopped check announces what it found too: those chapters
+        // are stored, so no later check does. Best-effort - never blocks or throws into the caller.
+        if (!sourceIds) void whileBusy(() => notifyNewChapters(updatedTitles))
         return status
     } catch (error) {
         // A throw escaped the per-title try/catch - e.g. db.sourceLinks.get(item.id) or
