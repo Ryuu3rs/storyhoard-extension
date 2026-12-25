@@ -133,7 +133,7 @@ export async function runAniListImport(): Promise<AniListImportResult> {
                       })
             })
         } catch (error) {
-            console.warn("[AMR] AniList import: skipping a malformed entry", error)
+            console.warn("[StoryHoard] AniList import: skipping a malformed entry", error)
         }
     }
     const { imported } = await addImportedManga(candidates)
@@ -151,7 +151,7 @@ export async function removeFromAniList(anilistId: number | undefined): Promise<
         const entryId = await getMediaListEntryId(config.token, anilistId)
         if (entryId !== undefined) await deleteMediaListEntry(config.token, entryId)
     } catch (error) {
-        console.warn("[AMR] AniList remove failed", error)
+        console.warn("[StoryHoard] AniList remove failed", error)
     }
 }
 
@@ -221,7 +221,7 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
                     genuineRemovals = new Set([...known].filter(id => !currentRemoteIds!.has(id)))
                 }
             } catch (error) {
-                console.warn("[AMR] AniList reconcile: remote fetch failed, skipping reconcile", error)
+                console.warn("[StoryHoard] AniList reconcile: remote fetch failed, skipping reconcile", error)
             }
         }
 
@@ -433,7 +433,7 @@ export const anilistHandlers: HandlerMap = {
         // Fire-and-forget: the full push can run for minutes across a large library,
         // longer than an MV3 message channel survives. The worker keeps running it; each title it
         // changes reports itself, and the Data page reloads lastSyncAt through anilist:status.
-        void runAniListSync().catch(error => console.warn("[AMR] AniList sync failed", error))
+        void runAniListSync().catch(error => console.warn("[StoryHoard] AniList sync failed", error))
         return { started: true }
     },
     "anilist:import": async () => {

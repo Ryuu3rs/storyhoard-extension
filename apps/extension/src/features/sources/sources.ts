@@ -194,8 +194,8 @@ function createSourceContext(
         request,
         now: () => Date.now(),
         logger: {
-            debug: (message, details) => console.debug(`[AMR source] ${message}`, details),
-            warn: (message, details) => console.warn(`[AMR source] ${message}`, details)
+            debug: (message, details) => console.debug(`[StoryHoard source] ${message}`, details),
+            warn: (message, details) => console.warn(`[StoryHoard source] ${message}`, details)
         }
     }
 }
@@ -348,8 +348,8 @@ export async function resolveChapterFromHtml(urlStr: string, html: string) {
         },
         now: () => Date.now(),
         logger: {
-            debug: (message, details) => console.debug(`[AMR source tab] ${message}`, details),
-            warn: (message, details) => console.warn(`[AMR source tab] ${message}`, details)
+            debug: (message, details) => console.debug(`[StoryHoard source tab] ${message}`, details),
+            warn: (message, details) => console.warn(`[StoryHoard source tab] ${message}`, details)
         }
     }
 
@@ -403,8 +403,8 @@ export async function listChaptersFromSourceHtml(
         },
         now: () => Date.now(),
         logger: {
-            debug: (message, details) => console.debug(`[AMR source tab] ${message}`, details),
-            warn: (message, details) => console.warn(`[AMR source tab] ${message}`, details)
+            debug: (message, details) => console.debug(`[StoryHoard source tab] ${message}`, details),
+            warn: (message, details) => console.warn(`[StoryHoard source tab] ${message}`, details)
         }
     }
 
@@ -476,8 +476,6 @@ const SEARCH_RACE_TIMEOUT_MS: Record<string, number> = { mangahub: 12_000 }
 
 // Aggregate search across every adapter that supports it. Sources without
 // granted host permission fail their origin check and are skipped (allSettled).
-// sourceHealth is intentionally NOT used here - a source can be flagged dead for
-// chapter fetching but still have a working search endpoint.
 export async function searchManga(
     query: string,
     excludeSourceIds?: ReadonlySet<string>

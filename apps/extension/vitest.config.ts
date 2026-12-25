@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { compile, compileModule } from "svelte/compiler"
 import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
+import { MODERN_DEXIE } from "./src/build/modern-dexie"
 
 // UI stores are `.svelte.ts` modules: once the TypeScript is stripped, Svelte compiles their runes for the
 // client, and tests get the client runtime too, so a store's reactivity is what the tests exercise. A
@@ -27,12 +28,13 @@ export function svelteModules(): Plugin {
     }
 }
 
-// Large test libraries are slow in fake-indexeddb itself; the stand-in explains why and changes nothing else.
+// Large test libraries are slow in fake-indexeddb itself; the stand-in explains why and changes nothing else. The
+// database library above it is the file the builds ship.
 export function fastIndexedDb(): Plugin {
     const replacement = fileURLToPath(new URL("./test-support/fast-fake-indexeddb.mjs", import.meta.url))
     return {
         name: "amr:fast-indexed-db",
-        config: () => ({ resolve: { alias: [{ find: /^fake-indexeddb\/auto$/, replacement }] } })
+        config: () => ({ resolve: { alias: [{ find: /^fake-indexeddb\/auto$/, replacement }, MODERN_DEXIE] } })
     }
 }
 

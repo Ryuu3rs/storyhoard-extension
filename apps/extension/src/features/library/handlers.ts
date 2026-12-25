@@ -1433,7 +1433,7 @@ export const libraryHandlers: HandlerMap = {
                             const blob = await fetchCoverBlob(proxiedCoverUrl(coverUrl))
                             if (blob) await cacheCover(group.canonicalId, blob, coverUrl)
                         } catch (error) {
-                            console.warn("[AMR] Cleanup cover cache failed", {
+                            console.warn("[StoryHoard] Cleanup cover cache failed", {
                                 canonicalId: group.canonicalId,
                                 error
                             })

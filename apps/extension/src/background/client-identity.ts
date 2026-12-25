@@ -49,6 +49,6 @@ export async function applyClientIdentityRule(): Promise<void> {
                 : []
         })
     } catch (error) {
-        console.error("[AMR] Client identity rule failed", error)
+        console.error("[StoryHoard] Client identity rule failed", error)
     }
 }

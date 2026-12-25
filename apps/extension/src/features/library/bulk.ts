@@ -18,7 +18,7 @@ export async function runSettled<T>(
             await fn(item)
             succeeded.push(item)
         } catch (cause) {
-            console.warn("[AMR] bulk action failed for", item, cause)
+            console.warn("[StoryHoard] bulk action failed for", item, cause)
             failed.push(item)
         }
     }
