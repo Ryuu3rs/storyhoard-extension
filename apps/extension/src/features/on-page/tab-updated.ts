@@ -24,9 +24,12 @@ import {
     isChapterPage,
     moveVisit,
     noteVisit,
+    onVisit,
     tabChange,
     takeVisit,
-    visitMayAdd
+    whileRecording,
+    type TabChange,
+    type Visit
 } from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
@@ -148,10 +151,11 @@ async function offerAddIfReader(tabId: number, rawUrl: string): Promise<void> {
 async function followIfOptedIn(tabId: number, rawUrl: string): Promise<void> {
     const settings = await getSettings().catch(() => undefined)
     if (settings?.autoFollowDetected !== true) return
-    const mayAdd = await visitMayAdd(tabId, rawUrl)
-    const added = await addSourceFromTab({ url: rawUrl, tabId }).catch(() => undefined)
-    // The add leaves the chapter on screen to the popup it is asked from, and nothing asked here.
-    if (added?.ok) void captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
+    await onVisit(tabId, rawUrl, async ({ visit }) => {
+        const added = await addSourceFromTab({ url: rawUrl, tabId }).catch(() => undefined)
+        // The add leaves the chapter on screen to the popup it is asked from, and nothing asked here.
+        if (added?.ok) void captureVisit(chapterUrlWithoutPage(rawUrl), visit)
+    })
 }
 
 async function offerAfterSettle(tabId: number, rawUrl: string): Promise<void> {
@@ -176,8 +180,8 @@ async function offerAfterSettle(tabId: number, rawUrl: string): Promise<void> {
     await offerAddIfReader(tabId, rawUrl)
 }
 
-async function captureVisit(...visit: Parameters<typeof captureChapter>): Promise<void> {
-    await captureChapter(...visit).catch(error => {
+async function captureVisit(url: string, visit: Visit): Promise<void> {
+    await whileRecording(visit, mayAdd => captureChapter(url, mayAdd)).catch(error => {
         console.warn("[StoryHoard] Automatic chapter capture failed", error)
     })
 }
@@ -187,7 +191,7 @@ async function captureVisit(...visit: Parameters<typeof captureChapter>): Promis
 async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
     const mayAdd = await takeVisit(tabId, rawUrl)
     // On the chapter's own address: the wait between page turns began when nothing read the site.
-    if (mayAdd) void captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
+    if (mayAdd) void captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd.visit)
     await injectPanelForTab(tabId, rawUrl)
 }
 
@@ -198,9 +202,10 @@ let nextReader = 0
 function captureInTurn(tabId: number, rawUrl: string): void {
     const reader = nextReader++ % READS_AT_ONCE
     const turn = readers[reader]!
-    const read = takeVisit(tabId, rawUrl, turn).then(
-        mayAdd => mayAdd && captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
-    )
+    const read = onVisit(tabId, rawUrl, async () => {
+        const mayAdd = await takeVisit(tabId, rawUrl, turn)
+        if (mayAdd) await captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd.visit)
+    })
     readers[reader] = read.then(() => turn)
     inBackground(read)
 }
@@ -244,14 +249,23 @@ async function learnChapterAddressOf(rawUrl: string): Promise<void> {
     }
 }
 
-export async function handleTabUpdated(
-    tabId: number,
-    changeInfo: { url?: string | undefined; status?: string | undefined },
-    tab: { url?: string | undefined; incognito?: boolean }
-): Promise<void> {
+type ChangeInfo = { url?: string | undefined; status?: string | undefined }
+type ChangedTab = { url?: string | undefined; incognito?: boolean }
+
+export async function handleTabUpdated(tabId: number, changeInfo: ChangeInfo, tab: ChangedTab): Promise<void> {
     // A tab the browser wakes can pass an empty page on the way back to its own.
-    const isPage = changeInfo.url && changeInfo.url !== "about:blank"
-    const change = isPage ? tabChange(tabId, tab.incognito ? undefined : changeInfo.url) : undefined
+    const isPage = changeInfo.url && changeInfo.url !== "about:blank" && !isInternalTab(tabId)
+    const change = isPage ? tabChange(tabId, changeInfo.url, tab.incognito) : undefined
+    const handle = () => followTab(tabId, changeInfo, tab, change)
+    await (change?.visit ? whileRecording(change.visit, handle) : handle())
+}
+
+async function followTab(
+    tabId: number,
+    changeInfo: ChangeInfo,
+    tab: ChangedTab,
+    change: TabChange | undefined
+): Promise<void> {
     // Leaving a page drops its "Add available" badge. Awaited so a hint set for the new page below
     // can never be wiped by this clear landing late.
     // A reload keeps the address, so a loading event also forgets the offer; otherwise the same url
@@ -282,11 +296,9 @@ export async function handleTabUpdated(
 
     if (change && changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
         const { url } = changeInfo
-        const mayAdd =
-            tab.incognito || !isChapterPage(url)
-                ? await forgetVisit(tabId, change)
-                : await noteVisit(tabId, url, chapterSourceOf(url) !== undefined, change)
-        void captureVisit(url, mayAdd)
+        if (tab.incognito || !isChapterPage(url)) await forgetVisit(tabId, change)
+        else await noteVisit(tabId, url, chapterSourceOf(url) !== undefined, change)
+        if (change.visit) void captureVisit(url, change.visit)
     }
 
     if (changeInfo.status === "complete" && tab.url && !internal && !isInternalUrl(tab.url)) {
@@ -349,9 +361,9 @@ export function forgetTab(tabId: number): void {
     offering.delete(tabId)
 }
 
-export function closeTab(tabId: number): void {
+export function closeTab(tabId: number, { isWindowClosing }: { isWindowClosing?: boolean } = {}): void {
     forgetTab(tabId)
-    void forgetVisit(tabId)
+    void forgetVisit(tabId, undefined, isWindowClosing)
 }
 
 // The browser swapped a tab for another one, as when it wakes a tab it had put to sleep. Its page can be another one

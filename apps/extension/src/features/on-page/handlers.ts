@@ -59,7 +59,7 @@ import {
     nameTitleFromPage,
     refreshExternalMangaMetadata
 } from "./capture"
-import { takeVisit, visitMayAdd } from "./unrecorded-visits"
+import { onVisit, takeVisit, visitMayAdd } from "./unrecorded-visits"
 import {
     contentScriptPage,
     fromContentScript,
@@ -271,10 +271,20 @@ async function recordDetectedList(request: {
 
 // Records a chapter page of a registered source, or one on the www twin of a registered site under that site. A visit
 // counts as read unless the caller says otherwise.
-async function trackChapterOnSite(
-    request: { url: string; label?: string | undefined },
+async function trackChapterOnSite(request: ChapterRequest, ctx: HandlerContext, completed?: boolean) {
+    const tabId = fromContentScript(ctx) ? ctx.sender?.tab?.id : undefined
+    if (tabId === undefined) return await recordOnSite(request, ctx, () => true, completed)
+    // What a page asks for belongs to the visit its tab is on now: the tab can leave while the chapter page is read.
+    return await onVisit(tabId, request.url, mayCreate => recordOnSite(request, ctx, mayCreate, completed))
+}
+
+type ChapterRequest = { url: string; label?: string | undefined }
+
+async function recordOnSite(
+    request: ChapterRequest,
     ctx: HandlerContext,
-    completed?: boolean
+    mayCreate: () => boolean,
+    completed: boolean | undefined
 ) {
     await learnSiteChapterAddress(new URL(request.url))
     // A chapter on the www twin of a site the user added is recorded under that site, on its own address.
@@ -331,9 +341,7 @@ async function trackChapterOnSite(
     const number = labelNumber ?? pageNumber
     // A page can draw over its panel, so a Mark read from the page adds a new title only when auto-add
     // would have added it on the visit anyway.
-    const onPage = fromContentScript(ctx)
-    const createIfMissing = !onPage || (await getSettings()).autoAdd
-    const mayCreate = await visitMayAdd(onPage ? ctx.sender?.tab?.id : undefined, request.url)
+    const createIfMissing = !fromContentScript(ctx) || (await getSettings()).autoAdd
     // The site may have been removed or switched off while the chapter page or the settings were read.
     if (findSource(parsedUrl)?.manifest.id !== source.manifest.id) return { supported: false as const }
     const tracked = await trackExternalChapter({

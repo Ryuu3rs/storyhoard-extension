@@ -778,6 +778,50 @@ describe("a title removed while a chapter of it stays open", () => {
         expect(await siteTitles()).toEqual([])
     })
 
+    it.each(["closed", "on the front page", "still there"])(
+        "stays removed when that happens while its visit is being read, the tab %s",
+        async where => {
+            await addFromFirstTab()
+            await openIn(THIRD_TAB, `https://${HOST}/manga/other-title/chapter-8`)
+            await settle()
+            closeTab(THIRD_TAB)
+            openTabs.delete(THIRD_TAB)
+            const reading = holdChapterRead("whole chapter")
+            await open()
+            await reading.started()
+            if (where === "closed") {
+                openTabs.delete(SECOND_TAB)
+                closeTab(SECOND_TAB)
+            } else if (where !== "still there") await openIn(SECOND_TAB, `https://${HOST}/`)
+            await remove(SECOND_TITLE)
+            reading.release()
+            await settle()
+            expect(await siteTitles()).toEqual([])
+        }
+    )
+
+    it("stays removed when its visit was waiting for others to be read, and its tab was closed", async () => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, `https://${HOST}/manga/other-title/chapter-8`)
+        await settle()
+        await switchOff()
+        const others = [100, 101, 102]
+        for (const id of others) await openIn(id, `https://${HOST}/manga/shelf-${id}x/chapter-3`)
+        openTabs.delete(SECOND_TAB)
+        closeTab(SECOND_TAB)
+        await openIn(THIRD_TAB, SECOND_URL)
+        const reading = holdChapterRead("whole chapter")
+        await turnOnFromFirstTab()
+        await reading.started()
+        openTabs.delete(THIRD_TAB)
+        closeTab(THIRD_TAB)
+        await remove(SECOND_TITLE)
+        reading.release()
+        await settle()
+        for (const id of others) closeTab(id)
+        expect(await db.manga.toCollection().primaryKeys()).toEqual(others.map(id => `${HOST}:manga:shelf-${id}x`))
+    })
+
     it.each([
         ["before", [SECOND_TAB, THIRD_TAB]],
         ["after", [THIRD_TAB, SECOND_TAB]]
@@ -863,9 +907,29 @@ describe("a title that left the library while its chapter is on screen", () => {
         "is loaded again with only its status told": () => loaded(),
         "reaches its end and is marked read": markRead,
         "still shows its old panel, which reports it": () => panelReport(),
+        "rewrites its fragment twice at once": () => Promise.all([scrollTo("#p4"), scrollTo("#p5")]),
         "is told of again after the worker stopped": async () => {
             await restartWorker()
             await scrollTo("#p5")
+        },
+        "is told of twice while the next worker starts": async () => {
+            let start!: () => void
+            await restartWorker(new Promise<void>(resolve => (start = resolve)))
+            const told = [open(), scrollTo("#p5"), scrollTo("#p6")]
+            await new Promise(resolve => setTimeout(resolve, 5))
+            start()
+            await Promise.all(told)
+        },
+        "is told of after the worker stopped, and closed at once": async () => {
+            await restartWorker()
+            const told = scrollTo("#p5")
+            openTabs.delete(SECOND_TAB)
+            closeTab(SECOND_TAB)
+            await told
+        },
+        "is told of after the worker stopped, and left at once": async () => {
+            await restartWorker()
+            await Promise.all([scrollTo("#p5"), openIn(SECOND_TAB, `https://${HOST}/`)])
         },
         "is there when the site is turned off and on": async () => {
             await switchOff()
@@ -875,6 +939,13 @@ describe("a title that left the library while its chapter is on screen", () => {
             openTabs.delete(SECOND_TAB)
             openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "complete" })
             await replaceTab(THIRD_TAB, SECOND_TAB)
+        },
+        "is woken in a tab of another number after the worker stopped, and rewrites its fragment": async () => {
+            await restartWorker()
+            openTabs.delete(SECOND_TAB)
+            openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "complete" })
+            const url = `${SECOND_URL}#p4`
+            await Promise.all([replaceTab(THIRD_TAB, SECOND_TAB), handleTabUpdated(THIRD_TAB, { url }, { url })])
         }
     }
     const pairs = (speaks: string[]) =>
@@ -931,30 +1002,40 @@ describe("a title that left the library while its chapter is on screen", () => {
         expect(await siteTitles()).toEqual([DETECTED])
     })
 
-    it("stays out on a site whose addresses name the chapter and not the series", async () => {
+    describe("on a site whose addresses name the chapter and not the series", () => {
         const id = "numbers.example"
-        const address = (n: number) => `https://${id}/read/${n}`
         const mangaId = `${id}:manga:quiet-harbor`
-        const series = { id: mangaId, title: "Quiet Harbor", normalizedTitle: "quiet harbor", authors: [] }
-        const manga = {
-            manga: { ...series, status: "unknown", addedAt: 1, updatedAt: 1 },
-            sourceId: id,
-            sourceMangaId: "quiet-harbor",
-            url: `https://${id}/series/quiet-harbor`
-        }
-        const manifest = { id, name: id, domains: [id], languages: ["en"], capabilities: ["chapters"] }
-        sourceRegistry.register({
-            manifest: { ...manifest, requestRateLimit: { requests: 1, intervalMs: 1 }, fixtureVersion: 1 },
-            match: (url: URL) => (url.hostname === id && url.pathname.startsWith("/read/") ? "chapter" : "none"),
-            resolveManga: async () => manga,
-            listChapters: async () => [],
-            resolveChapter: async ({ url }: { url: URL }) => {
-                const sourceChapterId = url.pathname.split("/")[2]!
-                const chapter = { id: `${id}:chapter:${sourceChapterId}`, title: "", url: url.href, language: "en" }
-                return { manga, chapter: { ...chapter, mangaId, sourceId: id, sourceChapterId, sortKey: 1 }, pages: [] }
+        let read = async () => {}
+        beforeEach(() => {
+            read = async () => {}
+            const series = { id: mangaId, title: "Quiet Harbor", normalizedTitle: "quiet harbor", authors: [] }
+            const manga = {
+                manga: { ...series, status: "unknown", addedAt: 1, updatedAt: 1 },
+                sourceId: id,
+                sourceMangaId: "quiet-harbor",
+                url: `https://${id}/series/quiet-harbor`
             }
-        } as unknown as SourceAdapter)
-        try {
+            const manifest = { id, name: id, domains: [id], languages: ["en"], capabilities: ["chapters"] }
+            sourceRegistry.register({
+                manifest: { ...manifest, requestRateLimit: { requests: 1, intervalMs: 1 }, fixtureVersion: 1 },
+                match: (url: URL) => (url.hostname === id && url.pathname.startsWith("/read") ? "chapter" : "none"),
+                resolveManga: async () => manga,
+                listChapters: async () => [],
+                resolveChapter: async ({ url }: { url: URL }) => {
+                    await read()
+                    const sourceChapterId = /\d+/.exec(url.pathname + url.search)![0]
+                    const chapter = { id: `${id}:chapter:${sourceChapterId}`, title: "", url: url.href, language: "en" }
+                    const ids = { mangaId, sourceId: id, sourceChapterId, sortKey: 1 }
+                    return { manga, chapter: { ...chapter, ...ids }, pages: [] }
+                }
+            } as unknown as SourceAdapter)
+        })
+        afterEach(() => sourceRegistry.unregister(id))
+
+        it.each([
+            ["path", (n: number) => `https://${id}/read/${n}`],
+            ["query", (n: number) => `https://${id}/read?no=${n}`]
+        ])("it stays out, and the next chapter adds it, the chapter named by the %s", async (_where, address) => {
             await openIn(SECOND_TAB, address(8812))
             await settle()
             expect(await db.manga.toCollection().primaryKeys()).toEqual([mangaId])
@@ -965,11 +1046,30 @@ describe("a title that left the library while its chapter is on screen", () => {
             await openIn(SECOND_TAB, address(8813))
             await settle()
             expect(await db.manga.toCollection().primaryKeys()).toEqual([mangaId])
-        } finally {
-            sourceRegistry.unregister(id)
-        }
-    })
+        })
 
+        it("it stays out when a Mark read was still being read and the tab was closed", async () => {
+            const url = `https://${id}/read/8812`
+            await openIn(SECOND_TAB, url)
+            await settle()
+            let release!: () => void
+            const reading = new Promise<void>(resolve => (release = resolve))
+            const asked = vi.fn()
+            read = async () => {
+                asked()
+                await reading
+            }
+            const type = "chapter:track" as const
+            const marked = readerHandlers[type]!({ type, url }, fromPage(SECOND_TAB, url))
+            await vi.waitFor(() => expect(asked).toHaveBeenCalled())
+            openTabs.delete(SECOND_TAB)
+            closeTab(SECOND_TAB)
+            await remove(mangaId)
+            release()
+            expect(await marked).toMatchObject({ tracked: false, reason: "not-kept" })
+            expect(await db.manga.count()).toBe(0)
+        })
+    })
     it("goes on being read on the title it was merged into, when that is on the site", async () => {
         await addFromFirstTab()
         await openIn(SECOND_TAB, SECOND_URL)
@@ -1083,8 +1183,9 @@ it("reads a few chapters at once when a site with sixty of them open is turned o
 })
 
 describe("tabs the browser restored when it started", () => {
-    // The browser closes, which ends its session storage, and starts again with the same tabs under other numbers.
-    async function restartBrowser(): Promise<void> {
+    // The browser closes, which ends its session storage, and starts again with the same tabs under other numbers. An
+    // installed or updated extension finds its session storage empty too. Given `ready`, the sites are added after it.
+    async function restartBrowser(ready?: Promise<void>): Promise<void> {
         await settle()
         await fakeBrowser.storage.session.clear()
         const { url } = openTabs.get(SECOND_TAB)!
@@ -1093,7 +1194,11 @@ describe("tabs the browser restored when it started", () => {
         vi.resetModules()
         run(await loadBackground())
         void startVisits()
-        await beginUserSourcesInit(() => resyncStoredArchProfiles())
+        const registered = beginUserSourcesInit(async () => {
+            await ready
+            await resyncStoredArchProfiles()
+        })
+        if (!ready) await registered
     }
     const restored = async (url = SECOND_URL) => {
         await handleTabUpdated(THIRD_TAB, { url, status: "loading" }, { url })
@@ -1128,6 +1233,109 @@ describe("tabs the browser restored when it started", () => {
         await restartBrowser()
         await restored()
         expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ lastReadChapterNumber: 9 })
+    })
+
+    it("do not bring back a title removed before when they are told of twice at once", async () => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        await remove(SECOND_TITLE)
+        let start!: () => void
+        await restartBrowser(new Promise<void>(resolve => (start = resolve)))
+        const told = [restored(), restored(`${SECOND_URL}#p4`)]
+        await new Promise(resolve => setTimeout(resolve, 5))
+        start()
+        await Promise.all(told)
+        expect(await siteTitles()).toEqual([])
+    })
+
+    // A browser started by a chapter link, or an extension just installed or updated: nobody removed anything.
+    it("add a title nobody removed, on an added site, however the reader goes on", async () => {
+        await addFromFirstTab()
+        for (const goesOn of [
+            () => restored(),
+            () =>
+                readerHandlers["chapter:track"]!(
+                    { type: "chapter:track", url: SECOND_URL },
+                    fromPage(THIRD_TAB, SECOND_URL)
+                )
+        ]) {
+            openTabs.set(SECOND_TAB, { url: SECOND_URL, status: "loading" })
+            await restartBrowser()
+            await goesOn()
+            await settle()
+            expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ lastReadChapterNumber: 9 })
+            await db.manga.delete(SECOND_TITLE)
+        }
+    })
+
+    it.each([{}, { markRead: true }])(
+        "add a title nobody removed, on a site never added, reported %o",
+        async report => {
+            openTabs.set(SECOND_TAB, { url: SECOND_URL, status: "complete" })
+            await restartBrowser()
+            await restored()
+            expect(panelOn(THIRD_TAB)).toBe("detected")
+            const type = "work:track-detected" as const
+            const answer = readerHandlers[type]!({ type, url: SECOND_URL, ...report }, fromPage(THIRD_TAB, SECOND_URL))
+            expect(await answer).toMatchObject({ tracked: true })
+        }
+    )
+
+    it("list their chapter on a title in the library with mark read on visit off", async () => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, `https://${HOST}/manga/other-title/chapter-8`)
+        await settle()
+        settings.markReadOnVisit = false
+        openTabs.set(SECOND_TAB, { url: SECOND_URL, status: "loading" })
+        await restartBrowser()
+        await restored()
+        expect(await db.chapters.where("url").equals(SECOND_URL).count()).toBe(1)
+    })
+
+    it("do not count for a chapter opened from one of them while the added sites are not there yet", async () => {
+        const series = `https://${HOST}/manga/other-title`
+        await addFromFirstTab()
+        openTabs.set(SECOND_TAB, { url: series, status: "complete" })
+        let start!: () => void
+        await restartBrowser(new Promise<void>(resolve => (start = resolve)))
+        const told = [handleTabUpdated(THIRD_TAB, { url: series, status: "loading" }, { url: series })]
+        await new Promise(resolve => setTimeout(resolve, 5))
+        openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "loading" })
+        told.push(restored())
+        start()
+        await Promise.all(told)
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+    })
+
+    it.each([
+        ["moves its title", true],
+        ["is added", false]
+    ])("hold a chapter opened while its site was off, which %s when that is turned on", async (_what, isKept) => {
+        await addFromFirstTab()
+        if (isKept) await openIn(SECOND_TAB, `https://${HOST}/manga/other-title/chapter-8`)
+        await settle()
+        await switchOff()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await restartBrowser()
+        await restored()
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ lastReadChapterNumber: 9 })
+    })
+
+    it("are not read again when the site they were read on is turned off and on", async () => {
+        const { setReadingStatus } = await import("../../core/repositories/titles")
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        await setReadingStatus(SECOND_TITLE, "dropped")
+        await switchOff()
+        await restartBrowser()
+        openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "complete" })
+        await turnOnFromFirstTab()
+        await settle()
+        expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ readingStatus: "dropped" })
     })
 
     it("do not count against a tab opened after the start", async () => {
