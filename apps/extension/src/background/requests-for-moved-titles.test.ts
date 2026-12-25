@@ -7,7 +7,7 @@ import type { RuntimeRequest } from "../runtime"
 vi.stubGlobal("browser", fakeBrowser)
 
 const { db } = await import("../core/db/database")
-const { noteMovedTitles } = await import("../features/account-sync/account")
+const { getTombstones, noteMovedTitles } = await import("../features/account-sync/account")
 const { answerRequest, handlers } = await import("./dispatch")
 
 const OLD = "detected:reader.example:manga:harbor"
@@ -85,6 +85,40 @@ describe("a request that names a title by the id it had before it moved", () => 
         await db.manga.put(title(NEW, { rating: 5 }))
         await ask({ type: "library:merge", primaryId: NEW, loserIds: [OLD] })
         expect(await db.manga.toArray()).toEqual([expect.objectContaining({ id: NEW, rating: 5 })])
+    })
+
+    it("follows a title that moved more than once, and stops where the moves lead back", async () => {
+        const newest = "other.example:manga:h"
+        await noteMovedTitles([
+            [OLD, NEW],
+            [NEW, newest]
+        ])
+        await db.manga.put(title(newest))
+        await ask({ type: "library:rate", mangaId: OLD, rating: 4 })
+        expect(await db.manga.toArray()).toEqual([expect.objectContaining({ id: newest, rating: 4 })])
+        await db.manga.clear()
+        await noteMovedTitles([[newest, OLD]])
+        await expect(ask({ type: "library:rate", mangaId: OLD, rating: 4 })).rejects.toThrow("not in your library")
+    })
+
+    it("removes the title when it is the same series under its site now", async () => {
+        await noteMovedTitles([[OLD, NEW]])
+        await db.manga.bulkPut([title(NEW, { mangaUrl: "https://reader.example/manga/harbor" }), title("other")])
+        await ask({ type: "library:remove", mangaId: OLD })
+        expect(await db.manga.toArray()).toEqual([title("other")])
+    })
+
+    it.each([
+        ["a catalog copy", "anilist:manga:555"],
+        ["a title merged by hand", "other.example:manga:h"],
+        ["another detected title of the site", "detected:reader.example:manga:harbour"]
+    ])("removes nothing when %s went into another title", async (_what, id) => {
+        const kept = title(NEW, { mangaUrl: "https://reader.example/manga/harbor", rating: 5 })
+        await noteMovedTitles([[id, NEW]])
+        await db.manga.put(kept)
+        await ask({ type: "library:remove", mangaId: id })
+        expect(await db.manga.toArray()).toEqual([kept])
+        expect(await getTombstones()).toEqual({})
     })
 
     it("is answered for the new id in a list of titles too", async () => {

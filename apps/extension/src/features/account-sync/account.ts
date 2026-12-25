@@ -3,6 +3,7 @@ import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
 import { detectedSourceIdFor } from "../../core/chapter-urls"
+import { movesOf } from "../../core/repositories/backups"
 import { setTimesBack } from "../../core/repositories/shadows"
 import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
@@ -295,15 +296,22 @@ export async function noteMovedTitles(moves: readonly (readonly [mangaId: string
 }
 
 // The ids that titles have now, by the ones they had. A page or a reader keeps the one a title had when it was opened.
-export async function movedIds(mangaIds: readonly string[]): Promise<Map<string, string>> {
-    if (mangaIds.length === 0) return new Map()
+// `sameSeries` leaves out the copies that went into another title: only a detected one that is under its site now counts.
+export async function movedIds(
+    mangaIds: readonly string[],
+    { sameSeries = false }: { sameSeries?: boolean } = {}
+): Promise<Map<string, string>> {
+    const now = new Map<string, string>()
+    if (mangaIds.length === 0) return now
     const here = await db.manga.bulkGet([...mangaIds])
     const gone = mangaIds.filter((_, i) => !here[i])
-    if (gone.length === 0) return new Map()
+    if (gone.length === 0) return now
     const moved = await getMovedTitles()
-    const moves = gone.flatMap(id => (moved[id] ? [[id, moved[id]] as const] : []))
-    const there = await db.manga.bulkGet(moves.map(([, to]) => to))
-    return new Map(moves.filter((_, i) => there[i]))
+    for (const id of gone) {
+        const title = (await db.manga.bulkGet([...movesOf(id, moved)])).find(row => row !== undefined)
+        if (title && (!sameSeries || detectedIdOf(title) === id)) now.set(id, title.id)
+    }
+    return now
 }
 
 // The source a title's site has, or would have, on a device that only detected it.

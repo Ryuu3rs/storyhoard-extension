@@ -1337,6 +1337,21 @@ describe("a title with no site on A and with one on B", () => {
         const ended = everywhere(HARBOR_ON_SITE, "categories", a, b, c)
         return { right: all(ended, ["Favourites", "Shelf", "Weekly"]), ended }
     })
+    for (const how of ["the sync joined", "the reader merged"]) {
+        scenario(`Remove on a page still open on a copy ${how} into it leaves the title`, async random => {
+            const mine = { ...named, rating: 5, lastReadChapterNumber: 90 }
+            const [a, b] = (await sharing(["A", "B"], title("y"), title(HARBOR_ON_SITE, mine))) as [Device, Device]
+            await on(b, () => (tick(), db.manga.put(catalogTitle(named))))
+            if (how === "the reader merged") await merge(b, HARBOR_ON_SITE, CATALOG)
+            else await sync(b)
+            const joined = titlesOf(b).length === 2
+            await on(b, () => (tick(), answerRequest({ type: "library:remove", mangaId: CATALOG }, {} as never)))
+            for (const step of shuffled([() => sync(a), () => sync(b)], random)) await step()
+            await syncTimes(2, a, b)
+            const ended = [titlesEverywhere(a, b), everywhere(HARBOR_ON_SITE, "rating", a, b)]
+            return { right: joined && all(ended[0]!, [HARBOR_ON_SITE]) && all(ended[1]!, 5), ended }
+        })
+    }
     scenario(
         "under two ids with one AniList number is one title when both were sent",
         async random => {

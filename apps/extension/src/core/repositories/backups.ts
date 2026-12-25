@@ -638,7 +638,8 @@ export type AccountSide = {
 
 const NO_ACCOUNT: AccountSide = { parked: {}, parkedMoves: {}, moved: {} }
 
-function movesOf(mangaId: string, moved: Readonly<Record<string, string>>): Set<string> {
+// The ids a title that moved went on under, one after the other.
+export function movesOf(mangaId: string, moved: Readonly<Record<string, string>>): Set<string> {
     const seen = new Set<string>()
     for (let next = moved[mangaId]; next !== undefined && !seen.has(next); next = moved[next]) seen.add(next)
     return seen

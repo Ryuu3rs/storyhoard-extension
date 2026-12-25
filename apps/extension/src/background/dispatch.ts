@@ -64,7 +64,9 @@ async function withCurrentIds(request: RuntimeRequest): Promise<RuntimeRequest> 
         picks?: { mangaId: string }[]
     }
     const lists = [...(loserIds ?? []), ...(mangaIds ?? []), ...(picks ?? []).map(pick => pick.mangaId)]
-    const moved = await movedIds([...(mangaId ? [mangaId] : []), ...(primaryId ? [primaryId] : []), ...lists])
+    const ids = [...(mangaId ? [mangaId] : []), ...(primaryId ? [primaryId] : []), ...lists]
+    // Remove on a page of a copy that went into another title means that copy, which is gone, and never the title.
+    const moved = await movedIds(ids, { sameSeries: request.type === "library:remove" })
     if (moved.size === 0) return request
     const now = (id: string) => moved.get(id) ?? id
     return {
