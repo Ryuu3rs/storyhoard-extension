@@ -101,7 +101,7 @@ async function referenceCreateBackup(reason: LibraryBackup["reason"], now: numbe
 }
 
 async function referenceListBackups(): Promise<BackupSummary[]> {
-    const all = await db.backups.orderBy("createdAt").reverse().toArray()
+    const all = (await db.backups.orderBy("createdAt").toArray()).sort((a, b) => b.id! - a.id!)
     return all.map(b => ({ id: b.id!, createdAt: b.createdAt, reason: b.reason }))
 }
 

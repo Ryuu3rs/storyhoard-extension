@@ -672,32 +672,54 @@ export async function foldVisitRows(
     )
 }
 
-// Linking a title to another site by hand leaves the rows of its old one. Each moves onto the listed row of the same
-// number with its progress and history. One the list lacks goes, as with Change source, unless it was read. Must run
+// Rows of a title that do not belong to its list (`listed`): each moves onto the listed row of the same number with its
+// progress and history, and one the list lacks goes unless it was read. `isRead` says which count as read without
+// progress or history of their own. Returns the rows that stay. Must run inside a transaction over chapters, manga,
+// progress and historyEvents.
+export async function foldRowsOnto(
+    title: LibraryManga,
+    old: readonly ChapterRecord[],
+    listed: readonly ChapterRecord[],
+    isRead: (row: ChapterRecord) => boolean = () => false
+): Promise<ChapterRecord[]> {
+    if (old.length === 0) return []
+    const listedByNumber = new Map(listed.filter(c => isNumberedChapter(c.sortKey)).map(c => [c.sortKey, c.id]))
+    const moves = new Map<string, string>()
+    const unlisted: ChapterRecord[] = []
+    for (const row of old) {
+        const target = listedByNumber.get(row.sortKey)
+        if (target === undefined) unlisted.push(row)
+        else moves.set(row.id, target)
+    }
+    const ids = unlisted.map(row => row.id)
+    const progress = await db.progress.bulkGet(ids)
+    const read = new Set(progress.flatMap(row => row?.chapterId ?? []))
+    for (const event of await db.historyEvents.where("chapterId").anyOf(ids).toArray()) read.add(event.chapterId)
+    const stays = (row: ChapterRecord) => row.id === title.lastReadChapterId || read.has(row.id) || isRead(row)
+    await trackTitles(
+        [title.id],
+        async () => {
+            await db.chapters.bulkDelete(unlisted.filter(row => !stays(row)).map(row => row.id))
+            await moveChapterRows(title, moves)
+        },
+        ["chapters", "progress", "historyEvents"]
+    )
+    return unlisted.filter(stays)
+}
+
+// Linking a title to another site by hand leaves the rows of its old one. They go as with Change source. Must run
 // inside a transaction over chapters, manga, progress and historyEvents.
 async function dropOldSiteRows(
     title: LibraryManga,
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const old = stored.filter(row => isOnAnotherSite(title, row))
-    if (old.length === 0) return
-    const listedByNumber = new Map(listed.filter(c => isNumberedChapter(c.sortKey)).map(c => [c.sortKey, c.id]))
-    const moves = new Map<string, string>()
-    const unread: string[] = []
-    for (const { id, sortKey } of old) {
-        const target = listedByNumber.get(sortKey)
-        if (target !== undefined) moves.set(id, target)
-        else if (
-            id !== title.lastReadChapterId &&
-            sortKey > (title.lastReadChapterNumber ?? -1) &&
-            !(await db.progress.get(id)) &&
-            !(await db.historyEvents.where("chapterId").equals(id).count())
-        )
-            unread.push(id)
-    }
-    await db.chapters.bulkDelete(unread)
-    await trackTitles([title.id], () => moveChapterRows(title, moves), ["chapters", "progress", "historyEvents"])
+    await foldRowsOnto(
+        title,
+        stored.filter(row => isOnAnotherSite(title, row)),
+        listed,
+        row => row.sortKey <= (title.lastReadChapterNumber ?? -1)
+    )
 }
 
 // The listed parts of a chapter the title holds under the whole number: chapters it had already, not new ones.
