@@ -120,6 +120,38 @@ describe("Update now", { timeout: 60_000 }, () => {
         expect(events).toEqual(["answered", "answered", "reload"])
     })
 
+    const holdPages = () => {
+        const load = globalThis.fetch
+        let release = () => {}
+        const loaded = new Promise<void>(resolve => (release = resolve))
+        vi.stubGlobal("fetch", async (...request: Parameters<typeof fetch>) => {
+            await loaded
+            return load(...request)
+        })
+        return release
+    }
+    const next = site.at(site.before[1]![0])
+    const work: [string, () => () => void, (worker: WholeWorker) => Promise<unknown>][] = [
+        ["a chapter visit that has just begun", hold, worker => worker.visit(next)],
+        ["a chapter visit whose page is still being read", holdPages, worker => worker.visit(next)],
+        ["a sync an alarm began", holdPages, worker => worker.tell("alarms.onAlarm", { name: "account-sync" })]
+    ]
+    it.each(work)("waits for %s", async (_name, holdBack, begin) => {
+        const worker = await start()
+        await worker.visit(url)
+        await worker.add(url)
+        await worker.ask({ type: "account:link", token: "made-up-token" })
+        await worker.tell(...arrive)
+        const release = holdBack()
+        await begin(worker)
+        expect(await worker.ask(INSTALL)).toEqual({ started: false })
+        expect(reload).not.toHaveBeenCalled()
+
+        release()
+        expect(await worker.ask(INSTALL)).toEqual({ started: true })
+        expect(reload).toHaveBeenCalledTimes(1)
+    })
+
     it("stops a running check at the next title and waits for its end", async () => {
         const others = [siteOf("plain", "second"), siteOf("plain", "third"), siteOf("plain", "fourth")]
         const pages = webOf([site, ...others], () => site.before)

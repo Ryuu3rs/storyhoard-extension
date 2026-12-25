@@ -106,6 +106,29 @@ describe("when Firefox is about to stop the idle background", { timeout: 60_000 
         expect(reload).toHaveBeenCalledTimes(1)
     })
 
+    // Firefox takes the stop back when a chapter is opened or a button in the panel is pressed meanwhile.
+    it.each(["notifications.getAll", "runtime.getContexts"])(
+        "leaves alone what comes in while it asks %s, and installs at the next stop",
+        async question => {
+            let comesIn = () => {}
+            const answer = (browserApis as Record<string, unknown>)[question] as (() => Promise<unknown>) | undefined
+            const worker = await start({
+                [question]: async () => {
+                    comesIn()
+                    return (await answer?.()) ?? {}
+                }
+            })
+            await worker.tell(...arrive)
+            comesIn = () => void worker.tell("runtime.onSuspendCanceled")
+            await worker.sleeps()
+            expect(reload).not.toHaveBeenCalled()
+
+            comesIn = () => {}
+            await worker.sleeps()
+            expect(reload).toHaveBeenCalledTimes(1)
+        }
+    )
+
     it("does not reload when the update could not be noted", async () => {
         const worker = await start()
         const set = vi.spyOn(fakeBrowser.storage.session, "set").mockRejectedValue(new Error("full"))

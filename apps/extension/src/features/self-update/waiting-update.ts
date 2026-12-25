@@ -12,15 +12,24 @@ export async function waitingUpdate(): Promise<string | undefined> {
     return typeof version === "string" ? version : undefined
 }
 
+let stopping = false
+
+// Firefox takes the stop back when something comes in meanwhile: a chapter is opened, a button in the panel is pressed.
+export function stopTakenBack(): void {
+    stopping = false
+}
+
 // Firefox installs a held back update only on a reload or when the browser restarts. This runs when it is about to stop
-// the idle background: what still runs then ends in the same second anyway. A reload would close an open StoryHoard page
-// and lose what is typed there, so with one open, or when that cannot be told, the next sleep tries again. So it does
-// while a hidden tab of ours is open: a reload forgets which tabs are ours, and nothing would close that one.
+// the idle background: what still runs then ends in the same second anyway, unless the stop is taken back. A reload
+// would close an open StoryHoard page and lose what is typed there, so with one open, or when that cannot be told, the
+// next sleep tries again. So it does while a hidden tab of ours is open: a reload forgets which tabs are ours, and
+// nothing would close that one.
 export async function installBeforeSleep(hiddenTabOpen: () => boolean, keepNotice: () => Promise<void>): Promise<void> {
+    stopping = true
     if (!(await waitingUpdate())) return
     await keepNotice()
     const open = await browser.runtime.getContexts({})
-    if (hiddenTabOpen() || open.some(({ contextType }) => contextType !== "BACKGROUND")) return
+    if (!stopping || hiddenTabOpen() || open.some(({ contextType }) => contextType !== "BACKGROUND")) return
     browser.runtime.reload()
 }
 
@@ -29,15 +38,16 @@ const LOOKS = 60
 const REOPEN_KEY = "reopenAfterUpdate"
 const REOPEN_WITHIN_MS = 10 * 60_000
 
-let answering = 0
+let busy = 0
 
-// Counts the requests of the pages that are not answered yet: an import, a restore or a sync is one of them.
-export async function whileAnswering<T>(run: () => Promise<T>): Promise<T> {
-    answering++
+// Counts the work a reload would cut off: what a page asked for and is not answered yet (an import, a restore, a sync),
+// a chapter visit that is being recorded, and what an alarm began.
+export async function whileBusy<T>(run: () => Promise<T>): Promise<T> {
+    busy++
     try {
         return await run()
     } finally {
-        answering--
+        busy--
     }
 }
 
@@ -48,7 +58,7 @@ export async function installNow(
     keepNotice: () => Promise<void>
 ): Promise<{ started: boolean }> {
     if (!(await waitingUpdate())) return { started: false }
-    for (let looks = 1; stopLongWork() || answering > 0; looks++) {
+    for (let looks = 1; stopLongWork() || busy > 0; looks++) {
         if (looks > LOOKS) return { started: false }
         await new Promise(resolve => setTimeout(resolve, LOOK_AGAIN_MS))
     }

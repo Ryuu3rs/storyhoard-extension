@@ -72,7 +72,13 @@ import { runAccountSync } from "../src/features/account-sync/account-handlers"
 import { runAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
-import { installBeforeSleep, noteWaitingUpdate, reopenAfterUpdate, whileAnswering } from "../src/features/self-update"
+import {
+    installBeforeSleep,
+    noteWaitingUpdate,
+    reopenAfterUpdate,
+    stopTakenBack,
+    whileBusy
+} from "../src/features/self-update"
 import { handlers } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
@@ -117,7 +123,7 @@ function answerMessage(message: unknown, sender: HandlerContext["sender"]): Prom
             const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
             const run = () => (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
             // "Update now" waits for every other request, so it must not wait for itself.
-            const data = await (request.type === "extension-update:install" ? run() : whileAnswering(run))
+            const data = await (request.type === "extension-update:install" ? run() : whileBusy(run))
             if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
             return success(data)
         } catch (error) {
@@ -257,11 +263,12 @@ export default defineBackground(() => {
     // Chromium installs it by itself once no StoryHoard page is open and the worker has stopped. Firefox waits for the
     // promise this listener returns before it stops the background.
     if (import.meta.env.BROWSER === "firefox")
-        void startStep("suspend listener", () =>
+        void startStep("suspend listener", () => {
             browser.runtime.onSuspend.addListener(() =>
                 startStep("install before sleep", () => installBeforeSleep(hiddenTabOpen, keepNotice))
             )
-        )
+            browser.runtime.onSuspendCanceled.addListener(stopTakenBack)
+        })
 
     void startStep("install listener", () =>
         browser.runtime.onInstalled.addListener(details => {
@@ -352,7 +359,7 @@ export default defineBackground(() => {
             // try) would otherwise surface as an unhandled promise rejection. Wrap each uniformly
             // so one flaky read is logged, not thrown into the SW's global handler.
             const guard = (name: string, run: () => Promise<unknown>) =>
-                void run().catch(error => console.error(`[StoryHoard] Scheduled ${name} crashed`, error))
+                void whileBusy(run).catch(error => console.error(`[StoryHoard] Scheduled ${name} crashed`, error))
             if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
                 guard("update check", checkScheduledUpdates)
             if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
@@ -399,7 +406,7 @@ export default defineBackground(() => {
     // internally.
     void startStep("tab update listener", () =>
         listenForTabUpdates((tabId, changeInfo, tab) => {
-            void handleTabUpdated(tabId, changeInfo, tab).catch(error => {
+            void whileBusy(() => handleTabUpdated(tabId, changeInfo, tab)).catch(error => {
                 console.warn("[StoryHoard] Tab update handling failed", error)
             })
         })

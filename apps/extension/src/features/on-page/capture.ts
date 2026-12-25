@@ -49,6 +49,7 @@ import {
     visitTo
 } from "../sources"
 import { getSettings } from "../../settings"
+import { whileBusy } from "../self-update"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
 import { nameAsOnceCut, seriesNameFromPage, type PageNameSignals } from "./series-name"
@@ -71,7 +72,7 @@ export function inBackground(work: Promise<void>): void {
     const done = () => {
         backgroundWork.delete(work)
     }
-    void work.then(done, done)
+    void whileBusy(() => work).then(done, done)
 }
 
 // Resolves once that work has finished, including work it started in turn.
