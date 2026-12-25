@@ -1020,6 +1020,16 @@ describe("a detected title moves under its site", () => {
         return { right: ended.every((values, i) => all(values, wanted[i])), ended }
     })
 
+    scenario("its last chapter opened again after the move is one read chapter", async (random, seed) => {
+        const { b } = await movedWhileBReads(random)
+        const addsItself = seed % 2 === 1
+        await (addsItself ? addSite(b) : sync(b))
+        await openHarbor(b, addsItself, 4)
+        const events = b.stores["historyEvents"] as { type: string }[]
+        const finished = events.filter(({ type }) => type === "completed").length
+        return ends([finished, b.stores["progress"]!.length], 3)
+    })
+
     scenario("removed from a page open on the old copy it is gone everywhere", async random => {
         const { a, b, settle } = await movedWhileBReads(random)
         await sync(b)
