@@ -262,12 +262,19 @@ async function draftFor(signals: CaptureSignals, upgrade: { id: string; name: st
     return { ...draft, profile: { ...draft.profile, id: upgrade.id, name: upgrade.name } }
 }
 
+const MISSING_DETAIL = /status (?:404|410)\b/
 const BLOCKED_DETAIL = /status (?:401|403|429|5\d\d)|request failed|timed out|redirected|\btab\b|disallowed/i
 
 // A specific reason for a failed live check, so the user knows whether to retry, try another page,
 // or give up on the site.
 function describeProbeFailure(report: ProbeReport | undefined): SourceAddResult {
     const failed = report?.stages.filter(stage => !stage.ok) ?? []
+    if (failed.some(stage => stage.stage === "series" && MISSING_DETAIL.test(stage.detail))) {
+        return fail(
+            "unverified",
+            "The site has no page for this title where its address says it is, so the site can't be added yet. Open a chapter of another title and try again."
+        )
+    }
     if (!report || failed.some(stage => BLOCKED_DETAIL.test(stage.detail))) {
         return fail(
             "blocked",

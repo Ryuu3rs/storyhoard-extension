@@ -882,9 +882,12 @@ function titleCase(s: string): string {
         .join(" ")
 }
 
+// Some sites put a whole advertisement in og:site_name.
+const LONGEST_SITE_NAME = 60
+
 // A site's display name: og:site_name when present, else the registrable label of the host.
 function siteDisplayName(signals: CaptureSignals, host: string): string {
-    const fromMeta = signals.ogSiteName?.trim()
+    const fromMeta = [...(signals.ogSiteName?.trim() ?? "")].slice(0, LONGEST_SITE_NAME).join("").trim()
     if (fromMeta) return fromMeta
     const labels = host.replace(/^www\./, "").split(".")
     // Skip a second-level registry label (foo.co.uk -> "foo", not "Co").

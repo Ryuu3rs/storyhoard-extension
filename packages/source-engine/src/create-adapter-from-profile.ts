@@ -141,6 +141,12 @@ function firstCapture(pattern: string, html: string, named?: string): string | u
     return m[1]
 }
 
+// Item patterns take either quote for the end of an address, so an apostrophe in one ("the-hero's-tale") is kept out of
+// their way under a character no address has.
+const APOSTROPHE = "\u0001"
+const hidingApostrophes = (html: string): string =>
+    html.replace(/\bhref\s*=\s*"[^"<>]*"/gi, link => link.replace(/'|&(?:#0*39|#x0*27|apos);/gi, APOSTROPHE))
+
 function* globalMatches(pattern: string, html: string): Generator<RegExpExecArray> {
     const re = new RegExp(pattern, new RegExp(pattern).flags.includes("g") ? undefined : "g")
     let m: RegExpExecArray | null
@@ -354,16 +360,16 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
         // ("Read first", "Latest") are skipped.
         const itemPattern = (textNumbered ? (list.itemTextPattern ?? list.itemPattern) : list.itemPattern).replaceAll(
             "{slug}",
-            () => slugPattern(slug)
+            () => slugPattern(slug).replaceAll("'", `['${APOSTROPHE}]`)
         )
         const chapters: SourceChapter[] = []
-        const items: RegExpExecArray[] = []
-        for (const m of globalMatches(itemPattern, html)) {
-            if (items.push(m) === MAX_ITEMS_PER_PAGE) break
+        const items: { m: RegExpExecArray; chapterUrl: string }[] = []
+        for (const m of globalMatches(itemPattern, hidingApostrophes(html))) {
+            const chapterUrl = m.groups?.chapterUrl?.replaceAll(APOSTROPHE, "'") ?? ""
+            if (items.push({ m, chapterUrl }) === MAX_ITEMS_PER_PAGE) break
         }
-        const halfOf = halvesByEnding(items.map(m => m.groups?.chapterUrl ?? ""))
-        for (const m of items) {
-            const chapterUrl = m.groups?.chapterUrl
+        const halfOf = halvesByEnding(items.map(({ chapterUrl }) => chapterUrl))
+        for (const { m, chapterUrl } of items) {
             const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
             if (!ownUrl) continue
             const read = textNumbered
