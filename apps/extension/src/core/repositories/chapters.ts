@@ -1,5 +1,6 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import {
+    chapterNumberKey,
     halvesByEnding,
     isNumberedChapter,
     isPlainerAddress,
@@ -201,11 +202,17 @@ async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> 
         : visited
 }
 
+// A chapter's id with its number written one way: a site can link chapter 10 as "010" and "10.0" too.
+function oneSpelling({ id, sortKey }: ChapterRecord): string {
+    const at = id.lastIndexOf(":") + 1
+    return Number(id.slice(at)) === sortKey ? id.slice(0, at) + chapterNumberKey(id.slice(at)) : id
+}
+
 // Chapters read as whole numbers, each under the row the title already holds it by when that can be a real half or part
 // ("chapter-12-5-the-extra", see misreadFrom) or its own rows show that the words after the number are the site's (see
 // halvesByEnding), and the list has no other chapter with that number. A visit without a list (`listed` is empty) moves
-// one row it is about, so there the row has to be a real half (see realHalfOf). Every list and visit goes through this
-// before it is stored.
+// one row it is about, so there the row has to be a real half (see realHalfOf). A number the title holds written another
+// way keeps the id it has. Every list and visit goes through this before it is stored.
 export function underTheirHalves<T extends ChapterRecord>(
     chapters: readonly T[],
     stored: readonly ChapterRecord[],
@@ -226,11 +233,14 @@ export function underTheirHalves<T extends ChapterRecord>(
         const title = chapter.title.replace(new RegExp(`^Ch\\.${chapter.sortKey}(?!\\d)`), `Ch.${half}`)
         return { id: chapter.id.replace(/\d+$/, half), sortKey: Number(half), title }
     }
+    const ids = new Set(stored.map(row => row.id))
+    const spelled = new Map(stored.map(row => [oneSpelling(row), row.id]))
     return chapters.map(chapter => {
         const half = heldAs(chapter) ?? asHalf(chapter)
-        return half && !numbers.has(half.sortKey)
-            ? { ...chapter, id: half.id, sortKey: half.sortKey, title: half.title }
-            : chapter
+        if (half && !numbers.has(half.sortKey))
+            return { ...chapter, id: half.id, sortKey: half.sortKey, title: half.title }
+        const id = ids.has(chapter.id) ? undefined : spelled.get(oneSpelling(chapter))
+        return id ? { ...chapter, id } : chapter
     })
 }
 
@@ -618,7 +628,8 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
 }
 
 // A chapter the user opened was recorded from the visit under its own id, and a title moved over from a
-// detected site keeps the ids it had there; the same chapter in a source's list has another. Fold those rows
+// detected site keeps the ids it had there; the same chapter in a source's list has another. So has one an older
+// release stored once for each way the site writes its number (see oneSpelling). Fold those rows
 // into the list row for the same number, so a chapter is one row, carrying the progress and history the visit
 // made, and the title's read position keeps pointing at a row that exists. A visit to one part of a chapter that was
 // filed under the whole number goes to that part, and so does the read position when it was that whole number: one the
@@ -633,14 +644,18 @@ export async function foldVisitRows(
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const visits = stored.filter(
-        chapter =>
-            (isVisitRow(chapter.id) || chapter.id.startsWith(DETECTED_SOURCE_PREFIX)) &&
-            isNumberedChapter(chapter.sortKey)
-    )
-    if (visits.length === 0) return
-    const numbers = new Set(listed.map(chapter => chapter.sortKey))
+    const ids = new Set(listed.map(chapter => chapter.id))
+    const spelled = new Map(listed.map(chapter => [oneSpelling(chapter), chapter.id]))
     const moves = new Map<string, string>()
+    const visits = stored.filter(chapter => {
+        const twin = ids.has(chapter.id) ? undefined : spelled.get(oneSpelling(chapter))
+        if (twin) moves.set(chapter.id, twin)
+        else if (isVisitRow(chapter.id) || chapter.id.startsWith(DETECTED_SOURCE_PREFIX))
+            return isNumberedChapter(chapter.sortKey)
+        return false
+    })
+    if (visits.length + moves.size === 0) return
+    const numbers = new Set(listed.map(chapter => chapter.sortKey))
     let readTo: ChapterRecord | undefined
     for (const visit of visits) {
         const part = listed.find(chapter => isPartFiledWhole(visit, chapter))

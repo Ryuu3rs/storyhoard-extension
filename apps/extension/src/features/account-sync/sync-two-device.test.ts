@@ -6686,6 +6686,83 @@ describe("a site's list that ends below the chapter one device read", () => {
     )
 })
 
+describe("a chapter the site links as 10, 010 and 10.0, on two devices", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const chapter = (written: string) => ({
+        id: `demo:chapter:m:${written}`,
+        mangaId: id,
+        sourceId: "demo",
+        title: `Ch.${written}`,
+        url: `${series}/chapter-${written}`,
+        sortKey: Number(written)
+    })
+    it.each(["10", "010", "10.0"].flatMap(now => SEEDS.map(seed => ({ now, seed }))))(
+        "is one read chapter on both, listed as $now (seed $seed)",
+        async ({ now, seed }) => {
+            const [a, b] = await startWith(
+                title(id, {
+                    ...{ sourceMangaId: "m", mangaUrl: series, latestChapterNumber: 10 },
+                    ...{ lastReadChapterNumber: 9, lastReadAt: 1 }
+                })
+            )
+            // As an older release stored them, each read on one of the devices.
+            for (const [device, read] of [
+                [a, "010"],
+                [b, "10.0"]
+            ] as const)
+                await on(device, async () => {
+                    await db.chapters.bulkPut(["9", "10", "010", "10.0"].map(chapter))
+                    const mark = { mangaId: id, chapterId: chapter(read).id }
+                    await db.progress.put({ ...mark, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 5 })
+                    await db.historyEvents.add({ ...mark, type: "completed", occurredAt: 5 })
+                    await db.manga.update(id, { lastReadChapterId: mark.chapterId, latestChapterId: mark.chapterId })
+                })
+            const check = (device: Device) =>
+                on(device, async () => {
+                    tick()
+                    const result = await applyUpdateCheckResult({
+                        mangaId: id,
+                        chapters: ["9", now].map(chapter),
+                        latest: chapter(now),
+                        previousLatestChapterId: undefined,
+                        previousLatestChapterNumber: 10,
+                        profileListed: true
+                    })
+                    expect(result).toMatchObject({ advanced: false, stoppedShort: false })
+                })
+            const visit = (device: Device, written: string) =>
+                on(device, () => {
+                    tick()
+                    return trackExternalChapter({
+                        ...{ url: chapter(written).url, sourceId: "demo", number: 10, createIfMissing: false },
+                        mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                    })
+                })
+            const steps = [
+                ...[() => check(a), () => check(b), () => visit(a, "10.0"), () => visit(b, "010")],
+                ...[() => sync(a), () => sync(b), () => sync(a)]
+            ]
+            for (const step of shuffle(steps, rng(seed))) await step()
+            for (const device of [a, b]) await check(device)
+            await converge(a, b)
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+                expect(row).toMatchObject({ lastReadChapterNumber: 10, latestChapterNumber: 10 })
+                expect(row?.latestResetAt ?? row?.progressResetAt ?? undefined).toBeUndefined()
+            }
+            for (const device of [a, b]) {
+                const { chapters, progress, historyEvents } = device.reading as Record<string, any[]>
+                expect(chapters!.map(row => row.sortKey).toSorted((x, y) => x - y)).toEqual([9, 10])
+                const ten = chapters!.find(row => row.sortKey === 10).id
+                expect(progress!.map(row => [row.chapterId, row.completed])).toEqual([[ten, true]])
+                expect(new Set(historyEvents!.map(event => event.chapterId))).toEqual(new Set([ten]))
+                expect(device.manga[0]!.lastReadChapterId).toBe(ten)
+                await settled(device)
+            }
+        }
+    )
+})
+
 describe("the two-device harness", () => {
     // A test that times out leaves its sync running. Under CI load one did, and every test after it found the
     // account sync still busy and pulled nothing.

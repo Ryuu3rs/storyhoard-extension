@@ -10,6 +10,7 @@ import {
     OPAQUE_ID_MIN,
     SourceError,
     UNNUMBERED_SORT_KEY,
+    chapterNumberKey,
     isPlainerAddress,
     createOriginAllowlist,
     halvesByEnding,
@@ -371,7 +372,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
             if (!read) continue
             const numStr = textNumbered ? read : (halfOf(ownUrl, Number(read)) ?? read)
-            const listed = seen.get(numStr)
+            const listed = seen.get(chapterNumberKey(numStr))
             const isOwnForm =
                 listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)
             if (listed && (textNumbered || !(isOwnForm || isPlainerAddress(ownUrl, listed.url, listed.sortKey))))
@@ -391,7 +392,7 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
                 Object.assign(listed, chapter)
                 continue
             }
-            seen.set(numStr, chapter)
+            seen.set(chapterNumberKey(numStr), chapter)
             chapters.push(chapter)
         }
         return chapters
@@ -443,8 +444,8 @@ export function createAdapterFromProfile(profile: SiteProfile): SourceAdapter {
             const url = linkTarget(m[1], pageUrl)
             if (!url || !chapterPath?.test(url.pathname)) continue
             const numStr = chapterNumberFromText(m[2])
-            if (!numStr || seen.has(numStr)) continue
-            seen.add(numStr)
+            if (!numStr || seen.has(chapterNumberKey(numStr))) continue
+            seen.add(chapterNumberKey(numStr))
             chapters.push({
                 id: `${profile.id}:chapter:${scope.slug}:${numStr}`,
                 mangaId: scope.parentId,

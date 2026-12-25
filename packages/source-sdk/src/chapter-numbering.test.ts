@@ -5,6 +5,7 @@ import {
     UNNUMBERED_SORT_KEY,
     addressDecimalText,
     assignListSortKeys,
+    chapterNumberKey,
     halvesByEnding,
     isNumberedChapter,
     isPlainerAddress,
@@ -196,6 +197,14 @@ describe("parseChapterNumber", () => {
     it("parses a leading number out of trailing junk (parseFloat semantics)", () => {
         expect(parseChapterNumber("3 extra")).toBe(3)
     })
+})
+
+it("chapterNumberKey writes one chapter one way, and keeps part 10 beside part 1", () => {
+    const keys = ["10", "010", "10.0", "0010.00", "100", "0", "0.0", "00", "0.5", "00.5", "13.1", "13.10", "13.01"]
+    expect(keys.map(chapterNumberKey)).toEqual([
+        ...["10", "10", "10", "10", "100", "0", "0", "0", "0.5", "0.5"],
+        ...["13.1", "13.10", "13.01"]
+    ])
 })
 
 describe("assignListSortKeys", () => {
