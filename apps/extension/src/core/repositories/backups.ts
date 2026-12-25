@@ -27,6 +27,7 @@ import {
 import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
+import { isNumberedChapter } from "@amr/source-sdk"
 import { isDistinctiveName } from "../name-key"
 import { hasNoSite, isDifferentWork, titleKey } from "../work-identity"
 import {
@@ -1097,6 +1098,58 @@ async function clearImportableTables(): Promise<void> {
     )
 }
 
+// What was read goes along to another site and back by the number of the chapter. Where the list that is back has a
+// number more than once (uploads, languages, seasons), the restore point (`before`) tells which chapter of it was read.
+// What was read since goes to the one read last before, so a chapter still counts once.
+async function returnToReadChapters(
+    listed: readonly ChapterRecord[],
+    before: { progress: readonly ReadingProgress[]; historyEvents: readonly HistoryEvent[] }
+): Promise<void> {
+    const byNumber = Map.groupBy(
+        listed.filter(row => isNumberedChapter(row.sortKey)),
+        row => row.sortKey
+    )
+    const shared = [...byNumber.values()].filter(rows => rows.length > 1).flat()
+    if (shared.length === 0) return
+    const numberOf = new Map(shared.map(row => [row.id, row.sortKey]))
+    const ids = [...numberOf.keys()]
+
+    const marks = new Map<string, ReadingProgress>()
+    const lastOf = new Map<number | undefined, ReadingProgress>()
+    for (const mark of before.progress) {
+        const number = numberOf.get(mark.chapterId)
+        if (number === undefined) continue
+        marks.set(mark.chapterId, mark)
+        lastOf.set(number, fresherProgress(lastOf.get(number), mark))
+    }
+    const chapterOf = (id: string) => lastOf.get(numberOf.get(id))?.chapterId ?? id
+    const here = (await db.progress.bulkGet(ids)).flatMap(mark => mark ?? [])
+    for (const mark of here) {
+        const last = lastOf.get(numberOf.get(mark.chapterId))
+        if (last && mark.updatedAt <= last.updatedAt && (last.completed || !mark.completed)) continue
+        const chapterId = chapterOf(mark.chapterId)
+        marks.set(chapterId, { ...fresherProgress(marks.get(chapterId), mark), chapterId })
+    }
+    // A number without a mark was cleared from the history since.
+    const kept = new Set(here.map(mark => numberOf.get(mark.chapterId)))
+    await db.progress.bulkDelete(here.map(mark => mark.chapterId))
+    await db.progress.bulkPut([...marks.values()].filter(mark => kept.has(numberOf.get(mark.chapterId))))
+
+    const momentOf = ({ chapterId, type, occurredAt }: HistoryEvent) =>
+        `${numberOf.get(chapterId)}|${type}|${occurredAt}`
+    const readAt = Map.groupBy(
+        before.historyEvents.filter(event => numberOf.has(event.chapterId)),
+        momentOf
+    )
+    const events = await db.historyEvents.where("chapterId").anyOf(ids).toArray()
+    await db.historyEvents.bulkPut(
+        events.map(event => {
+            const was = readAt.get(momentOf(event))?.pop()
+            return { ...event, chapterId: was?.chapterId ?? chapterOf(event.chapterId) }
+        })
+    )
+}
+
 // Puts one title's source back the way a backup had it: the source fields, source link and chapter list.
 // Reading progress, status, rating and every other edit made since stay as they are now. updatedAt is left
 // alone, so progress pulled from the account that is newer than the row still applies; sourceRestoredAt
@@ -1137,13 +1190,15 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                 }
                 const old = await db.chapters.where("mangaId").equals(mangaId).toArray()
                 await replaceList(current ?? manga, old, chapters)
+                await returnToReadChapters(chapters, data)
                 await db.sourceLinks.delete(mangaId)
                 if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
                 if (!current) {
                     await db.manga.put({ ...manga, updatedAt: now })
                     return
                 }
-                const restored = { ...onSourceOf(manga, current, chapters), sourceRestoredAt: now }
+                const readBefore = chapters.filter(c => c.id === manga.lastReadChapterId)
+                const restored = { ...onSourceOf(manga, current, [...readBefore, ...chapters]), sourceRestoredAt: now }
                 // The undone source counts its own chapters, so a lower latest is a deliberate reset that sync must carry.
                 const restoredLatest = restored.latestChapterNumber
                 if (
@@ -1154,7 +1209,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                 }
                 await db.manga.put(restored)
             }),
-        ["sourceLinks", "chapters"]
+        ["sourceLinks", "chapters", "progress", "historyEvents"]
     )
 }
 

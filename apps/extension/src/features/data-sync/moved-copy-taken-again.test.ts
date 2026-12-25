@@ -19,6 +19,7 @@ vi.stubGlobal(
 )
 
 const { db } = await import("../../core/db/database")
+const { clearHistory } = await import("../../core/repositories/history")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { restoreSourceLink } = await import("../../core/repositories/shadows")
 const { libraryHandlers } = await import("../library/handlers")
@@ -290,8 +291,8 @@ describe("what was read keeps its chapter when the title goes back to its former
         const moved = titleSourcesHandlers["title:source-change"]!({ type: "title:source-change", ...request }, ctx)
         return ((await moved) as { backupId: number }).backupId
     }
-    const read = (chapterId: string, updatedAt: number) =>
-        saveProgress({ mangaId: ID, chapterId, pageIndex: 1, pageCount: 9, completed: false, updatedAt })
+    const read = (chapterId: string, updatedAt: number, completed = false) =>
+        saveProgress({ mangaId: ID, chapterId, pageIndex: 1, pageCount: 9, completed, updatedAt })
 
     const ways: Record<string, (backupId: number) => Promise<unknown>> = {
         "with Change source": () => changeSource("old"),
@@ -329,6 +330,67 @@ describe("what was read keeps its chapter when the title goes back to its former
         await db.chapters.bulkPut(inFrench)
         await ways[way]!(await moveAway())
         expect(await seen()).toMatchObject(allOn("old"))
+    })
+
+    describe("with Undo, where the site has a number more than once", () => {
+        const others = (ending: string, over: Partial<ChapterRecord> = {}) =>
+            list("old", 10).map(row => ({ ...row, id: `${row.id}-${ending}`, url: `${row.url}-${ending}`, ...over }))
+        const lists: Record<string, ChapterRecord[]> = {
+            uploads: others("b"),
+            languages: others("fr", { language: "fr" }),
+            seasons: others("s2", { title: "Season 2" })
+        }
+        const reads: Record<string, string[]> = {
+            "one of them": ["old:7"],
+            "the other": ["old:7-"],
+            "one after the other": ["old:7", "old:7-"],
+            "the other first": ["old:7-", "old:7", "old:8"]
+        }
+        const cases = Object.keys(lists).flatMap(kind => Object.keys(reads).map(which => [kind, which] as const))
+        const stored = async () => {
+            const { lastReadChapterId, lastReadChapterNumber } = (await db.manga.get(ID))!
+            const [events, progress] = [await db.historyEvents.toArray(), await db.progress.toArray()]
+            return { lastReadChapterId, lastReadChapterNumber, events, progress }
+        }
+        const readThere = async (kind: string, which: string) => {
+            const rows = lists[kind]!
+            alsoListed = site => (site === "old" ? rows : [])
+            await onOldSite()
+            await db.chapters.bulkPut(rows)
+            const ending = rows[0]!.id.split("-")[1]!
+            const ids = reads[which]!.map(id => (id.endsWith("-") ? id + ending : id))
+            for (const [i, id] of ids.entries()) await read(id, 3000 + i)
+            return ids
+        }
+
+        it.each(cases)("%s, read %s", async (kind, which) => {
+            await readThere(kind, which)
+            const before = await stored()
+            await ways["with Undo"]!(await moveAway())
+            expect(await stored()).toEqual(before)
+        })
+
+        it.each(cases)("%s, read %s, and finished before the Undo", async (kind, which) => {
+            const ids = await readThere(kind, which)
+            const before = await stored()
+            const backupId = await moveAway()
+            await read("new:7", 5000, true)
+            await ways["with Undo"]!(backupId)
+            const { events, progress } = await stored()
+            const last = ids.findLast(id => id.startsWith("old:7"))!
+            expect(events.filter(event => event.occurredAt < 5000)).toEqual(before.events)
+            expect(events.at(-1)).toMatchObject({ chapterId: last, type: "completed", occurredAt: 5000 })
+            expect(progress.map(mark => mark.chapterId)).toEqual(before.progress.map(mark => mark.chapterId))
+            expect(progress.find(mark => mark.chapterId === last)).toMatchObject({ completed: true })
+        })
+
+        it("and a history cleared before the Undo stays cleared", async () => {
+            await readThere("uploads", "one after the other")
+            const backupId = await moveAway()
+            await clearHistory()
+            await ways["with Undo"]!(backupId)
+            expect(await stored()).toMatchObject({ events: [], progress: [] })
+        })
     })
 
     it.each(table)("%s, %s", async (way, taken) => {
