@@ -1165,6 +1165,13 @@
         if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, rating: nextRating }
         if (next > 0) {
             void sendRuntimeMessage({ type: "community:rate", mangaTitle: manga.title, rating: next }).catch(() => {})
+        } else {
+            // The community server changes a rating but cannot take one back yet, so nothing is sent there.
+            const community =
+                communityProfile ??
+                (await sendRuntimeMessage<CommunityProfile>({ type: "community:status" }).catch(() => null))
+            if (community?.userId)
+                suggestionsStore.showToast("Cleared here. The community score may still count your earlier rating.")
         }
     }
     async function updateSetting(patch: Partial<AppSettings>) {
