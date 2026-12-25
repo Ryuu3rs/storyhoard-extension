@@ -634,7 +634,8 @@ export function createAdapterFromProfile(
                     if (pages && error instanceof SourceError && error.code === "request-limit") break
                     throw error
                 }
-                pages += html
+                // Closed, so a page that ends inside a link takes no words from the next one.
+                pages += `${html}</a>`
                 // Stop once a page yields no new chapters (end of pagination).
                 if (pagination && extractChaptersFromHtml(html, scope, seenNums).length === 0) break
             }
