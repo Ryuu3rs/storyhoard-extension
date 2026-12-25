@@ -6,7 +6,7 @@ import { startWorker, type SavedDevice, type WholeWorker } from "../test-support
 
 // Every opened chapter is read once and under its own number, whichever page the site was added from and in whatever
 // order the chapters are opened. The table is every way to write the number (zeros in front, the sign before a half) with
-// everything that can follow it, and every word that can stand in front of it, each on a made-up site of its own.
+// everything that can follow it, and every word and date that can stand in front of it, each on a made-up site of its own.
 
 const ENTRY = () => import("../../entrypoints/background")
 const ZEROS = ["", "00"]
@@ -17,9 +17,15 @@ const ENDINGS: Record<string, (at: number) => string> = {
     vf: () => "-vf",
     "read-online": () => "-read-online",
     title: at => `-${TITLES[at]}`,
-    file: () => ".html"
+    file: () => ".html",
+    // A half chapter can be split up again.
+    part: at => (Number.isInteger(NUMBERS[at]) ? "" : "-part-1")
 }
 const NUMBERS = [1, 2, 3, 3.5, 4, 5]
+// The month is the number of the chapter, so the day could be read as its half.
+const DATED = "2024-0m-1d-chapter"
+const dated = (word: string, ending: string) =>
+    word.replace("0m", `0${ending.replace(/^0+/, "")[0]}`).replace("1d", `1${ending.length % 10}`)
 const WORDS = ["chap", "ch", "episode", "ep", "issue"]
 
 const shapeOf = (word: string, zeros: string, sign: number, ending: string) => ({
@@ -35,14 +41,16 @@ const shapes = [
     ...ZEROS.flatMap(zeros =>
         DECIMALS.flatMap((_, sign) => Object.keys(ENDINGS).map(ending => shapeOf("chapter", zeros, sign, ending)))
     ),
-    ...WORDS.flatMap(word => ["nothing", "vf", "file"].map(ending => shapeOf(word, "", 0, ending)))
+    ...WORDS.flatMap(word => ["nothing", "vf", "file"].map(ending => shapeOf(word, "", 0, ending))),
+    shapeOf("ep", "", 0, "part"),
+    ...["nothing", "vf", "title"].map(ending => shapeOf(DATED, "", 0, ending))
 ]
 type Shape = (typeof shapes)[number]
 const siteFor = ({ word, name, chapters }: Shape, use: string): ReaderSite => {
     const site = siteOf("plain", `${name}-${use}`)
     return {
         ...site,
-        at: (ending, where) => site.at(ending, where).replace(/chapter-(?=[^/]*$)/, `${word}-`),
+        at: (ending, where) => site.at(ending, where).replace(/chapter-(?=[^/]*$)/, `${dated(word, ending)}-`),
         before: chapters,
         after: []
     }
@@ -176,7 +184,7 @@ it.each([true, false])(
         await worker.check()
         expect(readOn(await worker.save(), sites)).toEqual(opened(sites, orders, 3))
     },
-    60_000
+    180_000
 )
 
 // Two uploads that differ only in the zeros of their number are two chapters, each with its own mark.

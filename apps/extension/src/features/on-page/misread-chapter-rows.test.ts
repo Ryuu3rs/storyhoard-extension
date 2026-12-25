@@ -175,6 +175,7 @@ describe("a chapter an older release filed under a number it misread, opened aga
     it.each([
         [14.2, 14, "/chapter-14-2-years-later"],
         [12.2, 12, "/chapter-12-2-the-title"],
+        [45.1, 45, "/chapter-45-1-v-1"],
         [12.105, 12, "/chapter-12-105"],
         [12.2024, 12, "/chapter-12-2024-01-05"]
     ])("moves the row filed as %d onto chapter %d (%s), once", async (wrong, right, path) => {

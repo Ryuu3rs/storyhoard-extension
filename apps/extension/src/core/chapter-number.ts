@@ -1,4 +1,11 @@
-import { ADDRESS_DECIMAL, CHAPTER_WORDS, addressDecimalText, parseChapterLabel, partNumbersIn } from "@amr/source-sdk"
+import {
+    ADDRESS_DATE,
+    ADDRESS_DECIMAL,
+    CHAPTER_WORDS,
+    addressDecimalText,
+    parseChapterLabel,
+    partNumbersIn
+} from "@amr/source-sdk"
 import { chapterBehindPath, chapterPage, deriveSlug } from "./chapter-urls"
 
 // The chapter number an address names, read from a word for a chapter in its path. A series slug can
@@ -103,7 +110,7 @@ function whereChapterIsNamed(url: URL, chapter: number): RegExpExecArray | undef
     const names = namesIn(part)
     const isEnd = index === parts.length - 1 && behindPath === "" && !/^#\d/.test(url.hash)
     if (!isEnd && part === deriveSlug(url)) return undefined
-    if (JOINED_ID.test(part)) return undefined
+    if (JOINED_ID.test(part.replace(ADDRESS_DATE, ""))) return undefined
     // "/read/chapter-2/2-5-dimensional-demo"
     const namesChapter = (text: string) =>
         CHAPTER_PART.test(text) || namesIn(text).some(([, word]) => word !== undefined)

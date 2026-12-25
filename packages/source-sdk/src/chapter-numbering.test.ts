@@ -424,6 +424,14 @@ describe("halvesByEnding", () => {
         expect(halfOf("/2-5-demo-chapter-2-the-start", 2)).toBeUndefined()
     })
 
+    it("takes no date for a chapter and its half", () => {
+        const dated = ["2024-03-13-chapter-3-vf", "2024-04-15-chapter-4-vf", "2024-03-20-chapter-3-5-vf"]
+        const halfOf = halvesByEnding(dated)
+        expect(dated.map((address, at) => halfOf(address, [3, 4, 3][at]!))).toEqual([undefined, undefined, "3.5"])
+        const behind = ["chapter-1-2024-01-05-vf", "chapter-1-2024-01-09-vf"]
+        expect(halvesByEnding(behind)(behind[0]!, 1)).toBeUndefined()
+    })
+
     it("compares the part of the address that has the chapter, in whatever folder it is", () => {
         const halfOf = halvesByEnding(["/read/v1/demo-chapter-3-vf", "/read/v1/demo-chapter-4-vf"])
         expect(halfOf("https://reader.example/read/v2/demo-chapter-12-5-vf", 12)).toBe("12.5")
@@ -444,7 +452,10 @@ describe("the decimal part of a chapter address", () => {
         ["5-part-1-of-2", "5.1"],
         ["5-part-2-of-the-plan", "5"],
         ["5-part-12", "5"],
-        ["5-parting-1", "5"]
+        ["5-parting-1", "5"],
+        ["5-5-part-1", "5.5"],
+        ["5_5_part_2.html", "5.5"],
+        ["5-5-part-1-of-the-plan", "5"]
     ])("%s is %s", (text, number) => expect(read(text)).toBe(number))
 })
 

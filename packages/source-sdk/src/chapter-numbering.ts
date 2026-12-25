@@ -49,6 +49,7 @@ export const LANGUAGE_WORD =
     "english|bahasa|indo(?:nesian?)?|spanish|espa(?:n|%c3%b1)ol|castellano|latino|portugu(?:e|%c3%aa)se?|brazilian|french|fran(?:c|%c3%a7)ais|german|deutsch|italiano?|russian|polish|polski|turkish|turkce|arabic|thai|vietnamese|viet|japanese|korean|chinese|malay|melayu|filipino|tagalog|hindi|ukrainian|persian|es-la|pt-br|en|eng|id|es|esp|pt|por|fr|de|it|ru|pl|tr|ar|th|vi|vn|ja|jp|jpn|ko|kr|kor|zh|cn"
 export const RELEASE_WORD = String.raw`raws?|hq|lq|hd|uhd|v(?:er|ersion)?[-_]?\d\d?|version|uncensored|decensored|censored|(?:full-)?colou?r(?:ed)?|sub|subs|subbed|subtitles?|scans?|scanlation|translated|translation|official|unofficial|fix|fixed|revised|remaster(?:ed)?|updated|re-?upload(?:ed)?|digital|nsfw|sfw|end|final|fin`
 const FIRST_PAGE = "(?:pages?|pg|p)[-_.]?0*1"
+const PART_WORD = "part[-_][1-9]\\d?"
 const SEGMENT_END = `(?=$|[/.?#"'&]|[-_][12]\\d{3}[-_]\\d)`
 
 // What can follow the whole number of a chapter in an address, as regex source for a pattern that ignores case. A dot
@@ -56,11 +57,11 @@ const SEGMENT_END = `(?=$|[/.?#"'&]|[-_][12]\\d{3}[-_]\\d)`
 // words above, a date or a file extension after it ("chapter-12-5", "chapter-12-5-sub-indo", "chapter-12-5.html"); a
 // language code can carry the name of one group ("chapter-12-5-eng-li"). Before any other word the second number
 // starts the chapter's title ("chapter-14-2-years-later" is 14). A chapter published in parts counts them as decimals
-// ("chapter-5-part-2" is 5.2); "part 2 of the plan" is a title, and so is a fight of one against one
-// ("chapter-45-1-v-1").
+// ("chapter-5-part-2" is 5.2), a part of a half chapter is that half ("chapter-5-5-part-1" is 5.5); "part 2 of the
+// plan" is a title, and so is a fight of one against one ("chapter-45-1-v-1").
 const DUEL = "[-_]1[-_]v[-_]1(?!\\d)"
 const PART = `[-_]part[-_][1-9](?!\\d)(?![-_]of[-_]\\D)`
-export const ADDRESS_DECIMAL = `(?:\\.\\d+|${PART}|(?!${DUEL})[-_]\\d\\d?(?=(?:[-_](?:${HALF_CHAPTER_WORD}|${LANGUAGE_WORD}|${RELEASE_WORD}|${FIRST_PAGE}))*${SEGMENT_END}|[-_]eng?[-_][a-z\\d]+${SEGMENT_END}))?`
+export const ADDRESS_DECIMAL = `(?:\\.\\d+|${PART}|(?!${DUEL})[-_]\\d\\d?(?=(?:[-_](?:${HALF_CHAPTER_WORD}|${LANGUAGE_WORD}|${RELEASE_WORD}|${FIRST_PAGE}|${PART_WORD}))*${SEGMENT_END}|[-_]eng?[-_][a-z\\d]+${SEGMENT_END}))?`
 
 // The decimal text of a chapter number as an address writes it ("12-5", "12_5", "5-part-2").
 export function addressDecimalText(written: string): string {
@@ -91,7 +92,10 @@ const MAX_ADDRESS_LENGTH = 2000
 const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
 const PAGE_BEHIND_CHAPTER = new RegExp(`/\\d{1,3}$(?<=(?<![a-z])(?:${CHAPTER_WORDS})[-_]?\\d[^/]*/\\d+)`, "i")
 
-// The path of an address without what follows the chapter in it: a slash, or the page it is open at
+// A date in an address, whose month and day are no chapter and its half ("2024-03-05-chapter-3").
+export const ADDRESS_DATE = /(?<!\d)(?:19|20)\d\d([-_])\d\d\1\d\d(?!\d)/g
+
+// The path of an address without dates and without what follows the chapter in it: a slash, or the page it is open at
 // ("/chapter-12-vf/3"). Without the word in front of the number, "/2-5-demo/3" can be a series and its chapter. Each
 // expression looks for the end first and starts once in a row of slashes: a page can list thousands of long addresses.
 const chapterPathOf = (address: string) =>
@@ -99,6 +103,7 @@ const chapterPathOf = (address: string) =>
         ? ""
         : address
               .split(/[?#]/)[0]!
+              .replace(ADDRESS_DATE, "")
               .replace(/(?<!\/)\/+$/, "")
               .replace(PAGE_BEHIND_CHAPTER, "")
 
