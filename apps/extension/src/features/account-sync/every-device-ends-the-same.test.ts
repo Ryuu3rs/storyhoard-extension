@@ -722,6 +722,21 @@ describe("a detected title moves under its site", () => {
         { orders }
     )
 
+    scenario("a note C cleared after A moved the title stays cleared when B adds the site later", async random => {
+        const devices = await sharing(["A", "B", "C"], title("y"), { ...harbor(DETECTED, 3), notes: "old" })
+        const [a, b, c] = devices as [Device, Device, Device]
+        const syncs = (device: Device) => (device === c ? sync(c) : withSiteAdded(() => sync(device)))
+        await addSite(a)
+        for (const device of [a, c]) await syncs(device)
+        await writeNote(c, "")
+        await syncs(c)
+        if (random() < 0.5) await syncs(a)
+        await addSite(b)
+        for (const device of shuffled(devices, random)) await syncs(device)
+        for (const device of [...devices, ...devices]) await syncs(device)
+        return endsWithNote(devices, "")
+    })
+
     const movedOnA = async (random: () => number, onB: (b: Device) => Promise<unknown>, when: "before" | "after") => {
         const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 9))) as [Device, Device]
         const syncA = () => anHourLater(0, () => withSiteAdded(() => sync(a)))

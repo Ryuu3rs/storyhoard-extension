@@ -1031,10 +1031,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 const { latestChapterNumber: _latest, latestResetAt: _reset, ...rest } = row
                 row = MERGED_FIELDS.some(field => field in rest) ? rest : null
             }
-            // A device that has yet to move this title too takes no note (null) for one never seen here, so a note
-            // cleared here goes as "".
-            const from = movedFrom.get(manga.id)
-            if (from && row?.notes === null && (shadow ?? shadows.get(from))?.notes) row = { ...row, notes: "" }
+            // A device that has yet to move this title takes no note (null) for one never seen, so a note cleared here
+            // goes as "".
+            const lastShown = shadow ?? shadows.get(movedFrom.get(manga.id) ?? "")
+            if (row?.notes === null && lastShown?.notes) row = { ...row, notes: "" }
             if (row) rows.push(row)
             if (row || held?.sent) {
                 const known = shadow ?? { clientId: manga.id, outdated: "rewritten" as const }

@@ -3701,7 +3701,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         tick()
         await on(a, () => EDITS[field]!.clear(way.id))
         await converge(b, a)
-        expect(account.rows.get(way.id)?.[field] ?? null).toBeNull()
+        expect(account.rows.get(way.id)?.[field] || null).toBeNull()
         for (const device of [a, b]) expect(only(device)[field as keyof LibraryManga], device.name).toBeUndefined()
         await quiet(a, b)
     })
@@ -3773,9 +3773,10 @@ describe("a title added on a device that has not pulled it yet", () => {
             fetchMock.mockImplementation(online)
         }
     }
+    // The account holds a cleared note as an empty text.
     const everywhere = (field: string, id: string, ...devices: Device[]) => [
         ...devices.map(device => device.manga.find(m => m.id === id)?.[field as keyof LibraryManga]),
-        account.rows.get(id)?.[field] ?? undefined
+        (field === "notes" ? account.rows.get(id)?.[field] || null : account.rows.get(id)?.[field]) ?? undefined
     ]
 
     it("a rating set on a title whose first push failed survives another device adding the title", async () => {

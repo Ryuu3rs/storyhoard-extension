@@ -1696,12 +1696,12 @@ describe("shared sync rules (ext/1)", () => {
         expect(pushes()).toEqual([])
     })
 
-    it("sends a clear as null, so it reaches other devices", async () => {
-        await synced({ notes: "old" })
+    it("sends a clear as null and one of the note as an empty text, so it reaches other devices", async () => {
+        await synced({ notes: "old", rating: 4 })
         server()
-        await db.table("manga").update("r1", { notes: undefined })
+        await db.table("manga").update("r1", { notes: undefined, rating: undefined })
         await runAccountSync()
-        expect(pushes()[0]![0]).toMatchObject({ patch: true, notes: null })
+        expect(pushes()[0]![0]).toMatchObject({ patch: true, notes: "", rating: null })
     })
 
     it("takes a clear made on another device, without losing a local edit", async () => {
