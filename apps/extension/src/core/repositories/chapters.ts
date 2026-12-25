@@ -791,6 +791,7 @@ export async function foldMisreadRows(
     const isOtherDecimal = (other: ChapterRecord, sortKey: number) =>
         Math.trunc(other.sortKey) === visited.sortKey &&
         other.sortKey !== sortKey &&
+        !partNumbersIn(other.url, visited.sortKey).includes(other.sortKey) &&
         isOtherPageOfSite(other.url, visited.url)
     const misreads = stored.filter(row => {
         if (row.id === visited.id || chapterPage(row.url) !== page) return false
@@ -839,7 +840,7 @@ export async function foldMisreadList(
 // taken for it, the row would move to the part later and take the visit along. Both addresses can name a part in the
 // name of the series, so the row's has to name one more, and that of the whole chapter can name a part behind its path
 // ("?from=chapter-5-part-2"), so the paths alone can show it too.
-function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
+function isPartOnlyOf(row: { url: string; sortKey: number }, url: string): boolean {
     const names = (address: string) => partsNamedIn(address, row.sortKey).length
     const path = (address: string) => address.split(/[?#]/)[0]!
     return names(row.url) > names(url) || names(path(row.url)) > names(path(url))
@@ -854,13 +855,16 @@ async function setHalvesApart(visited: ChapterRecord, held: readonly ChapterReco
     const halfOf = halvesByEnding([...held.map(row => row.url), visited.url])
     const halfIn = ({ id, url, sortKey }: ChapterRecord) => {
         const whole = Math.trunc(sortKey)
-        if (whole !== sortKey) return partText(url, sortKey, halfOf(url, whole))
+        const half = halfOf(url, whole)
+        if (whole !== sortKey) {
+            const isWhole = half === undefined && isWholeBesidePart({ url, sortKey }, visited, held)
+            return isWhole ? String(whole) : partText(url, sortKey, half)
+        }
         // A site can list a second upload in a file ("chapter-12-2.html") as 12, so only a visit's own row is a half.
         const isOwnRow = id === visited.id && sortKey === visited.sortKey
-        const isWholeOpened = isOwnRow && halvesInFiles(visited.url, whole).length === 0
-        const [file, another] = isWholeOpened ? halvesInFiles(url, whole) : []
-        return file && !another && chapterNumberInPath(url) === Number(file) ? file : halfOf(url, whole)
+        return isOwnRow && isPartOnlyOf({ url, sortKey }, visited.url) ? chapterTextInPath(url) : half
     }
+    const ids = new Set(held.map(row => row.id))
     const others = new Map<number, ChapterRecord[]>()
     for (const row of held) others.set(row.sortKey, [...(others.get(row.sortKey) ?? []), row])
     const added = new Map<string, ChapterRecord>()
@@ -869,14 +873,15 @@ async function setHalvesApart(visited: ChapterRecord, held: readonly ChapterReco
         const [own, half] = [String(row.sortKey), URL.canParse(row.url) ? halfIn(row) : undefined]
         const sortKey = Number(half)
         if (!half || half === own || !row.id.endsWith(own)) continue
-        if (!isPartNamedIn(row.url, Math.trunc(sortKey), sortKey)) continue
-        const next = others.get(sortKey)?.find(other => other !== row && !isOtherPart(other, row.url)) ??
-            added.get(half) ?? {
-                ...row,
-                id: row.id.slice(0, -own.length) + half,
-                title: row.title.replace(new RegExp(`^(Ch\\.|Chapter )${own}(?![\\d.])`), `$1${half}`),
-                sortKey
-            }
+        const isPart = !Number.isInteger(sortKey)
+        if (isPart && !isPartNamedIn(row.url, Math.trunc(sortKey), sortKey)) continue
+        const isSame = (other: ChapterRecord) =>
+            other !== row && !isOtherPart(other, row.url) && !isPartOnlyOf(other, row.url)
+        const id = row.id.slice(0, -own.length) + half
+        const title = row.title.replace(new RegExp(`^(Ch\\.|Chapter )${own}(?![\\d.])`), `$1${half}`)
+        const same = others.get(sortKey)?.find(isSame) ?? added.get(half)
+        if (!same && ids.has(id)) continue
+        const next = same ?? { ...row, id, title, sortKey }
         moves.set(row, next)
         added.set(half, next)
     }
@@ -888,7 +893,7 @@ async function setHalvesApart(visited: ChapterRecord, held: readonly ChapterReco
             await db.chapters.bulkPut([...added.values()])
             await moveReadRows(title, moves)
             const [, latest] = [...moves].find(([row]) => row.sortKey === title.latestChapterNumber) ?? []
-            if (!latest || latest.sortKey === title.latestChapterNumber) return
+            if (!latest || latest.sortKey <= title.latestChapterNumber!) return
             const raised = { chapterId: latest.id, number: latest.sortKey }
             await db.manga.update(
                 title.id,
@@ -896,6 +901,21 @@ async function setHalvesApart(visited: ChapterRecord, held: readonly ChapterReco
             )
         },
         CHAPTER_STORES
+    )
+}
+
+// Whether a row filed as a part is the whole chapter, whose title starts with that number ("chapter-14-2-years-later" as
+// 14.2): the site names the part that is opened by the word ("chapter-14-part-1"), and would name this one so too.
+function isWholeBesidePart(
+    row: { url: string; sortKey: number },
+    opened: { url: string; sortKey: number },
+    rows: readonly ChapterRecord[]
+): boolean {
+    const whole = Math.trunc(row.sortKey)
+    return (
+        partNumbersIn(opened.url, whole).includes(opened.sortKey) &&
+        misreadFrom(row.url, row.sortKey, whole) === "title" &&
+        !realHalfOf(row.url, whole, rows)
     )
 }
 
@@ -1469,7 +1489,12 @@ export async function trackExternalChapter(input: {
         // A chapter the title's list already holds under its own id is that same chapter: record the visit
         // against it rather than minting a second row for the number. Only when exactly one row has the number.
         const listed = stored.filter(
-            c => c.sortKey === number && !isVisitRow(c.id) && !isPartOnlyOf(c, url) && !isOtherPart(c, url)
+            c =>
+                c.sortKey === number &&
+                !isVisitRow(c.id) &&
+                !isPartOnlyOf(c, url) &&
+                !isOtherPart(c, url) &&
+                !isWholeBesidePart(c, { url, sortKey: number }, stored)
         )
         const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
         if (listed.length !== 1) {

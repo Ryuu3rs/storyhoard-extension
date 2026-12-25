@@ -1,11 +1,4 @@
-import {
-    ADDRESS_DATE,
-    ADDRESS_DECIMAL,
-    CHAPTER_WORDS,
-    addressDecimalText,
-    parseChapterLabel,
-    partNumbersIn
-} from "@amr/source-sdk"
+import { ADDRESS_DATE, ADDRESS_DECIMAL, CHAPTER_WORDS, addressDecimalText, parseChapterLabel } from "@amr/source-sdk"
 import { chapterBehindPath, chapterPage, deriveSlug, isOtherPageOfSite } from "./chapter-urls"
 
 // The chapter number an address names, read from a word for a chapter in its path. A series slug can
@@ -165,9 +158,10 @@ export function halfNamedBy(label = "", address: string, read = NaN): number | u
 
 // The row that holds this address as a real half chapter, for an address read as the whole number `read`. Nothing in
 // "chapter-12-5-the-extra" tells it from "chapter-14-2-years-later", so the title's own rows do: it is chapter 12.5
-// when a row has that number at this very page and another page of the site is known to be chapter 12, or a part of it (a
-// title moved to another site keeps rows of the old one, which can be this same chapter). A row that
-// says 12.5 is enough by itself: halves are nearly always that, and titles hardly ever start with a 5.
+// when a row has that number at this very page and another page of the site is known to be chapter 12 (a title moved to
+// another site keeps rows of the old one, which can be this same chapter). A row that says 12.5 is enough by itself:
+// halves are nearly always that, and titles hardly ever start with a 5. A part that is named by the word
+// ("chapter-14-part-1") proves nothing: the site would write this one the same way.
 export function realHalfOf<T extends { url: string; sortKey: number }>(
     address: string,
     read: number,
@@ -176,9 +170,7 @@ export function realHalfOf<T extends { url: string; sortKey: number }>(
     const page = chapterPage(address)
     const half = rows.find(row => misreadFrom(row.url, row.sortKey, read) === "title" && chapterPage(row.url) === page)
     const isChapter = ({ url, sortKey }: T) =>
-        sortKey === read ||
-        partNumbersIn(url, read).includes(sortKey) ||
-        (misreadFrom(url, sortKey, read) ?? "title") !== "title"
+        sortKey === read || (misreadFrom(url, sortKey, read) ?? "title") !== "title"
     const isKnown = (row: T) =>
         row.sortKey === read + 0.5 || rows.some(row => isChapter(row) && isOtherPageOfSite(row.url, address))
     return half && isKnown(half) ? half : undefined

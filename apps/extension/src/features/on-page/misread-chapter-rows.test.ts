@@ -582,6 +582,67 @@ describe("a half chapter with a title in its address", () => {
         ])
     })
 
+    // The site names its parts by the word, so "chapter-14-2-years-later" is chapter 14 and no part of it.
+    describe.each(EVERY_WORD)("is the whole chapter beside a part named by the word (%s, %s)", (word, site) => {
+        const [titled, first, second] = ["14-2-years-later", "14-part-1", "14-part-2"].map(tail =>
+            at(`/${word}-${tail}`)
+        ) as [string, string, string]
+        const ALL = { T: titled, 1: first, 2: second }
+        beforeEach(async () => {
+            await keptBefore(
+                site,
+                [
+                    [13, at(`/${word}-13`)],
+                    [14.1, first],
+                    [14.2, titled]
+                ],
+                { latestChapterNumber: 14.2, lastReadChapterNumber: 13 }
+            )
+            await db.progress.where("chapterId").notEqual(rowId(site, 13)).delete()
+            await db.historyEvents.where("chapterId").notEqual(rowId(site, 13)).delete()
+        })
+
+        it("and leaves that part new when it is opened first", async () => {
+            for (let i = 0; i < 2; i++) await visits[site].visit!(titled)
+            const { title, progress } = await stored()
+            expect((await addresses()).slice(1)).toEqual([
+                [14, titled],
+                [14.1, first]
+            ])
+            expect(progress).toHaveLength(2)
+            expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([14, 1])
+        })
+
+        it.each(["T12", "T21", "12T", "1T2", "21T", "2T1"])("in the order %s, each read once", async order => {
+            for (const page of order) await visits[site].visit!(ALL[page as keyof typeof ALL])
+            expect((await addresses()).slice(1)).toEqual([
+                [14, titled],
+                [14.1, first],
+                [14.2, second]
+            ])
+            const { title, rows, progress, history } = await stored()
+            for (const { id } of rows) {
+                expect(progress.filter(row => row.chapterId === id && row.completed)).toHaveLength(1)
+                expect(history.filter(event => event.chapterId === id && event.type === "completed")).toHaveLength(1)
+            }
+            expect([title.lastReadChapterNumber, unreadChapterCount(title)]).toEqual([14.2, 0])
+        })
+    })
+
+    const BEHIND = ["", "?from=chapter-12-part-2", "#chapter-12-part-2"]
+    it.each((["detected", "added"] as Site[]).flatMap(site => BEHIND.map(behind => [behind, site] as const)))(
+        "leaves a part its row and mark when the whole one is opened%s (%s)",
+        async (behind, site) => {
+            const [whole, part] = [at(`/chapter-12${behind}`), at("/chapter-12-part-2")]
+            await keptBefore(site, [[12, part]], { latestChapterNumber: 12, lastReadChapterNumber: 12 })
+            await visits[site].visit!(whole)
+            const { rows, history } = await stored()
+            const isRead = (url: string) =>
+                history.some(event => rows.some(row => row.id === event.chapterId && row.url === url))
+            expect([rows.length, isRead(whole), isRead(part)]).toEqual([2, true, true])
+        }
+    )
+
     it("is the whole chapter after all when a list has another chapter with its number", async () => {
         const parts = [at("/chapter-14-part-1"), at("/chapter-14-part-2")] as const
         await keptBefore(
