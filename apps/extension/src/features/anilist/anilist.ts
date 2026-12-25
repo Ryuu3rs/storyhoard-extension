@@ -6,7 +6,8 @@
 
 import type { MangaStatus } from "../metadata"
 import { isPlaceholderCoverUrl } from "../../core/cover-url"
-import { getProtected, setProtected } from "../../core/protected-store"
+import { getProtected, updateProtected } from "../../core/protected-store"
+import { aniListStatusOf, type AniListRound, type AniListStatus } from "./round"
 
 const GRAPHQL = "https://graphql.anilist.co"
 
@@ -24,12 +25,18 @@ export type AniListConfig = {
     // default - like syncMembership they mutate state beyond plain progress.
     statusPush?: boolean
     statusPull?: boolean
-    lastSyncAt?: number
+    // The account the token belongs to, once AniList has named it.
+    viewerName?: string | undefined
+    // When a sync last had gone through every title, and how many of them AniList did not take.
+    lastSyncAt?: number | undefined
+    missed?: number | undefined
+    // The sync that still has titles to do.
+    round?: AniListRound | undefined
     // The anilistIds the user has actually had on their AniList list, carried across
     // syncs. Reconcile treats a title as a genuine removal ONLY when its id is in this
     // set AND absent from the current remote list - so metadata enrichment stamping an
     // anilistId on a title the user never tracked can never trigger an auto-drop.
-    knownMembership?: number[]
+    knownMembership?: number[] | undefined
 }
 
 const defaultConfig: AniListConfig = { autoSync: false, syncMembership: false }
@@ -38,10 +45,12 @@ export async function getAniListConfig(): Promise<AniListConfig> {
     return { ...defaultConfig, ...(await getProtected<Partial<AniListConfig>>("anilistConfig")) }
 }
 
-export async function setAniListConfig(patch: Partial<AniListConfig>): Promise<AniListConfig> {
-    const next = { ...(await getAniListConfig()), ...patch }
-    await setProtected("anilistConfig", next)
-    return next
+// `onlyFor` is the token a sync ran with: what it learned is dropped when that account is no longer the linked one.
+export async function setAniListConfig(patch: Partial<AniListConfig>, onlyFor?: string): Promise<AniListConfig> {
+    return await updateProtected<AniListConfig>("anilistConfig", held => {
+        const current = { ...defaultConfig, ...held }
+        return onlyFor !== undefined && current.token !== onlyFor ? current : { ...current, ...patch }
+    })
 }
 
 // The set of anilistIds the user has actually had on their AniList list as of the last
@@ -51,28 +60,13 @@ export async function getKnownMembership(): Promise<number[]> {
     return c.knownMembership ?? []
 }
 
-export async function setKnownMembership(ids: number[]): Promise<void> {
-    await setAniListConfig({ knownMembership: ids })
+export async function setKnownMembership(ids: number[], onlyFor?: string): Promise<void> {
+    await setAniListConfig({ knownMembership: ids }, onlyFor)
 }
 
 // Token-free view for the UI - never ship the token back to the page.
-export async function getAniListStatus(): Promise<{
-    hasToken: boolean
-    autoSync: boolean
-    syncMembership: boolean
-    statusPush: boolean
-    statusPull: boolean
-    lastSyncAt?: number
-}> {
-    const c = await getAniListConfig()
-    return {
-        hasToken: Boolean(c.token),
-        autoSync: c.autoSync,
-        syncMembership: c.syncMembership,
-        statusPush: c.statusPush ?? false,
-        statusPull: c.statusPull ?? false,
-        ...(c.lastSyncAt ? { lastSyncAt: c.lastSyncAt } : {})
-    }
+export async function getAniListStatus(): Promise<AniListStatus> {
+    return aniListStatusOf(await getAniListConfig())
 }
 
 async function anilistFetch<T>(token: string, query: string, variables: Record<string, unknown>): Promise<T> {
@@ -86,7 +80,14 @@ async function anilistFetch<T>(token: string, query: string, variables: Record<s
         body: JSON.stringify({ query, variables }),
         credentials: "omit"
     })
-    if (!res.ok) throw new Error(`AniList API ${res.status}`)
+    if (!res.ok) {
+        const answer = (await res.json().catch(() => undefined)) as { errors?: { message?: string }[] } | undefined
+        const why = answer?.errors?.[0]?.message
+        const error = new Error(`AniList API ${res.status}${why ? `: ${why}` : ""}`)
+        // How long AniList asks to be left alone after too many requests, in seconds.
+        const seconds = Number(res.headers?.get("Retry-After"))
+        throw seconds > 0 ? Object.assign(error, { retryAfterMs: seconds * 1000 }) : error
+    }
     const json = (await res.json()) as { data?: T; errors?: { message: string }[] }
     if (json.errors?.length) throw new Error(`AniList: ${json.errors[0]?.message ?? "error"}`)
     if (json.data === undefined || json.data === null) throw new Error("AniList: empty response")
@@ -282,14 +283,21 @@ export async function getMediaListEntryId(token: string, mediaId: number): Promi
 }
 
 // Adds/ensures the title on the user's list with a status (e.g. PLANNING for an
-// unread library title). Does not touch progress.
-export async function saveMediaStatus(token: string, mediaId: number, status: string): Promise<void> {
+// unread library title). Progress goes with it in the same change when it is given, and is not touched otherwise: sent
+// on its own first, it would stamp the entry as changed just now, newer than the status that belongs with it.
+export async function saveMediaStatus(
+    token: string,
+    mediaId: number,
+    status: string,
+    progress?: number
+): Promise<void> {
+    const [declared, given] = progress === undefined ? ["", ""] : [", $progress: Int", ", progress: $progress"]
     await anilistFetch(
         token,
-        `mutation ($mediaId: Int, $status: MediaListStatus) {
-            SaveMediaListEntry(mediaId: $mediaId, status: $status) { id }
+        `mutation ($mediaId: Int, $status: MediaListStatus${declared}) {
+            SaveMediaListEntry(mediaId: $mediaId, status: $status${given}) { id }
         }`,
-        { mediaId, status }
+        { mediaId, status, progress }
     )
 }
 

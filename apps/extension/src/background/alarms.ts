@@ -1,5 +1,6 @@
 import { getAccountProfile } from "../features/account-sync/account"
 import { getAniListConfig } from "../features/anilist/anilist"
+import { waitLeft } from "../features/anilist/round"
 import { getCommunityProfile } from "../features/community/community"
 import { selfUpdateAllowed } from "../features/self-update/self-update"
 import { getSettings } from "../settings"
@@ -60,9 +61,14 @@ export async function configureSyncAlarm(): Promise<void> {
     }
 }
 
+// A sync that still has titles to do goes on every minute, one started by hand too: the browser stops the background
+// long before a big library is done. It waits longer when AniList asked for it or does not answer.
 export async function configureAniListAlarm(): Promise<void> {
-    const config = await getAniListConfig()
-    if (config.autoSync && config.token) {
+    const { autoSync, token, round } = await getAniListConfig()
+    if (token && round) {
+        const delayInMinutes = Math.max(1, Math.ceil(waitLeft(round) / 60_000))
+        await browser.alarms.create(anilistAlarmName, { delayInMinutes, periodInMinutes: 1 })
+    } else if (token && autoSync) {
         await ensureAlarm(anilistAlarmName, 180)
     } else {
         await browser.alarms.clear(anilistAlarmName)

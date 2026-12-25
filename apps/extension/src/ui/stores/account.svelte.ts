@@ -1,4 +1,5 @@
 import type { AccountProfile } from "../../features/account-sync/account"
+import type { AniListSyncState } from "../../features/data-sync/data-safety"
 import {
     INVALID_REQUEST,
     readableError,
@@ -25,13 +26,12 @@ export type SyncStatus = {
     lastPulledAt?: number
 }
 
-export type AniListStatus = {
+export type AniListStatus = AniListSyncState & {
     hasToken: boolean
     autoSync: boolean
     syncMembership: boolean
     statusPush?: boolean
     statusPull?: boolean
-    lastSyncAt?: number
     viewerName?: string
 }
 

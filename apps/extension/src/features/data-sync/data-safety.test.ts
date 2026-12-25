@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { dataSafety, whenText, type SafetyInput } from "./data-safety"
+import { aniListSyncText, dataSafety, whenText, type SafetyInput } from "./data-safety"
 
 const NOW = new Date(2026, 10, 28, 15, 0).getTime()
 const HOUR = 60 * 60 * 1000
@@ -141,6 +141,44 @@ describe("sync", () => {
     it("is idle when auto-sync is off by choice", () => {
         const r = dataSafety(input({ anilist: { hasToken: true, autoSync: false, lastSyncAt: NOW - 9 * DAY } }), NOW)
         expect(r.sync.tone).toBe("idle")
+    })
+})
+
+describe("an AniList sync that is not done", () => {
+    const LONG_AGO = NOW - 90 * DAY
+    const round = { done: 312, total: 540, at: NOW - HOUR }
+    const says = (state: Parameters<typeof aniListSyncText>[0]) => ({
+        card: aniListSyncText(state, NOW),
+        band: dataSafety(input({ anilist: { hasToken: true, autoSync: true, ...state } }), NOW).sync
+    })
+
+    it("says how far it is and that it goes on, not when the one before it ended", () => {
+        const { card, band } = says({ round, lastSyncAt: LONG_AGO })
+        expect(card).toBe("312 of 540 titles, goes on by itself")
+        expect(band).toMatchObject({ tone: "idle", value: "312 of 540 titles" })
+        expect(says({ round, problem: "limit" }).card).toBe(card)
+    })
+
+    it("says what keeps it from going on", () => {
+        expect(says({ round, problem: "token" }).card).toMatch(/^312 of 540 titles, .*Connect again\.$/)
+        expect(says({ round, problem: "token" }).band.tone).toBe("warn")
+        expect(says({ round, problem: "offline" }).card).toMatch(/does not answer/)
+        expect(says({ round, problem: "offline" }).band.tone).toBe("warn")
+        expect(says({ round: { ...round, at: NOW - 3 * DAY } }).band.tone).toBe("warn")
+    })
+
+    it("says that Firefox has not allowed it, whether or not one was under way", () => {
+        for (const state of [{ lastSyncAt: LONG_AGO }, { round }, {}]) {
+            const { card, band } = says({ ...state, problem: "permission" })
+            expect(card).toBe("Waiting for Firefox to allow sending")
+            expect(band).toMatchObject({ tone: "warn", value: "Waiting for Firefox" })
+        }
+    })
+
+    it("counts the titles that did not go through beside the time of a whole one", () => {
+        expect(says({ lastSyncAt: NOW - HOUR, missed: 2 }).card).toMatch(/^today, .* \(2 titles did not go through\)$/)
+        expect(says({ lastSyncAt: NOW - HOUR }).card).toBe(whenText(NOW - HOUR, NOW))
+        expect(says({}).card).toBe("Not yet")
     })
 })
 

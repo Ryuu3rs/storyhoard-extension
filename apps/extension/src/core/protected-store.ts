@@ -21,7 +21,7 @@ export const PROTECTED_KEYS = [
 ] as const
 
 // The keys added here never were in storage.local, so a value found there under their name is not moved.
-export type ProtectedKey = (typeof PROTECTED_KEYS)[number] | "seenSiteAccess"
+export type ProtectedKey = (typeof PROTECTED_KEYS)[number] | "seenSiteAccess" | "anilistRound"
 
 const MOVED_FLAG = "movedFromStorageLocal"
 
@@ -78,6 +78,16 @@ export async function getProtected<T>(key: ProtectedKey): Promise<T | undefined>
 export async function setProtected(key: ProtectedKey, value: unknown): Promise<void> {
     await protectedStoreReady()
     await store.kv.put({ key, value })
+}
+
+// Decides the new value from the stored one in one step, so two writers never undo each other.
+export async function updateProtected<T>(key: ProtectedKey, change: (held: T | undefined) => T): Promise<T> {
+    await protectedStoreReady()
+    return await store.transaction("rw", store.kv, async () => {
+        const value = change((await store.kv.get(key))?.value as T | undefined)
+        await store.kv.put({ key, value })
+        return value
+    })
 }
 
 export async function removeProtected(key: ProtectedKey): Promise<void> {

@@ -12,6 +12,15 @@ export type CloudPlace = SafetyPlace & { setUp: boolean }
 // Per service card: "off" when the service is not set up.
 export type ServiceTone = SafetyTone | "off"
 
+// How far AniList list sync is. `round`: a sync that still has titles to do, `at` when it last finished one.
+// `missed`: titles AniList refused in the last whole one, or gave no answer about.
+export type AniListSyncState = {
+    lastSyncAt?: number | undefined
+    round?: { done: number; total: number; at: number } | undefined
+    missed?: number | undefined
+    problem?: "limit" | "offline" | "token" | "permission" | undefined
+}
+
 export type SafetyInput = {
     titles: number
     snapshots: { count: number; newestAt?: number | undefined }
@@ -23,7 +32,7 @@ export type SafetyInput = {
         lastSyncAt?: number | undefined
     }
     gist: { hasToken: boolean; autoSync: boolean; lastPushedAt?: number | undefined }
-    anilist: { hasToken: boolean; autoSync: boolean; lastSyncAt?: number | undefined }
+    anilist: { hasToken: boolean; autoSync: boolean } & AniListSyncState
     // Firefox has not granted the data permission, so no sync sends anything yet.
     syncBlocked: boolean
 }
@@ -182,15 +191,43 @@ function cloudPlace(input: SafetyInput, now: number): CloudPlace {
     }
 }
 
+// What the AniList card says of the last sync. One with titles left says how far it is, never that it is done.
+export function aniListSyncText(state: AniListSyncState, now: number): string {
+    const { round, missed, problem, lastSyncAt } = state
+    if (problem === "permission") return "Waiting for Firefox to allow sending"
+    if (round) {
+        const far = `${round.done} of ${plural(round.total, "title", "titles")}`
+        if (problem === "token") return `${far}, then AniList refused the sign-in. Connect again.`
+        if (problem === "offline") return `${far}. AniList does not answer, so it tries again by itself.`
+        return `${far}, goes on by itself`
+    }
+    if (!valid(lastSyncAt)) return "Not yet"
+    return `${whenText(lastSyncAt, now)}${missed ? ` (${plural(missed, "title", "titles")} did not go through)` : ""}`
+}
+
 function syncPlace(input: SafetyInput, now: number): SafetyPlace {
     const { anilist } = input
     if (!anilist.hasToken) {
         return { tone: "idle", value: "Off", detail: "Connect AniList to keep your progress there too." }
     }
-    if (input.syncBlocked) {
+    if (input.syncBlocked || anilist.problem === "permission") {
         return { tone: "warn", value: "Waiting for Firefox", detail: "Nothing is sent to AniList until you allow it." }
     }
     const last = anilist.lastSyncAt
+    const { round, problem } = anilist
+    if (round) {
+        const value = `${round.done} of ${plural(round.total, "title", "titles")}`
+        if (problem === "token") {
+            return { tone: "warn", value, detail: "AniList refused the sign-in. Connect it again below." }
+        }
+        if (problem === "offline") {
+            return { tone: "warn", value, detail: "AniList does not answer. The sync tries again by itself." }
+        }
+        if (!fresh(round.at, now, ANILIST_STALE)) {
+            return { tone: "warn", value, detail: "The sync has not gone on lately. Try Sync now." }
+        }
+        return { tone: "idle", value, detail: "Syncing with AniList in parts. It goes on by itself." }
+    }
     if (!valid(last)) {
         return { tone: "warn", value: "Not synced yet", detail: "Sync now to push your progress to AniList." }
     }

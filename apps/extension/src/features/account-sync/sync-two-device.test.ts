@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import type { Table } from "dexie"
 import { fakeBrowser } from "wxt/testing"
 import { FakeAccount, type Item, type Row } from "../../test-support/fake-account"
+import { FakeAniList, refused } from "../../test-support/fake-anilist"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CoverCacheRecord, LibraryManga } from "../../core/db/database"
@@ -88,7 +89,7 @@ const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
-const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
+const { abortAniListSync, runAniListImport, runAniListSync } = await import("../anilist/handlers")
 const { detectedPageFor } = await import("../sources")
 const { chaptersFromObservedList, recordObservedChapters } = await import("../on-page/observed-chapter-list")
 const { linkMangaToUrl, putChapters, startListReading, trackExternalChapter } =
@@ -3106,45 +3107,209 @@ describe("a status the AniList pass writes, stamped with the pass's time", () =>
     })
 
     // WEEB-78: A's pass starts (P), B pauses and syncs (after P), then the reader sets DROPPED on AniList (newest).
-    // A's status pass reads DROPPED and pulls it stamped P, so the account keeps B's PAUSED, and B, with status push
-    // only, pushes PAUSED over the reader's newest AniList change. Came with stamping pulls with the pass's start;
-    // heals once any device pulls. One representative seed.
-    it.fails(
-        "WEEB-78 an AniList change made after the pass started beats a push-only device's older status",
-        async () => {
-            account.pageSize = 2
-            const [a, b] = await startWith(onAniList())
-            tick()
-            const passStarted = Date.now()
-            vi.setSystemTime(passStarted + 5_000)
-            await on(b, () => titles.setReadingStatus("t", "paused"))
-            await on(b, () => runAccountSync())
-            const droppedOnAniList = passStarted + 20_000
-            vi.setSystemTime(passStarted)
-            await on(a, () =>
-                aniListPass(
-                    { push: false, pull: true },
-                    { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) },
-                    async () => {
-                        vi.setSystemTime(passStarted + 30_000)
-                    }
-                )
+    // A's status pass reads DROPPED and stamps it with AniList's own, later time. Stamped P, it would lose to B's PAUSED
+    // on the account, and B, with status push only, would push PAUSED over the reader's newest AniList change. One
+    // representative seed.
+    it("WEEB-78 an AniList change made after the pass started beats a push-only device's older status", async () => {
+        account.pageSize = 2
+        const [a, b] = await startWith(onAniList())
+        tick()
+        const passStarted = Date.now()
+        vi.setSystemTime(passStarted + 5_000)
+        await on(b, () => titles.setReadingStatus("t", "paused"))
+        await on(b, () => runAccountSync())
+        const droppedOnAniList = passStarted + 20_000
+        vi.setSystemTime(passStarted)
+        await on(a, () =>
+            aniListPass(
+                { push: false, pull: true },
+                { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) },
+                async () => {
+                    vi.setSystemTime(passStarted + 30_000)
+                }
             )
-            vi.setSystemTime(passStarted + 60_000)
-            await sync(a)
-            await sync(b)
-            await converge(a, b)
-            const onAccount = account.rows.get("t")?.["readingStatus"]
-            await on(b, () =>
-                aniListPass(
-                    { push: true, pull: false },
-                    { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) }
-                )
+        )
+        vi.setSystemTime(passStarted + 60_000)
+        await sync(a)
+        await sync(b)
+        await converge(a, b)
+        const onAccount = account.rows.get("t")?.["readingStatus"]
+        await on(b, () =>
+            aniListPass(
+                { push: true, pull: false },
+                { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) }
             )
-            expect({ onAccount, pushedByB: aniList.saveMediaStatus.mock.calls }).toEqual({
-                onAccount: "dropped",
-                pushedByB: []
+        )
+        expect({ onAccount, pushedByB: aniList.saveMediaStatus.mock.calls }).toEqual({
+            onAccount: "dropped",
+            pushedByB: []
+        })
+    })
+})
+
+// Both devices sync with one AniList account, each in parts that end anywhere: a busy or silent AniList, or a waiting
+// update. Every device keeps its own place, its own token and what it knows of the list.
+describe("AniList syncs that are cut off, on two devices of one AniList account", () => {
+    const FINISHED = 50
+    let server: FakeAniList
+    let kept: Map<Device, { config: unknown; round: unknown }>
+    const realSetTimeout = globalThis.setTimeout
+
+    beforeEach(async () => {
+        const real = await vi.importActual<typeof import("../anilist/anilist")>("../anilist/anilist")
+        for (const name of Object.keys(aniList) as (keyof typeof aniList)[]) {
+            aniList[name].mockReset().mockImplementation(real[name] as never)
+        }
+        server = new FakeAniList()
+        kept = new Map()
+        const other = fetchMock.getMockImplementation()!
+        fetchMock.mockImplementation(async (input, init) =>
+            String(input).startsWith("https://graphql.anilist.co") ? server.fetch(init) : other(input, init)
+        )
+        vi.stubGlobal("setTimeout", (run: () => void) => {
+            run()
+            return 0
+        })
+    })
+    afterEach(() => {
+        vi.stubGlobal("setTimeout", realSetTimeout)
+        for (const mock of Object.values(aniList)) mock.mockReset()
+    })
+
+    // One part of a sync on `device`, ended by the first `requests` answers when that is given.
+    async function part(
+        device: Device,
+        cut?: { requests: number; how: "busy" | "silent" | "update" },
+        during?: () => Promise<void>
+    ) {
+        const held = kept.get(device) ?? {
+            config: { token: device.name, autoSync: true, syncMembership: true, statusPush: true, statusPull: true },
+            round: undefined
+        }
+        await on(device, async () => {
+            await setProtected("anilistConfig", held.config)
+            await setProtected("anilistRound", held.round)
+            let answered = 0
+            server.before = async () => {
+                tick()
+                if (answered === 1) await during?.()
+                if (cut === undefined || answered++ < cut.requests) return
+                if (cut.how === "update") abortAniListSync()
+                else if (cut.how === "busy") return refused(429, "Too Many Requests.")
+                else throw new TypeError("Failed to fetch")
+            }
+            await runAniListSync()
+            server.before = undefined
+            const { round } = (await getProtected("anilistConfig")) as { round?: { waitUntil?: number } }
+            // The alarm waits as long as AniList has to be left alone.
+            if (round?.waitUntil) vi.setSystemTime(Math.max(Date.now(), round.waitUntil))
+            kept.set(device, { config: await getProtected("anilistConfig"), round: await getProtected("anilistRound") })
+        })
+        return (kept.get(device)!.config as { round?: { done: number } }).round
+    }
+    // The rounds go on until each device has done every title once more.
+    async function finish(device: Device) {
+        for (let parts = 0; await part(device); parts++) expect(parts, "a round ends").toBeLessThan(5)
+        await part(device)
+    }
+
+    const library = () => {
+        const now = Date.now()
+        const row = (id: string, anilistId: number, extra: Partial<LibraryManga> = {}) =>
+            title(id, {
+                anilistId,
+                lastReadChapterNumber: 9,
+                lastReadChapterUrl: chapterUrl(id, 9),
+                lastReadAt: now - 10_000_000,
+                latestChapterNumber: 60,
+                ...extra
             })
+        return [
+            row("reads", 1),
+            row("one-status", 2),
+            row("two-statuses", 3),
+            row("reset", 4, {
+                status: "completed",
+                latestChapterNumber: FINISHED,
+                lastReadChapterNumber: FINISHED,
+                lastReadChapterUrl: chapterUrl("reset", FINISHED)
+            })
+        ]
+    }
+
+    // Invariants 1 and 7: the furthest chapter read, the status last set and a reset end on the account, on both
+    // devices and on AniList, wherever the parts of a sync ended.
+    it.each(cases(["edits between the parts", "a chapter read during a part"] as const))(
+        "end the same everywhere ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            server.totals.set(4, FINISHED)
+            for (const id of [1, 2, 3]) server.change(list, id, { progress: 9, status: "CURRENT" })
+            server.change(list, 4, { progress: FINISHED, status: "COMPLETED" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const [a, b] = await startWith(...library())
+
+            const cut = () => ({
+                requests: Math.floor(random() * 14),
+                how: (["busy", "silent", "update"] as const)[Math.floor(random() * 3)]!
+            })
+            const editor = (["A", "B", "AniList"] as const)[Math.floor(random() * 3)]!
+            const onDevice = (name: "A" | "B") => (name === "A" ? a : b)
+            const edits: Record<string, () => Promise<unknown>> = {
+                "A reads": () => on(a, () => readHere("reads", 20)),
+                "B reads": () => on(b, () => readHere("reads", 15)),
+                "the one status": async () => {
+                    if (editor === "AniList") server.change(list, 2, { status: "DROPPED" })
+                    else await on(onDevice(editor), () => titles.setReadingStatus("one-status", "dropped"))
+                },
+                "A pauses": () => on(a, () => titles.setReadingStatus("two-statuses", "paused")),
+                "B drops": () => on(b, () => titles.setReadingStatus("two-statuses", "dropped")),
+                "a reset": () =>
+                    on(random() < 0.5 ? a : b, () => titles.setChapterNumbers("reset", { lastReadChapterNumber: 10 }))
+            }
+            const syncs = ["A", "B", "A", "B", "A part", "B part", "A part", "B part", "A part", "B part"]
+            for (const step of shuffle([...Object.keys(edits), ...syncs], random)) {
+                tick()
+                if (edits[step]) await edits[step]()
+                else if (!step.endsWith("part")) await sync(step === "A" ? a : b)
+                else {
+                    const reads = timing === "a chapter read during a part" && step === "A part"
+                    await part(step === "A part" ? a : b, cut(), reads ? () => readHere("reads", 25) : undefined)
+                }
+            }
+            const furthest = Math.max(...[a, b].map(d => d.manga.find(m => m.id === "reads")!.lastReadChapterNumber!))
+
+            for (let round = 0; round < 2; round++) {
+                await converge(a, b)
+                for (const device of [a, b]) await finish(device)
+            }
+            await converge(a, b)
+
+            const places = {
+                account: [...account.rows].map(([id, row]) => ({ ...row, id }) as Partial<LibraryManga>),
+                A: a.manga,
+                B: b.manga
+            }
+            const status = list.get(3)!.status
+            expect(["PAUSED", "DROPPED"]).toContain(status)
+            for (const [place, rows] of Object.entries(places)) {
+                const row = (id: string) => rows.find(m => m.id === id)!
+                expect(row("reads").lastReadChapterNumber, place).toBe(furthest)
+                expect(row("one-status").readingStatus, place).toBe("dropped")
+                expect(row("two-statuses").readingStatus?.toUpperCase(), place).toBe(status)
+                expect(row("reset").lastReadChapterNumber, place).toBe(10)
+            }
+            expect(furthest).toBeGreaterThanOrEqual(20)
+            expect([...list].map(([id, e]) => [id, e.progress, e.status])).toEqual([
+                [1, furthest, "CURRENT"],
+                [2, 9, "DROPPED"],
+                [3, 9, status],
+                [4, FINISHED, "COMPLETED"]
+            ])
+            for (const device of [a, b]) await settled(device)
         }
     )
 })

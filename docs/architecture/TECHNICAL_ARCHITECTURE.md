@@ -135,6 +135,8 @@ Rules:
 
 Token-based connect. Imports the user's AniList list (per-status opt-outs), pushes local progress without ever lowering the remote count, reconciles statuses in both directions, and optionally mirrors list membership (adding unread titles as planning, removing deleted ones).
 
+A sync works through a fixed list of titles, one at a time, and keeps its place after each one. When the browser stops the background, or AniList is busy or does not answer, the `anilist-sync` alarm starts the next part from that place. A title is read again after AniList has answered and before anything is written or sent. `lastSyncAt` is only set when every title was gone through; until then the Data page shows how far it is.
+
 ## Runtime Messages
 
 Handlers are organised by colon-namespaced prefixes (e.g. `manga:search`, `community:status`, `extension-update:download`). Each handler receives a typed, validated payload and sender, and returns a typed success or error response.

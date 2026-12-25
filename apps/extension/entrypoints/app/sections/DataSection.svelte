@@ -134,7 +134,7 @@
     import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
-    import { dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
+    import { aniListSyncText, dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
     import { account, type AniListStatus, type SyncStatus } from "../../../src/ui/stores/account.svelte"
@@ -367,9 +367,9 @@
                     lastPushedAt: account.syncStatus?.lastPushedAt
                 },
                 anilist: {
+                    ...account.anilistStatus,
                     hasToken: Boolean(account.anilistStatus?.hasToken),
-                    autoSync: Boolean(account.anilistStatus?.autoSync),
-                    lastSyncAt: account.anilistStatus?.lastSyncAt
+                    autoSync: Boolean(account.anilistStatus?.autoSync)
                 },
                 syncBlocked: account.showSyncDataPrompt
             },
@@ -479,7 +479,9 @@
         anilistMessage = ""
         try {
             await sendRuntimeMessage<{ started: boolean }>({ type: "anilist:sync" })
-            anilistMessage = "Sync started - chapter progress is pushed in the background."
+            anilistMessage = "Syncing in the background. You can close this page."
+            // By then the sync has counted its titles, so the card says how far it is.
+            setTimeout(() => void account.loadAniList(), 2000)
         } catch (cause) {
             anilistMessage = readableError(cause, "Sync failed.")
         } finally {
@@ -1075,9 +1077,7 @@
                         : "off"}
                 </dd>
                 <dt>Last sync</dt>
-                <dd>
-                    {account.anilistStatus.lastSyncAt ? whenText(account.anilistStatus.lastSyncAt, dataNow) : "Not yet"}
-                </dd>
+                <dd>{aniListSyncText(account.anilistStatus, dataNow)}</dd>
             </dl>
             <div class="acts">
                 <button type="button" class="btn-sm" onclick={() => void syncAniListNow()} disabled={anilistSyncing}>
@@ -1374,10 +1374,9 @@
                 <div>
                     <p class="row-label">Sync now</p>
                     <p class="muted">
-                        Pushes each title's chapter progress (whole numbers). Never lowers your AniList progress.
-                        {account.anilistStatus?.lastSyncAt
-                            ? `Last synced ${new Date(account.anilistStatus.lastSyncAt).toLocaleString()}.`
-                            : ""}
+                        Pushes each title's chapter progress (whole numbers). Never lowers your AniList progress. A big
+                        library is done in parts.
+                        {account.anilistStatus ? `Last sync: ${aniListSyncText(account.anilistStatus, dataNow)}` : ""}
                     </p>
                 </div>
                 <button type="button" onclick={() => void syncAniListNow()} disabled={anilistSyncing}>

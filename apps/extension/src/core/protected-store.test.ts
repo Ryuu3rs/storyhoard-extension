@@ -5,8 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.stubGlobal("browser", fakeBrowser)
 
-const { _resetProtectedStoreForTests, getProtected, PROTECTED_KEYS, protectedStoreReady, setProtected } =
-    await import("./protected-store")
+const {
+    _resetProtectedStoreForTests,
+    getProtected,
+    PROTECTED_KEYS,
+    protectedStoreReady,
+    setProtected,
+    updateProtected
+} = await import("./protected-store")
 const { getAccountProfile, updateAccountProfile } = await import("../features/account-sync/account")
 const { getAniListConfig, setAniListConfig } = await import("../features/anilist/anilist")
 const { getSyncConfig, setSyncConfig } = await import("../features/data-sync/sync")
@@ -107,6 +113,35 @@ describe("a later worker start, once the move is done", () => {
         expect(transactionSpy.mock.calls[0]?.[0]).toBe("rw")
         expect(await getProtected("syncConfig")).toEqual({ token: "older-build" })
         expect(await fakeBrowser.storage.local.get("syncConfig")).toEqual({})
+    })
+})
+
+// A sync keeps its place in the settings the reader can change while it runs.
+describe("two writers of one key", () => {
+    it("updateProtected loses neither change", async () => {
+        await setProtected("anilistConfig", { token: "t" })
+        await Promise.all(
+            Array.from({ length: 20 }, (_, i) =>
+                updateProtected<object>("anilistConfig", held => ({ ...held, [`change${i}`]: true }))
+            )
+        )
+        expect(Object.keys((await getProtected<object>("anilistConfig"))!)).toHaveLength(21)
+    })
+
+    it("setAniListConfig keeps a setting changed while a sync writes its place", async () => {
+        await setAniListConfig({ token: "first" })
+        await Promise.all([
+            setAniListConfig({ missed: 1 }, "first"),
+            setAniListConfig({ autoSync: true }),
+            setAniListConfig({ missed: 2 }, "first")
+        ])
+        expect(await getAniListConfig()).toMatchObject({ token: "first", autoSync: true, missed: 2 })
+    })
+
+    it("what a sync learned of one account is not written to the next", async () => {
+        await setAniListConfig({ token: "second" })
+        await setAniListConfig({ lastSyncAt: 5, knownMembership: [1] }, "first")
+        expect(await getAniListConfig()).toEqual({ token: "second", autoSync: false, syncMembership: false })
     })
 })
 

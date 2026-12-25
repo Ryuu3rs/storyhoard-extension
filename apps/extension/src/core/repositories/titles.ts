@@ -621,18 +621,28 @@ export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): 
     )
 }
 
-// AniList says the reader completed a finished series of `total` chapters, as its pass saw at `at`. The title
-// becomes completed and its status clears with the status's own stamp, unless the status was set after `at`; the row
-// clock never moves back. The latest and the read only ever rise, each to the total: a site is often ahead of
-// AniList's count. A read already at or past the total, or lowered on purpose after `at`, keeps its whole group. A
-// read that rises takes the id of the stored chapter at its new number, or none, and leaves its old link, so Resume
-// never opens a chapter other than the one the number says. The latest's id and the read time stay as they are (see
-// the pinned cases in title-fields.test.ts).
-export async function markCompletedFromAniList(mangaId: string, total: number, at: number): Promise<void> {
+// AniList says the reader completed a finished series of `total` chapters, as its pass saw at `at`; `entryAt` is when
+// the reader's entry on AniList last changed. The title becomes completed and its status clears with the status's own
+// stamp, unless the status was set after `at`; the row clock never moves back. The latest and the read only ever rise,
+// each to the total: a site is often ahead of AniList's count. A read already at or past the total, or lowered on
+// purpose after `entryAt`, keeps its whole group: AniList says the same on every pass, so a reset is weighed against
+// when it was said there. A read that rises takes the id of the stored chapter at its new number, or none, and leaves
+// its old link, so Resume never opens a chapter other than the one the number says. The latest's id and the read time
+// stay as they are (see the pinned cases in title-fields.test.ts). A title that already is all this is not written.
+export async function markCompletedFromAniList(
+    mangaId: string,
+    total: number,
+    at: number,
+    entryAt = at
+): Promise<void> {
     await trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, db.chapters, async () => {
             const current = await db.manga.get(mangaId)
             if (!current) return
+            const read = current.lastReadChapterNumber
+            const rises = (current.progressResetAt ?? -Infinity) <= entryAt && (read === undefined || read < total)
+            const latestKnown = (current.latestChapterNumber ?? 0) >= total
+            if (current.status === "completed" && latestKnown && !current.readingStatus && !rises) return
             const patch: TitlePatch = {
                 status: "completed",
                 latestChapterNumber: Math.max(current.latestChapterNumber ?? 0, total),
@@ -640,9 +650,7 @@ export async function markCompletedFromAniList(mangaId: string, total: number, a
                 ...(statusSetAfter(current, at) ? {} : setStatus(undefined, at)),
                 updatedAt: laterOf(current.updatedAt, at)
             }
-            const read = current.lastReadChapterNumber
-            const resetAfter = (current.progressResetAt ?? -Infinity) > at
-            if (!resetAfter && (read === undefined || read < total)) {
+            if (rises) {
                 const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
                 patch.lastReadChapterNumber = total
                 patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === total)?.id

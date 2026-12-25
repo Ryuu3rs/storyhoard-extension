@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto"
 import type { MangaRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
 import { db, type LibraryManga } from "../../core/db/database"
 
 const {
@@ -78,6 +79,7 @@ function makeManga(o: Partial<LibraryManga> = {}): LibraryManga {
 }
 
 beforeEach(async () => {
+    vi.stubGlobal("browser", fakeBrowser)
     await Promise.all([db.manga.clear(), db.chapters.clear()])
     getAniListConfigMock.mockReset()
     getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
@@ -775,11 +777,9 @@ describe("runAniListSync bidirectional status sync", () => {
         })
     })
 
-    // WEEB-78: a reset made during a pass is kept by that pass (its stamp is after the pass's time), but the next
-    // pass reads the title as a derived "reading", pulls AniList's COMPLETED again and compares the reset with its own,
-    // later start, so the read is raised back to the total. Suggested fix: compare progressResetAt with the AniList
-    // entry's updatedAt instead of the pass's time.
-    it.fails("WEEB-78 a reset made during a pass survives that pass, and the next one", async () => {
+    // WEEB-78: every later pass reads the title as a derived "reading" and pulls AniList's COMPLETED again, so the
+    // reset is compared with the time of the entry on AniList, never with a pass's own time.
+    it("WEEB-78 a reset made during a pass survives that pass, and the next one", async () => {
         const { runAniListSync } = await import("./handlers")
         const { setChapterNumbers } = await import("../../core/repositories/titles")
         getAniListConfigMock.mockResolvedValue({
