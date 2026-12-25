@@ -532,7 +532,7 @@ describe("a site whose chapter addresses end in their first page", () => {
         }
     )
 
-    it("records chapter 4 for a visit to its first page, and nothing for a page of a bare chapter number", async () => {
+    it("records a chapter for a visit to any of its pages, and nothing for a page of a bare chapter number", async () => {
         await db.manga.bulkPut([
             pulled("f1", B_ID, at("/manga/demo-title"), { sourceUrl: at("/manga/demo-title/chapter-3/1") }),
             pulled("f2", B_ID, at("/manga/4"))
@@ -541,16 +541,20 @@ describe("a site whose chapter addresses end in their first page", () => {
         await resyncStoredArchProfiles()
 
         expect(await read("/manga/demo-title/chapter-4/1")).toMatchObject({ added: true })
-        for (const path of ["/manga/demo-title/4/1", "/manga/86/4/1", "/manga/demo-title/chapter-5/2"]) {
+        expect(await read("/manga/demo-title/chapter-5/2")).toMatchObject({ added: true })
+        for (const path of ["/manga/demo-title/4/1", "/manga/86/4/1"]) {
             await handleTabUpdated(7, { url: at(path) }, { url: at(path) })
             await read(path)
         }
 
         expect((await db.manga.toArray()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([
-            ["f1", 4],
+            ["f1", 5],
             ["f2", undefined]
         ])
-        expect((await db.chapters.toArray()).map(row => [row.mangaId, row.sortKey])).toEqual([["f1", 4]])
+        expect((await db.chapters.toArray()).map(row => [row.mangaId, row.sortKey, row.url])).toEqual([
+            ["f1", 4, at("/manga/demo-title/chapter-4/1")],
+            ["f1", 5, at("/manga/demo-title/chapter-5/1")]
+        ])
     })
 
     const NUMBERED_SERIES = ["/comic/view", "/manga/detail", "/comics/action", "/webtoon/en-us", "/comic/111"]

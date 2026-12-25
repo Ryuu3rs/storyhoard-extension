@@ -144,6 +144,32 @@ describe("injectChapterPrompt chapter numbers in an address", () => {
     ])("reads %s as %s", (path, number) => {
         expect(read(`https://reader.example${path}`)).toBe(number)
     })
+
+    const steps = panel.indexOf("function pageStepIsCloser(", start)
+    const at = (path: string) => `https://reader.example/manga/demo/${path}`
+    const isCloser = (here: string, link: string, inList: string, direction: 1 | -1) =>
+        new Function(
+            "_support",
+            "chapterUrl",
+            `${panel.slice(start, panel.indexOf("(function seedNavFromDom", steps)).replace(/;?\s*$/, "")}; return pageStepIsCloser`
+        )({ addressDecimal: ADDRESS_DECIMAL }, at(here))(at(link), at(inList), direction)
+
+    it.each([
+        ["86/3", "86/4", "87", 1],
+        ["86/3", "86/2", "85/1", -1],
+        ["chapter-5/3", "chapter-5/4", "chapter-6", 1],
+        ["chapter-5/page/3", "chapter-5/page/4", "chapter-6", 1]
+    ] as const)("on %s takes the link to %s for a page, not for a chapter before %s", (here, link, inList, step) => {
+        expect(isCloser(here, link, inList, step)).toBe(false)
+    })
+
+    it.each([
+        ["86", "87", "90", 1],
+        ["volume-2/8", "volume-2/9", "volume-3/12", 1],
+        ["chapter-5", "chapter-4", "chapter-2", -1]
+    ] as const)("on %s takes the link to %s for a chapter nearer than %s", (here, link, inList, step) => {
+        expect(isCloser(here, link, inList, step)).toBe(true)
+    })
 })
 
 describe("injectChapterPrompt rendered chapter list", () => {

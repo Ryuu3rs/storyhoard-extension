@@ -8,6 +8,7 @@ import {
     addressNumberText,
     deriveChapterShape,
     draftProfileFromChapterPage,
+    firstPagesOf,
     inFoldersOfSite,
     isInAnotherFile,
     looksLikeChapterUrl,
@@ -15,6 +16,7 @@ import {
     parseProfile,
     probeSource,
     type CaptureSignals,
+    type ChapterDraft,
     type ListSource,
     type ProbeReport,
     type SiteProfile
@@ -57,7 +59,7 @@ import {
 import { recordTombstone } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab, joinOpenTabs } from "../on-page"
 import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
-import { detectedSourceIdFor, siteIdForHost } from "./detected-site"
+import { chapterShownAt, detectedSourceIdFor, siteIdForHost } from "./detected-site"
 import { readingEveryForm } from "./every-chapter-form"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
@@ -241,10 +243,21 @@ function stillOnValidatedOrigin(signalsUrl: string, validated: URL, upgradeId?: 
     return !known && isAddableSiteUrl(captured)
 }
 
-// Draft from a chapter page, taking over the id and name of the tracking-only stand-in when one is
+// Draft from a chapter page, as from the first page of its chapter: other chapters have another number of pages.
+// "unclear" when nothing says whether the page is a chapter or a page of one.
+async function draftOf(signals: CaptureSignals): Promise<ChapterDraft | "unclear" | undefined> {
+    const shown = await chapterShownAt(signals.url, async () => signals)
+    if (!shown) return "unclear"
+    const url = new URL(signals.url)
+    url.pathname = shown.firstPage ?? deriveChapterShape(url.pathname)?.firstPage ?? url.pathname
+    return draftProfileFromChapterPage({ ...signals, url: url.toString() }, shown.firstPage !== undefined)
+}
+
+// The same, taking over the id and name of the tracking-only stand-in when one is
 // being upgraded so the library rows that point at it keep resolving.
-function draftFor(signals: CaptureSignals, upgrade: { id: string; name: string } | undefined) {
-    const draft = draftProfileFromChapterPage(signals)
+async function draftFor(signals: CaptureSignals, upgrade: { id: string; name: string } | undefined) {
+    const read = await draftOf(signals)
+    const draft = read === "unclear" ? draftProfileFromChapterPage(signals) : read
     if (!draft || !upgrade) return draft
     return { ...draft, profile: { ...draft.profile, id: upgrade.id, name: upgrade.name } }
 }
@@ -637,7 +650,7 @@ export async function detectSource(request: { url: string; tabId?: number | unde
         const captured = await captureTabSignals(tab.id)
         if (captured && stillOnValidatedOrigin(captured.url, url, upgrade?.id)) signals = captured
     }
-    const draft = draftFor(signals, upgrade)
+    const draft = await draftFor(signals, upgrade)
     // A site already in the library is never offered as one that can't be added: its titles are still tracked
     // from its pages, only the upgrade to update checks is not possible from this one.
     if (!draft || (upgrade && !draft.matchOk)) return knownResult
@@ -776,7 +789,12 @@ async function addFromPage({
         await giveBackUnused([pattern, ...upgrade.origins, ...(upgrade.imageOrigins ?? [])], upgrade.id)
         return derived
     }
-    const draft = draftProfileFromChapterPage(signals)
+    const draft = await draftOf(signals)
+    if (draft === "unclear") {
+        return abort(
+            fail("not-reader", "This page doesn't say which chapter it shows. Open another chapter and try again.")
+        )
+    }
     if (!draft) {
         return abort(
             fail("not-reader", "This doesn't look like a chapter page. Open a chapter you are reading and try again.")
@@ -993,7 +1011,8 @@ export async function carryDetectedTitlesOver(url: URL, sourceId: string): Promi
 }
 
 async function movedChapterOnScreen(sourceId: string, pageUrl: string): Promise<boolean> {
-    const urls = [...new Set([pageUrl, chapterUrlWithoutPage(pageUrl)])]
+    const firstPages = firstPagesOf(new URL(pageUrl).pathname).map(path => new URL(path, pageUrl).toString())
+    const urls = [...new Set([pageUrl, chapterUrlWithoutPage(pageUrl), ...firstPages])]
     const rows = await db.chapters.where("url").anyOf(urls).toArray()
     return rows.some(row => row.sourceId === sourceId)
 }

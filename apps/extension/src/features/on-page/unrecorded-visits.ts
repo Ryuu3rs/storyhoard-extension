@@ -1,4 +1,4 @@
-import { seriesSlugKey } from "@amr/source-engine"
+import { chapterOfPage, seriesSlugKey } from "@amr/source-engine"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { db, type LibraryManga } from "../../core/db/database"
 import { detectedPageFor, DETECTED_SOURCE_PREFIX, isDetectedSourceId, onSourceDomain } from "../sources"
@@ -123,7 +123,7 @@ export async function noteTitlesRemoved(
     for (const [tabId, visit] of open) {
         if (visit.titleRemoved || visit.at > at) continue
         bySlug ??= titlesBySlug(titles)
-        for (const title of bySlug.get(seriesOn(visit.page, listing)) ?? []) {
+        for (const title of seriesOn(visit.page, listing).flatMap(slug => bySlug!.get(slug) ?? [])) {
             if (!(await isOnSite(title, new URL(visit.page).hostname))) continue
             visit.titleRemoved = true
             // The tab may have been noted, moved on or closed since.
@@ -141,7 +141,7 @@ export async function noteTitlesRemoved(
 // has it as soon as the browser tells, also while a worker that starts slowly has not handled it yet.
 type TabListing = {
     tabs?: Promise<{ order: number; pages: Map<number, string> } | undefined> | undefined
-    series: Map<string, string>
+    series: Map<string, string[]>
 }
 export const tabListing = (): TabListing => ({ series: new Map() })
 
@@ -171,13 +171,18 @@ async function listTabs() {
     }
 }
 
-function seriesOn(page: string, { series }: TabListing): string {
-    let slug = series.get(page)
-    if (slug === undefined) {
-        slug = seriesSlugKey(detectedPageFor(page)?.sourceMangaId ?? "")
-        series.set(page, slug)
+// Both series of an address that can be a page of a chapter too.
+function seriesOn(page: string, { series }: TabListing): string[] {
+    let slugs = series.get(page)
+    if (slugs === undefined) {
+        const names = [
+            detectedPageFor(page)?.sourceMangaId,
+            chapterOfPage(new URL(page).pathname)?.series.split("/").at(-1)
+        ]
+        slugs = names.flatMap(name => (name ? [seriesSlugKey(name)] : []))
+        series.set(page, slugs)
     }
-    return slug
+    return slugs
 }
 
 const addressesOf = (title: RemovedTitle): URL[] =>

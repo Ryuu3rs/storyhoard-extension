@@ -94,7 +94,7 @@ export async function captureChapter(rawUrl: string, mayAdd: () => boolean = () 
     // page number comes off first: the site reads the chapter's address, not one page of it.
     const pageless = chapterUrlWithoutPage(rawUrl)
     const chapterUrl = readByItsOwnSource(pageless) ? pageless : sourceAddressFor(pageless)
-    const isPageTurn = pageless !== rawUrl
+    const isPageTurn = new URL(chapterUrl).pathname !== new URL(rawUrl).pathname
     if (isPageTurn && isPageTurnWaiting(chapterUrl)) return { supported: true as const, added: false as const }
     let running = capturingUrls.get(chapterUrl)
     while (running) {

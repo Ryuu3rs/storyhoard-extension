@@ -1189,8 +1189,13 @@ export function injectChapterPrompt(
     }
     // The stored list can be partial, so its neighbour may skip chapters. The page's own link wins when the
     // numbers prove it is a nearer chapter. A link with no readable number is never preferred: a "next" that
-    // turns a page inside this chapter must not replace the next chapter.
+    // turns a page inside this chapter must not replace the next chapter. One beside this page, in a folder with a chapter
+    // number of its own the list's neighbour is not in, turns a page too ("/chapter-5/3" to "/chapter-5/4").
     function pageStepIsCloser(pageUrl: string, listUrl: string, direction: 1 | -1): boolean {
+        const [folder, folderOfLink, folderInList] = [chapterUrl, pageUrl, listUrl].map(url =>
+            url.replace(/[?#].*/, "").replace(/(?:\/(?:pages?|pg|p))?\/[^/]*\/?$/i, "")
+        )
+        if (folder === folderOfLink && folder !== folderInList && chapterNumberInUrl(folder!) !== null) return false
         const here = chapterNumberInUrl(chapterUrl)
         const page = chapterNumberInUrl(pageUrl)
         const list = chapterNumberInUrl(listUrl)

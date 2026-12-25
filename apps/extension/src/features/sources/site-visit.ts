@@ -1,8 +1,8 @@
-import { isNonReaderSeries, type SiteAdapter } from "@amr/source-engine"
+import { chapterOfPage, isNonReaderSeries, showsLaterPage, type SiteAdapter } from "@amr/source-engine"
 import type { SourceAdapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { db } from "../../core/db/database"
-import { captureTabSignals, isProfileSource } from "./arch-sources"
+import { captureTabSignals, isProfileSource, sourceAddressFor } from "./arch-sources"
 import { titleAt } from "./title-on-site"
 
 export const isReadSource = (sourceId: string): boolean => sourceRegistry.get(sourceId) !== undefined
@@ -33,12 +33,13 @@ export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked
 }
 
 // Whether the page of a chapter in other folders shows which of them is its series: it links to the page of the series.
-// Asked for an address that is refused until then.
+// Asked for an address that is refused until then. A page of a chapter links to that chapter, which is no series.
 export async function linksToItsSeries(source: SourceAdapter, url: URL, tabId: number): Promise<boolean> {
     const series = source.parseMangaUrl?.(url)?.mangaUrl
     if (!series || (source as SiteAdapter).elsewhere?.(url) !== "unsure") return false
     const page = await captureTabSignals(tabId)
-    if (!page || pathOf(page.url) !== pathOf(url.toString())) return false
+    if (!page || pathOf(sourceAddressFor(page.url)) !== pathOf(url.toString())) return false
+    if (chapterOfPage(url.pathname) && showsLaterPage(page) !== false) return false
     const links = page.links.some(({ href }) => {
         const to = URL.canParse(href, page.url) ? new URL(href, page.url) : undefined
         return to !== undefined && to.host === new URL(page.url).host && pathOf(to.href) === pathOf(series)

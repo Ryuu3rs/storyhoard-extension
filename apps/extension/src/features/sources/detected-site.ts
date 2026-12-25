@@ -3,7 +3,15 @@
 // that the chapter links the user's own page shows belong to the same site and the same title. It is
 // what lets passive tracking work on a site that has no registered source.
 
-import { addressNumberText, deriveChapterShape, isNonReaderHost, readChapterAddress } from "@amr/source-engine"
+import {
+    addressNumberText,
+    chapterOfPage,
+    deriveChapterShape,
+    isNonReaderHost,
+    readChapterAddress,
+    showsLaterPage,
+    type CaptureSignals
+} from "@amr/source-engine"
 import type { SourcePageMatch } from "@amr/source-sdk"
 import { detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../../core/config"
@@ -48,8 +56,8 @@ function twinHost(host: string): string {
 // Derive the matcher from a chapter URL. Undefined when the page is not one the extension may observe
 // (not a public https site, one of the extension's own or already-supported hosts, a known non-reader
 // site) or when the address does not look like "<prefix>/<series>/<chapter>". deriveChapterShape also
-// refuses paths under wiki, news, podcast, forum and similar segments.
-export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
+// refuses paths under wiki, news, podcast, forum and similar segments. `firstPage`: see chapterShownAt.
+export function detectedPageFor(rawUrl: string, firstPage?: string): DetectedPage | undefined {
     let url: URL
     try {
         url = new URL(rawUrl)
@@ -58,7 +66,7 @@ export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
     }
     if (!isAddableUrl(url) || isNonReaderHost(url.toString())) return undefined
     if (url.pathname.length > MAX_PATH_LENGTH) return undefined
-    const shape = deriveChapterShape(url.pathname)
+    const shape = deriveChapterShape(firstPage ?? url.pathname, firstPage !== undefined)
     if (!shape) return undefined
 
     const host = url.hostname.toLowerCase()
@@ -100,6 +108,37 @@ export function detectedPageFor(rawUrl: string): DetectedPage | undefined {
 
 const pathOf = (address: string): string => new URL(address).pathname.replace(/\/+$/, "")
 
+export type ShownChapter = { url: string; firstPage?: string }
+
+// The chapter a page shows. An address that ends in two numbers can be a page of the chapter or a chapter of a series that
+// has a number as its name: what the page says tells which, or else the titles of the library. Undefined when neither
+// does, so no series is filed under the number of a chapter. `firstPage` is set for a page: the path to draft its site from.
+export async function chapterShownAt(
+    rawUrl: string,
+    readPage: () => Promise<CaptureSignals | undefined> = async () => undefined
+): Promise<ShownChapter | undefined> {
+    const url = new URL(rawUrl)
+    const path = url.pathname.replace(/\/+$/, "")
+    const read = chapterOfPage(path)
+    if (!read) return { url: rawUrl }
+    const ids = [detectedSourceIdFor(url.hostname), siteIdForHost(url.hostname)]
+    const titles = await db.manga.where("sourceId").anyOf(ids).toArray()
+    const holds = (series: string) =>
+        titles.some(({ mangaUrl = "" }) => URL.canParse(mangaUrl) && pathOf(mangaUrl) === series)
+    const isSeries = holds(read.series)
+    const isNumbered = holds(read.chapter)
+    // Releases up to 0.35.3 made a title of a chapter read from its second page on, so holding both says nothing.
+    const page = isSeries && !isNumbered ? undefined : await readPage()
+    const isPage =
+        (page && new URL(page.url).pathname === url.pathname ? showsLaterPage(page) : undefined) ??
+        (isSeries || (isNumbered ? false : undefined))
+    if (isPage === undefined) return undefined
+    if (!isPage) return { url: rawUrl }
+    // Without a page it is the chapter on any site, unless the site writes the first one too.
+    if (!/\/0*1$/.test(path)) url.pathname = read.chapter
+    return { url: url.toString(), firstPage: `${read.chapter}/1` }
+}
+
 // The folders and name of the series an address is in, whatever volume or language stands behind the name.
 function seriesOf(address: string): string | undefined {
     const shape = deriveChapterShape(`${pathOf(address)}/chapter-1`)
@@ -114,8 +153,8 @@ const volumeOf = (address: string): string | undefined =>
 // behind the series, and two ids would split what the reader has read. The title that lists this chapter comes first, then
 // the one whose address holds this one, then one of the same series, then one the reader moved to another site. A series
 // that counts from 1 again in every volume gets a title for each of them, as a chapter would take the place of another.
-export async function detectedPageIn(rawUrl: string): Promise<DetectedPage | undefined> {
-    const page = detectedPageFor(rawUrl)
+export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): Promise<DetectedPage | undefined> {
+    const page = detectedPageFor(rawUrl, firstPage)
     if (!page) return undefined
     const { sourceId } = page
     const written = pathOf(page.mangaUrl).split("/").at(-1)!

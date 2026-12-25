@@ -12,6 +12,7 @@ import {
 import { sourceRegistry } from "@amr/sources"
 import {
     deriveChapterShape,
+    firstPagesOf,
     profileListsChapters,
     parseProfile,
     type CaptureSignals,
@@ -557,11 +558,26 @@ function twinAddressUnder(source: SourceAdapter, url: URL): URL | undefined {
     return undefined
 }
 
-// A chapter page on the www twin of a registered source's site, moved to the address on the source's own host,
-// when the source reads it there. Undefined when a source reads the page as it is, when a source is registered on
-// the page's own host (the page is that source's, read or not), and when more than one twin source would read it.
+// The address under which a source reads the chapter on this page when it does not read the page itself: a later page of
+// the chapter, or one on the www twin of its site. A site is read by its first pages, whichever page it was added from.
 export function twinAddressFor(url: URL): { source: SourceAdapter; url: URL } | undefined {
     if (findSource(url)) return undefined
+    const pages = firstPagesOf(url.pathname).map(pathname => Object.assign(new URL(url), { pathname }))
+    for (const first of pages) {
+        const source = findSource(first)
+        if (source?.match(first) === "chapter") return { source, url: first }
+    }
+    for (const page of [url, ...pages]) {
+        const twin = onTwinOf(page)
+        if (twin) return twin
+    }
+    return undefined
+}
+
+// A chapter page on the www twin of a registered source's site, moved to the address on the source's own host,
+// when the source reads it there. Undefined when a source is registered on
+// the page's own host (the page is that source's, read or not), and when more than one twin source would read it.
+function onTwinOf(url: URL): { source: SourceAdapter; url: URL } | undefined {
     const sources = sourcesForSite(url.hostname)
     if (sources.some(adapter => matchesSourceDomain(url.hostname, adapter.manifest.domains))) return undefined
     const reads = sources.flatMap(source => {
@@ -571,7 +587,7 @@ export function twinAddressFor(url: URL): { source: SourceAdapter; url: URL } | 
     return reads.length === 1 ? reads[0] : undefined
 }
 
-// The address a page is recorded under: its twin on the source's own host when only that one is read.
+// The address a page is recorded under: that of its chapter when only that one is read.
 export function sourceAddressFor(url: string): string {
     try {
         return twinAddressFor(new URL(url))?.url.toString() ?? url
@@ -580,8 +596,7 @@ export function sourceAddressFor(url: string): string {
     }
 }
 
-// The registered source the reading on this page is filed under, on its own address or, for a chapter, its www
-// twin's. While one answers, the page is not observed as a site of its own.
+// The registered source the reading on this page is filed under, on its own address or that of its chapter. While one answers, the page is not observed as a site of its own.
 export function readingSourceFor(url: URL): SourceAdapter | undefined {
     return findSource(url) ?? twinAddressFor(url)?.source
 }

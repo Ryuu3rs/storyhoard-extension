@@ -386,6 +386,15 @@ function tailPattern(tail: string[], everyForm: boolean): string {
     const last = `/${escapeRegex(page["word"]!)}${number}${escapeRegex(page["ext"]!)}`
     return `${folders.slice(0, at).join("")}(?:${folders.slice(at, -1).join("")}${last})?`
 }
+// The addresses of the first page of a chapter as sites write them, with a 1 or with no page at all, when this address
+// can be a page of one.
+export function firstPagesOf(pathname: string): string[] {
+    const segs = pathname.split("/").filter(Boolean)
+    const page = PAGE_SEGMENT.exec(segs.at(-1) ?? "")?.groups
+    if (!page || segs.length < 2) return []
+    const chapter = segs.slice(0, PAGE_FOLDER.test(segs.at(-2)!) ? -2 : -1)
+    return [`/${[...segs.slice(0, -1), `${page["word"]}1${page["ext"]}`].join("/")}`, `/${chapter.join("/")}`]
+}
 // Whether what follows the chapter number in its own segment leaves the address the chapter itself: nothing, a chapter
 // title, a first-page marker or a page file extension. The one rule for drafting a chapter shape and for reading a
 // chapter address.
@@ -538,6 +547,8 @@ export type ChapterShape = {
     // The same chapter links as `itemPattern`, but capturing the visible anchor text as `chapterText`
     // instead of a number from the href. For sites whose URL carries only an internal chapter id.
     itemTextPattern: string
+    // The address drafted from: of the first page, when it is a later page of the chapter.
+    firstPage: string
     // True when the URL's chapter segment is an internal id (an integer at or above OPAQUE_ID_MIN), not
     // a chapter number, so the real number has to come from the page text.
     opaqueId: boolean
@@ -557,15 +568,60 @@ function endsInPageNumber(segs: string[]): boolean {
     return /^p$/i.test(folder) && NUMERIC_SEGMENT.test(chapter)
 }
 
+// The chapter an address can be a page of when it does not say so: "/manga/lantern/86/3" is page 3 of chapter 86 of
+// Lantern, or chapter 3 of a series "86" that is in a folder of the site. From 1000 up hardly a number is a chapter, and
+// behind a volume, a season or a language the last one is the chapter ("/read/lantern/en/0/14").
+export function chapterOfPage(pathname: string): { series: string; chapter: string } | undefined {
+    const segs = pathname.split("/").filter(Boolean)
+    const at = segs.length - 2
+    if (at < 2 || !/^\d{1,3}$/.test(segs[at + 1]!) || !NUMERIC_SEGMENT.test(segs[at]!)) return undefined
+    if (Number.parseFloat(segs[at]!) >= 1000 || isBehindNumbered(segs[at - 1]!)) return undefined
+    if (seriesAt(segs, at) !== at - 1) return undefined
+    if (segs.some(seg => CHAPTER_KEYWORD_SEGMENT.test(seg) || CHAPTER_SEGMENT.test(seg))) return undefined
+    const name = segs[at - 1]!
+    if (!segs.slice(0, at - 1).some(seg => READER_DIR_SEGMENT.test(seg))) return undefined
+    if (!LANGUAGE_OR_NAME.test(name) && (isNamedLikeAFolder(name) || GENRE_FOLDER.test(name))) return undefined
+    const pathTo = (end: number) => `/${segs.slice(0, end + 1).join("/")}`
+    return { series: pathTo(at - 1), chapter: pathTo(at) }
+}
+
+// What the page at such an address says: true for a page of a chapter, false for a chapter of a series with a number as
+// its name. Its own label counts first, then the labels of its links to other chapters.
+export function showsLaterPage(signals: CaptureSignals): boolean | undefined {
+    const url = new URL(signals.url)
+    const read = chapterOfPage(url.pathname)
+    if (!read) return undefined
+    const numberIn = (segment = "") => Number(segment.replace(/[_-]/, "."))
+    const [chapter = NaN, page = NaN] = url.pathname.split("/").filter(Boolean).slice(-2).map(numberIn)
+    const labelled = (text = "") => (LABELLED_CHAPTER.test(text) ? parseChapterLabel(text).number : undefined)
+    for (const text of [signals.activeChapterText, signals.docTitle, signals.ogTitle]) {
+        const number = labelled(text)
+        const isChapter = number === chapter || number === Math.floor(chapter)
+        if (isChapter !== (number === page)) return isChapter
+    }
+    for (const { href, text } of signals.links) {
+        const number = labelled(text)
+        const path = number === undefined || href.length > MAX_LINK_LENGTH ? undefined : pathOf(href, url)
+        const under = [read.chapter, read.series].find(folder => path?.startsWith(`${folder}/`))
+        if (under && numberIn(path!.slice(under.length + 1).split("/")[0]) === number) return under === read.series
+    }
+    return undefined
+}
+
 // Derive the chapter/series URL shape from a chapter URL path, or undefined when the path does
 // not look like "<prefix>/<series>/<chapter-N>[/<tail>]".
 // An address too long for a pattern that takes every form of a chapter, in a page file or not, gets one without the page
-// files, and one too long for that too still gets one for the form it has itself.
-export function deriveChapterShape(pathname: string): ChapterShape | undefined {
-    return draftShape(pathname, true, ANY_PAGE_FILE) ?? draftShape(pathname, true) ?? draftShape(pathname, false)
+// files, and one too long for that too still gets one for the form it has itself. `asPage`: the last of its two numbers is
+// a page (see chapterOfPage).
+export function deriveChapterShape(pathname: string, asPage = false): ChapterShape | undefined {
+    return (
+        draftShape(pathname, asPage, true, ANY_PAGE_FILE) ??
+        draftShape(pathname, asPage, true) ??
+        draftShape(pathname, asPage, false)
+    )
 }
 
-function draftShape(pathname: string, everyForm: boolean, anyFile = ""): ChapterShape | undefined {
+function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFile = ""): ChapterShape | undefined {
     const segs = pathname.split("/").filter(Boolean)
     let slugIdx = -1
     let chapterPieces: string[] = []
@@ -715,10 +771,11 @@ function draftShape(pathname: string, everyForm: boolean, anyFile = ""): Chapter
     if (slugIdx < 0 && segs.length >= 2 && !endsInPageNumber(segs)) {
         // Right behind a volume or season the number is the chapter, and one more is its page ("/volume-4/21/3").
         const paged =
-            segs.length >= 4 &&
-            isBehindNumbered(segs.at(-3)!) &&
-            NUMERIC_SEGMENT.test(segs.at(-2)!) &&
-            PAGE_SEGMENT.test(segs.at(-1)!)
+            asPage ||
+            (segs.length >= 4 &&
+                isBehindNumbered(segs.at(-3)!) &&
+                NUMERIC_SEGMENT.test(segs.at(-2)!) &&
+                PAGE_SEGMENT.test(segs.at(-1)!))
         const last = segs.length - (paged ? 2 : 1)
         const idSegment = segs[last]!
         // Only a short chapter-number-sized run qualifies. A long digit run (7-12) is an internal id,
@@ -782,6 +839,7 @@ function draftShape(pathname: string, everyForm: boolean, anyFile = ""): Chapter
         seriesTemplate: `/${[...prefix, "{slug}"].join("/")}`,
         itemPattern: `href=["']${itemUrl(itemPath)}["']`,
         itemTextPattern: `<a\\b[^>]*?href=["']${itemUrl(itemTextPath)}["'][^>]*>(?:\\s*<[^>]{1,100}>)?\\s*(?<chapterText>[^<]{1,80})`,
+        firstPage: tail.length > 0 ? (firstPagesOf(pathname)[0] ?? pathname) : pathname,
         opaqueId,
         slug
     }
@@ -895,14 +953,14 @@ function textNumbering(
 
 // Draft a format-2 profile from a chapter page. Returns undefined when the URL does not look like
 // a chapter page, so the caller offers nothing rather than a broken source.
-export function draftProfileFromChapterPage(signals: CaptureSignals): ChapterDraft | undefined {
+export function draftProfileFromChapterPage(signals: CaptureSignals, asPage = false): ChapterDraft | undefined {
     let url: URL
     try {
         url = new URL(signals.url)
     } catch {
         return undefined
     }
-    const shape = deriveChapterShape(url.pathname)
+    const shape = deriveChapterShape(url.pathname, asPage)
     if (!shape) return undefined
 
     // When the URL carries only an internal chapter id, the chapter number has to come from the page
