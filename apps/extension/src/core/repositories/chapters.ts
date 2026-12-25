@@ -709,7 +709,7 @@ export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readon
 
 // The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which
 // an older release read as the whole number too ("chapter-12-5.html" as 12). The day of a date is no half chapter.
-const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
+const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#&])/gi
 
 function halvesInFiles(address: string, whole: number): string[] {
     return [...address.matchAll(HALF_IN_FILE)].flatMap(([, number, half]) =>
@@ -729,12 +729,12 @@ export function isPartFiledWhole(
     chapter: { url: string; sortKey: number }
 ): boolean {
     if (visit.sortKey === chapter.sortKey || Math.trunc(chapter.sortKey) !== visit.sortKey) return false
-    const [address, own] = [chapterAddressKey(visit.url), chapterAddressKey(chapter.url)]
+    const [page, own] = [chapterPage(visit.url), chapterPage(chapter.url)]
     return (
         own !== undefined &&
         // Also opened at a later page: "/chapter-12-5-the-extra/3".
-        (address === own || address?.replace(/\/\d{1,3}$/, "") === own) &&
-        (partsNamedIn(chapter.url, visit.sortKey).includes(chapter.sortKey) ||
+        (page === own || page?.replace(/\/\d{1,3}$/, "") === own) &&
+        (partsNamedIn(own, visit.sortKey).includes(chapter.sortKey) ||
             misreadFrom(chapter.url, chapter.sortKey, visit.sortKey) === "title")
     )
 }

@@ -139,6 +139,28 @@ test("detected panel records the series and its chapter in the library", async (
     }
 })
 
+// Only the last of the three links says that this is chapter 2.5.
+test("a half chapter is listed once, as itself, when a picture and 'Latest' link to it before its name", async () => {
+    const extension = buildWithGrant()
+    const half = "/manga/demo-series/chapter-2-5-the-gate"
+    const list = `<div class="chapter-list">
+        <a href="${half}?ref=latest">Latest</a>
+        <a href="${half}"><img src="/img/1.png" alt="" /></a>
+        <a href="${half}">Chapter 2.5 - The Gate</a>
+    </div>`
+    const { context, extensionId } = await launch(extension, CHAPTER_HTML.replace(/<select[\s\S]*?<\/select>/, list))
+    try {
+        const page = await context.newPage()
+        await page.goto(CHAPTER_URL, { waitUntil: "load" })
+        await expect
+            .poll(async () => (await detectedRows(context, extensionId))[0]?.sortKeys.toSorted(), { timeout: 15_000 })
+            .toEqual([2.5, 3])
+    } finally {
+        await context.close()
+        rmSync(extension, { recursive: true, force: true })
+    }
+})
+
 // The page lists chapters 1, 2, 3 and 9, so the list's next after 3 is 9. The page's own Next link says 4.
 test("Next follows the page's own link when the stored list would skip chapters", async () => {
     const extension = buildWithGrant()

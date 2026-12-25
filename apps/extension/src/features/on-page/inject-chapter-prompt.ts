@@ -1342,19 +1342,25 @@ export function injectChapterPrompt(
                 return []
             }
         }
-        const items: Array<{ url: string; text: string }> = []
-        const seen = new Set<string>()
+        type Item = { url: string; text: string }
+        const items = new Map<string, Item>()
+        // Whether a text names the half chapter its address can be: "Chapter 13.1" for "/chapter-13-1-the-gate".
+        const namesHalf = ({ url, text }: Item) =>
+            [...text.normalize("NFKC").matchAll(/(?<!\d[.,]?)0{0,3}(\d{1,6})[.,](\d\d?)(?![.,]?\d)/g)].some(
+                ([, whole, part]) => new RegExp(`(?<!\\d)0*${whole}[-_]${part}(?!\\d)`).test(url)
+            )
         const add = (raw: string | null, text: string | null) => {
-            if (!raw || items.length >= LIST_ITEM_CAP) return
+            if (!raw) return
             let absolute: string
             try {
                 absolute = new URL(raw, location.href).toString()
             } catch {
                 return
             }
-            if (seen.has(absolute)) return
-            seen.add(absolute)
-            items.push({ url: absolute, text: (text ?? "").replace(/\s+/g, " ").trim().slice(0, 200) })
+            const item = { url: absolute, text: (text ?? "").replace(/\s+/g, " ").trim().slice(0, 200) }
+            // A picture or "Latest" can link to a chapter before the name that says it is a half does.
+            const first = items.get(absolute)
+            if (first ? namesHalf(item) && !namesHalf(first) : items.size < LIST_ITEM_CAP) items.set(absolute, item)
         }
         const containers = renderedSelectors?.container
             ? query(document, renderedSelectors.container)
@@ -1370,7 +1376,7 @@ export function injectChapterPrompt(
                 else add(entry.querySelector("a[href]")?.getAttribute("href") ?? null, entry.textContent)
             }
         }
-        return items
+        return [...items.values()]
     }
 
     // Send the list read from the page to the background (only when it changed since the last send),
@@ -1387,7 +1393,7 @@ export function injectChapterPrompt(
         if (isDetected && !detectedRecorded) return
         const items = readRenderedChapterList()
         if (items.length === 0) return
-        const signature = items.length + "|" + items[0]!.url + "|" + items[items.length - 1]!.url
+        const signature = JSON.stringify(items)
         if (signature === renderedListSignature) return
         ext.runtime
             .sendMessage({

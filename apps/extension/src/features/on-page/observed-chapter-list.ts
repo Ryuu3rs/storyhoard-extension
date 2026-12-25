@@ -23,7 +23,7 @@ import {
 import { db, trackTitles } from "../../core/db/database"
 import { dropRenumberedRows, foldVisitRows, partsFiledWhole, underTheirHalves } from "../../core/repositories/chapters"
 import { halfNamedBy } from "../../core/chapter-number"
-import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
+import { MAX_GAP, chapterPage, isVisitRow } from "../../core/chapter-urls"
 import { notifyNewChapters } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
 
@@ -108,27 +108,30 @@ export function chaptersFromObservedList(
     const seenUrls = new Set<string>()
     const items = input.items.slice(0, MAX_OBSERVED_ITEMS)
     const halfOf = halvesByEnding(items.map(item => item.url))
-    for (const item of items) {
-        let url: URL
-        try {
-            url = new URL(item.url)
-        } catch {
-            continue
-        }
-        if ((url.protocol !== "https:" && url.protocol !== "http:") || !isOwnOrigin(url.origin)) continue
-        if (input.match(url) !== "chapter") continue
+    // One page is one chapter: a picture or "Latest" can link to it too, and only another link name it a half.
+    const halfAt = new Map<string | undefined, string>()
+    const links = items.flatMap(item => {
+        if (!URL.canParse(item.url)) return []
+        const url = new URL(item.url)
+        if ((url.protocol !== "https:" && url.protocol !== "http:") || !isOwnOrigin(url.origin)) return []
+        if (input.match(url) !== "chapter") return []
         const owner = input.ownerOf?.(url)
-        if (owner !== undefined && owner !== sourceMangaId) continue
+        if (owner !== undefined && owner !== sourceMangaId) return []
         const address = url.toString()
-        if (seenUrls.has(address)) continue
-        seenUrls.add(address)
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
         const read = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
         const half = usableNumber(read) ? (halfOf(address, read) ?? halfNamedBy(label, address, read)) : undefined
+        if (half !== undefined) halfAt.set(chapterPage(address), String(half))
+        return [{ address, label, read }]
+    })
+    for (const { address, label, read } of links) {
+        if (seenUrls.has(address)) continue
+        seenUrls.add(address)
+        const half = halfAt.get(chapterPage(address))
         const fromUrl = half === undefined ? read : Number(half)
         const number = usableNumber(fromUrl) ? fromUrl : parseChapterLabel(label).number
         if (!usableNumber(number)) continue
-        const numStr = String(half ?? number)
+        const numStr = half ?? String(number)
         const listed = byNumber.get(numStr)
         if (listed && !(number === fromUrl && isPlainerAddress(address, listed.url, number))) continue
         byNumber.set(numStr, {
