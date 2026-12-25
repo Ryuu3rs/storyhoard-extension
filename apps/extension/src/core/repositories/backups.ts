@@ -948,12 +948,13 @@ export async function createBackup(reason: LibraryBackup["reason"]): Promise<num
     return id!
 }
 
-// Each envelope is a whole library, so retention reads only index keys and never loads one. One
-// transaction, so a backup added between the two reads cannot be counted in the wrong pool.
+// Each envelope is a whole library, so retention reads only keys and never loads one. The id always counts up while
+// the clock can be set back, so the id says which are newest and the one just made is always kept. One transaction,
+// so a backup added between the two reads cannot be counted in the wrong pool.
 async function pruneBackups(): Promise<void> {
     await db.transaction("rw", db.backups, async () => {
         const autoIds = new Set(await db.backups.where("reason").equals("auto").primaryKeys())
-        const newestFirst = await db.backups.orderBy("createdAt").reverse().primaryKeys()
+        const newestFirst = await db.backups.reverse().primaryKeys()
         const autos = newestFirst.filter(id => autoIds.has(id))
         const safety = newestFirst.filter(id => !autoIds.has(id))
         const stale = [...autos.slice(AUTO_MAX), ...safety.slice(SAFETY_MAX)]
