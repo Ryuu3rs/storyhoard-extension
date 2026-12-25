@@ -1,5 +1,5 @@
 import { seriesNameFromSlug } from "@amr/source-engine"
-import { CHAPTER_WORDS, type SourceAdapter } from "@amr/source-sdk"
+import { CHAPTER_WORDS, pathToChapter, type SourceAdapter } from "@amr/source-sdk"
 import { DETECTED_SOURCE_PREFIX } from "./config"
 
 const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
@@ -84,10 +84,12 @@ export function chapterBehindPath({ searchParams, hash }: URL): string {
 }
 
 // The chapter page an address opens, however it is written or shown. Undefined when the address does not parse.
-export function chapterPage(url: string): string | undefined {
+// `atAnyPage`: the same for every page the chapter is open at ("/chapter-12", "/chapter-12/3").
+export function chapterPage(url: string, { atAnyPage = false } = {}): string | undefined {
     if (!URL.canParse(url)) return undefined
     const parsed = new URL(url)
-    return `${parsed.hostname.replace(/^www\./, "")}${parsed.pathname.replace(/(?<!\/)\/+$/, "")}${chapterBehindPath(parsed)}`
+    const path = parsed.pathname.replace(/(?<!\/)\/+$/, "")
+    return `${parsed.hostname.replace(/^www\./, "")}${atAnyPage ? pathToChapter(path) : path}${chapterBehindPath(parsed)}`
 }
 
 export function isOtherPageOfSite(url: string, other: string): boolean {

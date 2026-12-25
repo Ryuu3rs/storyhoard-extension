@@ -132,6 +132,7 @@ describe("addresses full of numbers and slashes", () => {
             ["halfNamedBy", address => halfNamedBy("Chapter 1.5", address, 1)],
             ["chapterNumberInPath", chapterNumberInPath],
             ["chapterPage", chapterPage],
+            ["chapterPage, at any page", address => chapterPage(address, { atAnyPage: true })],
             ["chapterAddressKey", chapterAddressKey]
         ]
         for (const [name, read] of readers) {

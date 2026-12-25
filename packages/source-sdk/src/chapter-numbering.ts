@@ -97,17 +97,15 @@ const PAGE_BEHIND_CHAPTER = new RegExp(`/\\d{1,3}$(?<=(?<![a-z])(?:${CHAPTER_WOR
 // A date in an address, whose month and day are no chapter and its half ("2024-03-05-chapter-3").
 export const ADDRESS_DATE = /(?<!\d)(?:19|20)\d\d([-_])\d\d\1\d\d(?!\d)/g
 
-// The path of an address without dates and without what follows the chapter in it: a slash, or the page it is open at
-// ("/chapter-12-vf/3"). Without the word in front of the number, "/2-5-demo/3" can be a series and its chapter. Each
-// expression looks for the end first and starts once in a row of slashes: a page can list thousands of long addresses.
+// A path without what follows the chapter in it: a slash, or the page it is open at ("/chapter-12-vf/3"). Without the
+// word in front of the number, "/2-5-demo/3" can be a series and its chapter. Each expression looks for the end first
+// and starts once in a row of slashes: a page can list thousands of long addresses.
+export const pathToChapter = (path: string) => path.replace(/(?<!\/)\/+$/, "").replace(PAGE_BEHIND_CHAPTER, "")
+
 const chapterPathOf = (address: string) =>
     address.length > MAX_ADDRESS_LENGTH || (address.match(/\d+/g) ?? []).length > MAX_ADDRESS_NUMBERS
         ? ""
-        : address
-              .split(/[?#]/)[0]!
-              .replace(ADDRESS_DATE, "")
-              .replace(/(?<!\/)\/+$/, "")
-              .replace(PAGE_BEHIND_CHAPTER, "")
+        : pathToChapter(address.split(/[?#]/)[0]!.replace(ADDRESS_DATE, ""))
 
 // Reads the half chapters of a site that puts the same words after every number ("chapter-12-vf", "chapter-12-5-vf"),
 // given the addresses known of one title. Two whole chapters with the same words around the number show that those words

@@ -732,6 +732,13 @@ export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readon
     )
 }
 
+// The rows that are surely the chapter just opened: those at its page, and one of it that was filed under the whole
+// number. A row with its number at another address can be one part of it, which only the list of the series tells.
+export function rowsAtChapter(stored: readonly ChapterRecord[], chapter: ChapterRecord): ChapterRecord[] {
+    const [isPart, page] = [partsAmong([chapter]), chapterPage(chapter.url, { atAnyPage: true })]
+    return stored.filter(row => isPart(row) || chapterPage(row.url, { atAnyPage: true }) === page)
+}
+
 // The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which
 // an older release read as the whole number too ("chapter-12-5.html" as 12). The day of a date is no half chapter.
 const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=\/?(?:$|[?#]))/gi

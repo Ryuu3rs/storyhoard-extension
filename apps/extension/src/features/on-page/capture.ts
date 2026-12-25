@@ -24,6 +24,7 @@ import {
     foldVisitRows,
     CHAPTER_TABLES,
     partsFiledWhole,
+    rowsAtChapter,
     saveResolvedChapter,
     trackExternalChapter
 } from "../../core/repositories/chapters"
@@ -400,7 +401,7 @@ async function recordOnTrackedTitle(
 }
 
 // A title moved over from a detected site, or recorded from an earlier visit, keeps the row that visit made for
-// this chapter, at whichever address it was opened then, and an older release may have filed it under a number it
+// this chapter, however its address was written then, and an older release may have filed it under a number it
 // misread. Fold it into the row just saved, so capturing the page again leaves one row, one progress and one reading.
 // Returns the row the visit belongs to.
 async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter): Promise<string> {
@@ -409,7 +410,7 @@ async function foldEarlierVisitRows(mangaId: string, chapter: SourceChapter): Pr
             const manga = await db.manga.get(mangaId)
             if (!manga) return chapter.id
             const rowsOfTitle = () => db.chapters.where("mangaId").equals(mangaId).toArray()
-            const held = await rowsOfTitle()
+            const held = rowsAtChapter(await rowsOfTitle(), chapter)
             const parts = partsFiledWhole(held, [chapter])
             if (parts.length > 0) await dropRenumberedRows(manga, held, parts)
             await foldVisitRows(manga, held, [chapter])
