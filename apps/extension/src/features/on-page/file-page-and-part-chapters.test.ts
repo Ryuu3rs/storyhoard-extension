@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { draftProfileFromChapterPage, parseProfile } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { ChapterRecord } from "@amr/contracts"
 import type { HandlerContext } from "../../background/handler-types"
 
 vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
@@ -58,7 +59,7 @@ vi.stubGlobal(
 
 const { notifyNewChapters } = await import("../updates/notifications")
 const { db } = await import("../../core/db/database")
-const { isPartFiledWhole, trackExternalChapter } = await import("../../core/repositories/chapters")
+const { partsAmong, trackExternalChapter } = await import("../../core/repositories/chapters")
 const { readerHandlers } = await import("./handlers")
 const { captureChapter } = await import("./capture")
 const { registerProfile } = await import("../sources/arch-sources")
@@ -631,7 +632,8 @@ describe("a chapter published in parts", () => {
             ["5-part-2#ch-13", "5-part-2#ch-14", 5.2, false]
         ])("a row at %s is the part listed at %s as %d: %s", (row, listed, number, same) => {
             const visit = { url: ORIGIN + at(row), sortKey: Math.trunc(number) }
-            expect(isPartFiledWhole(visit, { url: ORIGIN + at(listed), sortKey: number })).toBe(same)
+            const part = { url: ORIGIN + at(listed), sortKey: number } as ChapterRecord
+            expect(partsAmong([part])(visit)).toBe(same ? part : undefined)
         })
 
         it("stays too where the chapter is named behind the path", async () => {

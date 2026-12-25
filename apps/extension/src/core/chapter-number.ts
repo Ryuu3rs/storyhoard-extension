@@ -45,6 +45,12 @@ function numberInSegment(text: string, inSegment: RegExp): string | undefined {
 }
 
 export function chapterNumberInPath(address: string): number | undefined {
+    const text = chapterTextInPath(address)
+    return text === undefined ? undefined : Number(text)
+}
+
+// The same as the address writes it, which tells part 10 ("chapter-13-10" is "13.10") from part 1.
+export function chapterTextInPath(address: string): string | undefined {
     const segments = (address.split(/[?#]/u)[0] ?? "").split("/")
     for (const { inSegment, folder } of PATH_READERS) {
         for (let i = segments.length - 1; i >= 0; i -= 1) {
@@ -54,11 +60,11 @@ export function chapterNumberInPath(address: string): number | undefined {
                 const next = segments[i + 1] ?? ""
                 if (HEX_ID_SEGMENT.test(next)) return undefined
                 const digits = NUMBER_SEGMENT.exec(next)?.[1]
-                if (digits !== undefined) return Number(addressDecimalText(digits))
+                if (digits !== undefined) return addressDecimalText(digits)
                 continue
             }
             const picked = numberInSegment(segment, inSegment)
-            if (picked !== undefined) return Number(addressDecimalText(picked))
+            if (picked !== undefined) return addressDecimalText(picked)
         }
     }
     return undefined
