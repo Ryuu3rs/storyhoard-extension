@@ -1,5 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { hasTitlePadding, hintedSeriesTitle, stripSlugHash } from "@amr/source-engine"
+import { hasTitlePadding, hintedSeriesTitle, seriesSlugKey, stripSlugHash, titleForms } from "@amr/source-engine"
 import {
     SourceChallengeError,
     SourceRequestError,
@@ -45,6 +45,7 @@ import {
     isPostOutsideSeries,
     adoptFormerSeriesEntries,
     findSource,
+    DETECTED_SOURCE_PREFIX,
     getSourceById,
     isDetectedSourceId,
     isHostnameTitle,
@@ -59,6 +60,7 @@ import { getSettings } from "../../settings"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
 import {
+    isAddressOf,
     isNameGivenHere,
     nameAsOnceCut,
     nameInSiteWords,
@@ -691,7 +693,7 @@ const asKey = (name: string): string => name.toLocaleLowerCase("en").replace(/\s
 // A title whose saved name can have a site's words around it, or the name the account shows for it, which the account
 // makes out of the saved one. A name out of a catalog has none, and a built-in source gives its own again at every visit.
 // Longer names than any page text is read in stay as they are.
-function canHaveSiteWords({ id, title, displayTitle = "", sourceId, sourceMangaId }: LibraryManga): boolean {
+function canHaveSiteWords({ id, title = "", displayTitle = "", sourceId, sourceMangaId }: LibraryManga): boolean {
     const names = [displayTitle, title]
     return (
         names.some(name => hasTitlePadding(name)) &&
@@ -702,12 +704,44 @@ function canHaveSiteWords({ id, title, displayTitle = "", sourceId, sourceMangaI
     )
 }
 
+type IsTaken = (title: LibraryManga, name: string) => boolean
+
+// Two titles of one site are two series, and the account's list tells them apart by nothing but their names. So a name is
+// taken when another title of the site has it, or could have it with more words off: then neither gets it, whichever is
+// looked at first and on whichever device, unless it is the address of only one of them. Titles saved under one and the
+// same name are one entry already.
+function takenNames(titles: readonly LibraryManga[]): IsTaken {
+    const placeOf = ({ sourceId = "" }: LibraryManga, name: string): string =>
+        `${sourceId.replace(DETECTED_SOURCE_PREFIX, "")}\n${titleKey(name)}`
+    const holders = new Map<string, LibraryManga[]>()
+    for (const row of titles) {
+        const names = [row.title, row.displayTitle].flatMap(name => titleForms(name ?? ""))
+        for (const place of new Set(names.map(name => placeOf(row, name)))) {
+            const held = holders.get(place)
+            if (held) held.push(row)
+            else holders.set(place, [row])
+        }
+    }
+    return (title, name) => {
+        const isOwn = ({ sourceMangaId = "" }: LibraryManga): boolean => isAddressOf(name, sourceMangaId)
+        const isSame = (row: LibraryManga): boolean =>
+            asKey(row.title) === asKey(title.title) ||
+            seriesSlugKey(row.sourceMangaId ?? "") === seriesSlugKey(title.sourceMangaId ?? "")
+        return (holders.get(placeOf(title, name)) ?? []).some(
+            row => !isSame(row) && (titleKey(row.title) === titleKey(name) || !isOwn(title) || isOwn(row))
+        )
+    }
+}
+
+const namesInLibrary = async (): Promise<IsTaken> => takenNames(await db.manga.toArray())
+
 // Gives the title its real name back, as far as its address or the given page shows it. The name it has now, if any.
 // The account's name for it is looked at first: it has fewer words that are not the title's. One without a site's words
 // that says something else is left to the account.
 async function takeOffSiteWords(
     title: LibraryManga,
-    page?: { host: string; signals: PageNameSignals }
+    page?: { host: string; signals: PageNameSignals },
+    others = namesInLibrary
 ): Promise<string | undefined> {
     const { title: saved, displayTitle = "", sourceMangaId: slug = "", sourceId } = title
     const cleaned = (name: string) => nameInSiteWords(name, { slug, host: page?.host ?? "" }, page?.signals)
@@ -715,6 +749,7 @@ async function takeOffSiteWords(
     const isOutdated = isNameGivenHere(title) && hintedSeriesTitle(displayTitle, { heading: saved }) !== undefined
     const name = isOutdated ? saved : (cleaned(displayTitle) ?? cleaned(saved))
     if (!name || (displayTitle && !hasTitlePadding(displayTitle) && asKey(displayTitle) !== asKey(name))) return
+    if ((await others())(title, name)) return
     if (!(await takeCleanName(title.id, title, { title: name, normalizedTitle: asKey(name) }))) return
     diag.info("capture", "Site words taken off a saved name", { source: sourceId, title: name })
     return name
@@ -723,13 +758,16 @@ async function takeOffSiteWords(
 // Titles saved before a page's name was read without the site's words, also on a device that still saves them so, get
 // their real name back where their address shows it, without waiting for a visit.
 export async function cleanSavedNames(): Promise<void> {
-    for (const title of await db.manga.filter(canHaveSiteWords).toArray()) await takeOffSiteWords(title)
+    let names: Promise<IsTaken> | undefined
+    for (const title of await db.manga.filter(canHaveSiteWords).toArray()) {
+        await takeOffSiteWords(title, undefined, () => (names ??= namesInLibrary()))
+    }
 }
 
 // The name an older release cut, when the library holds a title under it and none under the whole one but those their
 // page named, which take the cut name as well. Titles of the same series on two sites are one entry by their name, so a
-// second site takes the name the first one was given. After a sync a whole name another site has can be one its page gave
-// on another device, which renames that title itself.
+// second site takes the name the first one was given, unless another title there has it. After a sync a whole name another
+// site has can be one its page gave on another device, which renames that title itself.
 async function storedCutName(
     name: string,
     { mangaId, sourceMangaId }: { mangaId: string; sourceMangaId: string },
@@ -737,12 +775,15 @@ async function storedCutName(
 ): Promise<string | undefined> {
     const cut = nameAsOnceCut(name, sourceMangaId)
     if (cut === undefined) return undefined
-    const others = (await db.manga.toArray()).filter(row => row.id !== mangaId)
+    const rows = await db.manga.toArray()
+    const others = rows.filter(row => row.id !== mangaId)
     const namedElsewhere = (row: LibraryManga): boolean =>
         synced && !!row.sourceMangaId && nameAsOnceCut(row.title, row.sourceMangaId) !== undefined
     const keepsName = (row: LibraryManga): boolean => !isNameGivenHere(row) && !namedElsewhere(row)
     if (others.some(row => titleKey(row.title) === titleKey(name) && keepsName(row))) return undefined
-    return others.find(row => titleKey(row.title) === titleKey(cut))?.title
+    const found = others.find(row => titleKey(row.title) === titleKey(cut))?.title
+    const own = rows.find(row => row.id === mangaId)
+    return found && own && takenNames(rows)(own, found) ? undefined : found
 }
 
 // A title under the cut name can arrive after its series was named in full: from a device on an older release, or from a

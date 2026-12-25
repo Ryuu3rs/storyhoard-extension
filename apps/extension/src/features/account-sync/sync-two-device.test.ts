@@ -6462,8 +6462,8 @@ describe("one series on two sites, on a device with this version and one that st
             vi.stubGlobal("browser", fakeBrowser)
         )
     }
-    const unnamed = (id = "here", slug = "55511") =>
-        title(id, { title: slug, normalizedTitle: slug, sourceMangaId: slug })
+    const unnamed = (id = "here", slug = "55511", sourceId = "demo") =>
+        title(id, { title: slug, normalizedTitle: slug, sourceMangaId: slug, sourceId })
     const names = (device: Device) => device.manga.map(row => row.title).sort()
     const cutThere = async () => {
         tick()
@@ -6504,7 +6504,7 @@ describe("one series on two sites, on a device with this version and one that st
     )
 
     it.each(SEEDS)("two sites each named on another device both take the cut name (seed %i)", async seed => {
-        const [a, b] = await startWith(unnamed(), unnamed("second", "66611"))
+        const [a, b] = await startWith(unnamed(), unnamed("second", "66611", "second"))
         const steps = [
             () => on(a, () => nameHere()),
             () => on(b, () => nameHere("second", "66611")),
@@ -6740,6 +6740,77 @@ describe("a title saved with its site's words around the name", () => {
         expect([shownOn(a), shownOn(b)]).toEqual(["My Lantern", "My Lantern"])
         expect(names(a, b)).toEqual([SAVED, SAVED, SAVED])
         for (const device of [a, b]) await settled(device)
+    })
+
+    // Titles with one name are one entry in the account's list, which then shows the furthest chapter of the two.
+    describe("beside another title of its site", () => {
+        type Saved = { slug: string; as: string; share?: string; heading: string }
+        const visit = (device: Device, { slug, as, share = as, heading }: Saved, chapter: number) =>
+            on(device, async () => {
+                await readHere(slug, chapter)
+                const pageUrl = chapterUrl(slug, chapter)
+                const signals = {
+                    url: pageUrl,
+                    ogTitle: `${share} Chapter ${chapter}`,
+                    heading: `${heading} Chapter ${chapter}`
+                }
+                const executeScript = async () => [{ result: signals }]
+                vi.stubGlobal("browser", { ...fakeBrowser, scripting: { executeScript } })
+                await nameTitleFromPage({ tabId: 1, pageUrl, mangaId: slug, sourceMangaId: slug }).finally(() =>
+                    vi.stubGlobal("browser", fakeBrowser)
+                )
+            })
+        const PAIRS: [string, [Saved, string], [Saved, string]][] = [
+            [
+                "a manga and a novel",
+                [{ slug: SLUG, as: SAVED, share: `Manga ${NAME} Read`, heading: NAME }, NAME],
+                [{ slug: `${SLUG}-novel`, as: `[Novel] ${NAME}`, share: NAME, heading: NAME }, `[Novel] ${NAME}`]
+            ],
+            [
+                "a manga and a novel that only their pages name",
+                [{ slug: "48213", as: `${NAME} Manga`, heading: NAME }, `${NAME} Manga`],
+                [{ slug: "48214", as: `${NAME} Novel`, heading: NAME }, `${NAME} Novel`]
+            ],
+            [
+                "a series called the same but for an 'Online'",
+                [{ slug: "blade-song", as: "Blade Song", heading: "Blade Song" }, "Blade Song"],
+                [
+                    { slug: "blade-song-online-4821", as: "Blade Song Online Manga", heading: "Blade Song Online" },
+                    "Blade Song Online"
+                ]
+            ]
+        ]
+        it.each(PAIRS.flatMap(([kind, one, two]) => SEEDS.map(seed => [kind, seed, one, two] as const)))(
+            "%s: both keep a name of their own everywhere (seed %i)",
+            async (_, seed, [one, oneEnds], [two, twoEnds]) => {
+                const rows = [one, two].map(({ slug, as }) => title(slug, { ...named(as), lastReadChapterNumber: 1 }))
+                const [a, b] = await asReleased(() => startWith(...rows))
+                const steps = [
+                    () => clean(a),
+                    () => clean(b),
+                    () => visit(a, one, 12),
+                    () => visit(b, two, 201),
+                    () => visit(a, two, 200),
+                    () => sync(a),
+                    () => sync(b)
+                ]
+                for (const step of shuffle(steps, rng(seed))) await step()
+                await converge(a, b)
+                for (const device of [a, b]) {
+                    await visit(device, two, 202)
+                    await visit(device, one, 13)
+                }
+                await converge(a, b)
+                for (const { manga } of [a, b]) {
+                    const nameOf = ({ slug }: Saved) => manga.find(row => row.id === slug)!.title
+                    expect([nameOf(one), nameOf(two)]).toEqual([oneEnds, twoEnds])
+                }
+                const listed = [one, two].map(({ slug }) => account.rows.get(slug)!)
+                expect(listed.map(row => row["title"])).toEqual([oneEnds, twoEnds])
+                expect(listed.map(row => row["lastReadChapterNumber"])).toEqual([13, 202])
+                for (const device of [a, b]) await settled(device)
+            }
+        )
     })
 
     // The series page's own heading has a word of the site's that the chapter page's has not.

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import type { LibraryManga } from "../core/db/database"
-import { webOf } from "../test-support/chapter-sites"
+import { siteOf, webOf } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { SITES } from "../test-support/released-library"
 import { rowsOf, startWorker, type SavedDevice, type Web } from "../test-support/whole-worker"
@@ -153,5 +153,49 @@ describe("titles 0.35.3 saved with their site's words around the name", () => {
         const worker = await startWorker(ENTRY, { page: blocked }, library)
         await openAll(worker, 3)
         expect(namesIn(await worker.save())).toEqual(wanted("updated"))
+    })
+
+    it("keep a name each where a site has a manga and a novel of one series, for the account's list as well", async () => {
+        const manga = titlesIn(library).get("plain-added")!
+        const novel = siteOf("plain", "added-novel", manga.sourceId)
+        const as = "[Novel] Plain Added"
+        const both = structuredClone(library)
+        rowsOf<LibraryManga>(both, "manga").push({
+            id: `${manga.sourceId}:manga:${novel.name}`,
+            title: as,
+            normalizedTitle: lowercase(as),
+            sourceId: manga.sourceId,
+            sourceMangaId: novel.name,
+            sourceUrl: novel.at("12"),
+            mangaUrl: novel.seriesUrl,
+            authors: [],
+            status: "unknown",
+            addedAt: manga.addedAt,
+            updatedAt: manga.updatedAt
+        })
+        const novelPages = webOf([{ ...novel, title: as }], site => site.before)
+        const account = new FakeAccount()
+        const web: Web = {
+            page: url => {
+                const shown = novelPages(url)
+                return shown ? { ...shown, heading: "Plain Added" } : page(url)
+            },
+            api: (url, init) => accountAnswer(account, url, init)
+        }
+        const worker = await startWorker(ENTRY, web, both)
+        const names = async () => {
+            const rows = titlesIn(await worker.save())
+            return [manga.sourceMangaId!, novel.name].map(slug => rows.get(slug)?.title)
+        }
+        await worker.updated()
+        expect(await names()).toEqual(["Plain Added", as])
+        for (const [ending] of novel.before) await worker.visit(novel.at(ending))
+        await openAll(worker, 3)
+        expect(await names()).toEqual(["Plain Added", as])
+        await worker.ask({ type: "account:link", token: "made-up-token" })
+        await worker.ask({ type: "account:sync" })
+        const listed = [manga.id, `${manga.sourceId}:manga:${novel.name}`].map(id => account.rows.get(id))
+        expect(listed.map(row => row?.["title"])).toEqual(["Plain Added", as])
+        expect(listed.map(row => row?.["normalizedTitle"])).toEqual(["plain added", lowercase(as)])
     })
 })

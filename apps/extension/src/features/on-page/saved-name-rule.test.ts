@@ -240,7 +240,15 @@ describe("a saved name with a site's words around it", () => {
         ["Lantern Keeper, Manga", "lantern-keeper", "Lantern Keeper", "Lantern Keeper"],
         // The heading has the site's words too, in a site's order, and the address names the series without them.
         ["Read Lantern Keeper Online Manga", "lantern-keeper-of-7", "Read Lantern Keeper Online", "Lantern Keeper"],
-        ["Read Lantern Keeper Manga Online", "48213", "Lantern Keeper Manga Online", "Lantern Keeper Manga"]
+        ["Read Lantern Keeper Manga Online", "48213", "Lantern Keeper Manga Online", "Lantern Keeper Manga"],
+        ["Read Manga Lantern Keeper Online", "48213", "Read Lantern Keeper Online", "Lantern Keeper"],
+        ["Read Manga Lantern Keeper Online", "48213", "Read Lantern Keeper Chapter 2 Online", "Lantern Keeper"],
+        ["Read Manga Blade Song Online Online", "48213", "Read Blade Song Online", "Blade Song Online"],
+        ["Read Manga Blade Song Online Online", "48213", "Read Blade Song Online Online", "Blade Song Online"],
+        ["[Manga]: Manga Blade Song Online Read", "48213", "Read Blade Song Online", "Blade Song Online"],
+        ["Read Manga Read or Dream", "48213", "Read Read or Dream", "Read or Dream"],
+        // Nothing but the address could tell this "Read" from the one of "Read Me Twice".
+        ["Read Lantern Keeper Manga", "48213", "Read Lantern Keeper", "Read Lantern Keeper"]
     ])("on its page: %s at %s, main heading %s", (saved, slug, heading, name) => {
         expect(cleaned(saved, slug, pageOf(untagged(saved), heading))).toBe(name)
     })

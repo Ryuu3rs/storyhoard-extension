@@ -323,6 +323,12 @@ function nameInAddress(title: string, slug: string): string | undefined {
     return undefined
 }
 
+// The folders in front ("manga/lantern-keeper") name no series.
+const lastFolder = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
+
+// Whether the address is this name and nothing more, but for the number or code around it.
+export const isAddressOf = (name: string, path: string): boolean => nameInAddress(name, lastFolder(path)) === name
+
 // Whether the words left of the name and right of it are a site's, though the page is not at hand: words on both sides,
 // or two on one side in a site's order ("<name> Manga Online", "Read Manga <name>"). In "<name> Online Manga" the first
 // can be the name's.
@@ -338,8 +344,7 @@ export function nameInSiteWords(
     { slug: path, host }: { slug: string; host: string },
     page?: PageNameSignals
 ): string | undefined {
-    // The folders in front ("manga/lantern-keeper") name no series.
-    const slug = path.slice(path.lastIndexOf("/") + 1)
+    const slug = lastFolder(path)
     const bare = tidySeriesTitle(stored)
     const tagged = bare !== stored.trim()
     const spelled = nameInAddress(bare, slug)
@@ -360,11 +365,13 @@ export function nameInSiteWords(
     const name = seriesNameFromPage({ heading, siteName: page.siteName }, { slug: isNamed ? slug : "0", host })
     if (!name || !hintedSeriesTitle(bare, { slug: wordsOf(name).join("-") })) return undefined
     // Every word of the name that the heading writes stays, a last "Online" as well. In a site's own wording ("<name>
-    // Manga Online", or "Read <name> Online" when the address names the series) the address has to have such words too.
-    const isRead = isNamed && READING_LEAD.test(heading)
-    return titleForms(bare).find(
-        form =>
-            spells(heading, form) &&
-            (spells(address, form) || !(SITE_ONLINE.test(form) || (isRead && hasReadingWords(form))))
-    )
+    // Manga Online", or "Read <name> Online") the address has to have such words too. Where the address does not name the
+    // series, the saved name has to be worded that way as well: "Read" and "Online" can be the name's own.
+    const isFramed = (form: string): boolean =>
+        READING_LEAD.test(bare) &&
+        !/^read\s/i.test(form) &&
+        [heading, bare].every(text => keyOf(plain(text)).endsWith(keyOf(plain(form))))
+    const isWording = (form: string): boolean =>
+        SITE_ONLINE.test(form) || (READING_LEAD.test(heading) && hasReadingWords(form) && (isNamed || isFramed(form)))
+    return titleForms(bare).find(form => spells(heading, form) && (spells(address, form) || !isWording(form)))
 }

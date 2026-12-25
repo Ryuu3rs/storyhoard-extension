@@ -89,6 +89,13 @@ async function seedTitle(slug: string, title: string, more: Partial<LibraryManga
     await db.manga.put(manga)
 }
 
+const onAnotherSite = (slug: string, sourceId = "other-demo.net") => ({ id: `${sourceId}:manga:${slug}`, sourceId })
+async function moveToAThirdSite(slug: string): Promise<void> {
+    const row = (await db.manga.get(mangaIdOf(slug)))!
+    await db.manga.delete(row.id)
+    await db.manga.put({ ...row, ...onAnotherSite(slug, "third-demo.net") })
+}
+
 beforeEach(async () => {
     vi.clearAllMocks()
     vi.stubGlobal("browser", {
@@ -170,7 +177,7 @@ describe("a series whose name has a reading word in it", () => {
     })
 
     it("takes the cut name another site's title already has, so both stay one entry", async () => {
-        await seedTitle("777", "Sword World")
+        await seedTitle("777", "Sword World", onAnotherSite("777"))
         expect(await read("4823-sword-world-online")).toBe("Sword World")
     })
 
@@ -178,7 +185,7 @@ describe("a series whose name has a reading word in it", () => {
         "takes the cut name when a title under it arrives later: %s",
         async slug => {
             expect(await read(slug)).toBe("Sword World Online")
-            await seedTitle("777", "Sword World")
+            await seedTitle("777", "Sword World", onAnotherSite("777"))
             await captureChapter(chapterAt(slug, 2))
             await nameTitleFromTab(TAB_ID, chapterAt(slug, 2))
             expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World", "Sword World"])
@@ -187,14 +194,16 @@ describe("a series whose name has a reading word in it", () => {
 
     it("two titles named in full by their pages both take a cut name that arrives", async () => {
         await read("55512")
+        await moveToAThirdSite("55512")
         await read("55513")
-        await seedTitle("777", "Sword World")
+        await seedTitle("777", "Sword World", onAnotherSite("777"))
         await joinCutNames()
         expect((await db.manga.toArray()).map(row => row.title)).toEqual(["Sword World", "Sword World", "Sword World"])
     })
 
     it("a second site whose page does not say brings both under one name", async () => {
         await read("55514")
+        await moveToAThirdSite("55514")
         showPage({ url: chapterAt("55515", 1), ogTitle: "Read Sword World Online Chapter 1 - Reader Demo" })
         await captureChapter(chapterAt("55515", 1))
         await nameTitleFromTab(TAB_ID, chapterAt("55515", 1))
@@ -203,7 +212,7 @@ describe("a series whose name has a reading word in it", () => {
 
     it("nor one that gets another name while the library is read", async () => {
         await read("55519")
-        await seedTitle("777", "Sword World")
+        await seedTitle("777", "Sword World", onAnotherSite("777"))
         const readAll = db.manga.toArray.bind(db.manga)
         const spy = vi.spyOn(db.manga, "toArray").mockImplementationOnce((async () => {
             const rows = await readAll()
@@ -220,7 +229,7 @@ describe("a series whose name has a reading word in it", () => {
         await read("55520")
         await seedTitle("778", "Sword World Online")
         await db.manga.update(mangaIdOf("778"), { sourceMangaId: undefined } as never)
-        await seedTitle("777", "Sword World")
+        await seedTitle("777", "Sword World", onAnotherSite("777"))
         await joinCutNames({ synced: true })
         expect((await db.manga.get(mangaIdOf("55520")))!.title).toBe("Sword World Online")
     })
@@ -234,7 +243,7 @@ describe("a series whose name has a reading word in it", () => {
 
     it("never renames a title its page did not name", async () => {
         await seedTitle("55516", "Sword World Online")
-        await seedTitle("777", "Sword World")
+        await seedTitle("777", "Sword World", onAnotherSite("777"))
         const before = await db.manga.toArray()
         await joinCutNames()
         show("55516")
@@ -245,19 +254,19 @@ describe("a series whose name has a reading word in it", () => {
     it("nor one that got another name since", async () => {
         await read("55517")
         await db.manga.update(mangaIdOf("55517"), { title: "Sword World: Online" })
-        await seedTitle("777", "Sword World")
+        await seedTitle("777", "Sword World", onAnotherSite("777"))
         await joinCutNames()
         expect((await db.manga.get(mangaIdOf("55517")))!.title).toBe("Sword World: Online")
     })
 
     it("takes the whole name when the library already holds it", async () => {
-        await seedTitle("777", "Sword World")
+        await seedTitle("777", "Sword World", onAnotherSite("777"))
         await seedTitle("778", "Sword World Online")
         expect(await read("4824-sword-world-online")).toBe("Sword World Online")
     })
 
     it("does not trade a name the address spells for a cut one", async () => {
-        await seedTitle("777", "Sword World")
+        await seedTitle("777", "Sword World", onAnotherSite("777"))
         expect(await read("sword-world-online-3f9c2b71")).toBe("Sword World Online")
     })
 })
@@ -474,7 +483,8 @@ describe("a name saved with the site's words around it", () => {
         ["an imported title", { id: "import:9", sourceId: "import" }],
         ["a title found on the account's site", { id: "weeb:9", sourceId: "weeb.ltd" }],
         ["a title without an address of its own", { sourceMangaId: undefined as never }],
-        ["a name longer than any page text", { title: `[Manga]: ${"Lantern Keeper ".repeat(40)}` }]
+        ["a name longer than any page text", { title: `[Manga]: ${"Lantern Keeper ".repeat(40)}` }],
+        ["a damaged title without a name", { title: undefined as never }]
     ] satisfies [string, Partial<LibraryManga>][])("leaves %s alone", async (_, more) => {
         await seedTitle("lantern-keeper", saved("Lantern Keeper"), more)
         const before = await db.manga.toArray()
@@ -491,5 +501,141 @@ describe("a name saved with the site's words around it", () => {
         expect(looked).toHaveBeenCalledTimes(1)
         expect(await nameOf("lantern-keeper")).toBe("Another Name")
         looked.mockRestore()
+    })
+
+    // The account's list joins titles that have one name, and shows the chapter of the furthest read.
+    describe("beside another title of its site", () => {
+        type Saved = { slug: string; as: string; heading: string; ends: string }
+        const title = (slug: string, as: string, heading: string, ends: string): Saved => ({ slug, as, heading, ends })
+        const untagged = (name: string) => name.replace(/^\[\w+\]:? /, "")
+        const look = async ({ slug, as, heading }: Saved, chapter: number) => {
+            const page = { url: chapterAt(slug, chapter), ...shared(untagged(as), `${heading} Chapter ${chapter}`) }
+            showPage(page)
+            await nameTitleFromPage({
+                tabId: TAB_ID,
+                pageUrl: page.url,
+                mangaId: mangaIdOf(slug),
+                sourceMangaId: slug
+            })
+        }
+        const ORDERS = ["cleaned by the update first", "visited first", "visited first, the other way round"] as const
+        const namesAfter = async (titles: Saved[], order: (typeof ORDERS)[number]) => {
+            await db.manga.clear()
+            for (const { slug, as } of titles) await seedTitle(slug, as)
+            if (order === ORDERS[0]) await cleanSavedNames()
+            const visited = order === ORDERS[2] ? [...titles].reverse() : titles
+            for (const chapter of [2, 3]) {
+                for (const each of visited) await look(each, chapter)
+                await cleanSavedNames()
+                await joinCutNames({ synced: true })
+            }
+            return Promise.all(titles.map(({ slug }) => nameOf(slug)))
+        }
+
+        const TWO_SERIES: [string, Saved, Saved][] = [
+            [
+                "a manga and a novel, the address of one is the name",
+                title("lantern-keeper", saved("Lantern Keeper"), "Lantern Keeper", "Lantern Keeper"),
+                title("lantern-keeper-novel", "[Novel] Lantern Keeper", "Lantern Keeper", "[Novel] Lantern Keeper")
+            ],
+            [
+                "a manga and a novel, where only its page names the first",
+                title("lantern-keeper-2", "Lantern Keeper Manga", "Lantern Keeper", "Lantern Keeper"),
+                title("lantern-keeper-novel-2", "[Novel] Lantern Keeper", "Lantern Keeper", "[Novel] Lantern Keeper")
+            ],
+            [
+                "a manga and a novel at numbers",
+                title("48213", saved("Lantern Keeper"), "Lantern Keeper", saved("Lantern Keeper")),
+                title("48214", "[Novel] Lantern Keeper", "Lantern Keeper", "[Novel] Lantern Keeper")
+            ],
+            [
+                "a manga and a novel at numbers, where only their pages name them",
+                title("48215", "Lantern Keeper Manga", "Lantern Keeper", "Lantern Keeper Manga"),
+                title("48216", "Lantern Keeper Novel", "Lantern Keeper", "Lantern Keeper Novel")
+            ],
+            [
+                "a title that has the name already",
+                title("48217", "Lantern Keeper", "Lantern Keeper", "Lantern Keeper"),
+                title("lantern-keeper-3", saved("Lantern Keeper"), "Lantern Keeper", saved("Lantern Keeper"))
+            ],
+            [
+                "a series called the same but for an 'Online'",
+                title("blade-song", "Blade Song", "Blade Song", "Blade Song"),
+                title("blade-song-online-4821", "Blade Song Online Manga", "Blade Song Online", "Blade Song Online")
+            ],
+            [
+                "the same at a number",
+                title("blade-song", "Blade Song", "Blade Song", "Blade Song"),
+                title("48218", "Blade Song Online Manga", "Blade Song Online", "Blade Song Online")
+            ],
+            [
+                "both with a tag",
+                title("blade-song", "[Manga] Blade Song", "Blade Song", "Blade Song"),
+                title("blade-song-online", saved("Blade Song Online"), "Blade Song Online", "Blade Song Online")
+            ],
+            [
+                "a series called the same but for a 'For Free'",
+                title("dream", "Dream", "Dream", "Dream"),
+                title("dream-for-free-4821", "Dream For Free Manga", "Dream For Free", "Dream For Free")
+            ]
+        ]
+        it.each(TWO_SERIES.flatMap(pair => ORDERS.map(order => [...pair, order] as const)))(
+            "%s: both keep a name of their own (%#)",
+            async (_, one, two, order) => {
+                expect(await namesAfter([one, two], order), order).toEqual([one.ends, two.ends])
+            }
+        )
+
+        it("never ends with the name of that one, whatever both were saved as and wherever they are", async () => {
+            const kinds = [saved("Lantern Keeper"), "[Novel] Lantern Keeper", "Lantern Keeper Manga", "Lantern Keeper"]
+            const places = ["lantern-keeper-", "lantern-keeper-novel-", "4"]
+            const every = kinds.flatMap(as => places.map(place => ({ as, place })))
+            const same: string[] = []
+            let next = 1000
+            for (const [index, one] of every.entries())
+                for (const two of every.slice(index + 1).filter(({ as }) => as !== one.as))
+                    for (const order of ORDERS) {
+                        const pair = [one, two].map(({ as, place }) =>
+                            title(`${place}${next++}`, as, "Lantern Keeper", "")
+                        )
+                        const [first, second] = await namesAfter(pair, order)
+                        if (first === second) same.push(`${JSON.stringify([one, two])}, ${order}: ${first}`)
+                    }
+            expect(same).toEqual([])
+        })
+
+        it("is still cleaned when that one is the same series: at a new address, or under the same saved name", async () => {
+            await seedTitle("lantern-keeper-3f9c2b71", saved("Lantern Keeper"))
+            await seedTitle("lantern-keeper-8e1d0a42", "Lantern Keeper")
+            await seedTitle("silent-harbor", saved("Silent Harbor"))
+            await seedTitle("4821-silent-harbor", saved("Silent Harbor"))
+            await cleanSavedNames()
+            expect((await db.manga.toArray()).map(({ title }) => title).sort()).toEqual([
+                "Lantern Keeper",
+                "Lantern Keeper",
+                "Silent Harbor",
+                "Silent Harbor"
+            ])
+        })
+
+        it("counts a site as one before and after it is added, and another site for itself", async () => {
+            const detected = (slug: string) => ({
+                id: `detected:${SOURCE_ID}:manga:${slug}`,
+                sourceId: `detected:${SOURCE_ID}`
+            })
+            const nameIn = async (id: string) => (await db.manga.get(id))?.title
+            await seedTitle("lantern-keeper-novel", "[Novel] Lantern Keeper", detected("lantern-keeper-novel"))
+            await seedTitle("48219", "Lantern Keeper")
+            await seedTitle("silent-harbor", "[Novel] Silent Harbor", detected("silent-harbor"))
+            await seedTitle("silent-harbor", saved("Silent Harbor"))
+            await seedTitle("tide-singer", "[Novel] Tide Singer", onAnotherSite("tide-singer"))
+            await seedTitle("tide-singer", saved("Tide Singer"))
+            await cleanSavedNames()
+            expect(await nameIn(detected("lantern-keeper-novel").id)).toBe("[Novel] Lantern Keeper")
+            expect(await nameIn(detected("silent-harbor").id)).toBe("Silent Harbor")
+            expect(await nameOf("silent-harbor")).toBe("Silent Harbor")
+            expect(await nameIn(onAnotherSite("tide-singer").id)).toBe("Tide Singer")
+            expect(await nameOf("tide-singer")).toBe("Tide Singer")
+        })
     })
 })
