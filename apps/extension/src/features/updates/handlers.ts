@@ -3,6 +3,7 @@ import { sourceRegistry } from "@amr/sources"
 import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceRequestError } from "@amr/source-sdk"
 import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
+import { seriesMatchers } from "../../core/chapter-urls"
 import { applyUpdateCheckResult, useListedLatest } from "../../core/repositories/library"
 import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
@@ -1110,6 +1111,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // compared, so they keep the old id-change-means-updated behavior.
                     const mark = profileListed ? undefined : highWater.marks[item.id]
                     const listedFrom = isDetected ? storedLink : link
+                    const source = sourceRegistry.get(link.sourceId)
                     // Not in a check of one site: the reader who asked for it is looking at it.
                     const mayBeNews = !sourceIds && latest?.id !== item.latestChapterId
                     const told = mayBeNews ? await titlesToAnnounce() : undefined
@@ -1126,6 +1128,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     const { advanced, stoppedShort, superseded } = await applyUpdateCheckResult({
                         mangaId: item.id,
                         ...(listedFrom ? { listedFrom } : {}),
+                        ...(source ? { matchers: seriesMatchers(source) } : {}),
                         chapters,
                         latest,
                         previousLatestChapterId: item.latestChapterId,

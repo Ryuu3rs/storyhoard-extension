@@ -6691,6 +6691,53 @@ describe("a site's list that ends below the chapter one device read", () => {
     )
 })
 
+// The other device got the reading from the account and holds no row of the chapter, so its own check starts the title at
+// the end of the cut list.
+describe("a cut list that the device without the read chapter checks first", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const chapter = (n: number) => ({
+        ...{ id: `demo:chapter:m:${n}`, mangaId: id, sourceId: "demo" },
+        ...{ title: `Ch.${n}`, url: `${series}/chapter-${n}`, sortKey: n }
+    })
+    it.each(SEEDS)("leaves both at the chapter that was read (seed %s)", async seed => {
+        const [a, b] = await startWith(
+            title(id, { sourceMangaId: "m", mangaUrl: series, lastReadChapterNumber: 12, lastReadAt: 1 })
+        )
+        await on(a, async () => {
+            await db.chapters.put(chapter(12))
+            await db.manga.update(id, { lastReadChapterId: chapter(12).id })
+        })
+        const told: number[] = []
+        const check = (device: Device, end = 3) =>
+            on(device, async () => {
+                tick()
+                const { advanced } = await applyUpdateCheckResult({
+                    ...{ mangaId: id, chapters: [chapter(end)], latest: chapter(end), profileListed: true },
+                    ...{ previousLatestChapterId: undefined, previousLatestChapterNumber: undefined }
+                })
+                if (advanced) told.push(end)
+            })
+        await check(b)
+        await sync(b)
+        const steps = [() => sync(a), () => check(a), () => check(b), () => sync(b), () => sync(a)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await sync(a)
+        await check(a)
+        await converge(a, b)
+        const everywhere = () => [a.manga[0], b.manga[0], account.rows.get(id)]
+        for (const row of everywhere()) {
+            expect(row).toMatchObject({ latestChapterNumber: 12, lastReadChapterNumber: 12 })
+            expect(row?.latestResetAt ?? undefined).toBeUndefined()
+        }
+        for (const device of [a, b]) await check(device)
+        await converge(a, b)
+        for (const row of everywhere()) expect(row).toMatchObject({ latestChapterNumber: 12 })
+        expect(told).toEqual([])
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("a latest chapter the reader takes back to the site's number on one device", () => {
     const id = "demo:manga:m"
     const series = "https://demo.example/manga/m"

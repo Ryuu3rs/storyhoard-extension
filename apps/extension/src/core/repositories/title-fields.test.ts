@@ -2107,7 +2107,11 @@ describe("an update check against the run's snapshot and earlier writes", () => 
             [undefined, 5, 12, 25].flatMap(read =>
                 ENDS.flatMap(end => [true, false].map(profile => ({ latest, read, typed: undefined, end, profile })))
             )
-        ).concat(ENDS.map(end => ({ latest: 10, read: undefined, typed: 45, end, profile: true })) as never)
+        ).concat(
+            ENDS.map(end => ({ latest: 10, read: undefined, typed: 45, end, profile: true })) as never,
+            // Further than a visit may raise the latest: it can be a number the page was misread by.
+            ENDS.map(end => ({ latest: 10, read: 110, typed: undefined, end, profile: true })) as never
+        )
     )(
         "latest $latest, read $read, number typed $typed, a list to $end (of an added site: $profile)",
         async ({ latest, read, typed, end, profile }) => {
@@ -2124,7 +2128,7 @@ describe("an update check against the run's snapshot and earlier writes", () => 
             const isFirst = profile && latest === undefined
             expect(result).toMatchObject({ advanced: !isFirst && end > known, stoppedShort: profile && end < known })
             const now = (await db.manga.get(ID))!
-            const kept = latest === undefined ? known : latest
+            const kept = latest !== undefined && known - latest > 50 ? latest : known
             expect(now.latestChapterNumber).toBe(profile ? Math.max(kept, end) : end)
             expect(now.lastReadChapterNumber).toBe(read ?? typed)
             // The next chapter after both is news, whatever the list said before.

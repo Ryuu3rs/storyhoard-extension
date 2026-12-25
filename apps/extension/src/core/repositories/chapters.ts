@@ -1002,6 +1002,20 @@ export function seriesOf(title: LibraryManga, { seriesIdOf }: SeriesMatchers): s
     return (isFolder ? undefined : id) || linked
 }
 
+// Whether a row says how far the title was read in the series it is on now. A chapter of another site or series can be
+// counted another way, and so can a number the reader typed or put right since, which no row stands for.
+export function isReadOnSeries(title: LibraryManga, row: ChapterRecord, matchers: SeriesMatchers = {}): boolean {
+    const { seriesIdOf, normalizeSlug = (id: string) => id } = matchers
+    const own = seriesOf(title, matchers)
+    const there = seriesIdOf?.(row.url)
+    return (
+        isNumberedChapter(row.sortKey) &&
+        row.sortKey <= (title.lastReadChapterNumber ?? Infinity) &&
+        !isOnAnotherSite(title, row) &&
+        (!own || !there || normalizeSlug(own) === normalizeSlug(there))
+    )
+}
+
 // Whether a segment of the address comes before another one, or before its last.
 function isBefore(segment: string, next: string | undefined, address: string | undefined): boolean {
     if (!address || !URL.canParse(address)) return false
