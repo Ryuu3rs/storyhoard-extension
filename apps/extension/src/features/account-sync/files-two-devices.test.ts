@@ -363,7 +363,7 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                     await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope } as never, ctx)
             }
             const takeAsBefore = async () => {
-                if (copies.length > 0) await importAs0353(db, copies.at(-1))
+                if (copies.length > 0) await importAs0353(copies.at(-1))
             }
             const moveAsBefore = async () => {
                 const [progress, events] = [await db.progress.toArray(), await db.historyEvents.toArray()]

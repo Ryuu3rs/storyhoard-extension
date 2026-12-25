@@ -218,19 +218,19 @@ describe.each([
 describe("what version 0.35.3 took twice from the copy of a moved title is counted once again", () => {
     const twice = [...READ, ...READ].sort()
     const doubled: Record<string, (moved: unknown) => Promise<unknown>> = {
-        "it took the copy": moved => importAs0353(db, moved),
+        "it took the copy": moved => importAs0353(moved),
         "it took the copy and moved the title too": async moved => {
-            await importAs0353(db, moved)
+            await importAs0353(moved)
             await changeSourceAsBefore()
         },
         "it had moved the title too": async moved => {
             await changeSourceAsBefore()
-            await importAs0353(db, moved)
+            await importAs0353(moved)
         },
         "it took the copy, moved the title and took it again": async moved => {
-            await importAs0353(db, moved)
+            await importAs0353(moved)
             await changeSourceAsBefore()
-            await importAs0353(db, moved)
+            await importAs0353(moved)
         }
     }
     const libraries = async (way: string) => {
