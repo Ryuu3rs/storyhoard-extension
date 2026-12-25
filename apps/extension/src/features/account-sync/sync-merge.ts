@@ -1,5 +1,5 @@
 import { isDefaultStatus } from "../../core/repositories/title-fields"
-import type { SyncItem } from "./account"
+import type { AccountClocks, SyncItem } from "./account"
 
 // Three-way sync: `shadow` is the row as the server last showed it. A field that differs from the shadow
 // is a local edit, so it needs no tracking at each write, a pull never overwrites it, and an empty value
@@ -72,9 +72,9 @@ export function buildPatch(
 ): SyncItem | null {
     const fields = dirtyFields(current, shadow)
     if (fields.length === 0) return null
-    // Later than anything the account holds for the title, or it counts for nothing there.
-    const after = (at: number, held: number | null | undefined) =>
-        Math.max(at, (held ?? 0) + 1, (shadow.accountClock ?? 0) + 1)
+    // Later than what the account holds for that clock, or it counts for nothing there.
+    const after = (at: number, clock: keyof AccountClocks) =>
+        Math.max(at, (shadow[clock] ?? 0) + 1, (shadow.accountClocks?.[clock] ?? 0) + 1)
     const shown = shadow.clientUpdatedAt ?? 0
     const isFound = (field: MergedField): boolean =>
         FOUND_FIELDS.has(field) || (joinedName && (field === "title" || field === "normalizedTitle"))
@@ -82,9 +82,14 @@ export function buildPatch(
     const patch: Record<string, unknown> = {
         clientId: current.clientId,
         patch: true,
-        clientUpdatedAt: after(found ? 0 : now, shown)
+        clientUpdatedAt: after(found ? 0 : now, "clientUpdatedAt")
     }
     for (const field of fields) patch[field] = current[field] ?? null
+    // The account takes a name only together with its plain form, which a change of capitals leaves as it was.
+    if (fields.includes("title") || fields.includes("normalizedTitle")) {
+        patch["title"] = current.title
+        patch["normalizedTitle"] = current.normalizedTitle
+    }
     // The account takes a chapter link only with the number it belongs to, and a new link for the same number
     // only with a newer read time, so the three go together.
     if (fields.includes("lastReadChapterNumber") || fields.includes("lastReadChapterUrl")) {
@@ -92,7 +97,9 @@ export function buildPatch(
         patch["lastReadChapterUrl"] = current.lastReadChapterUrl ?? null
         // Read since the reset the account shows, so the time says so even where that reset has not come yet.
         if (typeof current.lastReadAt === "number") {
-            patch["lastReadAt"] = shadow.accountClock ? after(current.lastReadAt, 0) : current.lastReadAt
+            patch["lastReadAt"] = shadow.accountClocks?.progressResetAt
+                ? after(current.lastReadAt, "progressResetAt")
+                : current.lastReadAt
         }
     }
     // A status change must carry a stamp newer than the account's, or the account keeps its own. Reading a
@@ -102,15 +109,15 @@ export function buildPatch(
         const stamp = current.readingStatusUpdatedAt
         const changedAt = after(
             isNewerStamp(stamp, shadow.readingStatusUpdatedAt) ? stamp! : now,
-            shadow.readingStatusUpdatedAt
+            "readingStatusUpdatedAt"
         )
         patch["readingStatusUpdatedAt"] = isDefaultStatus(current) ? 0 : changedAt
     }
     if (fields.includes("lastReadChapterNumber") && isNewerStamp(current.progressResetAt, shadow.progressResetAt)) {
-        patch["progressResetAt"] = after(current.progressResetAt!, shadow.progressResetAt)
+        patch["progressResetAt"] = after(current.progressResetAt!, "progressResetAt")
     }
     if (fields.includes("latestChapterNumber") && isNewerStamp(current.latestResetAt, shadow.latestResetAt)) {
-        patch["latestResetAt"] = after(current.latestResetAt!, shadow.latestResetAt)
+        patch["latestResetAt"] = after(current.latestResetAt!, "latestResetAt")
     }
     return patch as unknown as SyncItem
 }
@@ -118,13 +125,12 @@ export function buildPatch(
 export const isNewerStamp = (mine: number | null | undefined, theirs: number | null | undefined): boolean =>
     typeof mine === "number" && mine > (theirs ?? 0)
 
-// Notes from two copies of a title, written apart. Text one already holds is not repeated: a copy often carries
-// what the other took from it before.
+// Notes from two copies of a title, written apart. A paragraph the first already holds is not repeated: a copy often
+// carries what the other took from it before.
 export function joinNotes(first: string, second: string): string {
-    const holds = (note: string, part: string) => `\n\n${note}\n\n`.includes(`\n\n${part}\n\n`)
-    if (holds(first, second)) return first
-    if (holds(second, first)) return second
-    return `${first}\n\n${second}`
+    if (`\n\n${second}\n\n`.includes(`\n\n${first}\n\n`)) return second
+    const held = first.split("\n\n")
+    return [first, ...second.split("\n\n").filter(part => !held.includes(part))].join("\n\n")
 }
 
 // The longest note the account takes.
@@ -138,9 +144,7 @@ function notesWrittenApart(
     known: KnownAccount | undefined,
     { notes: theirs }: SyncValues
 ): string | undefined {
-    if (!mine || !theirs || mine === theirs || blank(known?.notes) !== null || blank(known?.sent?.notes) !== null) {
-        return undefined
-    }
+    if (!mine || !theirs || mine === theirs || known?.notes || known?.sent?.notes) return undefined
     const [first, second] = [mine, theirs].sort() as [string, string]
     const joined = joinNotes(first, second)
     return joined.length <= NOTE_LIMIT ? joined : undefined
@@ -268,32 +272,41 @@ const STAMPS = {
     latestChapterNumber: "latestResetAt"
 } as const
 
+// What else tells where the note here comes from. `fromFile`: a library file or restore point gave it, so it may be an
+// earlier version of the account's. `before`: the account's note under the id this title moved from here.
+export type NoteHistory = { fromFile?: boolean; before?: string | null | undefined }
+
 // Merges a pulled row into the local one.
 export function mergePulled(
     local: SyncValues,
     known: KnownAccount | undefined,
     pulled: SyncValues,
-    localUpdatedAt: number
+    localUpdatedAt: number,
+    { fromFile = false, before }: NoteHistory = {}
 ): PullMerge {
     // A stamp that has not come yet would beat every edit made here until it has. For a value the account showed
     // before, the stamp is the one known from then.
     const remote = { ...pulled }
-    if (pulled.accountClock !== undefined && known && !known.outdated) {
+    if (known && !known.outdated) {
         for (const field of ["readingStatus", "lastReadChapterNumber", "latestChapterNumber"] as const) {
-            if (same(known[field], pulled[field])) remote[STAMPS[field]] = known[STAMPS[field]] ?? null
+            const stamp = STAMPS[field]
+            if (pulled.accountClocks?.[stamp] && same(known[field], pulled[field])) remote[stamp] = known[stamp] ?? null
         }
     }
     const changes: Record<string, unknown> = {}
     const kept: MergedField[] = []
     const remoteIsNewer = (remote.clientUpdatedAt ?? 0) > localUpdatedAt
+    const knownNote: KnownAccount | undefined =
+        before && known?.notes === undefined ? { ...known, notes: before, outdated: "relinked" } : known
 
     for (const field of MERGED_FIELDS) {
         if (!(field in remote) || same(local[field], remote[field])) continue
-        if (isLocalEdit(field, local, known, remote, localUpdatedAt, remoteIsNewer)) kept.push(field)
+        const held = field === "notes" ? knownNote : known
+        if (isLocalEdit(field, local, held, remote, localUpdatedAt, remoteIsNewer)) kept.push(field)
         else changes[field] = remote[field] ?? null
     }
 
-    const notes = notesWrittenApart(local, known, remote)
+    const notes = fromFile ? undefined : notesWrittenApart(local, knownNote, remote)
     if (notes === local.notes && notes !== undefined) keep(changes, kept, "notes")
     else if (notes !== undefined) take(changes, kept, "notes", notes)
     applyProgressRule(local, remote, changes, kept)

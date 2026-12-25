@@ -14,6 +14,7 @@ const { _resetProtectedStoreForTests, setProtected } = await import("../../core/
 const { db } = await import("../../core/db/database")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { setRating } = await import("../../core/repositories/titles")
+const { libraryHandlers } = await import("../library/handlers")
 const { runAccountSync } = await import("./account-handlers")
 
 const LONG = "n".repeat(5001)
@@ -116,6 +117,36 @@ describe("a value the account refuses", () => {
         expect((await db.manga.get("t"))!.title).toBe(name)
     })
 
+    it("holds back nothing else when it is the new name of a title or its plain form", async () => {
+        for (const extra of ["", "!"]) {
+            const id = `t${extra}`
+            await db.manga.put(title({ id }))
+            await sync()
+            const name = "x".repeat(extra ? 300 : 301)
+            await db.manga.update(id, { title: name + extra, normalizedTitle: name })
+            await setRating(id, 4)
+            const { notTaken } = await sync()
+            expect(notTaken?.length).toBeGreaterThan(0)
+            expect(account.rows.get(id)).toMatchObject({ title: "Harbor", normalizedTitle: "harbor", rating: 4 })
+        }
+    })
+
+    it("does not keep a title that was merged into its own on the account", async () => {
+        await db.manga.bulkPut([title(), title({ id: "u", title: "Harbour", normalizedTitle: "harbour" })])
+        await sync()
+        await setMangaNote("t", LONG)
+        const merge = { type: "library:merge", primaryId: "t", loserIds: ["u"] } as never
+        await libraryHandlers["library:merge"]!(merge, { sender: {} as never })
+        await sync()
+        expect([...account.live().keys()]).toEqual(["t"])
+    })
+
+    it("is counted when there are more than are named", async () => {
+        const many = Array.from({ length: 25 }, (_, i) => title({ id: `t${i}`, title: `Harbor ${i}`, notes: LONG }))
+        await db.manga.bulkPut(many)
+        expect(await sync()).toMatchObject({ notTaken: { length: 20 }, notTakenMore: 5 })
+    })
+
     it("is not taken from an answer about the message itself", async () => {
         await db.manga.put(title())
         await sync()
@@ -125,4 +156,13 @@ describe("a value the account refuses", () => {
         expect(requests).toHaveLength(1)
         expect(profile.notTaken).toBeUndefined()
     })
+})
+
+it("sends a name with its plain form when only its capitals changed", async () => {
+    await db.manga.put(title())
+    await sync()
+    await db.manga.update("t", { title: "HARBOR" })
+    await setRating("t", 4)
+    await sync()
+    expect(account.rows.get("t")).toMatchObject({ title: "HARBOR", normalizedTitle: "harbor", rating: 4 })
 })

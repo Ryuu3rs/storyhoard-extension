@@ -13,6 +13,7 @@ vi.stubGlobal("fetch", fetchMock)
 const { _resetProtectedStoreForTests, setProtected } = await import("../../core/protected-store")
 const { db } = await import("../../core/db/database")
 const { setRating } = await import("../../core/repositories/titles")
+const { isAsImported, markImported } = await import("../../core/repositories/title-fields")
 const { getTombstones, recordTombstone } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
 
@@ -126,6 +127,68 @@ describe("a sync on a device whose clock is a day ahead", () => {
     })
 })
 
+describe("a clock that was a day ahead and is right again before the sync", () => {
+    const late = NOW + DAY
+
+    it("leaves no time that beats what is done later on another device", async () => {
+        account.holds([pulledRow({ lastReadChapterNumber: 2 }), pulledRow({ clientId: "gone", seq: 2 })])
+        await runAccountSync()
+        await db.manga.update("t", {
+            lastReadChapterNumber: 7,
+            lastReadAt: late - 2000,
+            readingStatus: "paused",
+            readingStatusUpdatedAt: late - 1000,
+            updatedAt: late - 1000
+        })
+        await db.manga.delete("gone")
+        await recordTombstone("gone", undefined, late)
+        await runAccountSync()
+
+        expect(await db.manga.get("t")).toMatchObject({
+            lastReadAt: NOW - 1000,
+            readingStatusUpdatedAt: NOW,
+            updatedAt: NOW
+        })
+        const held = { lastReadChapterNumber: 7, readingStatus: "paused", readingStatusUpdatedAt: NOW }
+        expect(account.rows.get("t")).toMatchObject({ ...held, clientUpdatedAt: NOW })
+        expect(account.rows.get("gone")).toMatchObject({ deleted: true, clientUpdatedAt: NOW + 1 })
+
+        pushed = []
+        vi.setSystemTime(NOW + HOUR)
+        const there = { readingStatus: "dropped", readingStatusUpdatedAt: Date.now(), clientUpdatedAt: Date.now() }
+        account.rows.set("t", { ...account.rows.get("t")!, ...there, seq: ++account.seq })
+        account.rows.set("gone", { ...pulledRow({ clientId: "gone", ...there }), seq: ++account.seq })
+        await runAccountSync()
+        expect((await db.manga.get("t"))!.readingStatus).toBe("dropped")
+        expect(await db.manga.get("gone")).toBeDefined()
+        expect(pushed).toEqual([])
+    })
+
+    it("still lets an import be undone that was made then", async () => {
+        vi.setSystemTime(late)
+        const { imported } = markImported(title({ lastReadAt: late - HOUR }), 1)
+        await db.manga.put(title({ lastReadAt: late - HOUR, imported: imported! }))
+        await db.manga.put(title({ id: "rated", rating: 3, imported: imported! }))
+        vi.setSystemTime(NOW)
+        await runAccountSync()
+
+        const [rated, untouched] = await db.manga.orderBy("id").toArray()
+        expect(untouched).toMatchObject({ lastReadAt: NOW - HOUR, imported: { at: NOW } })
+        expect([rated!, untouched!].map(isAsImported)).toEqual([false, true])
+    })
+})
+
+it("takes a removal to be later than what the account last showed, however far the clock is ahead", async () => {
+    account.holds([pulledRow({ clientUpdatedAt: NOW - HOUR })])
+    await runAccountSync()
+    await db.manga.delete("t")
+    await recordTombstone("t", undefined, NOW + HOUR)
+    deviceClockAhead(DAY, account)
+    await runAccountSync()
+    expect(account.live().has("t")).toBe(false)
+    expect(await db.manga.get("t")).toBeUndefined()
+})
+
 function pulledRow(extra: Record<string, unknown> = {}): Row {
     const { id, sourceUrl: _url, authors: _authors, addedAt: _added, updatedAt, ...rest } = title()
     return { ...rest, clientId: id, clientUpdatedAt: updatedAt, deleted: false, seq: 1, ...extra } as Row
@@ -179,5 +242,31 @@ describe("a title the account holds with times that have not come yet", () => {
         expect(account.rows.get("t")).toMatchObject({ ...edits, rating: 5 })
         expect(await db.manga.get("t")).toMatchObject({ ...edits, rating: 5 })
         expect(pushed).toHaveLength(1)
+    })
+})
+
+describe("a status with a time that has not come yet on a title that has none", () => {
+    const later = NOW + DAY
+    beforeEach(async () => {
+        const status = { readingStatus: "paused", readingStatusUpdatedAt: later }
+        account.holds([pulledRow({ ...status, clientUpdatedAt: NOW - HOUR })])
+        await runAccountSync()
+    })
+
+    it("does not make other edits later than they are, so another device's next one still counts", async () => {
+        await setRating("t", 4)
+        await runAccountSync()
+        expect(pushed).toMatchObject([{ clientId: "t", rating: 4, clientUpdatedAt: NOW }])
+    })
+
+    it("still gives way to a status set here, also after other edits", async () => {
+        await setRating("t", 4)
+        await runAccountSync()
+        vi.setSystemTime(NOW + HOUR)
+        const at = Date.now()
+        await db.manga.update("t", { readingStatus: "dropped", readingStatusUpdatedAt: at, updatedAt: at })
+        await runAccountSync()
+        expect(account.rows.get("t")).toMatchObject({ readingStatus: "dropped", clientUpdatedAt: NOW + HOUR })
+        expect(await db.manga.get("t")).toMatchObject({ readingStatus: "dropped", rating: 4 })
     })
 })

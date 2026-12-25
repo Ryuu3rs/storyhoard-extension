@@ -59,6 +59,8 @@ import {
     startAccountRun,
     toSyncItem,
     updateAccountProfile,
+    CLOCKS,
+    type AccountClocks,
     type AccountProfile,
     type AccountRun,
     type AccountStatus,
@@ -119,21 +121,21 @@ const accountNow = () => Date.now() - clockAhead
 const EARLIEST_CLOCK = Date.UTC(2025, 0)
 // The latest time the account takes.
 const LATEST_CLOCK = 253_402_300_799_999
-const CLOCKS = ["clientUpdatedAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"] as const
 
 // The times the account holds for a title, none later than this device can believe. A device whose clock was wrong
 // may have left one that has not come yet.
 function believable(row: Record<string, unknown>, now = accountNow()) {
-    const times: { [clock in (typeof CLOCKS)[number] | "accountClock"]?: number | undefined } = {}
-    let latest = 0
+    const times: AccountClocks = {}
+    const accountClocks: AccountClocks = {}
     for (const clock of CLOCKS) {
         const at = row[clock]
         const believed = clampTimestamp(at, now)
-        if (believed !== undefined) times[clock] = believed
-        if (typeof at === "number" && at < LATEST_CLOCK) latest = Math.max(latest, Math.trunc(at))
+        if (believed === undefined) continue
+        times[clock] = believed
+        const held = Math.trunc(Number(at))
+        if (held > believed && held < LATEST_CLOCK) accountClocks[clock] = held
     }
-    times.accountClock = latest > now + CLOCK_SKEW_MS ? latest : undefined
-    return times
+    return { ...times, accountClocks: Object.keys(accountClocks).length > 0 ? accountClocks : undefined }
 }
 
 // A pulled row is untrusted input: it is checked field by field like an imported file row, and a row
@@ -157,7 +159,7 @@ export function parseSyncItem(raw: unknown, now = accountNow()): SyncItem | unde
         title,
         normalizedTitle: text(r["normalizedTitle"])?.trim() || normalizeTitle(title),
         clientUpdatedAt,
-        accountClock: times.accountClock,
+        accountClocks: times.accountClocks,
         anilistId: anilistId !== undefined && Number.isInteger(anilistId) && anilistId > 0 ? anilistId : null,
         sourceId: text(r["sourceId"]) ?? null,
         sourceMangaId: text(r["sourceMangaId"]) ?? null,
@@ -233,7 +235,7 @@ export function normalizeRemote(item: SyncItem): SyncValues {
         continuousScroll: typeof item.continuousScroll === "boolean" ? item.continuousScroll : null,
         readerTheme: READER_THEMES.has(item.readerTheme ?? "") ? item.readerTheme! : null,
         clientUpdatedAt: item.clientUpdatedAt,
-        accountClock: item.accountClock
+        accountClocks: item.accountClocks
     }
     if ("lastReadChapterUrl" in item) {
         values.lastReadChapterUrl = values.lastReadChapterNumber === null ? null : (item.lastReadChapterUrl ?? null)
@@ -248,7 +250,7 @@ export function normalizeRemote(item: SyncItem): SyncValues {
 function toLocalPatch(changes: SyncValues): Record<string, unknown> {
     const patch: Record<string, unknown> = {}
     for (const [field, value] of Object.entries(changes)) {
-        if (field === "clientId" || field === "clientUpdatedAt" || field === "accountClock") continue
+        if (field === "clientId" || field === "clientUpdatedAt" || field === "accountClocks") continue
         patch[field] = value ?? undefined
     }
     return patch
@@ -388,7 +390,8 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     }
     if (item.deleted) {
         const local = await db.manga.get(item.clientId)
-        await forgetSyncShadow(item.clientId)
+        // What a title that moved here showed last is still needed under its new id, until its removal has gone out.
+        if ((await getTombstoneMoves())[item.clientId] === undefined) await forgetSyncShadow(item.clientId)
         if (!local) {
             await noteTitlesRemoved([{ ...item, id: item.clientId }], item.clientUpdatedAt, tabs).catch(() => undefined)
             return false
@@ -444,11 +447,16 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     const stored = await db.syncShadow.get(item.clientId)
     const held = stored?.gone ? undefined : stored
     const shadow = liveShadow(held)
+    const movedFrom = Object.entries(await getTombstoneMoves()).flatMap(([from, to]) =>
+        to === item.clientId ? from : []
+    )
+    const before = (await db.syncShadow.bulkGet(movedFrom)).find(earlier => earlier?.notes)?.notes
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = { ...values } as SyncShadow
     return mergeSyncedManga(item.clientId, saved, local => {
         const mine = toSyncItem(local)
-        const { changes } = mergePulled(mine, held, values, local.updatedAt)
+        const fromFile = local.notes === local.fileNote
+        const { changes } = mergePulled(mine, held, values, local.updatedAt, { fromFile, before })
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
         // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
         // shadow keeps the account's address while a local one is pending and this device's otherwise, which
@@ -538,7 +546,7 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[], sentF
         // edit made after this run's pull, which the next pull must still bring in, so it stays out of the shadow.
         const stamps = {
             clientUpdatedAt: values.clientUpdatedAt,
-            accountClock: values.accountClock,
+            accountClocks: values.accountClocks,
             readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? null,
             progressResetAt: values.progressResetAt ?? null,
             latestResetAt: values.latestResetAt ?? null
@@ -702,9 +710,14 @@ function refusedFields(issues: unknown): MergedField[] {
 
 // What the account can still take of a row it refused for some values. Nothing when it needs one of them or already
 // holds the rest.
-async function withoutFields(row: SyncItem, fields: readonly string[]): Promise<SyncItem | undefined> {
-    if (!row.patch && (fields.includes("title") || fields.includes("normalizedTitle"))) return undefined
-    const rest = Object.fromEntries(Object.entries(row).filter(([field]) => !fields.includes(field))) as SyncItem
+async function withoutFields(row: SyncItem, refused: readonly string[]): Promise<SyncItem | undefined> {
+    // It takes a name and its plain form only together.
+    const isName = (field: string) => field === "title" || field === "normalizedTitle"
+    const named = refused.some(isName)
+    if (!row.patch && named) return undefined
+    const rest = Object.fromEntries(
+        Object.entries(row).filter(([field]) => !refused.includes(field) && !(named && isName(field)))
+    ) as SyncItem
     const shown = await db.syncShadow.get(row.clientId)
     return MERGED_FIELDS.some(field => field in rest && !same(rest[field], shown?.[field])) ? rest : undefined
 }
@@ -750,7 +763,6 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // its own, also while sync waits for Firefox's permission.
         await refreshAccountStatus(run, token)
         if (!(await syncDataAllowed())) return await commit(() => updateAccountProfile({ syncProblem: "permission" }))
-        if (await healFutureUpdatedAt(Date.now())) diag.warn("account-sync", "reset future timestamps on local rows")
 
         // A device on the old rules, on a new link, or whose library was restored cannot be sure the account still
         // holds what it showed, so it pulls everything once.
@@ -777,7 +789,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 if (pages === 1) {
                     const ahead = page?.serverTime > EARLIEST_CLOCK ? askedAt - page.serverTime : 0
                     clockAhead = ahead > CLOCK_SKEW_MS ? ahead : 0
-                    if (clockAhead > 0) await commit(() => setClockBack(clockAhead))
+                    // On a clock that is behind, times that are right look as if they had not come yet.
+                    await commit<unknown>(() =>
+                        ahead < -CLOCK_SKEW_MS ? healFutureUpdatedAt() : setClockBack(clockAhead)
+                    )
                 }
                 const items: unknown[] = Array.isArray(page?.items) ? page.items : []
                 const tabs = tabListing()
@@ -843,6 +858,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     for (const field of fields) notTaken.set(`${field} ${row.clientId}`, { title, field })
                     const rest = await withoutFields(row, fields)
                     if (rest) reduced.push(rest)
+                    else if (row.patch) refused.delete(row.clientId)
                 }
                 for (const clientId of result.accepted) {
                     const row = sent.get(clientId)
@@ -850,10 +866,12 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     refused.delete(clientId)
                     const shadow = liveShadow(await db.syncShadow.get(clientId))
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
+                    const times = believable(row)
                     await saveSyncShadow({
                         ...shadow,
                         ...withoutFlags(row),
-                        ...believable(row),
+                        ...times,
+                        ...(row.patch ? { accountClocks: { ...shadow?.accountClocks, ...times.accountClocks } } : {}),
                         ...("lastReadAt" in row ? { lastReadAt: builtFrom.get(clientId)?.lastReadAt ?? null } : {}),
                         ...sentSource
                     } as SyncShadow)
@@ -1049,6 +1067,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 lastSyncAt: Math.min(serverTime || Date.now(), Date.now()),
                 syncProblem: undefined,
                 notTaken: notTaken.size > 0 ? [...notTaken.values()].slice(0, 20) : undefined,
+                notTakenMore: notTaken.size > 20 ? notTaken.size - 20 : undefined,
                 ...(linked?.ok ? { communityLinkedId: community.userId } : {})
             })
         )

@@ -263,6 +263,13 @@ describe("account store", () => {
         )
     })
 
+    it("cuts a refused name between characters and counts the values it does not name", async () => {
+        const store = await freshStore()
+        const title = `${"n".repeat(59)}\u{1F600} and more`
+        store.profile = linked({ notTaken: [{ title, field: "notes" }], notTakenMore: 5 })
+        expect(store.notTaken).toMatch(/: the note of "n{59}\u{1F600}\.\.\." and 5 more\.$/u)
+    })
+
     it("unlinks only when confirmed", async () => {
         const store = await freshStore()
         store.profile = linked()

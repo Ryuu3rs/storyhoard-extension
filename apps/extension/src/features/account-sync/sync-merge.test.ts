@@ -76,6 +76,11 @@ describe("joinNotes", () => {
         expect(joinNotes("Good art", "Good art\n\nSlow middle arc")).toBe("Good art\n\nSlow middle arc")
     })
 
+    it("does not repeat a paragraph both notes hold", () => {
+        expect(joinNotes("a\n\nb", "b\n\nc")).toBe("a\n\nb\n\nc")
+        expect(joinNotes("a\n\nb", "c\n\nb")).toBe("a\n\nb\n\nc")
+    })
+
     it("is stable when joined again, in both directions", () => {
         const joined = joinNotes("A", "B")
         expect(joinNotes(joined, "B")).toBe(joined)

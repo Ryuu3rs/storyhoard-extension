@@ -1,5 +1,7 @@
-import { type LibraryManga, trackTitles, db } from "../db/database"
+import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "../db/database"
+import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
+import { isAsImported, readerValues } from "./title-fields"
 import { keepIdsWithTheirNumbers } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"
 
@@ -98,32 +100,54 @@ const COMPARED_TIMES = [
     "sourceRestoredAt"
 ] as const
 
-// This device's clock runs `ahead`. Each such time that has not come yet goes back by that much, but stays later than
-// the title's other times, which all came before it here. `removed` holds the parked removals by title; answers them
-// set back the same way.
+// Sets the times back that have not come yet. This device's clock runs `ahead`, and they go back by that much. At 0 the
+// clock is right by now, which does not say how wrong it was: the latest time of a title goes back to the present then,
+// and its others by as much. Either way they keep their order and stay later than the title's times that have come,
+// which were all there before. `removed` holds the parked removals by title; answers them set back as well. One of a
+// title that is gone was made after the last sync, at `since`, or that would have sent it.
 export async function setTimesBack(
     ahead: number,
-    removed: Readonly<Record<string, number>>
+    removed: Readonly<Record<string, number>>,
+    since: number
 ): Promise<Record<string, number>> {
     const present = Date.now() - ahead
-    const isLate = (at: number | undefined): at is number => at !== undefined && at > present
-    const back = Object.fromEntries(Object.entries(removed).map(([id, at]) => [id, isLate(at) ? at - ahead : at]))
+    const limit = ahead > 0 ? present : present + CLOCK_SKEW_MS
+    const isLate = (at: number | undefined): at is number => at !== undefined && at > limit
+    const setBack = (times: readonly (number | undefined)[]): Map<number, number> => {
+        const inOrder = [...new Set(times)].filter(at => at !== undefined).sort((a, b) => a - b)
+        const by = ahead || inOrder.at(-1)! - present
+        const moved = new Map<number, number>()
+        let last = 0
+        for (const at of inOrder) {
+            last = isLate(at) ? Math.max(at - by, last + 1) : at
+            moved.set(at, last)
+        }
+        return moved
+    }
+    const back = { ...removed }
+    const held: Record<string, number> = {}
     const late = (row: LibraryManga) => isLate(removed[row.id]) || COMPARED_TIMES.some(time => isLate(row[time]))
     const ids = await db.manga.filter(late).primaryKeys()
-    if (ids.length === 0) return back
-    await trackTitles(ids, () =>
-        db.manga.filter(late).modify(row => {
-            const times = [removed[row.id], ...COMPARED_TIMES.map(time => row[time])]
-            const last = Math.max(0, ...times.filter(at => at !== undefined && !isLate(at)).map(Number))
-            const earlier = (at: number) => Math.max(at - ahead, last + 1)
-            for (const time of COMPARED_TIMES) {
-                const at = row[time]
-                if (isLate(at)) row[time] = earlier(at)
-            }
-            if (isLate(removed[row.id])) back[row.id] = earlier(removed[row.id]!)
-        })
-    )
-    return back
+    if (ids.length > 0) {
+        await trackTitles(ids, () =>
+            db.manga.filter(late).modify(row => {
+                const { id, imported } = row
+                const untouched = isAsImported(row)
+                const times = setBack([removed[id], imported?.at, ...COMPARED_TIMES.map(time => row[time])])
+                for (const time of COMPARED_TIMES) if (row[time] !== undefined) row[time] = times.get(row[time])!
+                if (removed[id] !== undefined) held[id] = times.get(removed[id])!
+                if (imported) {
+                    imported.at = times.get(imported.at)!
+                    if (untouched) imported.as = readerValues(row)
+                }
+            })
+        )
+    }
+    for (const id of ids) delete back[id]
+    for (const [id, at] of Object.entries(back)) {
+        if (isLate(at)) back[id] = Math.max(ahead > 0 ? at - ahead : present, since + 1)
+    }
+    return { ...back, ...held }
 }
 
 // One pulled row: re-reads inside a transaction, because a member's edit can land during a long paged
@@ -134,17 +158,25 @@ export async function mergeSyncedManga(
     merge: (local: LibraryManga) => Record<string, unknown>
 ): Promise<boolean> {
     return trackTitles([mangaId], () =>
-        db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
+        db.transaction("rw", db.manga, db.syncShadow, db.chapters, db.sourceLinks, async () => {
             const local = await db.manga.get(mangaId)
             if (!local) return false
             const patch = merge(local)
             await db.syncShadow.put(shadow)
-            if (Object.keys(patch).length === 0) return false
-            await keepSyncedIdsWithTheirNumbers(local, patch)
-            await db.table("manga").update(mangaId, patch)
-            return true
+            return writeSyncedValues(local, patch)
         })
     )
+}
+
+// A title on no site that takes the account's is checked there from now on, so its link names that site too.
+async function writeSyncedValues(local: LibraryManga, patch: Record<string, unknown>): Promise<boolean> {
+    if (Object.keys(patch).length === 0) return false
+    await keepSyncedIdsWithTheirNumbers(local, patch)
+    await db.table("manga").update(local.id, patch)
+    const row = { ...local, ...patch }
+    const link = hasNoSite(local) && !hasNoSite(row) ? impliedSourceLink(row) : undefined
+    if (link) await trackKeys("sourceLinks", [local.id], () => db.sourceLinks.put(link))
+    return true
 }
 
 // Chapter ids never sync, so a number taken from the account keeps this device's id only when that id's
@@ -167,15 +199,12 @@ export async function applySyncAnswer(
     ) => { shadow: SyncShadow; patch: Record<string, unknown> }
 ): Promise<boolean> {
     return trackTitles([mangaId], () =>
-        db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
+        db.transaction("rw", db.manga, db.syncShadow, db.chapters, db.sourceLinks, async () => {
             const local = await db.manga.get(mangaId)
             if (!local) return false
             const { shadow, patch } = answer(local, liveShadow(await db.syncShadow.get(mangaId)))
             await db.syncShadow.put(shadow)
-            if (Object.keys(patch).length === 0) return false
-            await keepSyncedIdsWithTheirNumbers(local, patch)
-            await db.table("manga").update(mangaId, patch)
-            return true
+            return writeSyncedValues(local, patch)
         })
     )
 }

@@ -594,6 +594,21 @@ describe("a detected title moves under its site", () => {
         )
     }
 
+    scenario("the note B changes stands, also where both have added the site", async (random, seed) => {
+        const held = { ...harbor(DETECTED, 3), notes: "one\n\ntwo" }
+        const [a, b] = (await sharing(["A", "B"], title("y"), held)) as [Device, Device]
+        const text = seed % 2 ? "two" : "three"
+        const syncs = (device: Device) => withSiteAdded(() => sync(device))
+        const change = () => {
+            const moved = titlesOf(b).some(({ id }) => id === HARBOR)
+            return note(b, moved ? HARBOR : HARBOR_DETECTED, text)
+        }
+        for (const step of shuffled([() => addSite(a), () => addSite(b), change], random)) await step()
+        for (const device of shuffled([a, b], random)) await syncs(device)
+        for (const device of [a, b, a, b]) await syncs(device)
+        return ends(everywhere(HARBOR, "notes", a, b), text)
+    })
+
     const movedOnA = async (random: () => number, onB: (b: Device) => Promise<unknown>, when: "before" | "after") => {
         const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 9))) as [Device, Device]
         const syncA = () => anHourLater(0, () => withSiteAdded(() => sync(a)))
@@ -707,11 +722,26 @@ describe("a title with no site on A and with one on B", () => {
                 tick()
                 add()
             }
+            a.stores["sourceLinks"] = [
+                {
+                    mangaId: CATALOG,
+                    sourceId: "anilist.co",
+                    url: "https://anilist.co/manga/555",
+                    addedAt: 1,
+                    updatedAt: 1
+                }
+            ]
             await syncTimes(1, ...shuffled([a, b], random))
             await syncTimes(2, a, b)
             const c = newDevice("C")
             await sync(c)
-            return ends(sites(a, b, c), [CATALOG, "demo", "https://demo.example/manga/d", false])
+            const link = a.stores["sourceLinks"] as { sourceId: string; url: string; sourceMangaId?: string }[]
+            const linked = link.map(({ sourceId, url, sourceMangaId }) => [sourceId, url, sourceMangaId])
+            const site = "https://demo.example/manga/d"
+            return {
+                right: all(sites(a, b, c), [CATALOG, "demo", site, false]) && all(linked, ["demo", site, "d"]),
+                ended: [sites(a, b, c), linked]
+            }
         },
         { orders: [1, 2, 3, 4, 5, 6, 7, 8, 9] }
     )
@@ -988,6 +1018,16 @@ describe("a library file imported on A", () => {
         await undoImport(a)
         await syncTimes(2, ...shuffled([a, b], random))
         return ends(withoutUntouched(a, b), ["shared", "t"])
+    })
+    scenario("on a new device brings no older note back", async (random, seed) => {
+        const [a] = (await sharing(["A"], title("t", { notes: "one\n\ntwo" }))) as [Device]
+        const file = await on(a, exportDatabase)
+        const text = seed % 2 ? "two" : "three"
+        await note(a, "t", text)
+        const c = newDevice("C")
+        await importFile(c, file)
+        await syncTimes(2, ...shuffled([a, c], random))
+        return ends(everywhere("t", "notes", a, c), text)
     })
     scenario("undone and put back is everywhere again", async random => {
         const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
