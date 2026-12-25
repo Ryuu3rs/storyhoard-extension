@@ -80,10 +80,11 @@ export const importChapterSchema = chapterRecordSchema.extend({
     // schema's `sortKey: z.number().finite()` would then reject the whole chapter on
     // restore - cascade-skipping its progress and page bookmarks too. Round-trip it
     // at the import boundary only (the runtime write schema intentionally still
-    // allows Infinity): accept null - and defensively any non-finite value - and map
-    // it back to the sentinel. A genuine finite sortKey passes through unchanged.
+    // allows Infinity): accept null and any non-finite value and map it back to the
+    // sentinel. A restore point is no JSON and still holds Infinity, which z.number()
+    // refuses. A genuine finite sortKey passes through unchanged.
     sortKey: z
-        .union([z.number(), z.null()])
+        .custom<number | null>(value => value === null || typeof value === "number", "Expected a number")
         .transform(value => (value === null || !Number.isFinite(value) ? UNNUMBERED_SORT_KEY : value))
 })
 
@@ -146,7 +147,8 @@ export function readRecord<T>(schema: RecordSchema<T>, raw: unknown): ReadRecord
         const list = items.has(undefined) || !Array.isArray(row[field]) ? undefined : row[field]
         const kept = list?.filter((_, at) => !items.has(at))
         leftOut += (list?.filter((_, at) => items.has(at)) ?? [row[field]]).filter(value => !isBlank(value)).length
-        const unset = schema.shape[field]?.safeParse(undefined)
+        const known = Object.hasOwn(schema.shape, field) ? schema.shape[field] : undefined
+        const unset = known?.safeParse(undefined)
         if (kept && (kept.length > 0 || unset?.success === false)) row[field] = kept
         else if (unset?.success && unset.data !== undefined) row[field] = unset.data
         else if (unset?.success !== false) delete row[field]
