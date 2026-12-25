@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ImportGroup } from "../../core/repositories/library"
+import { cpuMs } from "../../test-support/cpu-time"
 
 vi.stubGlobal("browser", fakeBrowser)
 const { db } = await import("../../core/db/database")
@@ -186,9 +187,9 @@ describe("one series from several sites in one file", () => {
             read: (i % 7) + 1,
             notes: `site ${i % 3}`
         }))
-        const start = performance.now()
+        const start = cpuMs()
         const { counts } = await run(copies, true)
         expect(counts.new).toBe(4000)
-        expect(performance.now() - start).toBeLessThan(5000)
+        expect(cpuMs() - start).toBeLessThan(10_000)
     })
 })

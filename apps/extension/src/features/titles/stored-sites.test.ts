@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
+import { cpuMs } from "../../test-support/cpu-time"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
 vi.stubGlobal("browser", fakeBrowser)
@@ -211,8 +212,8 @@ it("tells a short name shared by two titles apart from one title's own", () => {
 
 it("takes linear time over a library of one name", () => {
     const library = Array.from({ length: 50_000 }, (_, i) => title(`site-${i}`, i % 2 ? { anilistId: 7 } : {}))
-    const start = performance.now()
+    const start = cpuMs()
     const keysOf = storedKeysIn(library)
     for (const one of library) keysOf(one)
-    expect(performance.now() - start).toBeLessThan(3000)
+    expect(cpuMs() - start).toBeLessThan(3000)
 })
