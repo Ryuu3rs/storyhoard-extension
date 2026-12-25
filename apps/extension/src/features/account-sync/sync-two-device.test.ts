@@ -76,7 +76,7 @@ const { sourceRegistry } = await import("@amr/sources")
 const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../../core/protected-store")
 const { db } = await import("../../core/db/database")
 const { getTombstones, toSyncItem } = await import("./account")
-const { accountHandlers, resetSyncBaseline, runAccountSync } = await import("./account-handlers")
+const { accountHandlers, hearOtherDevices, resetSyncBaseline, runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
 const { resolveChapterUrl, findSource, listChaptersForSource, resolveCoverFor, resolveMangaMetadata } =
@@ -89,7 +89,8 @@ const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
 const { applyUpdateCheckResult } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
-const { abortAniListSync, runAniListImport, runAniListSync } = await import("../anilist/handlers")
+const { abortAniListSync, runAniListImport, runAniListSync, runDueAniListSync } = await import("../anilist/handlers")
+const { anilistAlarmName, configureAccountAlarm, configureAniListAlarm } = await import("../../background/alarms")
 const { detectedPageFor } = await import("../sources")
 const { chaptersFromObservedList, recordObservedChapters } = await import("../on-page/observed-chapter-list")
 const { linkMangaToUrl, putChapters, startListReading, trackExternalChapter } =
@@ -3175,11 +3176,18 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
         for (const mock of Object.values(aniList)) mock.mockReset()
     })
 
+    const link = (device: Device, switches: object) =>
+        kept.set(device, {
+            config: { token: device.name, autoSync: true, syncMembership: false, ...switches },
+            round: undefined
+        })
+
     // One part of a sync on `device`, ended by the first `requests` answers when that is given.
     async function part(
         device: Device,
         cut?: { requests: number; how: "busy" | "silent" | "update" },
-        during?: () => Promise<void>
+        during?: () => Promise<void>,
+        run: () => Promise<unknown> = runAniListSync
     ) {
         const held = kept.get(device) ?? {
             config: { token: device.name, autoSync: true, syncMembership: true, statusPush: true, statusPull: true },
@@ -3197,7 +3205,7 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
                 else if (cut.how === "busy") return refused(429, "Too Many Requests.")
                 else throw new TypeError("Failed to fetch")
             }
-            await runAniListSync()
+            await run()
             server.before = undefined
             const { round } = (await getProtected("anilistConfig")) as { round?: { waitUntil?: number } }
             // The alarm waits as long as AniList has to be left alone.
@@ -3376,6 +3384,116 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             ])
         }
     )
+
+    describe("an automatic sync on a device that was off while the reader changed a status on the other one", () => {
+        const HOUR = 3_600_000
+        const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
+        // What a browser that forgets its alarms does in its first hours: it sets them, and they go off in turn.
+        const startBrowser = async () => {
+            const made = new Map<string, number>()
+            const create = vi
+                .spyOn(fakeBrowser.alarms, "create")
+                .mockImplementation(
+                    (async (
+                        name: string,
+                        { delayInMinutes, periodInMinutes }: { delayInMinutes?: number; periodInMinutes: number }
+                    ) => void made.set(name, delayInMinutes ?? periodInMinutes)) as never
+                )
+            await configureAccountAlarm()
+            await configureAniListAlarm()
+            const started = Date.now()
+            for (const [name, minutes] of [...made].sort(([, x], [, y]) => x - y)) {
+                vi.setSystemTime(Math.max(Date.now(), started + minutes * 60_000))
+                if (name === anilistAlarmName) await runDueAniListSync()
+                else await runAccountSync()
+            }
+            create.mockRestore()
+        }
+        // Both devices and AniList have title "t" as `was`. In the evening B is closed, and A makes it `now`.
+        async function evening(was: "paused" | "dropped", now: "paused" | "dropped", halfway: boolean) {
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            for (const id of [1, 2, 7]) server.change(list, id, { progress: 9, status: "CURRENT" })
+            const [a, b] = await startWith(
+                row("one", 1),
+                row("two", 2),
+                row("t", 7, { lastReadAt: Date.now() - 20_000_000 })
+            )
+            link(a, { statusPush: true, statusPull: true })
+            link(b, { statusPush: true })
+            await on(b, () => titles.setReadingStatus("t", was))
+            await converge(a, b)
+            for (const device of [b, a]) await finish(device)
+            await converge(a, b)
+            expect(list.get(7)?.status).toBe(was.toUpperCase())
+
+            later(4 * HOUR)
+            if (halfway) expect(await part(b, { requests: 1, how: "update" })).toMatchObject({ total: 3 })
+            later(HOUR)
+            await on(a, () => titles.setReadingStatus("t", now))
+            await sync(a)
+            await finish(a)
+            expect(list.get(7)?.status).toBe(now.toUpperCase())
+            later(10 * HOUR)
+            return { a, b, list }
+        }
+
+        const CHANGES = [
+            ["paused", "dropped"],
+            ["dropped", "paused"]
+        ] as const
+        it.each(CHANGES.flatMap(([was, now]) => [false, true].map(halfway => ({ was, now, halfway }))))(
+            "$was made $now is not sent back (a sync was halfway: $halfway)",
+            async ({ was, now, halfway }) => {
+                const { a, b, list } = await evening(was, now, halfway)
+                await part(b, undefined, undefined, startBrowser)
+                expect(list.get(7)?.status, "after the start").toBe(now.toUpperCase())
+
+                await converge(a, b)
+                for (const device of [a, b]) await finish(device)
+                await converge(a, b)
+                expect(list.get(7)?.status).toBe(now.toUpperCase())
+                for (const device of [a, b]) {
+                    expect(device.manga.find(m => m.id === "t")?.readingStatus, device.name).toBe(now)
+                    await settled(device)
+                }
+            }
+        )
+
+        it("waits for the account sync that already runs, as when both alarms go off at once", async () => {
+            const { b, list } = await evening("paused", "dropped", false)
+            await part(b, undefined, undefined, () => Promise.all([runAccountSync(), runDueAniListSync()]))
+            expect(list.get(7)?.status).toBe("DROPPED")
+        })
+
+        it.each(["is down", "never answers"])("syncs all the same when the account server %s", async how => {
+            const { b } = await evening("paused", "dropped", false)
+            const before = server.requests.length
+            const answers = fetchMock.getMockImplementation()!
+            let giveUp = () => {}
+            const silence = new Promise<never>((_, reject) => (giveUp = () => reject(new TypeError("Failed to fetch"))))
+            silence.catch(() => {})
+            fetchMock.mockImplementation(async (input, init) => {
+                if (String(input).startsWith("https://graphql.anilist.co")) return answers(input, init)
+                return how === "is down" ? json({ error: "bad gateway" }, 502) : silence
+            })
+            const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+                const controller = new AbortController()
+                setImmediate(() => controller.abort())
+                return controller.signal
+            })
+            await part(b, undefined, undefined, async () => {
+                await runDueAniListSync()
+                timeout.mockRestore()
+                giveUp()
+                await hearOtherDevices()
+            })
+            expect(server.requests.length).toBeGreaterThan(before)
+            const { round, lastSyncAt } = kept.get(b)!.config as { round?: unknown; lastSyncAt: number }
+            expect(round).toBeUndefined()
+            expect(lastSyncAt).toBeGreaterThan(Date.now() - HOUR)
+        })
+    })
 })
 
 // "Open in StoryHoard" pressed on both devices before either has synced, or on one that has not pulled the

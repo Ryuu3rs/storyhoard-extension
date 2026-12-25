@@ -35,7 +35,7 @@ import {
 import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm, minutesSinceAniListSync } from "../../background/alarms"
 import type { HandlerMap } from "../../background/handler-types"
-import { syncDataAllowed, SyncDataPermissionError } from "../account-sync"
+import { hearOtherDevices, syncDataAllowed, SyncDataPermissionError } from "../account-sync"
 import {
     dropRemovedFromAniList,
     markCompletedFromAniList,
@@ -606,12 +606,24 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
     }
 }
 
+const HEAR_MS = 20_000
+const HEARD_LONG_AGO_MS = 30 * 60_000
+
 // The alarm went off: the next part of an open sync, or a new one. The alarm of the last part, a minute later, can
-// outlive a background that was stopped right after it, and is no reason to go through the library again.
+// outlive a background that was stopped right after it, and is no reason to go through the library again. A new sync, and
+// one that lay still, for instance while the browser was closed, first hears what was changed on the reader's other
+// devices, or it would send AniList what is out of date here. It goes on without that when no answer comes.
 export async function runDueAniListSync(): Promise<void> {
     const config = await getAniListConfig()
-    if (config.round || (config.autoSync && minutesSinceAniListSync(config) >= 60)) await runAniListSync()
-    else await configureAniListAlarm()
+    const { round } = config
+    if (!round && !(config.autoSync && minutesSinceAniListSync(config) >= 60)) return await configureAniListAlarm()
+    const layStill = !round || Date.now() - (round.at ?? round.startedAt) >= HEARD_LONG_AGO_MS
+    if (layStill && (await syncDataAllowed())) {
+        await configureAniListAlarm(true)
+        const tooLong = new Promise(resolve => AbortSignal.timeout(HEAR_MS).addEventListener("abort", resolve))
+        await Promise.race([hearOtherDevices(), tooLong]).catch(() => undefined)
+    }
+    await runAniListSync()
 }
 
 // Firefox can take the data permission back at any time, so what the page is told is asked for now, not remembered.

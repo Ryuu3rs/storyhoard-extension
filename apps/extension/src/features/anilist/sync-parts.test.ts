@@ -784,8 +784,10 @@ describe("a sync that is cut off goes on where it stopped", () => {
             const { background } = await linked({}, 6)
             allowed = false
             await background.configureAniListAlarm()
+            const alarm = await fakeBrowser.alarms.get(ALARM)
             await wake()
             expect(aniList.requests).toEqual([])
+            expect(await fakeBrowser.alarms.get(ALARM), "not every minute from now on").toEqual(alarm)
             expect(await status(background)).toMatchObject({ problem: "permission", lastSyncAt: LONG_AGO })
 
             allowed = true

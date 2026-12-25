@@ -633,7 +633,7 @@ function pushResultOf(raw: Partial<PushResult> | null | undefined): PushResult {
     }
 }
 
-let running = false
+let running: Promise<AccountProfile> | undefined
 
 async function refreshAccountStatus(run: AccountRun, token: string): Promise<void> {
     const status = await apiAccountStatus(token).catch(() => null)
@@ -644,7 +644,18 @@ async function refreshAccountStatus(run: AccountRun, token: string): Promise<voi
 // then parked removals. A revoked token flips `invalid` and stops future runs until the user re-links.
 export async function runAccountSync(): Promise<AccountProfile> {
     if (running) return getAccountProfile()
-    running = true
+    running = syncAccount()
+    return running
+}
+
+// What the reader changed on their other devices, for a sync that is about to send out what is set here. Waits for the
+// account sync that runs, or does one when the reader lets it run by itself.
+export async function hearOtherDevices(): Promise<void> {
+    const { token, autoSync, invalid } = await getAccountProfile()
+    if (token && autoSync && !invalid) await (running ?? runAccountSync())
+}
+
+async function syncAccount(): Promise<AccountProfile> {
     try {
         for (;;) {
             const run = await startAccountRun()
@@ -657,7 +668,7 @@ export async function runAccountSync(): Promise<AccountProfile> {
         }
     } finally {
         beingReAdded.clear()
-        running = false
+        running = undefined
     }
 }
 
