@@ -1,11 +1,11 @@
 {
     "chromium": {
-        "background.js": 724992,
+        "background.js": 733184,
         "popup.html": 308224,
         "app.html": 385024
     },
     "firefox": {
-        "background.js": 727040,
+        "background.js": 735232,
         "popup.html": 311296,
         "app.html": 386048
     }
