@@ -225,10 +225,10 @@ describe("list pagination", () => {
         "/series/x?page=2": '<a href="/read/1"></a><a href="/read/2"></a>',
         "/series/x?page=3": "<html>no more</html>"
     }
-    function pagContext(): SourceContext {
+    function pagContext(fixtures = pagFixtures): SourceContext {
         const fetch: FetchFunction = async url => {
             const key = new URL(url).pathname + new URL(url).search
-            const body = pagFixtures[key]
+            const body = fixtures[key]
             return { ok: body !== undefined, status: body === undefined ? 404 : 200, text: async () => body ?? "" }
         }
         return {
@@ -284,6 +284,47 @@ describe("list pagination", () => {
         const chapters = await createAdapterFromProfile(pagProfile()).listChapters({ manga }, pagContext())
         // page1: 3,2  page2: 1 (2 deduped)  page3: empty -> stop. = 3 unique.
         expect(chapters.map(c => c.sourceChapterId)).toEqual(["3", "2", "1"])
+    })
+
+    it.each([
+        ["alone", ""],
+        ["beside a chapter 13", "13-homecoming"]
+    ])("lists a half %s once, whichever page names it and however often it is linked", async (_, whole) => {
+        const link = (ending: string, words: string) => `<a href="/read/${ending}">${words}</a>`
+        const latest = link("13-1-the-gate", "Latest")
+        const pages = [
+            latest + link("12-the-calm", "12"),
+            latest + (whole && link(whole, "13")) + link("13-1-the-gate", "13.1"),
+            link("13-1-the-gate/", "Latest") + link("14-the-sea", "14"),
+            latest
+        ]
+        const profile = pagProfile()
+        profile.list!.itemPattern = `<a href="(?<chapterUrl>/read/(?<chapterNumber>[0-9]+)[a-z0-9-]*/?)"`
+        const manga = {
+            manga: {
+                id: "p:manga:x",
+                title: "x",
+                normalizedTitle: "x",
+                authors: [],
+                status: "unknown" as const,
+                addedAt: 0,
+                updatedAt: 0
+            },
+            sourceId: "p",
+            sourceMangaId: "x",
+            url: `${base}/series/x`
+        }
+        const named = (label: string) => (Number(label) % 1 ? Number(label) : undefined)
+        const chapters = await createAdapterFromProfile(profile, named).listChapters(
+            { manga },
+            pagContext(Object.fromEntries(pages.map((html, i) => [`/series/x?page=${i + 1}`, html])))
+        )
+        expect(chapters.map(c => [c.sortKey, c.url.split("/").pop()]).toSorted()).toEqual([
+            [12, "12-the-calm"],
+            ...(whole ? [[13, whole]] : []),
+            [13.1, "13-1-the-gate"],
+            [14, "14-the-sea"]
+        ])
     })
 
     it("returns the pages it read when the list runs past the request budget", async () => {
