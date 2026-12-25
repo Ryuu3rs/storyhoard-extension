@@ -1155,9 +1155,8 @@ export async function trackExternalChapter(input: {
     // Every address the source is on, and which source ids are sites the extension reads (see isOnAnotherSite).
     domains?: readonly string[]
     isSource?: (sourceId: string) => boolean
+    // False is a visit that does not count as reading: the chapter is recorded and the reading position stays.
     completed?: boolean
-    // False records the chapter but not a reading position, as a visit that does not count as reading.
-    readingPosition?: false
     // When the source adapter can parse series-level info from the chapter URL, pass it
     // here so we use a stable, correct ID and series prefix URL instead of deriveSlug/deriveMangaUrl.
     // Important for sites like Webtoons where the path alone carries no per-title slug.
@@ -1475,14 +1474,14 @@ export async function trackExternalChapter(input: {
             }
             // A visit recorded against a row the list gave, which may already hold a reading position, keeps the
             // furthest page rather than resetting it.
-            if (input.readingPosition !== false) {
+            if (input.completed !== false) {
                 const prior = listed.length === 1 ? await db.progress.get(chapterId) : undefined
                 const progress = {
                     mangaId: manga.id,
                     chapterId,
                     pageIndex: prior?.pageIndex ?? 0,
                     pageCount: prior?.pageCount ?? 1,
-                    completed: input.completed ?? true,
+                    completed: true,
                     updatedAt: now
                 }
                 await saveProgress(progress, url)

@@ -270,8 +270,7 @@ async function recordDetectedList(request: {
 }
 
 // Records a chapter page of a registered source, or one on the www twin of a registered site under that site. A visit
-// counts as read unless the caller says otherwise: then the chapter is recorded with no reading position, as the site's
-// own capture records a visit with mark read on visit off.
+// counts as read unless the caller says otherwise.
 async function trackChapterOnSite(
     request: { url: string; label?: string | undefined },
     ctx: HandlerContext,
@@ -337,7 +336,7 @@ async function trackChapterOnSite(
     if (findSource(parsedUrl)?.manifest.id !== source.manifest.id) return { supported: false as const }
     const tracked = await trackExternalChapter({
         ...visitTo(source, url),
-        ...(completed === false ? { completed, readingPosition: false as const } : {}),
+        ...(completed !== undefined ? { completed } : {}),
         ...(createIfMissing ? {} : { createIfMissing: false }),
         ...(number !== undefined ? { number } : {}),
         ...(mangaInfo ? { mangaInfo } : {}),

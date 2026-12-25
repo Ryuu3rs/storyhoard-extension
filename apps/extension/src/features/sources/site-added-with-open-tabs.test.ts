@@ -844,6 +844,36 @@ it.each(READS)("records nothing for a site removed while its chapter was being r
     expect(await secondTab()).toMatchObject({ titles: [], chapters: [] })
 })
 
+describe("the reading position with mark read on visit off", () => {
+    const chapter = (n: number) => `https://${HOST}/manga/other-title/chapter-${n}`
+    const position = async () => {
+        await settle()
+        const { lastReadChapterNumber, lastReadChapterId } = (await db.manga.get(SECOND_TITLE)) ?? {}
+        return {
+            lastReadChapterNumber,
+            lastReadChapterId,
+            progress: await db.progress.toArray(),
+            history: await db.historyEvents.toArray()
+        }
+    }
+
+    it.each(READS)("stays where it is when another chapter of an added site is opened (%s)", async how => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, chapter(9))
+        const before = await position()
+        expect(before.lastReadChapterNumber).toBe(9)
+        settings.markReadOnVisit = false
+        const reading = holdChapterRead(how)
+        reading.release()
+
+        for (const n of [12, 3]) await openIn(SECOND_TAB, chapter(n))
+
+        expect(await position()).toEqual(before)
+        const urls = (await db.chapters.where("mangaId").equals(SECOND_TITLE).toArray()).map(row => row.url)
+        expect(urls.sort()).toEqual([12, 3, 9].map(chapter))
+    })
+})
+
 async function keptPages(): Promise<unknown> {
     await settle()
     return (await fakeBrowser.storage.session.get("openChapterPages")).openChapterPages ?? []
