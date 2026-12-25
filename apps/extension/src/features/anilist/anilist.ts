@@ -46,7 +46,11 @@ export type AniListConfig = {
     gone?: number[] | undefined
     // Ids the reader took off their list. An unread title among them is not added again.
     offList?: number[] | undefined
+    // Which status each title had on AniList when a sync with statuses last looked, and since when.
+    statuses?: Record<number, StatusThere> | undefined
 }
+
+export type StatusThere = { status: string; at: number }
 
 const defaultConfig: AniListConfig = { autoSync: false, syncMembership: false }
 
@@ -110,12 +114,13 @@ async function anilistFetch<T>(token: string, query: string, variables: Record<s
 // The authed user's current progress for a media, or undefined when they have no
 // list entry for it yet. Used to avoid ever lowering remote progress.
 export async function getViewerProgress(token: string, mediaId: number): Promise<number | undefined> {
-    const data = await anilistFetch<{ Media: { mediaListEntry: { progress: number } | null } | null }>(
+    const data = await anilistFetch<{ Media: { mediaListEntry: { progress: number | null } | null } | null }>(
         token,
         `query ($mediaId: Int) { Media(id: $mediaId, type: MANGA) { mediaListEntry { progress } } }`,
         { mediaId }
     )
-    return data.Media?.mediaListEntry?.progress ?? undefined
+    const entry = data.Media?.mediaListEntry
+    return entry ? (entry.progress ?? 0) : undefined
 }
 
 // The user's full list entry for a media: progress, list status, and when the entry was

@@ -3385,11 +3385,103 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
         }
     )
 
+    // Every number B sends stamps the entry as changed just now, and neither device may take that for a status the
+    // reader chose there.
+    it.each(cases(["A has both switches on", "A turns them on in between"] as const))(
+        "what is read and set on a device that sends numbers only gets its status through the other one ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            server.totals.set(4, FINISHED)
+            server.change(list, 1, { progress: 9, status: "CURRENT" })
+            server.change(list, 2, { progress: 0, status: "PLANNING" })
+            server.change(list, 3, { progress: 9, status: "CURRENT" })
+            server.change(list, 4, { progress: FINISHED, status: "COMPLETED" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const ended = { status: "completed", latestChapterNumber: FINISHED } as const
+            const { lastReadChapterNumber: _number, lastReadAt: _at, ...planned } = row("begun", 2)
+            const [a, b] = await startWith(
+                row("read-to-the-end", 1, ended),
+                planned as LibraryManga,
+                row("paused", 3),
+                row("read-again", 4, { ...ended, lastReadChapterNumber: FINISHED })
+            )
+            const both = { statusPush: true, statusPull: true }
+            link(a, timing === "A has both switches on" ? both : {})
+            link(b, {})
+
+            const edits: Record<string, () => Promise<unknown>> = {
+                "read to the end": () => on(b, () => readHere("read-to-the-end", FINISHED)),
+                begun: () => on(b, () => readHere("begun", 3)),
+                "read and paused": () =>
+                    on(b, async () => {
+                        await readHere("paused", 12)
+                        tick()
+                        await titles.setReadingStatus("paused", "paused")
+                    }),
+                "read again": async () => server.change(list, 4, { status: "REPEATING" }),
+                "both switches": async () => {
+                    const held = kept.get(a)!
+                    kept.set(a, { ...held, config: { ...(held.config as object), ...both } })
+                }
+            }
+            const syncs = ["A", "B", "A", "B", "A part", "B part", "A part", "B part", "A part", "B part"]
+            const cut = () => ({ requests: Math.floor(random() * 14), how: "update" as const })
+            for (const step of shuffle([...Object.keys(edits), ...syncs], random)) {
+                tick()
+                if (edits[step]) await edits[step]()
+                else if (step.endsWith("part")) await part(step === "A part" ? a : b, cut())
+                else await sync(step === "A" ? a : b)
+            }
+            for (let round = 0; round < 2; round++) {
+                await converge(a, b)
+                for (const device of [b, a]) await finish(device)
+            }
+            await converge(a, b)
+
+            expect([...list].map(([id, e]) => [id, e.progress, e.status])).toEqual([
+                [1, FINISHED, "COMPLETED"],
+                [2, 3, "CURRENT"],
+                [3, 12, "PAUSED"],
+                [4, FINISHED, "REPEATING"]
+            ])
+            for (const device of [a, b]) {
+                const statuses = device.manga.filter(m => m.readingStatus).map(m => [m.id, m.readingStatus])
+                expect(statuses, device.name).toEqual([["paused", "paused"]])
+                await settled(device)
+            }
+        }
+    )
+
+    it("a pause set on B lasts, although A sends an earlier chapter to AniList before it heard of the pause", async () => {
+        const list = server.account("A", "reader")
+        server.account("B", "reader")
+        server.change(list, 7, { progress: 9, status: "CURRENT" })
+        const [a, b] = await startWith(row("t", 7))
+        for (const device of [a, b]) link(device, { statusPush: true, statusPull: true })
+        for (const device of [a, b]) await finish(device)
+
+        await on(a, () => readHere("t", 20))
+        tick()
+        await on(b, () => titles.setReadingStatus("t", "paused"))
+        tick()
+        await finish(a)
+        expect(list.get(7)?.progress).toBe(20)
+        await converge(a, b)
+        for (const device of [a, b]) await finish(device)
+        await converge(a, b)
+        expect([...a.manga, ...b.manga].map(m => m.readingStatus)).toEqual(["paused", "paused"])
+        expect(list.get(7)).toMatchObject({ progress: 20, status: "PAUSED" })
+    })
+
     describe("an automatic sync on a device that was off while the reader changed a status on the other one", () => {
         const HOUR = 3_600_000
         const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
         // What a browser that forgets its alarms does in its first hours: it sets them, and they go off in turn.
         const startBrowser = async () => {
+            await fakeBrowser.alarms.clearAll()
             const made = new Map<string, number>()
             const create = vi
                 .spyOn(fakeBrowser.alarms, "create")
@@ -3401,6 +3493,7 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
                 )
             await configureAccountAlarm()
             await configureAniListAlarm()
+            expect([...made.keys()].sort()).toEqual(["account-sync", anilistAlarmName].sort())
             const started = Date.now()
             for (const [name, minutes] of [...made].sort(([, x], [, y]) => x - y)) {
                 vi.setSystemTime(Math.max(Date.now(), started + minutes * 60_000))
@@ -3462,6 +3555,12 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
 
         it("waits for the account sync that already runs, as when both alarms go off at once", async () => {
             const { b, list } = await evening("paused", "dropped", false)
+            const answers = fetchMock.getMockImplementation()!
+            fetchMock.mockImplementation(async (input, init) => {
+                const isSlow = !String(input).startsWith("https://graphql.anilist.co")
+                for (let i = 0; isSlow && i < 300; i++) await new Promise(resolve => setImmediate(resolve))
+                return answers(input, init)
+            })
             await part(b, undefined, undefined, () => Promise.all([runAccountSync(), runDueAniListSync()]))
             expect(list.get(7)?.status).toBe("DROPPED")
         })
@@ -3492,6 +3591,65 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             const { round, lastSyncAt } = kept.get(b)!.config as { round?: unknown; lastSyncAt: number }
             expect(round).toBeUndefined()
             expect(lastSyncAt).toBeGreaterThan(Date.now() - HOUR)
+        })
+    })
+
+    // B still knows the title's entry from its last sync, and is the first to find it gone.
+    describe("an entry that is gone from AniList, but not because the reader took the title off", () => {
+        async function known() {
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            for (const id of [1, 7]) server.change(list, id, { progress: 9, status: "CURRENT" })
+            const [a, b] = await startWith(row("one", 1), row("t", 7))
+            for (const device of [a, b]) link(device, { syncMembership: true })
+            for (const device of [a, b]) await finish(device)
+            await converge(a, b)
+            vi.setSystemTime(Date.now() + 3_600_000)
+            return { a, b, list }
+        }
+        const statuses = (...devices: Device[]) => devices.map(d => d.manga.map(m => [m.id, m.readingStatus]))
+
+        it("removed on A and added again there from another site: B does not mark it dropped", async () => {
+            const { a, b, list } = await known()
+            await part(a, undefined, undefined, async () => {
+                await removeHere("t")
+                await vi.waitFor(() => expect(list.has(7)).toBe(false))
+                await new Promise(resolve => setImmediate(resolve))
+            })
+            await on(a, () => db.manga.put(row("again", 7, { sourceId: "other", lastReadChapterNumber: 12 })))
+            await converge(a, b)
+            await finish(b)
+            await converge(a, b)
+            const all = [
+                ["again", undefined],
+                ["one", undefined]
+            ]
+            expect(statuses(a, b)).toEqual([all, all])
+            expect(list.get(7)).toMatchObject({ progress: 12, status: "CURRENT" })
+        })
+
+        it("marked dropped, and set back to Reading on A: B does not drop it again", async () => {
+            const { a, b, list } = await known()
+            list.delete(7)
+            await finish(a)
+            await converge(a, b)
+            const dropped = [
+                ["one", undefined],
+                ["t", "dropped"]
+            ]
+            expect(statuses(a, b)).toEqual([dropped, dropped])
+
+            vi.setSystemTime(Date.now() + 3_600_000)
+            await on(a, () => titles.setReadingStatus("t", undefined))
+            await converge(a, b)
+            await finish(b)
+            await converge(a, b)
+            const back = [
+                ["one", undefined],
+                ["t", undefined]
+            ]
+            expect(statuses(a, b)).toEqual([back, back])
+            expect(list.has(7)).toBe(true)
         })
     })
 })

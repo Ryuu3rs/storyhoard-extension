@@ -81,6 +81,8 @@ const title = (n: number, extra: Partial<LibraryManga> = {}): LibraryManga => ({
     ...extra
 })
 
+const unread = ({ lastReadChapterNumber: _number, ...rest }: LibraryManga): LibraryManga => rest as LibraryManga
+
 // A background as the browser starts it: nothing of the one before is left but what was stored.
 async function startBackground() {
     vi.resetModules()
@@ -457,11 +459,85 @@ describe("a sync that is cut off goes on where it stopped", () => {
         const list = aniList.account("reader")
         expect(list.has(COUNT), "removed before its turn").toBe(false)
         expect(aniList.saved.filter((id, i) => aniList.saved.indexOf(id) !== i)).toEqual([2])
-        expect([list.has(98), list.has(99), list.get(2)?.progress]).toEqual([false, false, 500])
+        // What was added goes out too before it says that it synced.
+        expect([list.has(98), list.has(99), list.get(2)?.progress]).toEqual([true, true, 500])
 
         await wake(10 * HOUR)
         expect([list.get(98)?.progress, list.get(99)?.progress]).toEqual([108, 109])
         expect((await last.db.manga.toArray()).filter(m => m.readingStatus)).toEqual([])
+    })
+
+    it("a title that moves to another source before its turn is there when it says that it synced", async () => {
+        const { background, list } = await linked({ autoSync: false })
+        await runPart(background)
+        const next = await startBackground()
+        await next.db.manga.delete(title(38).id)
+        await next.db.manga.put(title(38, { id: "zz:manga:t038", sourceId: "zz" }))
+        await runPart(next, 10 * HOUR)
+        expect({ round: await roundOf(next), there: list.get(38)?.progress }).toEqual({ round: undefined, there: 48 })
+    })
+
+    describe("a switch turned on while a sync is halfway is done for every title before it says that it synced", () => {
+        type Switch = {
+            rows: (n: number) => LibraryManga
+            there?: string
+            done: (b: Background, list: Map<number, { status: string }>) => Promise<unknown[]>
+        }
+        const SWITCHES: Record<string, Switch> = {
+            statusPush: {
+                rows: n => title(n, { readingStatus: "paused", readingStatusUpdatedAt: START - HOUR }),
+                done: async (_b, list) => [...list.values()].map(e => e.status === "PAUSED")
+            },
+            statusPull: {
+                rows: n => title(n),
+                there: "DROPPED",
+                done: async b => (await b.db.manga.toArray()).map(m => m.readingStatus === "dropped")
+            },
+            syncMembership: {
+                rows: n => (n % 2 ? title(n) : unread(title(n))),
+                done: async (b, list) => (await b.db.manga.toArray()).map(m => list.has(m.anilistId!))
+            }
+        }
+        const WHEN = ["between two parts", "during one", "as its last title is done", "off and on again"] as const
+        it.each(Object.entries(SWITCHES).flatMap(([name, how]) => WHEN.map(when => ({ name, when, ...how }))))(
+            "$name, $when",
+            async ({ name, when, rows, there, done }) => {
+                const again = when === "off and on again"
+                const { background, list } = await linked({ autoSync: false, [name]: again }, 0)
+                await background.db.manga.bulkPut(Array.from({ length: COUNT }, (_, i) => rows(i + 1)))
+                for (let n = 1; there && n <= COUNT; n++) aniList.change(list, n, { progress: 1, status: there })
+
+                let last = background
+                if (when === "during one" || when === "as its last title is done") {
+                    let turned = false
+                    aniList.before = async request => {
+                        if (turned || request.kind !== "save") return
+                        if (when !== "during one" && request.mediaId! < COUNT - 1) return
+                        turned = true
+                        await config(background, { [name]: true })
+                    }
+                    await runPart(background, 10 * HOUR)
+                    expect(turned).toBe(true)
+                } else {
+                    const partOf = async (b: Background) => {
+                        await runPart(b, LIFE_MS / 3)
+                        expect(await roundOf(b)).toBeDefined()
+                    }
+                    await partOf(background)
+                    if (again) {
+                        last = await startBackground()
+                        await config(last, { [name]: false })
+                        await partOf(last)
+                    }
+                    last = await startBackground()
+                    await config(last, { [name]: true })
+                    await runPart(last, 10 * HOUR)
+                }
+
+                expect(await roundOf(last)).toBeUndefined()
+                expect((await done(last, list)).filter(it => !it)).toEqual([])
+            }
+        )
     })
 
     it.each(["between two parts", "during one"])(
@@ -880,7 +956,7 @@ describe("a sync that is cut off goes on where it stopped", () => {
 describe("a title the reader takes off their AniList list", () => {
     const TITLES = [1, 2, 3, 4, 5, 6, 7]
     const TAKEN_OFF = title(5).id
-    const unread = ({ lastReadChapterNumber: _number, ...rest }: LibraryManga): LibraryManga => rest as LibraryManga
+
     const KINDS = {
         "a title being read": { row: title(5), after: "dropped" },
         "one that was dropped here": {
@@ -993,6 +1069,63 @@ describe("a title the reader takes off their AniList list", () => {
         ])
     })
 
+    it("on an account whose list was still empty at the first sync, it stays off too", async () => {
+        const { background, list, nextSync } = await given(
+            { syncMembership: true },
+            [1, 2, 3].map(n => title(n)),
+            []
+        )
+        await background.runAniListSync()
+        expect([...list.keys()]).toEqual([1, 2, 3])
+        pass(HOUR)
+        list.delete(2)
+        for (let i = 0; i < 2; i++) await nextSync()
+        expect([...list.keys()]).toEqual([1, 3])
+        expect((await background.db.manga.toArray()).map(m => m.readingStatus)).toEqual([
+            undefined,
+            "dropped",
+            undefined
+        ])
+    })
+
+    it("an import from AniList since the last sync does not keep it on the list", async () => {
+        const { background, list, nextSync } = await given(
+            { syncMembership: true },
+            [title(1)],
+            [
+                [1, 5],
+                [5, 5]
+            ]
+        )
+        await background.runAniListSync()
+        pass(HOUR)
+        await background.ask("anilist:import")
+        pass(HOUR)
+        list.delete(5)
+        for (let i = 0; i < 2; i++) await nextSync()
+        expect(list.has(5)).toBe(false)
+        expect((await background.db.manga.get("anilist:manga:5"))?.readingStatus).toBe("dropped")
+    })
+
+    it("an entry AniList gives without a number is not taken for one", async () => {
+        const { background, list, nextSync } = await given(
+            { syncMembership: true },
+            [title(1), title(2)],
+            [
+                [1, 5],
+                [2, 5]
+            ]
+        )
+        await background.runAniListSync()
+        aniList.before = request =>
+            request.kind === "progress" && request.mediaId === 2
+                ? new Response('{"data":{"Media":{"mediaListEntry":{"progress":null}}}}')
+                : undefined
+        await nextSync()
+        expect((await background.db.manga.get(title(2).id))?.readingStatus).toBeUndefined()
+        expect(list.has(2)).toBe(true)
+    })
+
     it.each(["between two syncs", "while a sync still has titles to do"])(
         "one removed here and added again from another site %s is not taken for that",
         async when => {
@@ -1083,6 +1216,136 @@ describe("with statuses going both ways, the side changed last wins and stays", 
             expect(list.get(1)?.status).toBe("statusPush" in directions ? "DROPPED" : status)
         }
     )
+
+    // An entry has one time for all that is in it, and every number sent there moves it. None of these may be taken for
+    // a status the reader chose there after what they did here.
+    describe("a number that was sent is no status chosen there", () => {
+        const HERE: [what: string, row: Partial<LibraryManga>, there: string, becomes: string][] = [
+            ["a finished title", finished, "CURRENT", "COMPLETED"],
+            ["a finished title, planned there", finished, "PLANNING", "COMPLETED"],
+            ["a title being read, planned there", {}, "PLANNING", "CURRENT"],
+            ["a paused title", { readingStatus: "paused" }, "CURRENT", "PAUSED"],
+            ["a dropped title, planned there", { readingStatus: "dropped" }, "PLANNING", "DROPPED"]
+        ]
+        const rowOf = (row: Partial<LibraryManga>, readAt = START - 2 * HOUR): LibraryManga =>
+            title(1, {
+                ...row,
+                lastReadChapterNumber: 50,
+                lastReadAt: readAt,
+                ...(row.readingStatus ? { readingStatusUpdatedAt: readAt + HOUR } : {})
+            })
+        const others = [2, 3, 4].map(n => title(n))
+        // Each ends with a number that went out after everything the reader did here, and with both switches on.
+        const SENT: Record<string, (row: Partial<LibraryManga>, there: string) => ReturnType<typeof given>> = {
+            "by a sync before the switches were on": async (row, there) => {
+                const it = await given({}, [rowOf(row), ...others], [[1, 5, there]])
+                await it.background.runAniListSync()
+                await config(it.background, BOTH)
+                return it
+            },
+            "by a sync during which they were turned on": async (row, there) => {
+                const it = await given({}, [rowOf(row), ...others], [[1, 5, there]])
+                aniList.before = async request => {
+                    if (request.mediaId !== 3) return
+                    aniList.before = undefined
+                    await config(it.background, BOTH)
+                }
+                await it.background.runAniListSync()
+                return it
+            },
+            "by the version before": async (row, there) => {
+                const it = await given({ ...BOTH, lastSyncAt: START - HOUR }, [rowOf(row), ...others], [[1, 50, there]])
+                it.list.get(1)!.updatedAt = START / 1000 - 60
+                return it
+            },
+            "by another device, which sends numbers only": async (row, there) => {
+                const it = await given(BOTH, [title(1, { lastReadChapterNumber: 5 }), ...others], [[1, 5, there]])
+                await it.background.runAniListSync()
+                pass(5 * HOUR)
+                await it.background.db.manga.put(rowOf(row, Date.now() - 3 * HOUR))
+                aniList.change(it.list, 1, { progress: 50 })
+                return it
+            }
+        }
+        const cases = Object.entries(SENT).flatMap(([how, send]) =>
+            HERE.map(([what, row, there, becomes]) => ({ how, send, what, row, there, becomes }))
+        )
+        it.each(cases)("$what, sent $how, becomes $becomes there", async ({ send, row, there, becomes }) => {
+            const { background, list, nextSync } = await send(row, there)
+            for (let i = 0; i < 3; i++) {
+                await nextSync()
+                expect(list.get(1), `sync ${i + 1}`).toMatchObject({ progress: 50, status: becomes })
+                expect((await background.db.manga.get(ID))?.readingStatus).toBe(row.readingStatus)
+            }
+        })
+
+        it.each([
+            ["Rereading, on a finished title", finished, "REPEATING", undefined],
+            ["Reading, on a finished title", finished, "CURRENT", undefined],
+            ["Planning, on a title with read chapters", title(1), "PLANNING", "planning"],
+            ["Paused", title(1), "PAUSED", "paused"]
+        ])("one chosen there stays, whatever numbers are sent after it: %s", async (_what, row, status, here) => {
+            const { background, list, nextSync } = await given(BOTH, [row], [[1, 5]])
+            await background.runAniListSync()
+            pass(HOUR)
+            aniList.change(list, 1, { status })
+            for (let i = 0; i < 4; i++) {
+                // The number another device sends after its own sync.
+                aniList.change(list, 1, { progress: row.lastReadChapterNumber! })
+                await nextSync()
+                expect(list.get(1)?.status, `sync ${i + 1}`).toBe(status)
+                expect((await background.db.manga.get(ID))?.readingStatus).toBe(here)
+            }
+        })
+    })
+
+    it.each([
+        ["its number", {}],
+        ["its pause", { readingStatus: "paused" as const, readingStatusUpdatedAt: START - HOUR }]
+    ])("a status set here while %s is on its way to AniList stays", async (_what, row) => {
+        const { background, list, nextSync } = await given(BOTH, [title(1, row)], [[1, 5]])
+        aniList.before = async request => {
+            if (request.kind !== "save") return
+            aniList.before = undefined
+            await background.ask("library:status", { mangaId: ID, status: "dropped" })
+            pass(2000)
+        }
+        await background.runAniListSync()
+        for (let i = 0; i < 2; i++) await nextSync()
+        expect((await background.db.manga.get(ID))?.readingStatus).toBe("dropped")
+        expect(list.get(1)?.status).toBe("DROPPED")
+    })
+
+    it("a series whose end becomes known only after its last chapter was sent becomes completed there", async () => {
+        const row = title(1, { lastReadChapterNumber: 49, latestChapterNumber: 50 })
+        const { background, list, nextSync } = await given(BOTH, [row], [[1, 49]])
+        await background.runAniListSync()
+        pass(3 * HOUR)
+        await background.titles.setChapterNumbers(ID, { lastReadChapterNumber: 50 })
+        pass(MINUTE)
+        await background.runAniListSync()
+        expect(list.get(1)).toMatchObject({ progress: 50, status: "CURRENT" })
+        pass(HOUR)
+        await background.db.manga.update(ID, { status: "completed" })
+        await nextSync()
+        expect(list.get(1)?.status).toBe("COMPLETED")
+    })
+
+    it("a clock that is ten minutes slow does not make it ask for the same title over and over", async () => {
+        const { background, list } = await given(BOTH, [finished], [[1, 50, "COMPLETED"]])
+        aniList.totals.set(1, 50)
+        await background.runAniListSync()
+        pass(3 * HOUR)
+        aniList.change(list, 1, { status: "REPEATING" })
+        list.get(1)!.updatedAt += 600
+        const before = aniList.requests.length
+        aniList.before = () => {
+            if (aniList.requests.length > before + 100) throw new Error("AniList: enough")
+        }
+        await background.runAniListSync()
+        expect(aniList.requests.length - before).toBeLessThan(6)
+        expect(list.get(1)?.status).toBe("REPEATING")
+    })
 
     it("a series that ends after its last chapter was read becomes completed there too", async () => {
         const { background, list, nextSync } = await given(BOTH, [title(1, { lastReadChapterNumber: 50 })], [[1, 5]])

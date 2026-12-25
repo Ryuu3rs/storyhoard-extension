@@ -21,12 +21,15 @@ import {
     resolveStatusSync,
     aniListStatusToLocal,
     type AniListConfig,
+    type StatusSyncDecision,
+    type StatusThere,
     type SyncStatusKind
 } from "./anilist"
 import {
     aniListStatusOf,
     answerStatus,
     pausedBy,
+    switchedOn,
     waitLeft,
     type AniListRound,
     type AniListStatus,
@@ -155,6 +158,12 @@ export async function runAniListImport(): Promise<AniListImportResult> {
 const plus = (ids: number[] | undefined, id: number): number[] => (ids?.includes(id) ? ids : [...(ids ?? []), id])
 const minus = (ids: number[] | undefined, id: number): number[] | undefined => ids?.filter(held => held !== id)
 
+// Without an entry on AniList there is no status there either.
+const forgetStatus = ({ statuses }: AniListConfig, id: number): Pick<AniListConfig, "statuses"> => {
+    const { [id]: _gone, ...rest } = statuses ?? {}
+    return { statuses: rest }
+}
+
 // Deletes a title's AniList list entry when it's removed from the library, unless another copy of the series is still
 // there. No-op unless membership sync is on and the title has a known AniList id. Fire-and-forget safe: swallows its
 // own errors so a library removal never fails on an AniList hiccup.
@@ -171,6 +180,7 @@ export async function removeFromAniList(anilistId: number | undefined): Promise<
             held => ({
                 knownMembership: minus(held.knownMembership, anilistId),
                 offList: minus(held.offList, anilistId),
+                ...forgetStatus(held, anilistId),
                 ...(held.round ? { gone: plus(held.gone, anilistId) } : {})
             }),
             config.token
@@ -189,6 +199,8 @@ type SyncRun = {
     // derived from local anilistIds: metadata enrichment stamps an id on nearly every title, so a local id proves
     // nothing about whether the reader ever tracked it on AniList.
     listed: Set<number>
+    // When the last sync that ended had gone through every title.
+    lastEnd: number
 }
 
 const wantsStatus = (config: AniListConfig): boolean => Boolean(config.statusPush || config.statusPull)
@@ -239,12 +251,52 @@ async function findAniListId(manga: LibraryManga): Promise<number | undefined> {
 
 type EntryOnAniList = Awaited<ReturnType<typeof getViewerListEntry>>
 
-// Which side's status goes over: with both directions on, the more recently changed one (last-writer).
-function decideStatus(manga: LibraryManga, entry: EntryOnAniList, config: AniListConfig) {
+// When the reader's entry last changed on AniList (which counts in seconds), 0 when AniList does not say.
+const changedAt = (entry: EntryOnAniList): number => Math.min((entry?.updatedAt ?? 0) * 1000, Date.now())
+
+const numberHere = (manga: LibraryManga): number => Math.floor(manga.lastReadChapterNumber ?? 0)
+
+// What an entry also has when nobody chose a status for it.
+const isUnchosen = (status: string): boolean => status === "CURRENT" || status === "PLANNING"
+
+// Since when an entry has the status it has. AniList only tells when anything in it changed, and every number that is
+// sent there, by any device, is a change. So a status is as old as when it was first seen, and one seen for the first
+// time as old as the entry, unless nobody chose it and the entry has the number of here, from after it was read here:
+// then its time says when that number was sent.
+function statusSince(
+    manga: LibraryManga,
+    entry: NonNullable<EntryOnAniList>,
+    status: string,
+    before: StatusThere | undefined
+): number {
+    const at = changedAt(entry)
+    if (before) return before.status === status ? Math.min(before.at, at) : at
+    const { lastReadAt = 0 } = manga
+    const isNumber = lastReadAt > 0 && lastReadAt <= at && entry.progress === numberHere(manga)
+    // One stored here with that very time was taken over from there, by this device or another one.
+    return isNumber && isUnchosen(status) && manga.readingStatusUpdatedAt !== at ? 0 : at
+}
+
+type StatusDecision = StatusSyncDecision & {
+    since: number
+    // What AniList has once this is done, for the next sync to go by.
+    leaves?: StatusThere | undefined
+}
+
+// Which side's status goes over: with both directions on, the more recently changed one (last-writer). `before` is
+// what the last sync saw or left on AniList.
+function decideStatus(
+    manga: LibraryManga,
+    entry: EntryOnAniList,
+    config: AniListConfig,
+    before: StatusThere | undefined
+): StatusDecision {
     const kind = localStatusKind(manga)
-    if (kind === "unread") return { action: "none" } as const
     const now = Date.now()
-    const there = changedAt(entry)
+    const status = entry?.status
+    const since = status ? statusSince(manga, entry, status, before) : 0
+    const there = status ? { status, at: since } : undefined
+    if (kind === "unread") return { action: "none", since, leaves: there }
     const setAt = Math.min(manga.readingStatusUpdatedAt ?? 0, now)
     const readAt = Math.min(manga.lastReadAt ?? 0, now)
     // Explicit = the RESOLVED kind is a user choice (paused/dropped/planning), not the raw readingStatus field: a
@@ -254,75 +306,90 @@ function decideStatus(manga: LibraryManga, entry: EntryOnAniList, config: AniLis
     // (the genre/status backfill) churn it, which would let a legacy title wrongly win last-writer over a genuinely
     // newer remote change.
     const explicit = kind === "paused" || kind === "dropped" || (kind === "planning" && !isDefaultStatus(manga))
-    // A series can end long after its last chapter was read, and no time here says so. A CURRENT that was there before
-    // the last sync began, and was not taken over as the reader's own choice, is then only out of date.
-    const endedSince =
-        kind === "completed" &&
-        entry?.status === "CURRENT" &&
-        setAt < there &&
-        there < (config.syncedFrom ?? config.lastSyncAt ?? 0)
-    return resolveStatusSync({
-        local: {
-            kind,
-            ts: endedSince ? now : explicit ? setAt || readAt : Math.max(setAt, readAt),
-            explicit,
-            clearedAt: manga.readingStatus ? undefined : setAt
-        },
-        remote: { ...(entry?.status ? { status: entry.status } : {}), ts: there },
-        push: Boolean(config.statusPush),
-        pull: Boolean(config.statusPull)
-    })
+    const at = explicit ? setAt || readAt : Math.max(setAt, readAt)
+    // A series can end long after its last chapter was read, and no time here says so. Reading or Planning on AniList
+    // is then only out of date, unless the reader put it there in place of another status than Planning.
+    const chosenThere =
+        (before && before.status !== status && before.status !== "PLANNING") || (setAt > 0 && setAt === since)
+    const outOfDate = kind === "completed" && status !== undefined && isUnchosen(status) && !chosenThere
+    const decision: StatusSyncDecision = !outOfDate
+        ? resolveStatusSync({
+              local: { kind, ts: at, explicit, clearedAt: manga.readingStatus ? undefined : setAt },
+              remote: { ...(status ? { status } : {}), ts: since },
+              push: Boolean(config.statusPush),
+              pull: Boolean(config.statusPull)
+          })
+        : config.statusPush
+          ? { action: "push", status: "COMPLETED" }
+          : { action: "none" }
+    if (decision.action === "push") return { ...decision, since, leaves: { status: decision.status, at } }
+    // The same on both sides, but first seen with a number this device has not heard of yet. Whether its time is that of
+    // the number can only be told once the chapter is known here.
+    const early =
+        decision.action === "none" && !before && isUnchosen(status ?? "") && entry!.progress > numberHere(manga)
+    return { ...decision, since, leaves: early ? undefined : there }
 }
 
-// When the reader's entry last changed on AniList (which counts in seconds), 0 when AniList does not say.
-const changedAt = (entry: EntryOnAniList): number => Math.min((entry?.updatedAt ?? 0) * 1000, Date.now())
-
-// Takes over the status the reader set on AniList, with AniList's own time of it: it is no change made here, and loses
+// Takes over the status the reader set on AniList, with the time it has there: it is no change made here, and loses
 // to a later one on any side. Only a status that replaces a later one here, as AniList's always does with push off, is
 // stamped with the time the round began, so a change the reader makes here while it runs is newer and is kept.
 async function pullStatus(
     manga: LibraryManga,
     entry: EntryOnAniList,
     status: string,
+    since: number,
     run: SyncRun,
     config: AniListConfig
 ): Promise<boolean> {
     const local = aniListStatusToLocal(status)
-    const there = changedAt(entry)
+    const at = config.statusPush ? since : Math.max(run.startedAt, since)
     if (!local.completed) {
         const readingStatus = local.readingStatus ?? undefined
         const held = manga.readingStatus === readingStatus
-        if (held && there <= (manga.readingStatusUpdatedAt ?? 0)) return false
-        await setReadingStatus(
-            manga.id,
-            readingStatus,
-            config.statusPush || held ? there : Math.max(run.startedAt, there)
-        )
+        if (held && since <= (manga.readingStatusUpdatedAt ?? 0)) return false
+        await setReadingStatus(manga.id, readingStatus, held ? since : at)
         return true
     }
     // Only complete when the SERIES is actually finished per AniList AND a real total is known - never stamp
     // publication-finished from the user's list status alone (S7, same rule as import).
     if (entry?.totalChapters === undefined || !entry.seriesFinished) return false
-    const at = config.statusPush ? there : Math.max(run.startedAt, there)
-    await markCompletedFromAniList(manga.id, entry.totalChapters, at, there)
+    await markCompletedFromAniList(manga.id, entry.totalChapters, at, changedAt(entry))
     return true
 }
 
-// The reader took the series off their AniList list: every copy of it that was read here becomes dropped. False when
-// one was not, because its status was set after the round began: the next round decides about it.
-async function dropCopies(anilistId: number, config: AniListConfig, run: SyncRun): Promise<boolean> {
+// What becomes of a series that was on the reader's AniList list and has no entry there now. "off": the reader took it
+// off, and every copy of it that was read here is dropped. "later": a copy was given a status after the round began,
+// so the next round decides. "wanted": all that is known is that the last sync had it there, and since then the reader
+// added it again or took its status back, on this device or another one. A title that came from an AniList import was
+// not added again.
+async function missingEntry(
+    anilistId: number,
+    config: AniListConfig,
+    run: SyncRun
+): Promise<"off" | "later" | "wanted"> {
+    const copies = await db.manga.filter(m => m.anilistId === anilistId).toArray()
+    const isNew = (m: LibraryManga) => m.addedAt > run.lastEnd && m.sourceId !== "anilist.co"
+    const isBack = (m: LibraryManga) => !m.readingStatus && (m.readingStatusUpdatedAt ?? 0) > run.lastEnd
+    if (!run.onList.has(anilistId) && copies.length > 0 && (copies.every(isNew) || copies.some(isBack))) return "wanted"
     let dropped = true
-    for (const copy of await db.manga.filter(m => m.anilistId === anilistId).toArray()) {
+    for (const copy of copies) {
         if (neverRead(copy) || copy.readingStatus === "dropped" || !inSync(copy, config)) continue
         if (!(await dropRemovedFromAniList(copy.id, run.startedAt))) dropped = false
     }
-    return dropped
+    return dropped ? "off" : "later"
 }
 
 // `asked`: AniList got requests for this title, so the next one has to wait. `onList`: its id, when it is on the
-// reader's list now. `off`: its id, when the reader took it off that list. `changedAt`: when the title was last
-// changed here, as the sync saw it when it decided.
-type TitleDone = { asked?: boolean; missed?: boolean; onList?: number; off?: number; changedAt?: number }
+// reader's list now, and `status` the one it has there. `off`: its id, when the reader took it off that list.
+// `changedAt`: when the title was last changed here, as the sync saw it when it decided.
+type TitleDone = {
+    asked?: boolean
+    missed?: boolean
+    onList?: number
+    status?: StatusThere | undefined
+    off?: number
+    changedAt?: number
+}
 
 async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResult): Promise<TitleDone> {
     const { token } = run
@@ -373,20 +440,21 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
     // Off the list although it was on it: the reader took it off there. Pushing would put back the very entry they
     // removed. The same goes for a title dropped here, and for an unread one they took off before.
     if (!onList && wasListed(config)) {
-        return (await dropCopies(anilistId, config, run)) ? { ...done, off: anilistId } : done
+        const fate = await missingEntry(anilistId, config, run)
+        if (fate !== "wanted") return fate === "off" ? { ...done, off: anilistId } : done
     }
     if (!onList && config.syncMembership) {
         if (manga.readingStatus === "dropped" || (!read && config.offList?.includes(anilistId))) return done
     }
 
-    const decision = reconcile ? decideStatus(manga, entry, config) : undefined
-    if (decision?.action === "pullLocal" && (await pullStatus(manga, entry, decision.status, run, config))) {
-        result.statusPulled++
+    const decision = reconcile ? decideStatus(manga, entry, config, config.statuses?.[anilistId]) : undefined
+    if (decision?.action === "pullLocal") {
+        if (await pullStatus(manga, entry, decision.status, decision.since, run, config)) result.statusPulled++
     }
 
     // Branch on neverRead, NOT on progress > 0 - a title read only to Ch 0 / 0.5 floors to 0 but is still read, so it
     // must push progress. Only a higher number goes out, so a sync never lowers AniList.
-    const progressHere = Math.floor(manga.lastReadChapterNumber ?? 0)
+    const progressHere = numberHere(manga)
     const progress = read && (progressThere === undefined || progressHere > progressThere) ? [progressHere] : []
     const adds = !read && !onList && config.syncMembership
     if (decision?.action === "push") {
@@ -401,17 +469,19 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
     }
     if (progress.length > 0) result.pushed++
     if (adds) result.added++
-    return { ...done, onList: anilistId }
+    return { ...done, onList: anilistId, status: decision?.leaves }
 }
 
 // AniList allows ~90 requests/min, and a title mostly takes two: what is there, and the change.
 const pause = () => new Promise<void>(r => setTimeout(r, 1300))
 
-// The titles of a new round, or with `round` those that changed here since their turn in it. The ones read last go
-// first, so they reach AniList even when the rest takes many parts.
-async function titlesToSync(config: AniListConfig, round?: AniListRound): Promise<string[]> {
+// The titles of a new round, or with the ids of one (`had`) those that came since, as a title does that moves to another
+// source, and those that changed here since their turn in it. The ones read last go first, so they reach AniList even
+// when the rest takes many parts.
+async function titlesToSync(config: AniListConfig, round?: AniListRound, had?: Set<string>): Promise<string[]> {
     const isDue = (m: LibraryManga) =>
-        inSync(m, config) && (!round || changedHere(m, config) > (round.seen?.[m.id] ?? round.startedAt))
+        inSync(m, config) &&
+        (!round || !had?.has(m.id) || changedHere(m, config) > (round.seen?.[m.id] ?? round.startedAt))
     const mangas = await db.manga.filter(isDue).toArray()
     return mangas.sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0)).map(m => m.id)
 }
@@ -436,6 +506,10 @@ async function waitAfter(error: unknown, round: AniListRound, token: string): Pr
     }
 }
 
+// Whether a switch was turned on since the round began: what it asks for was not done for the titles before.
+const asksForMore = (config: AniListConfig, round: AniListRound): boolean =>
+    switchedOn(config).some(name => !round.switches.includes(name))
+
 // Does as much of the library as it can, from where the last part stopped, or from the top once every title was done.
 async function syncPart(result: AniListSyncResult): Promise<void> {
     const startedAt = Date.now()
@@ -451,7 +525,7 @@ async function syncPart(result: AniListSyncResult): Promise<void> {
 
     // From here on the browser may stop the background at any moment.
     await configureAniListAlarm(true)
-    let titles = open && (await getProtected<RoundTitles>("anilistRound"))
+    let titles = open && !asksForMore(config, open) ? await getProtected<RoundTitles>("anilistRound") : undefined
     if (titles?.startedAt !== open?.startedAt) titles = undefined
     let round: AniListRound
     if (open && titles) {
@@ -464,7 +538,8 @@ async function syncPart(result: AniListSyncResult): Promise<void> {
     } else {
         titles = { startedAt, ids: await titlesToSync(config) }
         await setProtected("anilistRound", titles)
-        round = { startedAt, done: 0, total: titles.ids.length, missed: 0, tries: 0, added: [] }
+        const total = titles.ids.length
+        round = { startedAt, done: 0, total, missed: 0, tries: 0, switches: switchedOn(config), added: [] }
     }
     const keep = async (next: AniListRound, learned?: (held: AniListConfig) => Partial<AniListConfig>) => {
         round = next
@@ -478,7 +553,7 @@ async function syncPart(result: AniListSyncResult): Promise<void> {
         await getViewerName(token)
         await keep({ ...round, tries: 4 })
     }
-    await keep(round, open && round.startedAt === open.startedAt ? undefined : () => ({ gone: undefined }))
+    await keep(round)
 
     if (!config.viewerName) {
         try {
@@ -511,76 +586,93 @@ async function syncPart(result: AniListSyncResult): Promise<void> {
         token,
         startedAt: round.startedAt,
         onList,
-        listed: new Set(titles.onList ? [...(await getKnownMembership()), ...onList] : [])
+        listed: new Set(titles.onList ? [...(await getKnownMembership()), ...onList] : []),
+        lastEnd: config.lastSyncAt ?? config.syncedFrom ?? Infinity
     }
 
     for (;;) {
-        while (round.done < round.total) {
-            const now = await getAniListConfig()
-            if (anilistSyncAborted || now.token !== token) return
-            if (!(await syncDataAllowed())) return await keep(askFirefoxLater(round))
-            const mangaId = titles.ids[round.done]!
-            const changedBefore = changedHere(await db.manga.get(mangaId), now)
-            let title: TitleDone
-            try {
-                await mayAsk()
-                title = await syncTitle(mangaId, run, result)
-            } catch (error) {
-                const paused = await waitAfter(error, round, token)
-                result.skipped++
-                if (paused) return await keep(paused)
-                console.warn("[StoryHoard] AniList sync: a title was passed over", error)
-                title = { asked: true, missed: true }
-            }
-            const { onList: here, off, changedAt: changed = changedBefore } = title
-            const isNew = now.syncMembership && here !== undefined && !run.onList.has(here)
-            if (isNew) {
-                run.onList.add(here)
-                run.listed.add(here)
-            }
-            await keep(
-                {
-                    ...round,
-                    done: round.done + 1,
-                    at: Date.now(),
-                    missed: round.missed + (title.missed ? 1 : 0),
-                    tries: 0,
-                    added: isNew ? [...round.added, here] : round.added,
-                    ...(changed > round.startedAt ? { seen: { ...round.seen, [mangaId]: changed } } : {})
-                },
-                held => {
-                    if (off !== undefined) return { gone: plus(held.gone, off), offList: plus(held.offList, off) }
-                    return here === undefined
-                        ? {}
-                        : { gone: minus(held.gone, here), offList: minus(held.offList, here) }
-                }
-            )
-            if (title.asked && round.done < round.total) await pause()
+        const now = await getAniListConfig()
+        const left = round.total - round.done
+        if (now.token !== token || (anilistSyncAborted && left > 0)) return
+        if (asksForMore(now, round)) return await syncPart(result)
+        if (left === 0) {
+            // What came or was read here since goes out too before the reader is told that the sync is done.
+            const ids: string[] = titles.ids.slice(0, round.total)
+            const again = await titlesToSync(now, round, new Set(ids))
+            if (again.length === 0) break
+            titles = { ...titles, ids: [...ids, ...again] }
+            await setProtected("anilistRound", titles)
+            await keep({ ...round, total: titles.ids.length })
+            await pause()
+            continue
         }
-        // What was read here since goes out too before the reader is told that the sync is done.
-        const again = await titlesToSync(await getAniListConfig(), round)
-        if (again.length === 0) break
-        titles = { ...titles, ids: [...titles.ids.slice(0, round.total), ...again] }
-        await setProtected("anilistRound", titles)
-        await keep({ ...round, total: titles.ids.length })
+        if (!(await syncDataAllowed())) return await keep(askFirefoxLater(round))
+        const mangaId = titles.ids[round.done]!
+        const changedBefore = changedHere(await db.manga.get(mangaId), now)
+        let title: TitleDone
+        try {
+            await mayAsk()
+            title = await syncTitle(mangaId, run, result)
+        } catch (error) {
+            const paused = await waitAfter(error, round, token)
+            result.skipped++
+            if (paused) return await keep(paused)
+            console.warn("[StoryHoard] AniList sync: a title was passed over", error)
+            title = { asked: true, missed: true }
+        }
+        const { onList: here, off, status, changedAt: changed = changedBefore } = title
+        const isNew = now.syncMembership && here !== undefined && !run.onList.has(here)
+        if (isNew) {
+            run.onList.add(here)
+            run.listed.add(here)
+        }
+        await keep(
+            {
+                ...round,
+                done: round.done + 1,
+                at: Date.now(),
+                missed: round.missed + (title.missed ? 1 : 0),
+                tries: 0,
+                switches: switchedOn(now),
+                added: isNew ? [...round.added, here] : round.added,
+                ...(changed > round.startedAt ? { seen: { ...round.seen, [mangaId]: changed } } : {})
+            },
+            held => {
+                if (off !== undefined) {
+                    return { gone: plus(held.gone, off), offList: plus(held.offList, off), ...forgetStatus(held, off) }
+                }
+                if (here === undefined) return {}
+                return {
+                    gone: minus(held.gone, here),
+                    offList: minus(held.offList, here),
+                    ...(status ? { statuses: { ...held.statuses, [here]: status } } : {})
+                }
+            }
+        )
+        if (title.asked && round.done < round.total) await pause()
     }
 
     // Persist the membership known as of this completed round: the remote list unioned with everything the pushes
     // added, so the next one can tell a real removal from a title the user never tracked. An id that was known and is
-    // off the list now stays known until its title here was dropped. Only when the remote fetch actually succeeded.
+    // off the list now stays known until its title here was dropped. Without a list, as for a new account that has
+    // none yet, only what this round put or found there is added.
+    const { gone, knownMembership = [] } = await getAniListConfig()
+    const off = new Set(gone)
     if (config.syncMembership && titles.onList) {
-        const { gone } = await getAniListConfig()
-        const off = new Set(gone)
         const inLibrary = new Set((await db.manga.toArray()).map(m => m.anilistId))
         const known = [...run.listed].filter(id => !off.has(id) && (run.onList.has(id) || inLibrary.has(id)))
         await setKnownMembership(known, token)
     }
+    const added = titles.onList ? [] : round.added
     // Only now is it a finished sync: until then the page says how far it got.
     await setAniListConfig(
         {
             ...(round.total === 0 || round.missed < round.total ? { lastSyncAt: Date.now() } : {}),
             syncedFrom: round.startedAt,
             missed: round.missed,
+            ...(added.length > 0
+                ? { knownMembership: [...new Set([...knownMembership, ...added])].filter(id => !off.has(id)) }
+                : {}),
             round: undefined,
             gone: undefined
         },
@@ -636,6 +728,7 @@ const ANOTHER_ACCOUNT = {
     knownMembership: undefined,
     gone: undefined,
     offList: undefined,
+    statuses: undefined,
     lastSyncAt: undefined,
     syncedFrom: undefined,
     missed: undefined,

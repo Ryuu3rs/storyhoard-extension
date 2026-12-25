@@ -1,5 +1,9 @@
 import type { AniListConfig } from "./anilist"
 
+const SWITCHES = ["syncMembership", "statusPush", "statusPull"] as const
+export type AniListSwitch = (typeof SWITCHES)[number]
+export const switchedOn = (config: AniListConfig): AniListSwitch[] => SWITCHES.filter(name => config[name])
+
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 
@@ -17,6 +21,8 @@ export type AniListRound = {
     // How many parts, up to three, began at the place where the round is now and did not get past it. Four: AniList
     // answered something else after that, so this is the last try.
     tries: number
+    // The switches that were on for every title so far. One that is on now and is not among them needs all of them again.
+    switches: AniListSwitch[]
     // AniList ids this round put on the reader's list, or found there, that the list read at its start does not have.
     added: number[]
     // For each title read or changed here since the round began: when, as it was at the title's turn. One that has a
