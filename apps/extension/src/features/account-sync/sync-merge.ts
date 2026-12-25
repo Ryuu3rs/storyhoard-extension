@@ -118,6 +118,25 @@ export function joinNotes(first: string, second: string): string {
     return `${first}\n\n${second}`
 }
 
+// The longest note the account takes.
+const NOTE_LIMIT = 5000
+
+// The notes of a title that got one on two devices before either saw the other's, so none is an edit of another. In
+// one order whichever device joins them. Nothing when an earlier note is known, and nothing longer than the account
+// takes: then the later one stands.
+function notesWrittenApart(
+    { notes: mine }: SyncValues,
+    known: KnownAccount | undefined,
+    { notes: theirs }: SyncValues
+): string | undefined {
+    if (!mine || !theirs || mine === theirs || blank(known?.notes) !== null || blank(known?.sent?.notes) !== null) {
+        return undefined
+    }
+    const [first, second] = [mine, theirs].sort() as [string, string]
+    const joined = joinNotes(first, second)
+    return joined.length <= NOTE_LIMIT ? joined : undefined
+}
+
 // Fields a reader sets by hand on a title.
 export const READER_FIELDS = [
     "readingStatus",
@@ -251,6 +270,9 @@ export function mergePulled(
         else changes[field] = remote[field] ?? null
     }
 
+    const notes = notesWrittenApart(local, known, remote)
+    if (notes === local.notes && notes !== undefined) keep(changes, kept, "notes")
+    else if (notes !== undefined) take(changes, kept, "notes", notes)
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)

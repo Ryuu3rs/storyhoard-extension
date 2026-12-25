@@ -797,26 +797,25 @@ describe("one value changed on both devices", () => {
         open: "WEEB-177"
     })
 
-    scenario(
-        "notes written on both devices for a title both added are joined",
-        async random => {
-            const [a, b] = [newDevice("A"), newDevice("B")]
-            await syncTimes(1, a, b)
-            for (const device of [a, b]) {
-                tick()
-                device.stores["manga"] = [title("t")]
-            }
-            for (const device of shuffled([a, b], random)) await note(device, "t", `note ${device.name}`)
-            await syncTimes(1, ...shuffled([a, b], random))
-            await syncTimes(2, a, b)
-            const notes = everywhere("t", "notes", a, b).map(String)
-            return {
-                right: all(notes, notes[0]) && ["note A", "note B"].every(text => notes[0]!.includes(text)),
-                ended: notes
-            }
-        },
-        { open: "WEEB-84" }
-    )
+    // Then one of them changes or clears the joined note: the text it had does not return.
+    scenario("notes written on both devices for a title both added are joined", async (random, seed) => {
+        const [a, b, c] = [newDevice("A"), newDevice("B"), newDevice("C")]
+        await syncTimes(1, a, b)
+        for (const device of [a, b]) {
+            tick()
+            device.stores["manga"] = [title("t")]
+        }
+        for (const device of shuffled([a, b], random)) await note(device, "t", `note ${device.name}`)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        await syncTimes(1, c)
+        const joined = everywhere("t", "notes", a, b, c)
+        const later = seed % 2 ? "changed" : ""
+        await note(random() < 0.5 ? a : b, "t", later)
+        await syncTimes(2, ...shuffled([a, b, c], random))
+        const after = everywhere("t", "notes", a, b, c).map(text => text ?? "")
+        return { right: all(joined, "note A\n\nnote B") && all(after, later), ended: [joined, after] }
+    })
     scenario(
         "of notes edited apart after a sync the later one stands",
         async random => {

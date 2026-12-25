@@ -310,21 +310,56 @@ describe("mergePulled", () => {
     })
 
     it("with no shadow, lets the newer row win", () => {
-        const older = mergePulled(
-            { ...base, notes: "mine" },
-            undefined,
-            { ...base, notes: "theirs", clientUpdatedAt: 1 },
-            6000
-        )
+        const older = mergePulled({ ...base, rating: 2 }, undefined, { ...base, rating: 5, clientUpdatedAt: 1 }, 6000)
         expect(older.changes).toEqual({})
-        expect(older.kept).toEqual(["notes"])
+        expect(older.kept).toEqual(["rating"])
         const newer = mergePulled(
-            { ...base, notes: "mine" },
+            { ...base, rating: 2 },
             undefined,
-            { ...base, notes: "theirs", clientUpdatedAt: 9000 },
+            { ...base, rating: 5, clientUpdatedAt: 9000 },
             6000
         )
-        expect(newer.changes).toEqual({ notes: "theirs" })
+        expect(newer.changes).toEqual({ rating: 5 })
+    })
+})
+
+describe("mergePulled of notes written on two devices", () => {
+    const pull = (mine: string | null, theirs: string | null, known?: Parameters<typeof mergePulled>[1]) =>
+        mergePulled({ ...base, notes: mine }, known, { ...base, notes: theirs }, 6000).changes.notes
+
+    it("joins them when neither device had seen a note, in one order whichever comes first", () => {
+        expect(pull("Slow start", "Good art")).toBe("Good art\n\nSlow start")
+        expect(pull("Good art", "Slow start")).toBe("Good art\n\nSlow start")
+        expect(pull("Slow start", "Good art", { ...base, notes: null })).toBe("Good art\n\nSlow start")
+    })
+
+    it("repeats no note the other already holds", () => {
+        expect(pull("Good art", "Good art\n\nSlow start")).toBe("Good art\n\nSlow start")
+        const { changes, kept } = mergePulled(
+            { ...base, notes: "Good art\n\nSlow start" },
+            undefined,
+            { ...base, notes: "Slow start" },
+            6000
+        )
+        expect(changes.notes).toBeUndefined()
+        expect(kept).toEqual(["notes"])
+    })
+
+    it("keeps the paragraphs of a note together", () => {
+        expect(pull("B one\n\nA two", "C")).toBe("B one\n\nA two\n\nC")
+    })
+
+    it("lets an edit stand alone once a note was shared, sent or not yet answered", () => {
+        expect(pull("Mine", "Theirs", { ...base, notes: "Shared" })).toBeUndefined()
+        expect(pull("Mine", "Theirs", { ...base, notes: null, sent: { notes: "Sent" } })).toBeUndefined()
+        expect(pull(null, "Theirs", { ...base, notes: null })).toBe("Theirs")
+        expect(pull("Mine", null, { ...base, notes: null })).toBeUndefined()
+    })
+
+    it("joins none longer than the account takes", () => {
+        const [mine, theirs] = ["a".repeat(2499), "b".repeat(2499)]
+        expect(pull(mine, theirs)).toHaveLength(5000)
+        expect(pull(`${mine}a`, theirs, { ...base, notes: null })).toBeUndefined()
     })
 })
 
