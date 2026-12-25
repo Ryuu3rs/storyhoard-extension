@@ -215,13 +215,13 @@ function armAlarms(): void {
 const migrationSeed = (): Promise<boolean> => startStep("source migration seed", runSourceMigrationSeed)
 const genreBackfill = (): Promise<boolean> => startStep("genre backfill", backfillMangaGenres)
 
-let updateSteps: Promise<void> | undefined
+let updateSteps: Promise<boolean> | undefined
+let storeAsked = false
 
-// What the first start of a new version does, once, however it learned of the update.
-function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest().version }): Promise<void> {
+// What the first start of a new version does, once, however it learned of the update. Resolves with whether it got to
+// its end.
+function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest().version }): Promise<boolean> {
     updateSteps ??= (async () => {
-        // force=true: bypass 24h throttle and clear the stale banner
-        void startStep("extension-update check", () => checkExtensionUpdate(true))
         void startStep("stale analytics install id", dropStaleAnalyticsInstallId)
         void startStep("usage window restart", restartUsageWindowOnUpdate)
         void startStep("open chapter panels", renewOpenPanels)
@@ -233,17 +233,29 @@ function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest()
         // version, so this first-run snapshot is the earliest safe point. Sample cleanup, the seed and
         // the genre backfill run AFTER the snapshot resolves, so it holds the untouched library and their
         // writes don't race its read of the same tables (Bug 23).
-        await startStep("pre-update snapshot and clean-up", () =>
+        const ended = await startStep("pre-update snapshot and clean-up", () =>
             finishUpdate(
                 left,
-                () => createBackup("pre-update"),
+                () => {
+                    // Asked here because Firefox has noted by now that the steps began: a start that goes on with
+                    // them does not ask again. force=true: bypass 24h throttle and clear the stale banner
+                    if (!left.tries) {
+                        storeAsked = import.meta.env.BROWSER === "firefox"
+                        void startStep("extension-update check", () => checkExtensionUpdate(true))
+                    }
+                    return createBackup("pre-update")
+                },
                 async backedUp => {
-                    await startStep("sample library cleanup", () => removeUntouchedSamples({ backedUp }))
+                    // Without a copy this step makes one itself. In Firefox that one could stop the background again
+                    // at every start, so there the samples stay until the next update.
+                    if (backedUp || import.meta.env.BROWSER !== "firefox")
+                        await startStep("sample library cleanup", () => removeUntouchedSamples({ backedUp }))
                     await migrationSeed()
                 }
             )
         )
-        void genreBackfill()
+        if (ended) void genreBackfill()
+        return ended
     })()
     return updateSteps
 }
@@ -284,21 +296,26 @@ export default defineBackground(() => {
     // Nor did it mark its update check as ended, so a page would wait for that check for ever.
     void startStep("stale update progress", clearStaleUpdateProgress)
     void startStep("analytics prune", pruneAnalyticsIfOverdue)
-    // Whatever changes the library by itself waits for this: after an update, its safety copy comes first.
-    const updateDone: Promise<unknown> =
+    // Whatever changes the library by itself waits for this: after an update, its safety copy comes first. Where that
+    // cannot be told or noted, for example with a full disk, it waits for the next start.
+    const updateDone: Promise<boolean> =
         import.meta.env.BROWSER === "firefox"
             ? startStep("last version", () =>
                   whileBusy(async () => {
                       const left = await updateLeft(async () => (await db.manga.count()) > 0)
-                      if (left) await afterUpdate(left)
+                      if (left && !(await afterUpdate(left))) throw new Error("the update is not finished")
                   })
               )
-            : Promise.resolve()
+            : Promise.resolve(true)
+    const onceUpdated = (run: () => unknown) => void updateDone.then(done => done && run())
+    // The steps after an update may have asked the store at this very start.
+    const askStore = (force?: boolean) =>
+        void updateDone.then(() => storeAsked || startStep("extension-update check", () => checkExtensionUpdate(force)))
     // The repair reads only the library, never a site. It still waits for a start where the added sources loaded,
     // so it never removes anything while the worker started broken.
     void startStep("site-wide placeholder repair", async () => {
-        const [registered] = await Promise.all([userSourcesRegistered(), updateDone])
-        if (registered) await repairSiteWideStubs()
+        const [registered, updated] = await Promise.all([userSourcesRegistered(), updateDone])
+        if (registered && updated) await repairSiteWideStubs()
     })
 
     // Without a listener Firefox installs an update the moment it is there: it closes the open StoryHoard pages
@@ -333,9 +350,9 @@ export default defineBackground(() => {
             if (details.reason === "update") {
                 void afterUpdate()
             } else {
-                void startStep("extension-update check", () => checkExtensionUpdate(true))
-                void updateDone.then(migrationSeed)
-                void updateDone.then(genreBackfill)
+                askStore(true)
+                onceUpdated(migrationSeed)
+                onceUpdated(genreBackfill)
             }
         })
     )
@@ -367,9 +384,9 @@ export default defineBackground(() => {
             void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
             armAlarms()
             void startStep("official-sites refresh", refreshOfficialSites)
-            void startStep("extension-update check", () => checkExtensionUpdate())
-            void updateDone.then(genreBackfill)
-            void updateDone.then(migrationSeed)
+            askStore()
+            onceUpdated(genreBackfill)
+            onceUpdated(migrationSeed)
             // Clear any "ADD" badge left stuck by a capture whose clear-timeout never ran
             // because the worker was suspended.
             void startStep("added badge clear", clearAddedBadge)

@@ -13,6 +13,7 @@ import { rowsOf, type SavedDevice } from "../test-support/whole-worker"
 
 const load = () => import("../../entrypoints/background")
 const DAY = 24 * 60 * 60_000
+const STORE = "addons.mozilla.org"
 const INSTALLED = { reason: "update", previousVersion: "0.35.3" }
 
 // The library of 0.35.3, with one of the samples 0.32.2 could load still in it. No title has genres.
@@ -28,10 +29,23 @@ const untouched = titles(rowsOf<LibraryManga>(released, "manga")).map(({ autoAdd
 let version = "0.35.4"
 let apis: Record<string, unknown> = {}
 const site = siteOf("plain", "update")
-const web = { page: webOf([site], () => site.before) }
+const pages = webOf([site], () => site.before)
+let asked: string[] = []
+const web = {
+    page: (url: string) => {
+        asked.push(new URL(url).hostname)
+        return pages(url)
+    },
+    api: (url: URL) => {
+        asked.push(url.hostname)
+        return url.hostname === STORE ? { slug: "s", current_version: { version, reviewed: "2026-12-20" } } : undefined
+    }
+}
+const askedStore = () => asked.filter(host => host === STORE).length
+let loaded: () => Promise<unknown> = load
 const browserStarts = (device: SavedDevice | undefined, day: number, ...events: [string, unknown?][]) =>
     startFirefox(
-        load,
+        loaded,
         web,
         {
             device,
@@ -52,6 +66,8 @@ beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     version = "0.35.4"
     apis = {}
+    asked = []
+    loaded = load
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -65,6 +81,7 @@ describe("0.35.3 updated in Firefox", { timeout: 60_000 }, () => {
     ]
     it.each(ways)("%s: copies the untouched library once, then cleans up", async (_way, events) => {
         const updated = await (await browserStarts(released, 1, ...events)).save()
+        expect(askedStore(), "the store is asked for the newest version").toBe(1)
         const copies = copiesOf(updated)
         expect(copies).toHaveLength(1)
         expect(copied(copies[0]!)).toEqual(untouched)
@@ -144,21 +161,56 @@ describe("the background is stopped between two steps of the update", { timeout:
         expect(device.storage["ranVersion"]).toMatchObject({ version, done: true })
     })
 
-    it("a copy that stopped it three times is given up, and the rest goes on", async () => {
-        const failing = { ...released, storage: { ...released.storage, ranVersion: { version, tries: 3 } } }
-        const device = await (await browserStarts(failing, 1)).save()
-        expect(device.storage["ranVersion"]).toMatchObject({ backedUp: false, done: true })
+    it("a copy that stops it each time is begun three times, then the rest goes on without one", async () => {
+        let begun = 0
+        loaded = async () => {
+            const main = await load()
+            const { db } = await import("../core/db/database")
+            vi.spyOn(db.backups, "add").mockImplementation((() => {
+                begun++
+                return new Promise(() => {})
+            }) as never)
+            return main
+        }
+        let device: SavedDevice = released
+        for (let day = 1; day <= 6; day++) {
+            const events: [string, unknown?][] = day % 2 ? [["runtime.onStartup"]] : []
+            device = await (await browserStarts(device, day, ...events)).save()
+        }
+        expect(begun).toBe(3)
+        expect(device.storage["ranVersion"]).toMatchObject({ version, backedUp: false, done: true })
         expect(metadataLooked(device)).toBeGreaterThan(0)
+        expect(holdsSample(device), "removed without a copy").toBe(true)
+
+        loaded = load
+        version = "0.35.5"
+        device = await (await browserStarts(device, 7, ["runtime.onStartup"])).save()
+        expect(copiesOf(device)).toHaveLength(1)
+        expect(holdsSample(device), "the next version has its copy").toBe(false)
     })
 
-    it("where nothing can be stored, no start makes a copy that would push out an older one", async () => {
-        apis["storage.local"] = new Proxy(fakeBrowser.storage.local, {
-            get: (target, key) =>
-                key === "set" ? () => Promise.reject(new Error("the disk is full")) : Reflect.get(target, key)
+    const refuses = (method: "get" | "set", error: string) =>
+        new Proxy(fakeBrowser.storage.local, {
+            get: (target, key) => (key === method ? () => Promise.reject(new Error(error)) : Reflect.get(target, key))
         })
-        const device = await (await browserStarts(released, 1, ["runtime.onStartup"])).save()
+
+    it("where nothing can be stored, no start copies, changes the library or asks anybody", async () => {
+        apis["storage.local"] = refuses("set", "the disk is full")
+        let device: SavedDevice = released
+        for (const day of [1, 2, 3]) device = await (await browserStarts(device, day)).save()
+        expect(copiesOf(device), "a copy would push out an older one").toEqual([])
+        expect(titles(rowsOf<LibraryManga>(device, "manga"))).toEqual(titles(rowsOf(released, "manga")))
+        expect(asked).toEqual([])
+    })
+
+    it("where the version that ran last cannot be read, the library stays as it is until the next start", async () => {
+        apis["storage.local"] = refuses("get", "not readable")
+        let device = await (await browserStarts(released, 1, ["runtime.onStartup"])).save()
         expect(copiesOf(device)).toEqual([])
-        expect(holdsSample(device)).toBe(true)
+        apis = {}
+        device = await (await browserStarts(device, 2)).save()
+        expect(copiesOf(device).map(copied)).toEqual([untouched])
+        expect(holdsSample(device)).toBe(false)
     })
 })
 
