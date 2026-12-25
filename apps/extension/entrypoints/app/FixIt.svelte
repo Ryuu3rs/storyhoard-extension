@@ -17,6 +17,7 @@
         retryTitleIds,
         listedWaiting,
         openGroups,
+        plainDetail,
         waitingLine,
         siteProblemCount,
         siteTitleNames,
@@ -114,11 +115,13 @@
             })
     })
 
+    // Also the titles a site's own row names: they are listed by themselves once the reader closed that row.
+    const retryRows = $derived([...allGroups.retry, ...(allGroups.inRows ?? []).flatMap(row => row.refused)])
     const currentKeys = $derived(
         new Set([
             ...allGroups.sites.flatMap(site => site.titles.map(rowKey)),
             ...allGroups.visit.map(row => visitKey(row.origin)),
-            ...[...allGroups.lost, ...allGroups.retry, ...allGroups.tooLong, ...allGroups.other].map(rowKey),
+            ...[...allGroups.lost, ...retryRows, ...allGroups.tooLong, ...allGroups.other].map(rowKey),
             ...allGroups.short.map(row => shortKey(row.sourceId)),
             ...allGroups.broken.map(row => brokenKey(row.sourceId)),
             ...allNames.map(name => nameKey(name.mangaId)),
@@ -261,7 +264,7 @@
             ...allGroups.sites.map(site => site.sourceId),
             ...allGroups.visit.map(row => row.origin),
             ...(open.retry.length + open.waiting.length > 0 ? ["retry"] : []),
-            ...allGroups.retry.map(title => titleKey("retry", title.mangaId)),
+            ...retryRows.map(title => titleKey("retry", title.mangaId)),
             ...(allGroups.tooLong.length > 0 ? ["tooLong"] : []),
             ...["sites", "lost", "names"]
         ])
@@ -544,7 +547,8 @@
                     Pick a site
                 </button>
             {:else}
-                <span class="muted">{title.sourceId ? `${sourceName(title.sourceId)} · ` : ""}{title.detail}</span>
+                <span class="muted"
+                    >{title.sourceId ? `${sourceName(title.sourceId)} · ` : ""}{plainDetail(title.detail)}</span>
             {/if}
             <span class="fixit-row-actions">
                 {#if key === "retry"}

@@ -57,10 +57,17 @@ const px = (value = "0") => Number.parseFloat(value)
 // The text wants far more than a line; a button is as wide as its words.
 const WORDS = 900
 
-function layout(width: number, row: string, text: string[], buttons: { names: string[]; width: number }[]) {
+const sidesOf = (box: Record<string, string>) => 2 * px(box["padding"]!.split(" ")[1] ?? box["padding"])
+
+function layout(
+    width: number,
+    row: string,
+    text: string[],
+    buttons: { names: string[]; width: number }[],
+    room = width - PAGE_MARGINS
+) {
     const box = styleAt(width, row)
-    const sides = px(box["padding"]!.split(" ")[1] ?? box["padding"])
-    const inner = width - PAGE_MARGINS - 2 * sides
+    const inner = room - sidesOf(box)
     const gap = px(box["gap"])
     const sizeOf = (names: string[], content: number) => {
         const { "flex-basis": basis = "auto" } = styleAt(width, ...names)
@@ -115,16 +122,50 @@ describe.each(NOTICES)("%s", (_name, row, text, buttons) => {
     })
 })
 
-it("gives the name of a title that could not be updated a line of its own at 360 px", () => {
-    const beside = [
-        { names: [], width: 170 },
-        { names: [".fixit-row-actions"], width: 190 }
-    ]
-    const row = (width: number) => layout(width, ".fixit-row", [".fixit-title", ".fixit-row > .fixit-title"], beside)
-    expect(row(360)).toEqual({ inner: 332, text: 332, beside: 0 })
-    expect(row(1280).beside).toBe(2)
-})
+// The width of a row on the Fix updates and Relink pages: what the sidebar, the page's margins, the list of pages
+// beside it and the card's own edges leave.
+function roomInCard(width: number): number {
+    const firstColumn = (name: string) => {
+        const { "grid-template-columns": columns = "", gap } = styleAt(width, name)
+        return /^\d+px /.test(columns) ? px(columns) + px(gap) : 0
+    }
+    const main = styleAt(width, "main")
+    const most = main["max-width"]!.endsWith("px") ? px(main["max-width"]) : width
+    const page = Math.min(width - firstColumn(".shell"), most) - sidesOf(main)
+    return page - firstColumn(".settings-shell") - sidesOf(styleAt(width, ".fixit-card")) - 2
+}
 
+describe("the name of a title that could not be updated", () => {
+    // "Source 1 · Too many requests", and the buttons with their words as wide as in Segoe UI 13 px.
+    const why = { names: [], width: 169 }
+    const row = (width: number, buttons: number) =>
+        layout(
+            width,
+            ".fixit-row",
+            [".fixit-title", ".fixit-row > .fixit-title"],
+            [why, { names: [".fixit-row-actions"], width: buttons }],
+            roomInCard(width)
+        )
+    const ROWS = [
+        ["Retry and Open", 211],
+        ["Retry while it runs and Open", 263],
+        ["Relink", 80],
+        ["only the menu and the close button", 64]
+    ] as const
+
+    describe.each(ROWS)("beside %s", (_name, buttons) => {
+        it.each([561, 600, 640, 680, 681, 700, 740, 768, 820, 900, 980, 981, 1000, 1024, 1050, 1180, 1366, 1920])(
+            "can be read on a page %i px wide",
+            width => expect(row(width, buttons).text).toBeGreaterThanOrEqual(120)
+        )
+        it("has a line of its own at 360 px", () => {
+            expect(row(360, buttons)).toEqual({ inner: 298, text: 298, beside: 0 })
+        })
+        it("has everything beside it on a wide page", () => {
+            expect(row(1366, buttons).beside).toBe(2)
+        })
+    })
+})
 it("keeps the close button of an announcement beside its text at 360 px", () => {
     const close = [{ names: [".announce-dismiss"], width: 26 }]
     expect(layout(360, ".announce", [".announce-body"], close).beside).toBe(1)

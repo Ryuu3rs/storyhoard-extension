@@ -66,10 +66,82 @@ describe("a title that is retried later", () => {
         expect(opened).toEqual(["https://reader.example/manga/a"])
     })
 
+    it("says in words that its site was in trouble, and stays hidden when it was before", async () => {
+        const inTrouble = (mangaId: string, status: number) => ({
+            ...busySite(mangaId),
+            message: `Request failed with status ${status}`,
+            cause: `http-${status}`
+        })
+        await browser.storage.local.set({
+            fixitHidden: { [`${B}|Request failed with status 502`]: true },
+            updateStatus: {
+                checked: 3,
+                updated: 0,
+                failed: 2,
+                checkedAt: 2,
+                errors: [inTrouble(A, 503), inTrouble(B, 502)]
+            }
+        })
+        await page.goTo("Library")
+        await page.goTo("Sources")
+        await page.click("Fix updates")
+        await wait(100)
+        const rows = [...page.target.querySelectorAll("#fixit-retry .fixit-row")].map(row => row.textContent)
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toContain("Title a")
+        expect(rows[0]).toContain("Site had a problem")
+        expect(rows[0]).not.toMatch(/status|\d{3}/)
+    })
+
     it("shows its page here when it has no address to open", async () => {
         await click("Open the page of Title c on its site")
         await wait(500)
         expect(opened).toEqual([])
         expect(page.target.querySelector('[role="dialog"]')?.textContent).toContain("Title c")
+    })
+})
+
+// The site has a row about its chapter list, which names the title. Once the reader closed that row, the title is
+// listed by itself.
+describe("a title whose site has a row the reader closed", () => {
+    const SITE = "reader.example"
+    let page: OpenApp
+    beforeEach(async () => {
+        page = await openApp({ section: "Sources", rows: [titleRow("a"), titleRow("b")] })
+        await browser.storage.local.set({
+            fixitHidden: { [`short|${SITE}`]: true },
+            updateStatus: {
+                checked: 2,
+                updated: 0,
+                failed: 1,
+                checkedAt: 1,
+                errors: [busySite(A)],
+                failedTitleIds: { [SITE]: [A] },
+                shortLists: { [SITE]: 1 },
+                listTitles: [{ mangaId: A, sourceId: SITE, kind: "short" }],
+                pausedUntil: { [SITE]: 0 }
+            }
+        })
+        await page.click("Fix updates")
+        await wait(100)
+    })
+    const press1 = async (name: string) => {
+        press(page.target.querySelector<HTMLElement>(`#fixit-retry button[aria-label="${name}"]`)!)
+        await wait(200)
+    }
+
+    it("says why a retry did nothing", async () => {
+        page.answers["updates:check"] = async () => ({ ok: true, data: { started: false, alreadyRunning: true } })
+        await press1("Retry Title a")
+        expect(page.text()).toContain("Another update check is running. Try again when it finishes.")
+    })
+
+    it("can be hidden like any other", async () => {
+        await press1("Hide this problem")
+        expect(page.target.querySelector("#fixit-retry")).toBeNull()
+        expect((await browser.storage.local.get("fixitHidden"))["fixitHidden"]).toEqual({
+            [`short|${SITE}`]: true,
+            [`${A}|Too many requests`]: true
+        })
     })
 })

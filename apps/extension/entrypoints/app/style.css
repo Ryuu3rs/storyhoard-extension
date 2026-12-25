@@ -5437,6 +5437,13 @@ button.source-menu-btn[aria-expanded="true"] {
     border-top: 1px solid var(--border);
     font-size: 13px;
 }
+/* Whatever stands beside a title's name goes under it before the name gets too narrow to read. */
+.fixit-row {
+    flex-wrap: wrap;
+}
+.fixit-row > :last-child {
+    margin-left: auto;
+}
 .fixit-row-hidden {
     opacity: 0.55;
 }
@@ -5454,7 +5461,6 @@ button.source-menu-btn[aria-expanded="true"] {
     display: inline-flex;
     gap: 4px;
     flex-shrink: 0;
-    margin-left: auto;
 }
 .fixit-icon {
     min-height: 30px;
@@ -5509,7 +5515,7 @@ button.source-menu-btn[aria-expanded="true"] {
     min-width: 0;
 }
 .fixit-title {
-    flex: 1;
+    flex: 1 1 120px;
     min-width: 0;
     display: block;
     justify-content: flex-start;
@@ -5530,9 +5536,6 @@ button.source-menu-btn[aria-expanded="true"] {
     text-decoration: underline;
 }
 @media (max-width: 560px) {
-    .fixit-row {
-        flex-wrap: wrap;
-    }
     .fixit-row > .fixit-title {
         flex-basis: 100%;
     }
