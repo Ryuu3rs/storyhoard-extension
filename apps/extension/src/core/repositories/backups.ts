@@ -47,7 +47,7 @@ import { foldRowsOnto, replaceList } from "./chapters"
 import { matchReadings } from "./history"
 import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
-import { impliedSourceLink, isLaterMove, onSourceOf, settledCopy } from "./title-site"
+import { impliedSourceLink, isLaterMove, linkToKeep, onSourceOf, settledCopy } from "./title-site"
 import { sanitizeVersion } from "./versions"
 
 const CLAMPED_MANGA_TIMESTAMPS = [
@@ -819,9 +819,9 @@ export async function importDatabase(
     for (const m of mangaToWrite) validMangaIds.add(m.id)
     const isValidParent = (mangaId: string): boolean => !skippedIds.has(mangaId) && validMangaIds.has(mangaId)
 
-    const sourceLinksToWrite = [...linksInFile.values()].filter(
-        ({ mangaId }) => isValidParent(mangaId) && !linkedHere.has(mangaId) && !listedHere.has(mangaId)
-    )
+    const sourceLinksToWrite = [...linksInFile.values()]
+        .filter(({ mangaId }) => isValidParent(mangaId) && !linkedHere.has(mangaId) && !listedHere.has(mangaId))
+        .map(link => linkToKeep(link))
     const notListed = new Set([...unlisted.values()].flat())
     const chaptersToWrite = data.chapters.filter(row => isValidParent(row.mangaId) && !notListed.has(row))
     const candidateProgress = data.progress.filter(p => isValidParent(p.mangaId))

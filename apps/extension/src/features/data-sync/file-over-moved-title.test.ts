@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord } from "@amr/contracts"
 import type { LibraryManga } from "../../core/db/database"
 
@@ -124,6 +124,8 @@ beforeEach(async () => {
     await clear()
 })
 
+afterEach(() => vi.useRealTimers())
+
 describe("a file from before a title was moved to another site", () => {
     it.each(["merge", undefined] as const)("leaves the title on the site it was moved to (%s)", async resolution => {
         await onOldSite()
@@ -211,6 +213,26 @@ describe("a file from a device that moved the title while its clock was wrong", 
         expect(await sites()).toEqual(all("new"))
         await moveTo("old")
         for (const _ of ["first", "second"]) {
+            await imported(file)
+            expect(await sites()).toEqual(all("old"))
+        }
+    })
+
+    it.each([400, 2])("and later moves of that device come along again (%i days ahead)", async days => {
+        vi.useFakeTimers({ toFake: ["Date"] })
+        const wait = () => vi.setSystemTime(Date.now() + 60_000)
+        const wrong = await movedAhead(days * DAY)
+        await imported(wrong)
+        const here = await Promise.all(db.tables.map(async table => [table, await table.toArray()] as const))
+        expect(await sites()).toEqual(all("new"))
+
+        wait()
+        await moveTo("old")
+        const right = await exported()
+        await clear()
+        for (const [table, rows] of here) await table.bulkPut(rows)
+        for (const file of [right, wrong, right]) {
+            wait()
             await imported(file)
             expect(await sites()).toEqual(all("old"))
         }

@@ -66,6 +66,13 @@ export function isLaterMove(
     return theirs > own && (own === 0 || theirs < Date.now() + DAY)
 }
 
+// A link from a file as the library keeps it. With a time far ahead no later move could win over it here, so the move
+// counts as made now.
+export function linkToKeep(link: SourceLinkRecord, now = Date.now()): SourceLinkRecord {
+    if (link.updatedAt < now + DAY) return link
+    return { ...link, addedAt: isWrittenOnce(link) ? now : Math.min(link.addedAt, now - 1000), updatedAt: now }
+}
+
 // The fields a source change writes (library:switch). Undoing one puts back only these.
 const SOURCE_FIELDS = [
     "sourceId",
