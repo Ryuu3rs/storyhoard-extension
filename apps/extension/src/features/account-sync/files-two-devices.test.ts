@@ -121,20 +121,13 @@ const readerFile = btoa(
 )
 let backup: unknown
 
+const moveTo = async (site: string, last: number) => {
+    vi.mocked(listChaptersForSource).mockResolvedValue(chapters(site, last) as never)
+    const page = { mangaId: ID, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) }
+    await libraryHandlers["library:switch"]!({ type: "library:switch", ...page }, ctx)
+}
 const steps = {
-    move: async () => {
-        vi.mocked(listChaptersForSource).mockResolvedValue(chapters("new", 12) as never)
-        await libraryHandlers["library:switch"]!(
-            {
-                type: "library:switch",
-                mangaId: ID,
-                sourceId: "new",
-                sourceMangaId: "moon",
-                mangaUrl: at("new")
-            } as never,
-            ctx
-        )
-    },
+    move: () => moveTo("new", 12),
     restore: () => dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope: backup } as never, ctx),
     importReader: () =>
         importHandlers["import:reader"]!(
@@ -338,16 +331,19 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
         }
     )
 
-    // A chapter read before a move has no row left on the device that moved the title, and goes by a chapter of the new
-    // site on a device that took its copy.
-    it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
-        "what was read counts once, however often they take each other's copy (%i)",
+    // What was read goes by the chapters of the site a title is on. Up to version 0.35.3 a move left it with chapters
+    // that had no row any more, as in every other order here.
+    it.each(Array.from({ length: 32 }, (_, i) => i + 1))(
+        "what was read counts once and keeps its number, however often they move it and take copies (%i)",
         async seed => {
+            const isAsBefore = seed % 2 === 0
             const [a, b] = await twoDevices()
             const readAt = new Map<number, number>()
             const copies: unknown[] = []
             const read = (number: number) => async () => {
                 const { sourceId } = (await db.manga.get(ID))!
+                // The account sends no chapters, so the visit is the first to store this one here.
+                await db.chapters.put(chapters(sourceId, number).at(-1)!)
                 const updatedAt = Date.now()
                 readAt.set(updatedAt, number)
                 const page = { pageIndex: 0, pageCount: 1, completed: true }
@@ -363,12 +359,35 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                 if (envelope)
                     await dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope } as never, ctx)
             }
+            const move = async () => {
+                const [progress, events] = [await db.progress.toArray(), await db.historyEvents.toArray()]
+                await steps.move()
+                if (!isAsBefore) return
+                await db.progress.clear()
+                await db.progress.bulkPut(progress)
+                await db.historyEvents.bulkPut(events)
+            }
+            const moveBack = () => moveTo("old", 10)
+            const tryAnother = async () => {
+                vi.mocked(listChaptersForSource).mockResolvedValue(chapters("third", 9) as never)
+                const page = { mangaId: ID, sourceId: "third", sourceMangaId: "moon", mangaUrl: at("third") }
+                const changed = await titleSourcesHandlers["title:source-change"]!(
+                    { type: "title:source-change", ...page },
+                    ctx
+                )
+                const { backupId } = changed as { backupId: number }
+                await take()
+                await titleSourcesHandlers["title:source-undo"]!(
+                    { type: "title:source-undo", mangaId: ID, backupId },
+                    ctx
+                )
+            }
             const everyone = [share, share, take, take, take]
+            const onA = [read(1), read(2), read(3), move, ...(seed % 3 ? [] : [moveBack]), ...everyone]
+            const onB = [read(4), read(5), read(6), tryAnother, ...(seed % 4 < 2 ? [move] : []), ...everyone]
             const work = [
-                ...[read(1), read(2), read(3), steps.move, ...everyone].map(step => () => on(a, step)),
-                ...[read(4), read(5), read(6), ...(seed % 2 ? [steps.move] : []), ...everyone].map(
-                    step => () => on(b, step)
-                ),
+                ...onA.map(step => () => on(a, step)),
+                ...onB.map(step => () => on(b, step)),
                 ...[a, b].map(device => () => sync(device))
             ]
             for (const act of shuffled<() => Promise<unknown>>(work, seed)) await act()
@@ -389,7 +408,8 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                     const events = (await db.historyEvents.toArray()).filter(event => event.type === "completed")
                     expect(events.map(event => event.occurredAt).sort()).toEqual([...readAt.keys()].sort())
                     for (const { chapterId, occurredAt } of events) {
-                        expect(numbers.get(chapterId) ?? readAt.get(occurredAt)).toBe(readAt.get(occurredAt))
+                        const number = numbers.get(chapterId) ?? (isAsBefore ? readAt.get(occurredAt) : undefined)
+                        expect(number).toBe(readAt.get(occurredAt))
                     }
                     const stats = await libraryHandlers["stats:get"]!({ type: "stats:get" }, ctx)
                     expect(stats).toMatchObject({ completedChapters: 6 })

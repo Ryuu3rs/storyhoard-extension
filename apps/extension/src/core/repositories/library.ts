@@ -24,6 +24,7 @@ import {
     dropRenumberedRows,
     partsFiledWhole,
     isStillListedFrom,
+    replaceList,
     type ListedFrom
 } from "./chapters"
 import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
@@ -1183,8 +1184,8 @@ async function seriesHasTitle({ mangaId, sourceId, sourceMangaId, url }: SourceL
     )
 }
 
-// library:switch - swap a title's source: drop the old mirror's now-stale chapter
-// rows, write the new mirror's, and update the manga's source/latest fields plus
+// library:switch - swap a title's source: put the new mirror's chapter rows in the
+// place of the old one's (see replaceList), and update the manga's source/latest fields plus
 // its source link, all in one transaction. Returns whether it was written: not when the title is gone, or, given
 // `onlyIf`, when that refuses the title as it is now or another title is already on the series it would move to.
 export async function switchMangaSource(input: {
@@ -1200,19 +1201,19 @@ export async function switchMangaSource(input: {
     await trackTitles(
         [input.mangaId],
         () =>
-            db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
+            db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents], async () => {
                 // library:switch fetches the new mirror's list over the network before this write, so
                 // re-check: a concurrent library:remove would otherwise leave orphan chapters AND an
                 // orphan source link (the latter silently drops the title from update checks).
                 const current = await db.manga.get(input.mangaId)
                 if (current === undefined) return
                 if (input.onlyIf && (!input.onlyIf(current) || (await seriesHasTitle(input.sourceLink)))) return
-                await db.chapters
+                const old = await db.chapters
                     .where("mangaId")
                     .equals(input.mangaId)
                     .and(c => c.sourceId !== input.sourceId)
-                    .delete()
-                await db.chapters.bulkPut(input.chapters)
+                    .toArray()
+                await replaceList(current, old, input.chapters)
                 await db.manga.update(input.mangaId, input.mangaPatch)
                 await db.manga.update(input.mangaId, {
                     manualTracking: undefined

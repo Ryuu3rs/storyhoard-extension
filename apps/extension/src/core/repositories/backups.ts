@@ -42,7 +42,7 @@ import {
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS } from "./title-fields"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
-import { foldRowsOnto } from "./chapters"
+import { foldRowsOnto, replaceList } from "./chapters"
 import { matchReadings } from "./history"
 import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
@@ -1109,10 +1109,11 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
     if (!manga) throw new Error("That title was not in the restore point")
     const link = data.sourceLinks.find(l => l.mangaId === mangaId)
     const chapters = data.chapters.filter(c => c.mangaId === mangaId)
+    const tables = [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents, db.versions]
     await trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.versions], async () => {
+            db.transaction("rw", tables, async () => {
                 const now = Date.now()
                 const current = await db.manga.get(mangaId)
                 // The source being undone stays one of the title's other sources only if it already was one at the
@@ -1134,8 +1135,8 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                         db.versions.put({ ...back, observedVia: "own-source" })
                     )
                 }
-                await db.chapters.where("mangaId").equals(mangaId).delete()
-                await db.chapters.bulkPut(chapters)
+                const old = await db.chapters.where("mangaId").equals(mangaId).toArray()
+                await replaceList(current ?? manga, old, chapters)
                 await db.sourceLinks.delete(mangaId)
                 if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
                 if (!current) {

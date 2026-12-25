@@ -673,10 +673,10 @@ export async function foldVisitRows(
     )
 }
 
-// Rows of a title that do not belong to its list (`listed`): each moves onto the listed row of the same number with its
-// progress and history, and one the list lacks goes unless it was read. `isRead` says which count as read without
-// progress or history of their own. Returns the rows that stay. Must run inside a transaction over chapters, manga,
-// progress and historyEvents.
+// Rows of a title that do not belong to its list (`listed`): each moves onto the listed row of the same number, in its
+// language if the site has it in several, with its progress and history, and one the list lacks goes unless it was read.
+// `isRead` says which count as read without progress or history of their own. Returns the rows that stay. Must run
+// inside a transaction over chapters, manga, progress and historyEvents.
 export async function foldRowsOnto(
     title: LibraryManga,
     old: readonly ChapterRecord[],
@@ -684,11 +684,13 @@ export async function foldRowsOnto(
     isRead: (row: ChapterRecord) => boolean = () => false
 ): Promise<ChapterRecord[]> {
     if (old.length === 0) return []
-    const listedByNumber = new Map(listed.filter(c => isNumberedChapter(c.sortKey)).map(c => [c.sortKey, c.id]))
+    const numbered = listed.filter(c => isNumberedChapter(c.sortKey))
+    const listedByNumber = new Map(numbered.map(c => [c.sortKey, c.id]))
+    const inLanguage = new Map(numbered.map(c => [`${c.sortKey} ${c.language}`, c.id]))
     const moves = new Map<string, string>()
     const unlisted: ChapterRecord[] = []
     for (const row of old) {
-        const target = listedByNumber.get(row.sortKey)
+        const target = inLanguage.get(`${row.sortKey} ${row.language}`) ?? listedByNumber.get(row.sortKey)
         if (target === undefined) unlisted.push(row)
         else moves.set(row.id, target)
     }
@@ -706,6 +708,27 @@ export async function foldRowsOnto(
         ["chapters", "progress", "historyEvents"]
     )
     return unlisted.filter(stays)
+}
+
+// Puts a site's list in the place of `old`, rows of the title that go because its site changes. What was read of them
+// goes to the chapter of the same number, so it still says which chapter it was, there and after a change back. Must run
+// inside a transaction over chapters, manga, progress and historyEvents.
+export async function replaceList(
+    title: LibraryManga,
+    old: readonly ChapterRecord[],
+    listed: readonly ChapterRecord[]
+): Promise<void> {
+    const ids = new Set(listed.map(row => row.id))
+    const gone = old.filter(row => !ids.has(row.id))
+    await trackTitles(
+        [title.id],
+        async () => {
+            await db.chapters.bulkPut(listed)
+            const unlisted = await foldRowsOnto(title, gone, listed)
+            await db.chapters.bulkDelete(unlisted.map(row => row.id))
+        },
+        ["chapters"]
+    )
 }
 
 // Linking a title to another site by hand leaves the rows of its old one. They go as with Change source. Must run
