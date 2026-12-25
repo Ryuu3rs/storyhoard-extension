@@ -270,6 +270,17 @@ describe("a page whose first messages are lost without a word", () => {
         expect(sent("settings:update")).toBe(1)
     })
 
+    it("does not send a refused write late when the clock was set back meanwhile", async () => {
+        const { sendRuntimeMessage, BackgroundUnreachableError } = await fresh()
+        sendMessage.mockRejectedValue(new Error(NO_LISTENER))
+        const saved = sendRuntimeMessage(WRITE).catch((error: unknown) => error)
+        await vi.advanceTimersByTimeAsync(100)
+        vi.setSystemTime(Date.now() - 60 * MINUTE)
+        await vi.advanceTimersByTimeAsync(31_000)
+        expect(await Promise.race([saved, "still waiting"])).toBeInstanceOf(BackgroundUnreachableError)
+        expect(sent("settings:update")).toBe(1)
+    })
+
     it("never sends a refused write again in Firefox, whose worker may have died while answering it", async () => {
         vi.stubEnv("FIREFOX", "true")
         const { sendRuntimeMessage, BackgroundUnreachableError } = await fresh()

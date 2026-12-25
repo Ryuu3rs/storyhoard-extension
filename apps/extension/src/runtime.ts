@@ -910,8 +910,10 @@ async function deliver<T>(request: RuntimeRequest): Promise<RuntimeResponse<T>> 
     if (unanswered) reached(false)
     if (early.mayRepeat) await early.firstAnswer
     else {
-        await Promise.race([early.firstAnswer, pause(RESEND_WITHIN_MS)])
-        if (Date.now() - askedAt >= RESEND_WITHIN_MS) throw outcome
+        // Both the pause and the clock count: the pause stands still while the computer sleeps, and the clock can be
+        // set back.
+        const inTime = await Promise.race([early.firstAnswer.then(() => true), pause(RESEND_WITHIN_MS)])
+        if (!inTime || Date.now() - askedAt >= RESEND_WITHIN_MS) throw outcome
     }
     return answered(await sendOnce<T>(request))
 }
