@@ -1064,6 +1064,19 @@ describe("bughunt regressions", () => {
         expect(stampedLastSyncAt).toBe(false)
     })
 
+    it("says that a stopped run still runs until it has ended", async () => {
+        const { runAniListSync, abortAniListSync } = await import("./handlers")
+        await db.manga.put(makeManga({ id: "a", anilistId: 1, lastReadChapterNumber: 5 }))
+        let running: boolean | undefined
+        getViewerProgressMock.mockImplementation(async () => {
+            running = abortAniListSync()
+            return 1
+        })
+        await runAniListSync()
+        expect(running).toBe(true)
+        expect(abortAniListSync()).toBe(false)
+    })
+
     it("caches only anilistId (not metadataUpdatedAt) when resolving an id during sync", async () => {
         const { runAniListSync } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m1", title: "Solo Leveling", lastReadChapterNumber: 4 }))

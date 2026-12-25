@@ -17,6 +17,7 @@ import {
     detectedTitleLinks,
     followMovedSeries,
     getMangaChapters,
+    hiddenTabOpen,
     inSlowLane,
     isDetectedSourceId,
     isProfileSource,
@@ -40,6 +41,7 @@ import {
     type ProfileRunObservation
 } from "../sources"
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
+import { abortAniListSync } from "../anilist"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
@@ -59,6 +61,7 @@ import {
 import {
     AMO_ADDON_API_URL,
     amoListingUrl,
+    installNow,
     isNewerVersion,
     parseAmoAddon,
     selfUpdateAllowed,
@@ -120,10 +123,11 @@ const META_RETRY_MS = 7 * 24 * 60 * 60 * 1000
 
 // Signal any running long, rate-limited background loop to stop at its next
 // between-items boundary. Both the update check AND the genre backfill are per-item
-// loops with a ~350ms delay each, so both must yield.
-export function abortLongRunningTasks(): void {
+// loops with a ~350ms delay each, so both must yield. Answers whether one still runs.
+export function abortLongRunningTasks(): boolean {
     if (updateCheckRunning) updateCheckAborted = true
     if (genreBackfillRunning) genreBackfillAborted = true
+    return updateCheckRunning || genreBackfillRunning
 }
 
 // A crashed check (service worker killed mid-loop - browser closed, SW
@@ -1885,6 +1889,8 @@ export const updatesSourcesHandlers: HandlerMap = {
                 | undefined) ?? null
         )
     },
+    "extension-update:install": async () =>
+        await installNow(() => [abortLongRunningTasks(), abortAniListSync(), hiddenTabOpen()].some(Boolean)),
     "extension-update:download": async () => {
         // Download the release zip (resolved during the update check) into the user's Downloads
         // folder. This is the closest MV3 gets to a self-update: an extension cannot install a

@@ -72,11 +72,11 @@ import { runAccountSync } from "../src/features/account-sync/account-handlers"
 import { runAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
-import { installBeforeSleep, noteWaitingUpdate } from "../src/features/self-update"
+import { installBeforeSleep, noteWaitingUpdate, reopenAfterUpdate, whileAnswering } from "../src/features/self-update"
 import { handlers } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
-import { closeLeftoverInternalTabs } from "../src/features/sources/tab-fetch"
+import { closeLeftoverInternalTabs, hiddenTabOpen } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/core/protected-store"
 import { diag } from "../src/core/log"
@@ -115,7 +115,9 @@ function answerMessage(message: unknown, sender: HandlerContext["sender"]): Prom
             const handler = handlers[request.type]
             const ctx: HandlerContext = { sender }
             const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
-            const data = await (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+            const run = () => (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+            // "Update now" waits for every other request, so it must not wait for itself.
+            const data = await (request.type === "extension-update:install" ? run() : whileAnswering(run))
             if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
             return success(data)
         } catch (error) {
@@ -256,7 +258,9 @@ export default defineBackground(() => {
     // promise this listener returns before it stops the background.
     if (import.meta.env.BROWSER === "firefox")
         void startStep("suspend listener", () =>
-            browser.runtime.onSuspend.addListener(() => startStep("install before sleep", installBeforeSleep))
+            browser.runtime.onSuspend.addListener(() =>
+                startStep("install before sleep", () => installBeforeSleep(hiddenTabOpen))
+            )
         )
 
     void startStep("install listener", () =>
@@ -277,6 +281,7 @@ export default defineBackground(() => {
                 void startStep("stale analytics install id", dropStaleAnalyticsInstallId)
                 void startStep("usage window restart", restartUsageWindowOnUpdate)
                 void startStep("open chapter panels", renewOpenPanels)
+                void startStep("app after the update", reopenAfterUpdate)
                 // Snapshot the library the first time a new version runs, so a bad update (or
                 // a migration/sync that goes wrong afterwards) is always recoverable from
                 // Data -> Restore. The browser can't run our code BEFORE it swaps in the new

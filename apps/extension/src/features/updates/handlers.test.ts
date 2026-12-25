@@ -2153,6 +2153,26 @@ describe("abortLongRunningTasks covers backfillMangaGenres", () => {
         expect(resolveGenresForMock).toHaveBeenCalledTimes(1)
     })
 
+    it("says that the pass and a check still run until they have ended", async () => {
+        const { backfillMangaGenres, checkUpdates, abortLongRunningTasks } = await import("./handlers")
+        await db.manga.put(makeManga({ id: "g-0", mangaUrl: "https://example.test/0", genres: [] }))
+        await db.sourceLinks.put(makeLink("g-0"))
+        const running: boolean[] = []
+        resolveGenresForMock.mockImplementation(async () => {
+            running.push(abortLongRunningTasks())
+            return []
+        })
+        listMangaChaptersMock.mockImplementation(async () => {
+            running.push(abortLongRunningTasks())
+            return []
+        })
+        await backfillMangaGenres()
+        expect(abortLongRunningTasks()).toBe(false)
+        await checkUpdates()
+        expect(abortLongRunningTasks()).toBe(false)
+        expect(running).toEqual([true, true])
+    })
+
     it("does not run the cover fetch for a title whose genre fetch triggered the abort", async () => {
         const { backfillMangaGenres, abortLongRunningTasks } = await import("./handlers")
 

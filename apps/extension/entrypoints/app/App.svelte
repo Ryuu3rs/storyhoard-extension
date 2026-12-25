@@ -74,6 +74,7 @@
     import { backgroundStatus } from "../../src/ui/stores/background-status.svelte"
     import UsageNotice from "./UsageNotice.svelte"
     import NavIcon from "./NavIcon.svelte"
+    import WaitingUpdate from "./WaitingUpdate.svelte"
     import {
         isNarrowWindow,
         isSidebarCollapsed,
@@ -317,6 +318,7 @@
         publishedAt?: number
     } | null>(null)
     let updateDownloadHint = $state<string | null>(null)
+    let waitingVersion = $state<string | undefined>()
     const canSelfUpdate = selfUpdateAllowed()
 
     // Firefox holds an update that asks for more until the user approves it; the AMO listing
@@ -2001,7 +2003,8 @@
                     {/if}
                 </div>
             {/if}
-            {#if firefoxUpdateNudge && extensionUpdate}
+            <WaitingUpdate bind:version={waitingVersion} />
+            {#if firefoxUpdateNudge && extensionUpdate && !waitingVersion}
                 <div class="update-banner" role="alert" data-testid="firefox-update-nudge">
                     <span>
                         StoryHoard <strong>v{extensionUpdate.latestVersion}</strong> is ready, but Firefox is waiting for

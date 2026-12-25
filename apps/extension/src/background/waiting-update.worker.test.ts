@@ -88,6 +88,24 @@ describe("when Firefox is about to stop the idle background", { timeout: 60_000 
         expect(reload).not.toHaveBeenCalled()
     })
 
+    it("waits for the end of a hidden tab, which nothing would close after a reload", async () => {
+        const worker = await start({
+            "tabs.create": async () => ({ id: 99 }),
+            "tabs.get": async () => ({ id: 99, status: "loading" })
+        })
+        await worker.tell(...arrive)
+        const { fetchChapterHtmlViaTab } = await import("../features/sources/tab-fetch")
+        const fetched = fetchChapterHtmlViaTab("https://hidden.example/manga/demo/chapter-1")
+        await worker.sleeps()
+        expect(await worker.ask({ type: "extension-update:install" })).toEqual({ started: false })
+        expect(reload).not.toHaveBeenCalled()
+
+        await worker.tell("tabs.onUpdated", 99, { status: "complete" }, { id: 99, url: "https://hidden.example/" })
+        await fetched
+        await worker.sleeps()
+        expect(reload).toHaveBeenCalledTimes(1)
+    })
+
     it("does not reload when the update could not be noted", async () => {
         const worker = await start()
         const set = vi.spyOn(fakeBrowser.storage.session, "set").mockRejectedValue(new Error("full"))
