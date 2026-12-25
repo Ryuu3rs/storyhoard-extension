@@ -749,15 +749,15 @@ export class RuntimeRequestError extends Error {
     }
 }
 
-// Text written for a log rather than a person: a status code, a bracketed address, JSON, an error class name,
-// or the browser's own words for a fetch or a message that never arrived.
+// Text written for a log rather than a person: a status code, a bracketed address, JSON, or the browser's own words
+// for its database, a fetch, or a message that never arrived.
 const TECHNICAL_TEXT = new RegExp(
     [
         String.raw`\[https?:\/\/`,
         String.raw`\brequest (failed|timed out)\b`,
         String.raw`\bstatus \d{3}\b`,
         String.raw`^\s*[[{]`,
-        String.raw`\b(TypeError|SyntaxError|NetworkError|AbortError|ZodError)\b`,
+        String.raw`\b(indexedDB|backing store|full disk|existing version)\b`,
         "Failed to fetch",
         "Could not establish connection",
         "Receiving end does not exist",
@@ -765,6 +765,9 @@ const TECHNICAL_TEXT = new RegExp(
     ].join("|"),
     "i"
 )
+
+// An error's class name ("QuotaExceededError"). Case counts: "Terror" is a word.
+const ERROR_NAME = /[A-Za-z]Error\b/
 
 // The browser's words for a background that heard the request, or may have, and was stopped before it answered
 // (Chromium, then Firefox). A request that changes something may have been carried out, so no page may say that it
@@ -781,7 +784,7 @@ export function readableError(cause: unknown, fallback: string, whenCutOff = MAY
     const raw = cause instanceof Error ? cause.message.trim() : ""
     const cutOff = CUT_OFF.test(raw)
     const answered = cause instanceof RuntimeRequestError
-    if (!raw || cutOff || TECHNICAL_TEXT.test(raw)) {
+    if (!raw || cutOff || TECHNICAL_TEXT.test(raw) || ERROR_NAME.test(raw)) {
         console.warn("[StoryHoard] request failed:", cause, answered ? cause.detail : "")
         return cutOff && !answered ? whenCutOff : fallback
     }

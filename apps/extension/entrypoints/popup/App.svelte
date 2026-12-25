@@ -355,8 +355,12 @@
             return
         }
         allSitesHeld = true
-        await sendRuntimeMessage({ type: "source:follow-all" }).catch(() => undefined)
-        message = "Done. Reader sites are now followed as you visit them."
+        const followed = await sendRuntimeMessage<{ done: boolean }>({ type: "source:follow-all" }).catch(
+            () => undefined
+        )
+        message = followed?.done
+            ? "Done. Reader sites are now followed as you visit them."
+            : 'Access is allowed, but following was not turned on. Turn on "Follow recognised sites automatically" in Settings.'
         // The buttons stay busy until the page and the access now held are read again.
         await detectCurrentPage()
         busy = false

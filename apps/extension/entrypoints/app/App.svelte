@@ -84,6 +84,7 @@
     } from "../../src/ui/sidebar-pref"
     import { nav, sections, type Section } from "../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
+    import { updateSetting } from "../../src/ui/save-setting"
     import { sources } from "../../src/ui/stores/sources.svelte"
     import { libraryStore } from "../../src/ui/stores/library.svelte"
     import { libraryPage } from "../../src/ui/stores/library-page.svelte"
@@ -703,20 +704,13 @@
             .then(() => (siteReachable = true))
             .catch(() => {})
         void loadAnnouncements()
-        let loaded = false
-        try {
-            await load()
-            loaded = true
-            if (import.meta.env.PERF_HARNESS) void tick().then(() => markAfterPaint("amr:app-library-painted"))
-        } catch (cause) {
-            console.warn("[StoryHoard] The library page could not be read", cause)
-        } finally {
-            // Also when the load failed: the click that opened this page is answered either way.
-            if (openLink) {
-                if (!(await linkedTitleShown)) showUnlinkedTitle(openLink, loaded)
-                // Cleared so a reload doesn't open the title again.
-                window.history.replaceState(null, "", window.location.pathname)
-            }
+        const loaded = await readPage()
+        if (import.meta.env.PERF_HARNESS && loaded) void tick().then(() => markAfterPaint("amr:app-library-painted"))
+        // Also when the load failed: the click that opened this page is answered either way.
+        if (openLink) {
+            if (!(await linkedTitleShown)) showUnlinkedTitle(openLink, loaded)
+            // Cleared so a reload doesn't open the title again.
+            window.history.replaceState(null, "", window.location.pathname)
         }
         if (!loaded) await recoverLibrary()
         // After the full list, which starts the background's views afresh, so the labels match the rows.
@@ -733,15 +727,8 @@
         } catch {
             // no-op: a malformed URL just skips the deep-link focus
         }
-        hasPermission = await sendRuntimeMessage<boolean>({ type: "source:permission:check" })
-        if (hasPermission) {
-            void maybeBackfillCovers()
-            // Invisible, one-time maintenance: the background heals badges poisoned by
-            // internal chapter ids within a normal app session - no UI, no progress bar.
-            // The sweep guards against re-running via a persisted storage flag, so this
-            // call is safe on every mount.
-            void sendRuntimeMessage({ type: "updates:repair-chapter-numbers" }).catch(() => undefined)
-        }
+        // What comes after does not wait for a check that failed: that one is repeated.
+        await readSiteAccess().catch(() => void recoverSiteAccess())
         try {
             const stored = await browser.storage.local.get("onboardingDismissed")
             onboardingDismissed = Boolean(stored["onboardingDismissed"])
@@ -958,6 +945,20 @@
         }
     }
 
+    async function readSiteAccess(): Promise<true> {
+        hasPermission = await sendRuntimeMessage<boolean>({ type: "source:permission:check" })
+        if (hasPermission) {
+            void maybeBackfillCovers()
+            // Invisible, one-time maintenance: the background heals badges poisoned by
+            // internal chapter ids within a normal app session - no UI, no progress bar.
+            // The sweep guards against re-running via a persisted storage flag, so this
+            // call is safe on every mount.
+            void sendRuntimeMessage({ type: "updates:repair-chapter-numbers" }).catch(() => undefined)
+        }
+        return true
+    }
+    const recoverSiteAccess = backgroundStatus.repeating(readSiteAccess)
+
     // Waits for a full read already on its way instead of starting another.
     const recoverLibrary = backgroundStatus.repeating(async () => {
         if (!libraryStore.whole && !libraryStore.reading) await libraryStore.update()
@@ -996,7 +997,7 @@
         void loadCachedCovers()
     }
 
-    async function load() {
+    async function readPage(): Promise<boolean> {
         loading = true
         try {
             const ticket = libraryStore.ticket()
@@ -1004,12 +1005,20 @@
             void loadUnresolved()
             statsVersion += 1
             await loadBesideLibrary()
+            return true
         } catch (cause) {
+            console.warn("[StoryHoard] The library page could not be read", cause)
             void recoverLibrary()
-            throw cause
+            return false
         } finally {
             loading = false
         }
+    }
+
+    // Reads the page again after a change. The change is stored whatever becomes of this read, so a failure here is
+    // never told as the change's own: the page goes on reading by itself.
+    async function load(): Promise<void> {
+        await readPage()
     }
 
     // Same data-fetching as load(), but for a tab that's already showing the
@@ -1174,11 +1183,6 @@
                 suggestionsStore.showToast("Cleared here. The community score may still count your earlier rating.")
         }
     }
-    async function updateSetting(patch: Partial<AppSettings>) {
-        try {
-            await settingsStore.update(patch)
-        } catch {}
-    }
 
     // On Firefox the browser's data permission decides too, and asking for it has to happen in the click.
     let usageDataGranted = $state(!import.meta.env.FIREFOX)
@@ -1336,7 +1340,7 @@
 
     async function changeUpdateInterval(value: string) {
         const next = Number(value) as AppSettings["updateIntervalMinutes"]
-        await settingsStore.update({ updateIntervalMinutes: next })
+        if (!(await updateSetting({ updateIntervalMinutes: next }))) return
         updateIntervalSaved = true
         if (updateIntervalSavedTimer) clearTimeout(updateIntervalSavedTimer)
         updateIntervalSavedTimer = setTimeout(() => {
@@ -1345,7 +1349,7 @@
     }
 
     async function changeNoGapContinuous(enabled: boolean) {
-        await settingsStore.update({ noGapContinuous: enabled })
+        if (!(await updateSetting({ noGapContinuous: enabled }))) return
         noGapSelectionSaved = true
         if (noGapSelectionSavedTimer) clearTimeout(noGapSelectionSavedTimer)
         noGapSelectionSavedTimer = setTimeout(() => {
@@ -1353,8 +1357,9 @@
         }, 1500)
     }
 
-    async function changeAutoPauseDays(raw: string) {
-        const next = Math.max(0, Math.floor(Number(raw) || 0))
+    async function changeAutoPauseDays(input: HTMLInputElement) {
+        const next = Math.max(0, Math.floor(Number(input.value) || 0))
+        input.value = String(next)
         await updateSetting({ autoPauseDays: next })
     }
 

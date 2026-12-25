@@ -114,7 +114,7 @@ describe("account store", () => {
     it("asks for the data permission before linking, then clears the pasted token", async () => {
         const store = await freshStore()
         store.linkToken = "  device-token  "
-        sendRuntimeMessage.mockResolvedValue(linked({ name: "Kai" }))
+        sendRuntimeMessage.mockResolvedValue(linked({ name: "Kai", lastSyncAt: 1 }))
 
         await store.link()
 
@@ -258,6 +258,16 @@ describe("account store", () => {
         await store.unlink()
         expect(store.linked).toBe(false)
         expect(store.message).toBe("Unlinked.")
+    })
+
+    it("stays linked and says so when the unlink failed", async () => {
+        const store = await freshStore()
+        store.profile = linked()
+        sendRuntimeMessage.mockRejectedValue(new Error("QuotaExceededError: full"))
+        vi.spyOn(console, "warn").mockImplementation(() => {})
+        await store.unlink()
+        expect(store.linked).toBe(true)
+        expect(store.message).toBe("This device could not be unlinked. Try again in a moment.")
     })
 
     it("shows the wallet balance only while linked", async () => {

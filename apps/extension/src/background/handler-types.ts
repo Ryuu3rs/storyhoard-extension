@@ -84,7 +84,14 @@ function codeOf(error: unknown): string {
 export function failure(error: unknown): RuntimeResponse {
     // A schema's own message is its issue list as JSON, so a refused request is worded here instead.
     if (error instanceof z.ZodError) return { ok: false, error: describeInvalidRequest(error.issues) }
-    const message = error instanceof Error ? error.message : "The request failed"
+    // The browser and its database name the kind of error they raise (a full disk, a library a newer version wrote).
+    // Those words are for a log, and the name in front of them is how readableError tells.
+    const forLog = error instanceof Error && error.name !== "Error" && !(error instanceof SourceError)
+    const message = forLog
+        ? `${error.name}: ${error.message}`
+        : error instanceof Error
+          ? error.message
+          : "The request failed"
     // Where a source request went and what it hit is for logs and debug copies, kept apart from the message.
     let detail: string | undefined
     if (error instanceof SourceError && error.details) {

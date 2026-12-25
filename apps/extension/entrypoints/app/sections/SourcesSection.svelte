@@ -77,7 +77,6 @@
 <script lang="ts">
     import { onMount, untrack, type ComponentProps } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import type { AppSettings } from "../../../src/settings"
     import { MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../../src/core/source-labels"
     import type { ProfileHealth } from "../../../src/features/sources/profile-health"
     import type { FixTitle } from "../../../src/features/sources/fix-it-groups"
@@ -85,6 +84,7 @@
     import { openExternal } from "../../../src/ui/open-external"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { nav } from "../../../src/ui/stores/nav.svelte"
+    import { switchSearch, updateSetting } from "../../../src/ui/save-setting"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources, type AddedSource } from "../../../src/ui/stores/sources.svelte"
     import FixIt from "../FixIt.svelte"
@@ -138,20 +138,6 @@
     } = $props()
 
     const sourceName = sources.name
-    async function updateSetting(patch: Partial<AppSettings>) {
-        try {
-            await settingsStore.update(patch)
-        } catch {
-            // the store has already put the old value back
-        }
-    }
-    async function switchSearch(ids: string[], on: boolean) {
-        try {
-            await settingsStore.switchSearch(ids, on)
-        } catch {
-            // the store has already put the old value back
-        }
-    }
 
     // The toolbar popup's "Find my other titles here", right after a site is added.
     $effect(() => {

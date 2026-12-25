@@ -84,8 +84,8 @@
     import { openExternal } from "../../../src/ui/open-external"
     import { DATA_COLLECTED, POLICY_URL, PRIVACY_POLICY, USAGE_ANALYTICS_LINE } from "../../../src/ui/privacy-policy"
     import { sendRuntimeMessage } from "../../../src/runtime"
-    import type { AppSettings } from "../../../src/settings"
     import { account } from "../../../src/ui/stores/account.svelte"
+    import { updateSetting } from "../../../src/ui/save-setting"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
 
     let {
@@ -129,7 +129,7 @@
         noGapSelectionSaved: boolean
         changeNoGapContinuous: (enabled: boolean) => Promise<void>
         autoPauseDays: number
-        changeAutoPauseDays: (raw: string) => Promise<void>
+        changeAutoPauseDays: (input: HTMLInputElement) => Promise<void>
         canSelfUpdate: boolean
         extensionUpdate: SettingsExtensionUpdate | null
         checkingExtUpdate: boolean
@@ -237,12 +237,6 @@
         input.checked = allSitesGranted
         allSitesDenied = turningOn && !allSitesGranted
         allSitesBusy = false
-    }
-
-    async function updateSetting(patch: Partial<AppSettings>) {
-        try {
-            await settingsStore.update(patch)
-        } catch {}
     }
 
     async function changeAutoAdd(enabled: boolean) {
@@ -439,7 +433,7 @@
                         aria-label="Auto-pause after days of no reading"
                         style="width:96px"
                         value={autoPauseDays}
-                        onchange={e => void changeAutoPauseDays(e.currentTarget.value)} />
+                        onchange={e => void changeAutoPauseDays(e.currentTarget)} />
                 </div>
                 <div class="settings-row" hidden={!settingMatches("New-chapter notifications")}>
                     <div>

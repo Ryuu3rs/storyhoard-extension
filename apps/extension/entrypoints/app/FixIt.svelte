@@ -363,12 +363,17 @@
         setBusy(key, "Finding…")
         let relinked = 0
         let pick = 0
+        let answered = true
         for (let i = 0; i < pending.length && !stopFinding; i += FIND_BATCH) {
             const batch = pending.slice(i, i + FIND_BATCH)
             const result = await sendRuntimeMessage<{ results: Array<{ mangaId: string; outcome: string }> }>({
                 type: "fixit:find",
                 mangaIds: batch.map(title => title.mangaId)
-            }).catch(() => ({ results: batch.map(title => ({ mangaId: title.mangaId, outcome: "pick" })) }))
+            }).catch(() => undefined)
+            if (!result) {
+                answered = false
+                break
+            }
             const next = { ...outcomes }
             for (const row of result.results) {
                 if (row.outcome === "relinked") {
@@ -386,9 +391,14 @@
         setBusy(key, "")
         notes = {
             ...notes,
-            [key]:
-                (relinked > 0 ? `${plural(relinked, "title")} relinked automatically.` : "No sure matches found.") +
-                (pick > 0 ? ` Pick a site for ${pick === 1 ? "it" : `the other ${pick}`} below.` : "")
+            [key]: [
+                relinked > 0 ? `${plural(relinked, "title")} relinked automatically.` : "",
+                relinked === 0 && (answered || pick > 0) ? "No sure matches found." : "",
+                pick > 0 ? `Pick a site for ${pick === 1 ? "it" : `the other ${pick}`} below.` : "",
+                answered ? "" : "StoryHoard did not answer before every title was looked for. Try again."
+            ]
+                .filter(Boolean)
+                .join(" ")
         }
     }
 
@@ -431,6 +441,7 @@
     async function fixNames() {
         setBusy("names", "Fixing names…")
         let remaining = names.length
+        let allTried = false
         let after: string | undefined
         for (let round = 0; round < 10; round++) {
             const result = await sendRuntimeMessage<{ tried: number; remaining: number; next?: string }>({
@@ -439,7 +450,8 @@
             }).catch(() => undefined)
             if (!result) break
             remaining = result.remaining
-            if (result.tried === 0 || result.next === undefined) break
+            allTried = result.tried === 0 || result.next === undefined
+            if (allTried) break
             after = result.next
         }
         setBusy("names", "")
@@ -448,7 +460,8 @@
             names:
                 remaining === 0
                     ? "All names fixed."
-                    : `${plural(remaining, "title")} still ${remaining === 1 ? "has" : "have"} no name the site would give.`
+                    : `${plural(remaining, "title")} still ${remaining === 1 ? "has" : "have"} no name` +
+                      (allTried ? " the site would give." : ", and not all of them were tried. Try again.")
         }
         const refreshed = await sendRuntimeMessage<{ names: Array<{ mangaId: string; title: string }> }>({
             type: "fixit:overview",

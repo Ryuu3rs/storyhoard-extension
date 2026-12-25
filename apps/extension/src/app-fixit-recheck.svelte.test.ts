@@ -10,6 +10,7 @@ type Request = { type: string; sourceIds?: string[]; mangaIds?: string[] }
 let stored: Record<string, unknown>
 let ack: unknown
 let onPing: () => void
+let answers: Record<string, () => unknown>
 type Listener = (tabId: number, info: { status?: string }) => void
 const updated = new Set<Listener>()
 const removed = new Set<Listener>()
@@ -29,7 +30,7 @@ vi.stubGlobal("browser", {
                 return { ok: true, data: ack }
             }
             if (request.type === "health:ping") onPing()
-            return { ok: true, data: { sites: [], names: [] } }
+            return { ok: true, data: answers[request.type]?.() ?? { sites: [], names: [] } }
         }
     },
     tabs: {
@@ -97,6 +98,10 @@ async function openFixIt(
             await settle()
         },
         waiting: () => target.querySelector("[data-site-gate-open]") === null,
+        click: async (name: string) => {
+            press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === name)!)
+            await settle()
+        },
         clickRetry: async () => {
             press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === "Retry now")!)
             await settle()
@@ -126,6 +131,7 @@ beforeEach(() => {
     stored = { updateProgress: ended }
     ack = { started: true }
     onPing = () => undefined
+    answers = {}
     sent.length = 0
     openedTabs.length = 0
     updated.clear()
@@ -273,6 +279,41 @@ it("says that a short list was not read again while its site is paused", async (
     expect(page.text()).not.toContain("Retry now")
     await page.close()
 }, 30_000)
+
+describe("work the background left before it was done", { timeout: 30_000 }, () => {
+    const gone = () => {
+        throw new Error("Could not establish connection. Receiving end does not exist.")
+    }
+
+    it("is not told as names the site would not give", async () => {
+        const names = [{ mangaId: "t1", title: "" }]
+        answers["fixit:overview"] = () => ({ sites: [], names })
+        answers["fixit:names"] = gone
+        const page = await openFixIt()
+        await page.click("Fix names")
+        expect(page.text()).toContain("1 title still has no name, and not all of them were tried. Try again.")
+
+        answers["fixit:names"] = () => ({ tried: 1, remaining: 1 })
+        await page.click("Fix names")
+        expect(page.text()).toContain("1 title still has no name the site would give.")
+        await page.close()
+    })
+
+    it("is not told as a search that found nothing", async () => {
+        const lost = [{ mangaId: "l1", title: "L1", sourceId: SITE, reason: "bad-link" as const }]
+        answers["fixit:find"] = gone
+        const page = await openFixIt({ ...stopsShort(1), relinkTitles: lost })
+        await page.click("Find them again")
+        expect(page.text()).toContain("StoryHoard did not answer before every title was looked for. Try again.")
+        expect(page.text()).not.toContain("No sure matches found.")
+        expect(page.text()).not.toContain("Pick a site")
+
+        answers["fixit:find"] = () => ({ results: [{ mangaId: "l1", outcome: "pick" }] })
+        await page.click("Find them again")
+        expect(page.text()).toContain("No sure matches found. Pick a site for it below.")
+        await page.close()
+    })
+})
 
 describe("a site that asks every visitor for a browser check", { timeout: 30_000 }, () => {
     const ORIGIN = `https://${SITE}`

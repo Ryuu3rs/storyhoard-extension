@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto"
 import Dexie from "dexie"
+import type { Component } from "svelte"
 import { IDBFactory } from "fake-indexeddb"
 import { vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
@@ -33,6 +34,12 @@ const TURNS = 30
 
 let send: (message: Request) => Promise<unknown> = async () => undefined
 export const opened: string[] = []
+// Site access: what the extension holds, and what the reader answers when the browser asks for more.
+export const access = { held: new Set<string>(), allow: false }
+const holds = ({ origins = [] }: { origins?: string[] }) =>
+    origins.length > 0 && origins.every(origin => access.held.has(origin))
+// The tab the toolbar popup is opened over.
+const TAB = { id: 7, url: "https://reader.example/manga/a/chapter-3" }
 
 vi.stubGlobal("browser", {
     runtime: {
@@ -47,32 +54,41 @@ vi.stubGlobal("browser", {
         getPlatformInfo: async () => ({ os: "win" })
     },
     permissions: {
-        getAll: async () => ({ origins: [] }),
-        contains: async () => false,
-        request: async () => false,
+        getAll: async () => ({ origins: [...access.held] }),
+        contains: async (wanted: { origins?: string[] }) => holds(wanted),
+        request: async (wanted: { origins?: string[] }) => {
+            if (access.allow) for (const origin of wanted.origins ?? []) access.held.add(origin)
+            return access.allow
+        },
         remove: async () => false,
         onAdded: event,
         onRemoved: event
     },
     alarms: { create: async () => undefined, clear: async () => true, get: async () => undefined },
     storage: fakeBrowser.storage,
-    tabs: { query: async () => [], create: async ({ url }: { url: string }) => void opened.push(url) }
+    tabs: {
+        query: async (wanted: { active?: boolean }) => (wanted.active ? [TAB] : []),
+        create: async ({ url }: { url: string }) => void opened.push(url)
+    },
+    action: { getBadgeText: async () => "" }
 })
 vi.stubGlobal("HTMLMediaElement", class {})
+HTMLElement.prototype.scrollIntoView = () => undefined
 vi.stubGlobal("__BUILD_ID__", "test")
 vi.stubGlobal("confirm", () => true)
 vi.stubGlobal("requestIdleCallback", () => 0)
 vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 16))
 vi.stubGlobal("cancelAnimationFrame", (timer: number) => clearTimeout(timer))
 vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }))
-vi.stubGlobal(
-    "MutationObserver",
-    class {
-        observe() {}
-        disconnect() {}
-        takeRecords() {}
-    }
-)
+for (const observer of ["MutationObserver", "IntersectionObserver"])
+    vi.stubGlobal(
+        observer,
+        class {
+            observe() {}
+            disconnect() {}
+            takeRecords() {}
+        }
+    )
 Object.defineProperty(document, "visibilityState", { value: "visible" })
 Object.assign(window, { location: { search: "", pathname: "/app.html", href: PAGE.url } })
 
@@ -104,18 +120,14 @@ export const titleRow = (name: string, more: Partial<LibraryManga> = {}): Librar
     ...more
 })
 
-export async function openApp({
-    rows = [],
-    section = "Library",
-    settings = {},
-    answers = {}
-}: {
+type Setup = {
     rows?: LibraryManga[]
-    section?: Section
     settings?: Record<string, unknown>
     // Requests this test answers itself or lets through later. `real` asks the background.
     answers?: Record<string, Answer>
-} = {}) {
+}
+
+async function startBackground({ rows = [], settings = {}, answers = {} }: Setup) {
     vi.resetModules()
     vi.useFakeTimers({
         toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
@@ -127,6 +139,8 @@ export async function openApp({
     fakeBrowser.reset()
     hears.clear()
     opened.length = 0
+    access.held.clear()
+    access.allow = false
     document.body.innerHTML = ""
 
     const { handlers } = await import("../background/dispatch")
@@ -161,16 +175,14 @@ export async function openApp({
         for (const hear of [...hears]) hear(message, { url: "chrome-extension://storyhoard/background.js" })
     })
 
+    return { db, sent, answers }
+}
+
+async function show(page: Component) {
     const { mount } = await import("svelte")
-    const { nav } = await import("../ui/stores/nav.svelte")
-    // Loaded up front, so a page's own lazy import does not outlive the fake clock.
-    await import("../../entrypoints/app/sections/LibrarySection.svelte")
-    await import("../../entrypoints/app/sections/TitleDrawer.svelte")
-    const { default: App } = await import("../../entrypoints/app/App.svelte")
-    nav.section = section
     const target = document.createElement("div")
     document.body.append(target)
-    mount(App, { target })
+    mount(page, { target })
     await wait(1_000)
     await vi.dynamicImportSettled()
     await wait(0)
@@ -184,11 +196,6 @@ export async function openApp({
     }
     return {
         target,
-        db,
-        nav,
-        // Every request the page sent so far, oldest first.
-        sent,
-        answers,
         button,
         text: () => target.textContent?.replace(/\s+/g, " ") ?? "",
         async click(text: string, inside?: string): Promise<void> {
@@ -202,14 +209,43 @@ export async function openApp({
             if (does === "input") field.dispatchEvent(new Event("input"))
             else press(field, "change")
             await wait(0)
-        },
+        }
+    }
+}
+
+export async function openApp({ section = "Library", ...setup }: Setup & { section?: Section } = {}) {
+    const { db, sent, answers } = await startBackground(setup)
+    const { nav } = await import("../ui/stores/nav.svelte")
+    // Loaded up front, so a page's own lazy import does not outlive the fake clock.
+    await import("../../entrypoints/app/sections/LibrarySection.svelte")
+    await import("../../entrypoints/app/sections/TitleDrawer.svelte")
+    nav.section = section
+    return {
+        ...(await show((await import("../../entrypoints/app/App.svelte")).default)),
+        db,
+        nav,
+        // Every request the page sent so far, oldest first.
+        sent,
+        answers,
         async openTitle(id: string): Promise<void> {
             nav.openTitle(id)
             await wait(500)
             await vi.dynamicImportSettled()
             await wait(0)
         },
+        async goTo(section: Section): Promise<void> {
+            nav.section = section
+            await wait(500)
+            await vi.dynamicImportSettled()
+            await wait(500)
+        },
         stored: (id: string) => db.manga.get(id)
     }
 }
 export type OpenApp = Awaited<ReturnType<typeof openApp>>
+
+// The toolbar popup, opened over a reader page.
+export async function openPopup(setup: Setup = {}) {
+    const { db, sent, answers } = await startBackground(setup)
+    return { ...(await show((await import("../../entrypoints/popup/App.svelte")).default)), db, sent, answers }
+}

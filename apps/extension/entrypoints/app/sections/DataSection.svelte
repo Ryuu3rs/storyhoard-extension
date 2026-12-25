@@ -77,6 +77,7 @@
     // --- Backups list + restore (Data section) ---
     type BackupSummary = { id: number; createdAt: number; reason: string }
     let backupsList = $state<BackupSummary[]>([])
+    let backupsFailed = $state(false)
     let backupRestoreConfirm = $state<number | null>(null)
     let backupRestoring = $state(false)
     let backupMessage = $state("")
@@ -126,7 +127,6 @@
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { tick, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import type { AppSettings } from "../../../src/settings"
     import { SITE_BASE } from "../../../src/core/config"
     import { LabSampleRow } from "../../../src/lab-ui"
     import { readableError, readableReadError, sendRuntimeMessage } from "../../../src/runtime"
@@ -139,6 +139,7 @@
     import { copyText } from "../../../src/ui/copy-text"
     import { account, type AniListStatus, type SyncStatus } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"
+    import { updateSetting } from "../../../src/ui/save-setting"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import ImportReconcile from "../ImportReconcile.svelte"
 
@@ -174,13 +175,6 @@
     const sourceName = sources.name
 
     const settings = $derived(settingsStore.value)
-    async function updateSetting(patch: Partial<AppSettings>) {
-        try {
-            await settingsStore.update(patch)
-        } catch {
-            // the store has already put the old value back
-        }
-    }
     $effect(() => {
         if (backupsVersion === backupsSeenVersion) return
         backupsSeenVersion = backupsVersion
@@ -257,8 +251,9 @@
     async function loadBackups() {
         try {
             backupsList = await sendRuntimeMessage<BackupSummary[]>({ type: "data:backup:list" })
+            backupsFailed = false
         } catch {
-            // best-effort
+            backupsFailed = true
         }
     }
 
@@ -424,11 +419,15 @@
     }
 
     async function disconnectAniList() {
-        account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
-            type: "anilist:config",
-            config: { token: "" }
-        })
-        anilistMessage = "Disconnected."
+        try {
+            account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
+                type: "anilist:config",
+                config: { token: "" }
+            })
+            anilistMessage = "Disconnected."
+        } catch (cause) {
+            anilistMessage = readableError(cause, "AniList could not be disconnected. Try again in a moment.")
+        }
     }
 
     // On a failed config write, reassign account.anilistStatus (unchanged values) so Svelte
@@ -1655,7 +1654,11 @@
             </p>
             {#if snapshotsOpen}
                 {#if backupsList.length === 0}
-                    <p class="muted" style="margin-top:8px">No backups yet.</p>
+                    <p class="muted" style="margin-top:8px">
+                        {backupsFailed
+                            ? "Your backups could not be read. Open this page again in a moment."
+                            : "No backups yet."}
+                    </p>
                 {:else}
                     <div class="conflict-list" style="width:100%;max-height:none;margin-top:10px">
                         {#each backupsList as backup (backup.id)}
