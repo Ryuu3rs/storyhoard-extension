@@ -19,7 +19,6 @@ import {
     type ChapterDraft,
     type ListSource,
     type ProbeReport,
-    type SiteAdapter,
     type SiteProfile
 } from "@amr/source-engine"
 import {
@@ -70,10 +69,10 @@ import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { deleteArchProfile, putArchProfile } from "../../core/repositories/sources"
 import { forgetCoverLookups } from "../../core/repositories/covers"
 import { recordHealAttempt } from "./profile-health"
-import { folderTakenForSeries, isNamedByFolder, noteOwnVolumes } from "./series-folder"
+import { folderTakenForSeries, isNamedByFolder } from "./series-folder"
 import { approveSiteOrigins } from "./site-approvals"
 import { isAddableSiteUrl, validateProfileScope } from "./source-scope"
-import { findSource, getSourceById, identifyUnder } from "./sources"
+import { findSource, identifyUnder } from "./sources"
 import type { UpdateMode } from "./update-mode"
 import { fromContentScript, fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import type { SourceLabelInfo } from "../../core/source-labels"
@@ -1018,8 +1017,7 @@ export async function carryDetectedTitlesOver(url: URL, sourceId: string, isNew 
 
 // Moves the titles a site has under one source id to the ids the site gives them now. The account keeps the old ones
 // until told so, and a device that has not added the site would pull both.
-export async function moveTitlesUnder(from: string, to: string, options: PromoteOptions = {}): Promise<number> {
-    await noteOwnVolumes(to, [from, to], () => getSourceById(to) as SiteAdapter | undefined)
+export function moveTitlesUnder(from: string, to: string, options: PromoteOptions = {}): Promise<number> {
     return moveTitles(from, to, identifyUnder(to), options)
 }
 

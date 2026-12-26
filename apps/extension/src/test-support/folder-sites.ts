@@ -13,8 +13,10 @@ type Shape = {
     chapter: (series: Series, number: number) => string
     // How 0.35.3 names every series of the site, when that is not the name of the series.
     oldId?: string
+    // How this version names one, when that is not its name alone. A volume is a title of its own.
+    id?: (series: Series) => string
 }
-const volume = (number: number) => Math.ceil(number / 4)
+const inVolume = ({ name }: Series) => `${name}-volume-1`
 export const SHAPES = {
     id: {
         pages: ({ id, name }) => [`/series/${id}/${name}`],
@@ -26,7 +28,8 @@ export const SHAPES = {
     },
     "name-then-id": {
         pages: ({ id, name }) => [`/manga/${name}/${id}`],
-        chapter: ({ id, name }, n) => `/manga/${name}/${id}/chapter-${n}`
+        chapter: ({ id, name }, n) => `/manga/${name}/${id}/chapter-${n}`,
+        id: ({ id }) => id
     },
     language: {
         pages: ({ name }) => [`/read/${name}/en`],
@@ -34,14 +37,16 @@ export const SHAPES = {
         oldId: "en"
     },
     volume: {
-        pages: ({ name }) => [`/manga/${name}`, `/manga/${name}/volume-1`, `/manga/${name}/volume-2`],
-        chapter: ({ name }, n) => `/manga/${name}/volume-${volume(n)}/${n}`,
-        oldId: "volume-1"
+        pages: ({ name }) => [`/manga/${name}`, `/manga/${name}/volume-1`],
+        chapter: ({ name }, n) => `/manga/${name}/volume-1/${n}`,
+        oldId: "volume-1",
+        id: inVolume
     },
     "volume-in-word": {
-        pages: ({ name }) => [`/${name}`, `/${name}/volume-1`, `/${name}/volume-2`],
-        chapter: ({ name }, n) => `/${name}/volume-${volume(n)}-chapter-${n}`,
-        oldId: "volume-1"
+        pages: ({ name }) => [`/${name}`, `/${name}/volume-1`],
+        chapter: ({ name }, n) => `/${name}/volume-1-chapter-${n}`,
+        oldId: "volume-1",
+        id: inVolume
     }
 } satisfies Record<string, Shape> as Record<string, Shape>
 
@@ -53,6 +58,7 @@ export const SITES = Object.keys(SHAPES).flatMap(shape =>
     USES.map((use): Site => ({ shape, use, host: `${shape}-${use}.example` }))
 )
 
+export const idOf = (shape: string, series: Series): string => SHAPES[shape]!.id?.(series) ?? series.name
 export const chapterOf = ({ shape, host }: Site, series: Series, number: number) =>
     `https://${host}${SHAPES[shape]!.chapter(series, number)}`
 export const pageOf = ({ shape, host }: Site, series: Series) => `https://${host}${SHAPES[shape]!.pages(series)[0]}`

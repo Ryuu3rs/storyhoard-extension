@@ -7,6 +7,7 @@ import {
     addressNumberText,
     chapterOfPage,
     deriveChapterShape,
+    endsInVolume,
     isBehindSeries,
     isLanguageFolder,
     isNamedLikeAFolder,
@@ -14,7 +15,9 @@ import {
     isPieceOfSeries,
     readChapterAddress,
     showsLaterPage,
-    type CaptureSignals
+    volumeTitleOf,
+    type CaptureSignals,
+    type ChapterShape
 } from "@amr/source-engine"
 import type { SourcePageMatch } from "@amr/source-sdk"
 import { detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
@@ -86,7 +89,8 @@ export function detectedPageFor(rawUrl: string, firstPage?: string): DetectedPag
     const ownerOf = (candidate: URL): string | undefined => {
         if (!ownOrigin(candidate) || candidate.pathname.length > MAX_PATH_LENGTH) return undefined
         const slug = readChapterAddress(shape.chapterMatch, candidate.pathname)?.[1]
-        return slug && nameIn(shape.folders, slug)
+        const own = slug && shape.volume !== undefined ? deriveChapterShape(candidate.pathname) : undefined
+        return own ? nameOf(own) : slug && nameIn(shape.folders, slug)
     }
     const numberOf = (candidate: URL): number | undefined => {
         if (!ownOrigin(candidate) || candidate.pathname.length > MAX_PATH_LENGTH || shape.opaqueId) return undefined
@@ -98,7 +102,7 @@ export function detectedPageFor(rawUrl: string, firstPage?: string): DetectedPag
 
     return {
         sourceId: detectedSourceIdFor(host),
-        sourceMangaId: nameIn(shape.folders, shape.slug),
+        sourceMangaId: nameOf(shape),
         mangaUrl,
         allowedOrigins,
         match: candidate => {
@@ -116,21 +120,22 @@ const pathOf = (address: string): string => new URL(address).pathname.replace(/\
 
 // The id of a volume, season or part that is a title of its own, with its series in it ("lantern-keeper-season-2"), as
 // every series can have one of that number. Undefined for the folders of anything else.
-export function pieceNameOf(folders: readonly string[]): string | undefined {
+function pieceNameOf(folders: readonly string[]): string | undefined {
     const piece = folders.at(-1) ?? ""
-    if (!isPieceOfSeries(piece) || isLanguageFolder(piece)) return undefined
-    const series = folders.slice(0, -1).findLast(folder => !isBehindSeries(folder))
-    return series && !isNamedLikeAFolder(series) ? `${series}-${piece}` : undefined
+    const isVolume = endsInVolume(folders)
+    if (!isVolume && (!isPieceOfSeries(piece) || isLanguageFolder(piece))) return undefined
+    const at = folders.slice(0, -1).findLastIndex(folder => !isBehindSeries(folder))
+    if (at < 0) return undefined
+    const series = nameIn(folders.slice(0, at), folders[at]!)
+    if (series === folders[at] && isNamedLikeAFolder(series)) return undefined
+    return isVolume ? volumeTitleOf(series, piece) : `${series}-${piece}`
 }
 const nameIn = (folders: readonly string[], slug: string): string => pieceNameOf([...folders, slug]) ?? slug
+const nameOf = ({ folders, slug, volume, writtenSeries }: ChapterShape): string =>
+    volume === undefined ? nameIn(folders, slug) : (pieceNameOf(foldersOf(writtenSeries)) ?? volume)
 
-const segmentsOf = (address: string): string[] => pathOf(address).split("/").filter(Boolean)
-
-// Whether a title is only a volume, season or part of its series.
-export const isOwnPiece = (title: { sourceMangaId?: string | undefined; mangaUrl?: string | undefined }): boolean =>
-    title.sourceMangaId !== undefined &&
-    URL.canParse(title.mangaUrl ?? "") &&
-    pieceNameOf(segmentsOf(title.mangaUrl!)) === title.sourceMangaId
+const foldersOf = (path: string): string[] => path.split("/").filter(Boolean)
+const segmentsOf = (address: string): string[] => foldersOf(pathOf(address))
 
 export type ShownChapter = { url: string; firstPage?: string }
 
@@ -192,7 +197,8 @@ function isReadElsewhere({ mangaUrl, lastReadChapterUrl }: ReadTitle): boolean {
 // folder of its address: the volume, season, part or language behind the series.
 export function isNamedAnew({ sourceId, sourceMangaId = "", mangaUrl = "" }: LibraryManga): boolean {
     if (!isDetectedSourceId(sourceId) || !URL.canParse(mangaUrl)) return false
-    return segmentsOf(mangaUrl).slice(0, -1).includes(sourceMangaId) || isOwnPiece({ sourceMangaId, mangaUrl })
+    const folders = segmentsOf(mangaUrl)
+    return folders.slice(0, -1).includes(sourceMangaId) || pieceNameOf(folders) === sourceMangaId
 }
 
 const olderIdOf = ({ sourceId, mangaUrl }: LibraryManga) => `${sourceId}:manga:${segmentsOf(mangaUrl!).at(-1)}`
@@ -227,32 +233,9 @@ export async function isJoinedOnAccount(title: LibraryManga): Promise<boolean> {
     return series !== undefined && seriesReadIn(held?.lastReadChapterUrl) === series
 }
 
-// The volume in a chapter address, and none for a language.
-const volumeOf = (address: string): string | undefined =>
-    /\/(?:v|vol|volume)[-_.]?0*(\d{1,4})(?=[-_/])/i.exec(new URL(address).pathname)?.[1]
-
-// Whether a series counts from 1 again in every volume, by the volume and number of the chapters known of it: what is in
-// a volume then does not come after all that is in the ones in front, and chapter 1 is in volume 1. Volume 0 is what a
-// site has in no volume yet.
-export function countsAgain(chapters: Iterable<readonly [volume: number, number: number]>): boolean {
-    const spans = new Map<number, [number, number]>([[1, [1, 1]]])
-    for (const [volume, number] of chapters) {
-        if (!volume || !Number.isFinite(number)) continue
-        const [first, last] = spans.get(volume) ?? [number, number]
-        spans.set(volume, [Math.min(first, number), Math.max(last, number)])
-    }
-    let before = -Infinity
-    for (const [, [first, last]] of [...spans].sort(([a], [b]) => a - b)) {
-        if (first <= before) return true
-        before = last
-    }
-    return false
-}
-
 // The same page under the id its title already has here: releases up to 0.35.3 named a title after the volume or language
 // behind the series, and two ids would split what the reader has read. The title that lists this chapter comes first, then
-// the one whose address holds this one, then one of the same series, then one the reader moved to another site. A series
-// that counts from 1 again in every volume gets a title for each of them, as a chapter would take the place of another.
+// the one whose address holds this one, then one of the same series and volume, then one the reader moved to another site.
 export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): Promise<DetectedPage | undefined> {
     const page = detectedPageFor(rawUrl, firstPage)
     if (!page) return undefined
@@ -263,23 +246,22 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
         db.manga.where("sourceId").equals(sourceId).toArray()
     ])
     const titles = all.flatMap(title => {
-        const { id, sourceMangaId, mangaUrl, lastReadChapterNumber: read = -1, lastReadChapterUrl: last } = title
+        const { id, sourceMangaId, mangaUrl, lastReadChapterNumber: read = -1 } = title
         if (!sourceMangaId || !mangaUrl) return []
-        return [{ id, sourceMangaId, mangaUrl, ...(isReadElsewhere(title) ? { read: -1, last: "" } : { read, last }) }]
+        return [{ id, sourceMangaId, mangaUrl, read: isReadElsewhere(title) ? -1 : read }]
     })
     const listing = titles.filter(({ id }) => listed.some(row => row.mangaId === id))
     // The address of a title can be the folder of others: of a season of it, or of other series.
     const series = seriesOf(page.mangaUrl)
-    // A number as its last folder is a volume only on a site that has them there, and else a chapter once taken for one.
-    const isNumbered = (address: string) => /\/\d+$/.test(pathOf(address))
+    // The volume of a title at the end of its address, or a chapter that was once taken for one.
+    const volumeOf = (address: string) => /\/((?:v|vol|volume)?[-_.]?\d+)$/i.exec(pathOf(address))?.[1]?.toLowerCase()
+    const volume = volumeOf(page.mangaUrl)
     const same = titles
-        .filter(({ mangaUrl }) => seriesOf(mangaUrl) === series && isNumbered(mangaUrl) === isNumbered(page.mangaUrl))
+        .filter(({ mangaUrl }) => seriesOf(mangaUrl) === series && volumeOf(mangaUrl) === volume)
         .sort((a, b) => b.read - a.read || (a.id < b.id ? -1 : 1))
     const holding = same
         .filter(({ mangaUrl }) => `${pathOf(rawUrl)}/`.startsWith(`${pathOf(mangaUrl)}/`))
         .sort((a, b) => b.mangaUrl.length - a.mangaUrl.length)
-    const volume = volumeOf(rawUrl)
-    let split = same.length > 1
     let title: { sourceMangaId: string; mangaUrl: string } | undefined =
         (listing.length === 1 ? listing[0] : undefined) ?? holding[0]
     if (!title && !same[0]) {
@@ -292,21 +274,7 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
         if (moved && moved.sourceId !== sourceId && (await chaptersOf(id)).some(isOfSeries))
             title = { sourceMangaId: written, mangaUrl: page.mangaUrl }
     }
-    if (!title) {
-        const rows = volume === undefined ? [] : (await Promise.all(same.map(({ id }) => chaptersOf(id)))).flat()
-        // A device that has a title from the account has none of its chapters, only the address of the last one read.
-        const known = [
-            rawUrl,
-            ...same.flatMap(({ last = "" }) => (URL.canParse(last) ? last : [])),
-            ...rows.map(({ url }) => url)
-        ]
-        const placeOf = (address: string) =>
-            [Number(volumeOf(address)), page.numberOf(new URL(address)) ?? NaN] as const
-        const isCountedAgain = volume !== undefined && (same.some(isOwnPiece) || countsAgain(known.map(placeOf)))
-        split ||= isCountedAgain
-        const own = pieceNameOf(segmentsOf(page.mangaUrl)) ?? written
-        title = isCountedAgain ? { sourceMangaId: own, mangaUrl: page.mangaUrl } : same[0]
-    }
+    title ??= same[0]
     if (!title) return page
     const { sourceMangaId, mangaUrl } = title
     return {
@@ -315,8 +283,7 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
         mangaUrl,
         ownerOf: candidate => {
             const owner = page.ownerOf(candidate)
-            if (owner !== page.sourceMangaId) return owner
-            return split && volumeOf(candidate.toString()) !== volume ? undefined : sourceMangaId
+            return owner === page.sourceMangaId ? sourceMangaId : owner
         }
     }
 }

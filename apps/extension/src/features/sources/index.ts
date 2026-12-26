@@ -48,7 +48,6 @@ export { onSiteApprovalsChanged } from "./site-approvals"
 export { recordChallengedSites } from "./site-session"
 export { chapterBesideSeries, isPostOutsideSeries, isReadSource, linksToItsSeries, visitTo } from "./site-visit"
 export { detectedTitleLinks, titleAt } from "./title-on-site"
-export { noteOwnVolume } from "./series-folder"
 export { getRankedSourceOrder, labelForSource, listSourceLabels, listSourcePingTargets } from "./source-prefs"
 export { isAddableUrl, onSourceDomain, registrableDomain } from "./source-scope"
 export {

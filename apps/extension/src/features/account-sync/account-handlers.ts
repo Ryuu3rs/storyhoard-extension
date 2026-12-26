@@ -64,8 +64,7 @@ import {
     isJoinedOnAccount,
     isNamedAnew,
     joinOlderNames,
-    moveTitlesUnder,
-    noteOwnVolume
+    moveTitlesUnder
 } from "../sources"
 import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, tabListing } from "../on-page"
 import { diag } from "../../core/log"
@@ -354,9 +353,7 @@ async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boo
         diag.warn("account-sync", "skipped a pulled row that fails the library schema", { clientId: item.clientId })
         return false
     }
-    if (!(await addSyncedManga(row))) return "present"
-    noteOwnVolume(row.sourceId, row)
-    return true
+    return (await addSyncedManga(row)) || "present"
 }
 
 // Applies one server row by the three-way rules in sync-merge. Local edits survive, a clear can travel,

@@ -50,13 +50,14 @@ export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked
 // Whether the page of a chapter in other folders shows which of them is its series: it links to the page of the series.
 // Asked for an address that is refused until then. A page of a chapter links to that chapter, which is no series.
 export async function linksToItsSeries(source: SourceAdapter, url: URL, tabId: number): Promise<boolean> {
-    const series = source.parseMangaUrl?.(url)?.mangaUrl
-    if (!series || (source as SiteAdapter).elsewhere?.(url) !== "unsure") return false
+    const title = source.parseMangaUrl?.(url)?.mangaUrl
+    if (!title || (source as SiteAdapter).elsewhere?.(url) !== "unsure") return false
     const page = await captureTabSignals(tabId)
     if (!page || pathOf(sourceAddressFor(page.url)) !== pathOf(url.toString())) return false
     if (chapterOfPage(url.pathname) && showsLaterPage(page) !== false) return false
-    const links = linksTo(page, series)
-    if (links) linkedSeries.add(series)
+    // A volume can be a title of its own without a page.
+    const links = linksTo(page, title) || linksTo(page, (source as SiteAdapter).seriesAt?.(url)?.mangaUrl ?? title)
+    if (links) linkedSeries.add(title)
     return links
 }
 

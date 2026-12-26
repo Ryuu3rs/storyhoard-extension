@@ -8,6 +8,7 @@
 
 import type { SourceChapter, SourceContext } from "@amr/source-sdk"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
+import { withOwnVolumes } from "./own-volumes"
 import type { SiteProfile } from "./profile-schema"
 import { createSiteAdapter } from "./series-folders"
 
@@ -81,7 +82,7 @@ export async function probeSource(
     }
     const originCorrected = workingOrigin !== profile.origin.replace(/\/$/, "")
     const corrected: SiteProfile = originCorrected ? { ...profile, origin: workingOrigin } : profile
-    const adapter = createSiteAdapter(corrected, { behind: opts?.behind })
+    const adapter = withOwnVolumes(createSiteAdapter(corrected, { behind: opts?.behind }), corrected)
 
     // 2) Search.
     let firstUrl: URL | undefined

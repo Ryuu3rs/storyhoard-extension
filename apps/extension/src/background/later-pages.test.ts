@@ -252,21 +252,24 @@ describe("a volume without a word behind a language", () => {
         }
     }
 
-    it("is part of its series while the site is not added, and when it is", async () => {
+    it("is a title of its series while the site is not added, and when it is", async () => {
         const worker = await startWorker(ENTRY, web)
         for (const n of [2, 3]) await worker.visit(at(n))
         await worker.visit(at(2, "iron-harbor"))
         expect(titlesOf(await worker.save())).toEqual([
-            [`detected:${HOST}:manga:iron-harbor`, expect.any(String), 2],
-            [`detected:${HOST}:manga:lantern-keeper`, expect.any(String), 3]
+            [`detected:${HOST}:manga:iron-harbor-volume-0`, expect.any(String), 2],
+            [`detected:${HOST}:manga:lantern-keeper-volume-0`, expect.any(String), 2],
+            [`detected:${HOST}:manga:lantern-keeper-volume-1`, expect.any(String), 3]
         ])
         says = "nothing"
         await added(worker, at(4))
         await worker.visit(at(4, "lantern-keeper", "/7"))
         await worker.visit(at(3, "iron-harbor"))
         expect(titlesOf(await worker.save())).toEqual([
-            [`${HOST}:manga:iron-harbor`, "Iron Harbor", 3],
-            [`${HOST}:manga:lantern-keeper`, "Lantern Keeper", 4]
+            [`${HOST}:manga:iron-harbor-volume-0`, "Iron Harbor", 2],
+            [`${HOST}:manga:iron-harbor-volume-1`, "Iron Harbor", 3],
+            [`${HOST}:manga:lantern-keeper-volume-0`, "Lantern Keeper", 2],
+            [`${HOST}:manga:lantern-keeper-volume-1`, "Lantern Keeper", 4]
         ])
         const { status } = await worker.check()
         expect(status).toMatchObject({ failed: 0, emptyLists: {} })

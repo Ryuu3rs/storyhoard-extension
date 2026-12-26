@@ -422,7 +422,9 @@ const ULID_ID = "[0-9A-Z]{26}"
 const VOLUME_SEGMENT = /^(?:v|vol|volume)[-_.]?\d{1,4}$/i
 const SEASON_SEGMENT = /^s(?:eason)?[-_.]?\d{1,3}$/i
 // A title's chapters can sit under a volume directory or not, even on one site.
-const OPTIONAL_VOLUME = "(?:[vV](?:[oO][lL](?:[uU][mM][eE])?)?[-_.]?\\d{1,4}/)?"
+export const OPTIONAL_VOLUME = "(?:[vV](?:[oO][lL](?:[uU][mM][eE])?)?[-_.]?\\d{1,4}/)?"
+// What stands in front of the chapter word in its own segment.
+export const CHAPTER_LEAD = "[^/\"'<>]*[-_]"
 // "c12": too short to trust alone, so it needs a reader directory in front.
 const C_NUMBER_SEGMENT = /^c\d{1,6}(?:\.\d{1,6})?$/i
 const PAGE_FILE_SEGMENT = /^\d{1,4}\.html$/i
@@ -525,6 +527,11 @@ function isVolumeAt(segs: readonly string[], at: number): boolean {
     if (VOLUME_SEGMENT.test(segs[at]!)) return true
     return at >= 2 && /^\d{1,3}$/.test(segs[at]!) && isLanguageFolder(segs[at - 1]!) && isLanguageBehind(segs, at - 1)
 }
+export const endsInVolume = (folders: readonly string[]): boolean => isVolumeAt(folders, folders.length - 1)
+
+// A volume that is a title of its own has its series in its name, as every series can have one of that number.
+export const volumeTitleOf = (series: string, volume: string): string =>
+    `${series}-${/^\d/.test(volume) ? "volume-" : ""}${volume.toLowerCase()}`
 
 // What a folder in front of the series is when each series can have its own there: the number or code of the series, or
 // a word behind the site's own directory ("/comics/drama/"). Undefined for a folder that is the same for the whole site.
@@ -551,11 +558,14 @@ export function isNamedLikeAFolder(name: string): boolean {
 
 export const isNameOfSeries = (folder: string): boolean => !isNamedLikeAFolder(folder) && !GENRE_FOLDER.test(folder)
 
+// The volume of a chapter as a bare number, which is not left out: without one the number is that of a volume.
+export const NUMBERED_VOLUME = "\\d{1,3}/"
+
 // The folders between a series and its chapter as a pattern: any volume or none, and this language or none.
 function behindPattern(folders: readonly string[]): string {
     return folders
         .map(folder => {
-            if (/^\d/.test(folder)) return "(?:\\d{1,3}/)?"
+            if (/^\d/.test(folder)) return NUMBERED_VOLUME
             return VOLUME_SEGMENT.test(folder) ? OPTIONAL_VOLUME : `(?:${escapeRegex(folder)}/)?`
         })
         .join("")
@@ -574,6 +584,9 @@ export type ChapterShape = {
     // The series address as releases up to 0.35.3 write it, with the volume or language they took for the series. They
     // know a title they share with this one by that address.
     writtenSeries: string
+    // The folder that address ends in when it is a volume behind the series. Each volume is a title of its own there, as in
+    // those releases: its chapters can count from 1 again, and nothing in the address tells whether they do.
+    volume?: string
     // Path regexes: for `chapterMatch`, group 1 is the series slug and group 2 the chapter number.
     chapterMatch: string
     mangaMatch: string
@@ -756,10 +769,11 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
                   ? `(?:${extension}|${last(part)}${open})`
                   : last(part) + open
         const piece = (group: string, part: string, open: string): string =>
-            `${lead ? "[^/\"'<>]*[-_]" : ""}${escapeRegex(kw)}(${group}${NUMBER})${openEnding ? ending(part, open) : escapeRegex(post)}`
-        slugIdx = seriesAt(segs, ci)
+            `${lead ? CHAPTER_LEAD : ""}${escapeRegex(kw)}(${group}${NUMBER})${openEnding ? ending(part, open) : escapeRegex(post)}`
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
-        written = volumeLead ? [...segs.slice(0, ci), leadTitle] : segs.slice(0, overVolume ? ci - 1 : ci)
+        const isTakenForTitle = volumeLead && (ci === 1 || underReaderArea)
+        written = isTakenForTitle ? [...segs.slice(0, ci), leadTitle] : segs.slice(0, overVolume ? ci - 1 : ci)
+        slugIdx = seriesAt(segs, ci)
         const between = behindOrVolume(segs.slice(slugIdx + 1, ci))
         chapterPieces = [`${between}${piece("", "[^/]", plain ? CHAPTER_POST : ANY_POST)}`]
         itemChapterPieces = [`${between}${piece("?<chapterNumber>", ITEM_PART, ITEM_CHAPTER_POST)}`]
@@ -772,8 +786,8 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
             const longId = LONG_ID_SEGMENT.test(idSegment)
             const tokenId = tokenIdPattern(idSegment)
             if (!longId && !tokenId && !NUMERIC_SEGMENT.test(idSegment)) continue
-            slugIdx = seriesAt(segs, k)
             written = segs.slice(0, k)
+            slugIdx = seriesAt(segs, k)
             opaqueId = longId || !!tokenId || Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
             const idPattern = tokenId ?? (opaqueId ? OPAQUE_ID : NUMBER)
             const open = everyForm && !opaqueId
@@ -792,8 +806,8 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
             seriesIdx >= 1 &&
             segs.slice(0, seriesIdx).some(seg => READER_DIR_SEGMENT.test(seg))
         ) {
-            slugIdx = seriesIdx
             written = segs.slice(0, overVolume ? last - 1 : last)
+            slugIdx = seriesIdx
             const between = behindOrVolume(segs.slice(slugIdx + 1, last))
             chapterPieces = [`${between}[cC](${NUMBER})${OPTIONAL_PAGE_FILE}`]
             itemChapterPieces = [`${between}[cC](?<chapterNumber>${NUMBER})${OPTIONAL_PAGE_FILE}`]
@@ -828,8 +842,8 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
         // and with no chapter keyword in front nothing proves it is a chapter list, so it stays
         // unrecognised (see the keyword path above, which handles ids because the keyword proves it).
         if (NUMERIC_SEGMENT.test(idSegment) && segs.slice(0, last - 1).some(seg => READER_DIR_SEGMENT.test(seg))) {
-            slugIdx = seriesAt(segs, last)
             written = segs.slice(0, last)
+            slugIdx = seriesAt(segs, last)
             opaqueId = Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
             const idPattern = opaqueId ? OPAQUE_ID : NUMBER_AND_PART
             const between = behindPattern(segs.slice(slugIdx + 1, last))
@@ -842,8 +856,8 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
         const last = segs.length - 1
         const tokenId = tokenIdPattern(segs[last]!)
         if (tokenId && segs.slice(0, last - 1).some(seg => READER_DIR_SEGMENT.test(seg))) {
-            slugIdx = seriesAt(segs, last)
             written = segs.slice(0, last)
+            slugIdx = seriesAt(segs, last)
             opaqueId = true
             const between = behindPattern(segs.slice(slugIdx + 1, last))
             chapterPieces = [`${between}(${tokenId})`]
@@ -880,6 +894,7 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
     const shape = {
         folders: prefix,
         writtenSeries: `/${written.join("/")}`,
+        ...(written.length > slugIdx + 1 && endsInVolume(written) ? { volume: written.at(-1)! } : {}),
         chapterMatch,
         mangaMatch: `^/${[...prefixRegex, "([^/]+)"].join("/")}${edition}/?$`,
         seriesTemplate: `/${[...prefix, "{slug}"].join("/")}`,
@@ -932,9 +947,9 @@ function siteDisplayName(signals: CaptureSignals, host: string): string {
 
 export type ChapterDraft = {
     profile: Record<string, unknown>
-    // A concrete series page URL for the current chapter's series, used to health-check the draft.
+    // The page of the current chapter's title, a series or a volume, used to health-check the draft.
     seriesUrl: string
-    // The same page on a site that keeps its series under the language ("/read/lantern/en"), with its template.
+    // The template of a site that keeps its series under the language ("/read/lantern/en"), with the page to check then.
     otherSeries?: { url: string; template: string }
     // False when the page's own links do not corroborate the derived chapter shape.
     matchOk: boolean
@@ -1032,10 +1047,10 @@ export function draftProfileFromChapterPage(signals: CaptureSignals, asPage = fa
     }
     // Function replacers: a slug taken from the URL path can contain "$&" / "$'" (legal in a path),
     // which a string replacement would expand instead of inserting literally.
-    const seriesUrl = new URL(
-        shape.seriesTemplate.replace("{slug}", () => shape.slug),
-        url.origin
-    ).toString()
+    const series = shape.seriesTemplate.replace("{slug}", () => shape.slug)
+    const pageOf = (path: string): string =>
+        new URL(shape.volume === undefined ? path : shape.writtenSeries, url.origin).toString()
+    const seriesUrl = pageOf(series)
     const corroborate = new RegExp(shape.itemPattern.replace("{slug}", () => slugPattern(shape.slug)))
     const matchOk =
         signals.links.length === 0 ||
@@ -1043,7 +1058,7 @@ export function draftProfileFromChapterPage(signals: CaptureSignals, asPage = fa
     const [language] = shape.writtenSeries.split("/").slice(shape.folders.length + 2)
     const otherSeries =
         language && isLanguageFolder(language)
-            ? { url: `${seriesUrl}/${language}`, template: `${shape.seriesTemplate}/${language}` }
+            ? { url: pageOf(`${series}/${language}`), template: `${shape.seriesTemplate}/${language}` }
             : undefined
     return { profile, seriesUrl, matchOk, ...(otherSeries ? { otherSeries } : {}) }
 }

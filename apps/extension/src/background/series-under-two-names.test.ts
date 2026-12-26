@@ -103,7 +103,7 @@ function readOn(device: SavedDevice, host: Host) {
     return { progress: under("progress"), history: under("historyEvents") }
 }
 const oneTitle = (host: Host, last: number) => ({
-    ...(host === "again.example" ? { "lantern-keeper": 2 } : {}),
+    ...(host === "again.example" ? { "lantern-keeper-volume-1": 2 } : {}),
     [folderOf(host)]: last
 })
 const chapters = (host: Host, ...numbers: number[]) => numbers.map(seriesOn(host).chapter)

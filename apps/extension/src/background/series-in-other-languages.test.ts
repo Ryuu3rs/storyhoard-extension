@@ -14,12 +14,23 @@ vi.mock("../features/sources/seed-profiles", async original => ({
 
 const ENTRY = () => import("../../entrypoints/background")
 const HOST = "tongues.example"
-type Form = { area: string; page: (name: string, language: string) => string; chapter?: (n: number) => string }
+type Form = {
+    area: string
+    page: (name: string, language: string) => string
+    chapter?: (n: number) => string
+    // What stands behind the name of a series in the one of its title: a volume is a title of its own.
+    behind?: string
+}
 const FORMS: Record<string, Form> = {
     "one page for all languages": { area: "/read", page: name => `/read/${name}` },
     "a page for each language": { area: "/read", page: (name, language) => `/read/${name}/${language}` },
     "series at the root": { area: "", page: (name, language) => `/${name}/${language}` },
-    "a volume behind the language": { area: "/read", page: name => `/read/${name}`, chapter: n => `volume-1/${n}` },
+    "a volume behind the language": {
+        area: "/read",
+        page: name => `/read/${name}`,
+        chapter: n => `volume-1/${n}`,
+        behind: "-volume-1"
+    },
     "bare numbers": { area: "/read", page: name => `/read/${name}`, chapter: n => `${n}` }
 }
 
@@ -33,75 +44,88 @@ const TITLES = { "lantern-keeper": "Lantern Keeper", "iron-harbor": "Iron Harbor
 type Name = keyof typeof TITLES
 const LANGUAGES = ["en", "fr"] as const
 
-describe.each(Object.entries(FORMS))("a site with %s", (_, { area, page, chapter = n => `chapter-${n}` }) => {
-    const seriesOf = (name: Name, language: (typeof LANGUAGES)[number]): WebSeries => {
-        const inIt = (folder: string) => (n: number) => `${area}/${name}/${folder}/${chapter(n)}`
-        const isShared = page(name, "en") === page(name, "fr")
-        const listed = LANGUAGES.filter(folder => isShared || folder === language)
-        return {
-            title: TITLES[name],
-            page: page(name, language),
-            chapter: inIt(language),
-            out: upTo(out[language]),
-            lists: listed.flatMap(folder =>
-                upTo(out[folder]).map(n => ({ href: inIt(folder)(n), text: `Chapter ${n}` }))
-            )
+describe.each(Object.entries(FORMS))(
+    "a site with %s",
+    (_, { area, page, chapter = n => `chapter-${n}`, behind = "" }) => {
+        const [LANTERN_ID, HARBOR_ID, ORCHARD_ID] = Object.keys(TITLES).map(name => name + behind) as [
+            string,
+            string,
+            string
+        ]
+        const seriesOf = (name: Name, language: (typeof LANGUAGES)[number]): WebSeries => {
+            const inIt = (folder: string) => (n: number) => `${area}/${name}/${folder}/${chapter(n)}`
+            const isShared = page(name, "en") === page(name, "fr")
+            const listed = LANGUAGES.filter(folder => isShared || folder === language)
+            return {
+                title: TITLES[name],
+                page: page(name, language),
+                chapter: inIt(language),
+                out: upTo(out[language]),
+                lists: listed.flatMap(folder =>
+                    upTo(out[folder]).map(n => ({ href: inIt(folder)(n), text: `Chapter ${n}` }))
+                )
+            }
         }
+        const names = Object.keys(TITLES) as Name[]
+        const web = {
+            page: seriesWeb(HOST, () => names.flatMap(name => LANGUAGES.map(language => seriesOf(name, language))))
+        }
+        const open = (worker: WholeWorker, name: Name, language: "en" | "fr", ...numbers: number[]) =>
+            read(worker, HOST, seriesOf(name, language), ...numbers)
+        const start = (device?: SavedDevice) => startWorker(ENTRY, web, device)
+        const add = async (worker: WholeWorker, name: Name, language: "en" | "fr", n: number) => {
+            await open(worker, name, language, n)
+            expect(await worker.add(`https://${HOST}${seriesOf(name, language).chapter(n)}`)).toMatchObject({
+                ok: true
+            })
+        }
+
+        it("goes on with the series read in another language before, and records new ones", async () => {
+            const worker = await start()
+            await open(worker, "iron-harbor", "fr", 3)
+            await add(worker, "lantern-keeper", "en", 2)
+            await open(worker, "iron-harbor", "fr", 4)
+            await open(worker, "quiet-orchard", "fr", 1)
+            expect(readTo(await worker.save())).toEqual({ [HARBOR_ID]: 4, [LANTERN_ID]: 2, [ORCHARD_ID]: 1 })
+
+            const { status } = await worker.check()
+            expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+            out.fr = 6
+            const { announced } = await worker.check()
+            expect(announced).toEqual(expect.arrayContaining(["Iron Harbor", "Quiet Orchard"]))
+            expect(announced).not.toContain("Lantern Keeper")
+
+            const device = await worker.save()
+            const french = seriesOf("iron-harbor", "fr")
+            expect(addressesOf(device, HARBOR_ID)).toEqual(
+                upTo(6)
+                    .map(n => `${french.chapter(n)}=${n}`)
+                    .sort()
+            )
+            const [harbor] = rowsOf<Record<string, unknown>>(device, "manga").filter(
+                ({ title }) => title === "Iron Harbor"
+            )
+            const address = behind ? "/read/iron-harbor/fr/volume-1" : french.page
+            expect(harbor!["mangaUrl"]).toBe(`https://${HOST}${address}`)
+        })
+
+        it("follows a series in the language it was last read in, as one title", async () => {
+            const worker = await start()
+            await add(worker, "lantern-keeper", "en", 2)
+            await open(worker, "lantern-keeper", "fr", 3)
+            await worker.check()
+            const french = await worker.save()
+            expect(readTo(french)).toEqual({ [LANTERN_ID]: 3 })
+            expect(addressesOf(french, LANTERN_ID)).toContain(`${seriesOf("lantern-keeper", "fr").chapter(4)}=4`)
+
+            await open(worker, "lantern-keeper", "en", 5)
+            await worker.check()
+            const english = await worker.save()
+            expect(readTo(english)).toEqual({ [LANTERN_ID]: 5 })
+            expect(addressesOf(english, LANTERN_ID)).toContain(`${seriesOf("lantern-keeper", "en").chapter(12)}=12`)
+        })
     }
-    const names = Object.keys(TITLES) as Name[]
-    const web = {
-        page: seriesWeb(HOST, () => names.flatMap(name => LANGUAGES.map(language => seriesOf(name, language))))
-    }
-    const open = (worker: WholeWorker, name: Name, language: "en" | "fr", ...numbers: number[]) =>
-        read(worker, HOST, seriesOf(name, language), ...numbers)
-    const start = (device?: SavedDevice) => startWorker(ENTRY, web, device)
-    const add = async (worker: WholeWorker, name: Name, language: "en" | "fr", n: number) => {
-        await open(worker, name, language, n)
-        expect(await worker.add(`https://${HOST}${seriesOf(name, language).chapter(n)}`)).toMatchObject({ ok: true })
-    }
-
-    it("goes on with the series read in another language before, and records new ones", async () => {
-        const worker = await start()
-        await open(worker, "iron-harbor", "fr", 3)
-        await add(worker, "lantern-keeper", "en", 2)
-        await open(worker, "iron-harbor", "fr", 4)
-        await open(worker, "quiet-orchard", "fr", 1)
-        expect(readTo(await worker.save())).toEqual({ "iron-harbor": 4, "lantern-keeper": 2, "quiet-orchard": 1 })
-
-        const { status } = await worker.check()
-        expect(status).toMatchObject({ failed: 0, emptyLists: {} })
-        out.fr = 6
-        const { announced } = await worker.check()
-        expect(announced).toEqual(expect.arrayContaining(["Iron Harbor", "Quiet Orchard"]))
-        expect(announced).not.toContain("Lantern Keeper")
-
-        const device = await worker.save()
-        const french = seriesOf("iron-harbor", "fr")
-        expect(addressesOf(device, "iron-harbor")).toEqual(
-            upTo(6)
-                .map(n => `${french.chapter(n)}=${n}`)
-                .sort()
-        )
-        const [harbor] = rowsOf<Record<string, unknown>>(device, "manga").filter(({ title }) => title === "Iron Harbor")
-        expect(harbor!["mangaUrl"]).toBe(`https://${HOST}${french.page}`)
-    })
-
-    it("follows a series in the language it was last read in, as one title", async () => {
-        const worker = await start()
-        await add(worker, "lantern-keeper", "en", 2)
-        await open(worker, "lantern-keeper", "fr", 3)
-        await worker.check()
-        const french = await worker.save()
-        expect(readTo(french)).toEqual({ "lantern-keeper": 3 })
-        expect(addressesOf(french, "lantern-keeper")).toContain(`${seriesOf("lantern-keeper", "fr").chapter(4)}=4`)
-
-        await open(worker, "lantern-keeper", "en", 5)
-        await worker.check()
-        const english = await worker.save()
-        expect(readTo(english)).toEqual({ "lantern-keeper": 5 })
-        expect(addressesOf(english, "lantern-keeper")).toContain(`${seriesOf("lantern-keeper", "en").chapter(12)}=12`)
-    })
-})
+)
 
 it("a list that names the chapters in several languages adds those of the page alone", async () => {
     const at = (language: string, n: number) => `https://${HOST}/read/lantern-keeper/${language}/chapter-${n}`

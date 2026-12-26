@@ -1,17 +1,16 @@
 import {
     createSiteAdapter,
+    endsInVolume,
     foldersOfSite,
     isBehindSeries,
     isNamedLikeAFolder,
     isPieceOfSeries,
-    volumeFolderIn,
     withOwnVolumes,
     type SiteAdapter,
     type SiteProfile
 } from "@amr/source-engine"
 import { halfNamedBy } from "../../core/chapter-number"
 import { db } from "../../core/db/database"
-import { countsAgain, isOwnPiece } from "./detected-site"
 
 // Sites of a release up to 0.35.3 with a series among their folders ("/read/lantern/{slug}"): it took the volume or
 // language behind the series for the name. By site and address of the series, that folder.
@@ -21,76 +20,27 @@ const keyOf = ({ id, series }: SiteProfile): string => `${id} ${series.urlTempla
 export const folderTakenForSeries = (site: SiteProfile): string | undefined =>
     foldersTakenForSeries.get(keyOf(site))?.folder
 
-// By site, the series that count from 1 again in every volume. Each volume of those is a title of its own, as its
-// chapters would take the place of the ones of another.
-const seriesInVolumes = new Map<string, Set<string>>()
-
 // How a site is read, by its stored profile. others: chapter patterns the site has besides the profile's own.
 export function siteAdapterOf(site: SiteProfile, others: readonly string[] = []): SiteAdapter {
     const { folder: behind, hasOldNames = true } = foldersTakenForSeries.get(keyOf(site)) ?? {}
-    return withOwnVolumes(
-        createSiteAdapter(site, { behind, hasOldNames, others, halfNamedBy }),
-        series => seriesInVolumes.get(site.id)?.has(series) === true
-    )
+    return withOwnVolumes(createSiteAdapter(site, { behind, hasOldNames, others, halfNamedBy }), site, others)
 }
 
-const noteSeriesInVolumes = (sourceId: string, series: string) =>
-    seriesInVolumes.set(sourceId, (seriesInVolumes.get(sourceId) ?? new Set()).add(series))
-
-// A title that is one volume of its series tells that by itself. Returns whether it is one.
-export function noteOwnVolume(
-    sourceId: string,
-    title: { sourceMangaId?: string | undefined; mangaUrl?: string | undefined }
-): boolean {
-    const id = isOwnPiece(title) ? title.sourceMangaId! : ""
-    const at = id.search(/-(?:v|vol|volume)[-_.]?\d{1,4}$/i)
-    if (at > 0) noteSeriesInVolumes(sourceId, id.slice(0, at))
-    return at > 0
-}
-
-// Told from the titles the library has for volumes of the site, under any of these ids of it: what was read of a volume
-// comes after what was read of the ones in front, unless the series counts from 1 again.
-export async function noteOwnVolumes(
-    siteId: string,
-    sourceIds: readonly string[],
-    siteReader: () => SiteAdapter | undefined
-): Promise<void> {
-    const keys = await db.manga.where("sourceId").anyOf(sourceIds).primaryKeys()
-    if (!keys.some(key => /(?:v|vol|volume)[-_.]?\d{1,4}$/i.test(key))) return
-    const volumes = (await db.manga.bulkGet(keys)).filter(title => volumeFolderIn(title?.mangaUrl))
-    const titles = volumes.flatMap(title => (title && !noteOwnVolume(siteId, title) ? [title] : []))
-    const site = titles.length ? siteReader() : undefined
-    if (!site?.seriesAt) return
-    // By series, the volume and number of its chapters.
-    const known = new Map<string, [number, number][]>()
-    for (const { id, mangaUrl = "", lastReadChapterUrl, lastReadChapterNumber: sortKey = NaN } of titles) {
-        const rows = await db.chapters.where("mangaId").equals(id).toArray()
-        const last = lastReadChapterUrl ?? (rows.length ? undefined : mangaUrl)
-        for (const { url, sortKey: number } of [...rows, ...(last ? [{ url: last, sortKey }] : [])]) {
-            const volume = Number(/\d+$/.exec(volumeFolderIn(url) ?? "")?.[0])
-            const series = URL.canParse(url) && site.seriesAt(new URL(url))?.sourceMangaId
-            // A site 0.35.3 added can take the volume for the series.
-            if (!series || isPieceOfSeries(series)) continue
-            const chapters = known.get(series) ?? []
-            chapters.push([volume, number])
-            known.set(series, chapters)
-        }
-    }
-    for (const [series, chapters] of known) if (countsAgain(chapters)) noteSeriesInVolumes(siteId, series)
-}
 const segmentsOf = (address: string | undefined): string[] =>
     address && URL.canParse(address) ? new URL(address).pathname.split("/").filter(Boolean) : []
 
 // Whether a title is filed under the language or volume its chapters are in. A series can be named "It".
-export function isNamedByFolder({ id, title }: { id: string; title: string }): boolean {
+export function isNamedByFolder({ id, title, mangaUrl }: { id: string; title: string; mangaUrl?: string }): boolean {
     const name = id.slice(id.indexOf(":manga:") + ":manga:".length)
-    return isBehindSeries(name) && (isPieceOfSeries(name) || title.toLowerCase() !== name)
+    if (isBehindSeries(name)) return isPieceOfSeries(name) || title.toLowerCase() !== name
+    const folders = segmentsOf(mangaUrl)
+    return folders.at(-1) === name && endsInVolume(folders)
 }
 
-// Told from the library: every title it has on such a site is named by a folder of that kind, or was recorded since then
-// at an address of the site as it is read now, which tells it too once the first title is gone. With one other title the
-// folder is one of the site, such as a genre.
-async function noteFolderTakenForSeries(site: SiteProfile): Promise<void> {
+// Told from the library before the site is read: every title it has on such a site is named by a folder of that kind, or
+// was recorded since then at an address of the site as it is read now, which tells it too once the first title is gone.
+// With one other title the folder is one of the site, such as a genre.
+export async function noteFoldersOfSite(site: SiteProfile): Promise<void> {
     foldersTakenForSeries.delete(keyOf(site))
     const folders = foldersOfSite(site)
     if (!folders || isNamedLikeAFolder(folders.at(-1)!)) return
@@ -105,10 +55,4 @@ async function noteFolderTakenForSeries(site: SiteProfile): Promise<void> {
     const taken = titles.map(folderOf)
     if (!taken[0] || !taken.every(Boolean)) return
     foldersTakenForSeries.set(keyOf(site), { folder: taken[0], hasOldNames: titles.some(isNamedByFolder) })
-}
-
-// What only the library tells about the folders of a site, noted before the site is read.
-export async function noteFoldersOfSite(site: SiteProfile): Promise<void> {
-    await noteFolderTakenForSeries(site)
-    await noteOwnVolumes(site.id, [site.id], () => siteAdapterOf(site))
 }

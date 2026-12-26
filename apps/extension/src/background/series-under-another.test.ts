@@ -96,9 +96,9 @@ it("volumes that count from 1 again are titles of their series alone", async () 
     }
     const device = await worker.save()
     expect(readTo(device)).toEqual({
-        "iron-harbor": 2,
+        "iron-harbor-volume-1": 2,
         "iron-harbor-volume-2": 1,
-        "lantern-keeper": 2,
+        "lantern-keeper-volume-1": 2,
         "lantern-keeper-volume-2": 1
     })
     expect(addressesOf(device, "lantern-keeper-volume-2")).toEqual(["/manga/lantern-keeper/volume-2/1=1"])

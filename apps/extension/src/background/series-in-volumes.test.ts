@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { accountAnswer, FakeAccount, type Row } from "../test-support/fake-account"
-import { read, upTo } from "../test-support/series-web"
+import { read, seriesWeb, upTo } from "../test-support/series-web"
 import { AGAIN, countingAgain, goingOn, ON, volumeWeb } from "../test-support/volume-sites"
 import { rowsOf, startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
 
@@ -11,8 +11,9 @@ vi.mock("../features/sources/seed-profiles", async original => ({
     seedIsBundled: () => false
 }))
 
-// Sites with their series in volumes. Where the chapters go on from volume to volume a series is one title. Where they
-// count from 1 again a volume is a title of its own, or the reading of one would take the place of another's.
+// Sites with their series in volumes. Where the address of a chapter gives its number alone behind the volume, nothing in
+// it tells whether the chapters count from 1 again. Each volume is a title of its own there, as in 0.35.3, or the reading
+// of one would take the place of another's.
 
 const ENTRY = () => import("../../entrypoints/background")
 const released = JSON.parse(
@@ -108,23 +109,22 @@ describe("volumes that count from 1 again", () => {
         await sync(worker)
         await read(worker, host, lantern(), 204)
         expect(titlesOf(await worker.save(), host)).toMatchObject({
-            "iron-harbor": expect.stringMatching(/^1 of /),
+            "iron-harbor-volume-1": expect.stringMatching(/^1 of /),
             "lantern-keeper-volume-1": expect.stringMatching(/^8 of /),
             "lantern-keeper-volume-2": expect.stringMatching(/^4 of /)
         })
         expect(titlesOf(await worker.save(), host)).not.toHaveProperty("lantern-keeper")
     })
 
-    it("read by this version stay apart when their site is added, beside a series read in one volume", async () => {
+    it("read by this version stay apart when their site is added", async () => {
         const worker = await startWorker(ENTRY, { page })
         const host = AGAIN.seen
         await read(worker, host, lantern(), 101, 102, 103, 201)
         await read(worker, host, again[1]!, 101, 102)
-        expect(titlesOf(await worker.save(), host)).toMatchObject({ "lantern-keeper-volume-2": expect.any(String) })
         await add(worker, host, lantern().chapter(202))
         await worker.check()
         expect(titlesOf(await worker.save(), host)).toMatchObject({
-            "iron-harbor": expect.stringMatching(/^2 of /),
+            "iron-harbor-volume-1": "2 of 8, 8",
             "lantern-keeper-volume-1": "3 of 8, 8",
             "lantern-keeper-volume-2": "2 of 8, 8"
         })
@@ -140,7 +140,7 @@ const sync = async (worker: WholeWorker) => {
 // On devices that share an account but not their chapters: of a volume read on the other one only its last chapter is
 // known.
 describe("a volume opened on a device that has the ones in front from the account", () => {
-    type Device = "A" | "B"
+    type Device = "A" | "B" | "C"
     type Run = (worker: WholeWorker) => Promise<unknown>
     const host = AGAIN.seen
     const lantern = countingAgain(3)[0]!
@@ -174,13 +174,13 @@ describe("a volume opened on a device that has the ones in front from the accoun
         await on("A", reads(101, 102, 103), sync)
         await on("B", sync, reads(201), sync)
         await on("A", sync)
-        for (const device of ["A", "B"] as const) expect(readOn(device)).toEqual({ "lantern-keeper": 3, "volume-2": 1 })
+        for (const device of ["A", "B"] as const) expect(readOn(device)).toEqual({ "volume-1": 3, "volume-2": 1 })
         // Further than the other one was read, and a third volume.
         await on("B", reads(202, 203, 204, 205, 301), sync)
         await on("A", sync, reads(104, 206), sync)
         await on("B", sync)
         for (const device of ["A", "B"] as const)
-            expect(readOn(device)).toEqual({ "lantern-keeper": 4, "volume-2": 6, "volume-3": 1 })
+            expect(readOn(device)).toEqual({ "volume-1": 4, "volume-2": 6, "volume-3": 1 })
     })
 
     it("is one beside those 0.35.3 has read", async () => {
@@ -232,18 +232,41 @@ describe("a volume opened on a device that has the ones in front from the accoun
         const { on, readOn } = devices()
         for (const [device, run] of order) await on(device, run)
         for (const device of ["A", "B", "A", "B"] as const) await on(device, sync)
-        for (const device of ["A", "B"] as const) {
-            const { "volume-1": first, "lantern-keeper": last = first, ...later } = readOn(device)
-            expect({ last, ...later }).toEqual({ last: 3, "volume-2": 3, "volume-3": 1 })
-        }
+        for (const device of ["A", "B"] as const)
+            expect(readOn(device)).toEqual({ "volume-1": 3, "volume-2": 3, "volume-3": 1 })
     })
+
+    // The place in a volume is the chapter opened last in it, whatever a device knows of the volumes in front.
+    it.each([2, 3].flatMap(count => upTo(5).map(seed => [count, seed] as const)))(
+        "has its place when three volumes are read in order on %d devices with a sync now and then (%d)",
+        async (count, seed) => {
+            const { on, readOn } = devices()
+            const names = (["A", "B", "C"] as const).slice(0, count)
+            let state = seed * 7919 + count
+            const next = () => (state = (state * 48271) % 2147483647) / 2147483647
+            const used = new Set<Device>()
+            const place: Record<string, number> = {}
+            for (const volume of [1, 2, 3]) {
+                for (const n of upTo(volume + 2).reverse()) {
+                    if (next() < 0.2) continue
+                    const device = names[Math.floor(next() * count)]!
+                    const [before, after] = [next() < 0.4 ? [sync] : [], next() < 0.4 ? [sync] : []]
+                    await on(device, ...before, reads(volume * 100 + n), ...after)
+                    used.add(device)
+                    place[`volume-${volume}`] = n
+                }
+            }
+            for (const device of [...used, ...used, ...used]) await on(device, sync)
+            for (const device of used) expect(readOn(device), device).toEqual(place)
+        }
+    )
 })
 
 describe("volumes that go on", () => {
     const [lantern] = goingOn(13)
 
     it.each(["read it", "has it from the account only"])(
-        "are one title once the site is added on a device that %s",
+        "are followed each by itself once the site is added on a device that %s",
         async device => {
             const account = new FakeAccount()
             account.holds(structuredClone(released.account))
@@ -257,8 +280,12 @@ describe("volumes that go on", () => {
             await read(worker, ON, lantern!, 12)
             const { status, announced } = await worker.check()
             expect(status).toMatchObject({ failed: 0, emptyLists: {} })
-            expect(new Set(announced.filter(name => name !== "Lantern Keeper"))).toEqual(new Set())
-            expect(titlesOf(await worker.save(), ON)).toEqual({ "lantern-keeper": "12 of 13, 13" })
+            expect(announced.filter(name => name !== "Lantern Keeper")).toEqual([])
+            expect(titlesOf(await worker.save(), ON)).toEqual({
+                "lantern-keeper-volume-1": "2 of 4, 4",
+                "lantern-keeper-volume-2": "7 of 8, 4",
+                "lantern-keeper-volume-3": "12 of 12, 4"
+            })
         }
     )
 })
@@ -310,7 +337,114 @@ describe("two devices that 0.35.3 left behind, each adding the sites", () => {
         for (const device of ["A", "B"] as const) {
             expect(readOn(device, AGAIN.seen)).toEqual({ "lantern-keeper-volume-1": 8, "lantern-keeper-volume-2": 5 })
             expect(readOn(device, AGAIN.added)).toEqual({ "volume-1": 8, "volume-2": 5 })
-            expect(readOn(device, ON)).toEqual({ "lantern-keeper": 10 })
+            expect(readOn(device, ON)).toEqual({
+                "lantern-keeper-volume-1": 2,
+                "lantern-keeper-volume-2": 8,
+                "lantern-keeper-volume-3": 10
+            })
         }
     })
+})
+
+// Every form of address that gives the number of a chapter alone behind its volume, on a site that has a page for the
+// series, one for each volume, or both.
+const FORMS = {
+    "a number behind a volume folder": (volume: number) => `/manga/lantern-keeper/volume-${volume}`,
+    "the chapter word in a folder of its own": (volume: number) => `/manga/lantern-keeper/vol-${volume}`,
+    "a volume without a word behind the language": (volume: number) => `/read/lantern-keeper/en/${volume}`,
+    "the volume in front of the chapter word": (volume: number) => `/lantern-keeper/volume-${volume}`
+}
+const BEHIND: Partial<Record<keyof typeof FORMS, string>> = {
+    "the chapter word in a folder of its own": "/chapter/",
+    "the volume in front of the chapter word": "-chapter-"
+}
+const PAGES = ["the series", "each volume", "both"] as const
+
+describe.each(Object.keys(FORMS) as (keyof typeof FORMS)[])("volumes that count again, written as %s", form => {
+    const host = "volumes.example"
+    const pageOf = FORMS[form]
+    const at = (volume: number, n: number) => `${pageOf(volume)}${BEHIND[form] ?? "/"}${n}`
+    let last = 8
+    beforeEach(() => void (last = 8))
+    const start = (pages: (typeof PAGES)[number], device?: SavedDevice) => {
+        const volumes = [1, 2, 3].map(volume => ({
+            title: "Lantern Keeper",
+            page: pageOf(volume),
+            chapter: (n: number) => at(volume, n),
+            out: upTo(last)
+        }))
+        const series = {
+            title: "Lantern Keeper",
+            page: pageOf(1)
+                .replace(/\/[^/]+$/, "")
+                .replace(/\/en$/, ""),
+            chapter: (n: number) => at(Math.floor(n / 100), n % 100),
+            shown: (n: number) => n % 100,
+            out: volumes.flatMap(({ out }, i) => out.map(n => (i + 1) * 100 + n))
+        }
+        const web = { "the series": [series], "each volume": volumes, both: [series, ...volumes] }[pages]
+        return startWorker(ENTRY, { page: seriesWeb(host, () => web) }, device)
+    }
+    const open = async (worker: WholeWorker, volume: number, ...numbers: number[]) => {
+        for (const n of numbers) await worker.visit(`https://${host}${at(volume, n)}`)
+    }
+    // By volume, the chapter the title is at and those marked as read.
+    const placesOn = (device: SavedDevice) => {
+        const done = new Set(rowsOf<{ chapterId: string }>(device, "progress").map(({ chapterId }) => chapterId))
+        const chapters = rowsOf<{ id: string; mangaId: string; url: string }>(device, "chapters")
+        return rowsOf<Title>(device, "manga")
+            .map(({ id, lastReadChapterNumber }) => [
+                lastReadChapterNumber,
+                chapters
+                    .filter(chapter => chapter.mangaId === id && done.has(chapter.id))
+                    .map(({ url }) => new URL(url).pathname)
+                    .sort()
+            ])
+            .sort((a, b) => (String(a[1]) < String(b[1]) ? -1 : 1))
+    }
+    const place = (volume: number, ...numbers: number[]) => [numbers.at(-1), numbers.map(n => at(volume, n))]
+
+    it("keep the place in each while the site is not added", async () => {
+        const worker = await start("both")
+        await open(worker, 1, 2, 3)
+        await open(worker, 2, 5)
+        expect(placesOn(await worker.save())).toEqual([place(1, 2, 3), place(2, 5)])
+    })
+
+    it.each(PAGES)("are followed each by itself on an added site with a page for %s", async pages => {
+        let worker = await start(pages)
+        await open(worker, 1, 2)
+        expect(await worker.add(`https://${host}${at(1, 2)}`)).toMatchObject({ ok: true })
+        await open(worker, 1, 3, 4, 5, 6, 7, 8)
+        await worker.check()
+        await open(worker, 2, 1, 2, 3)
+        const url = `https://${host}${at(2, 2)}`
+        expect(await worker.ask({ type: "chapter:siblings", url }, { tab: { id: 7, url }, url })).toMatchObject({
+            prevUrl: `https://${host}${at(2, 1)}`,
+            nextUrl: `https://${host}${at(2, 3)}`
+        })
+        last = 9
+        worker = await start(pages, await worker.save())
+        const { status, announced } = await worker.check()
+        expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+        expect(announced).toEqual(["Lantern Keeper", "Lantern Keeper"])
+        const device = await worker.save()
+        expect(placesOn(device)).toEqual([place(1, 2, 3, 4, 5, 6, 7, 8), place(2, 1, 2, 3)])
+        expect(rowsOf<Title>(device, "manga").map(({ latestChapterNumber }) => latestChapterNumber)).toEqual([9, 9])
+        expect(rowsOf(device, "historyEvents")).toHaveLength(20)
+    })
+})
+
+it("volumes whose chapters have the word in their own segment are one title, as they go on", async () => {
+    const host = "volumes.example"
+    for (const inFront of ["volume-1/chapter-3", "volume-2-chapter-7"]) {
+        const chapter = (n: number) => `/manga/lantern-keeper/${inFront.replace(/\d+$/, String(n))}`
+        const series = { title: "Lantern Keeper", page: "/manga/lantern-keeper", chapter, out: upTo(9) }
+        const worker = await startWorker(ENTRY, { page: seriesWeb(host, () => [series]) })
+        await read(worker, host, series, 3)
+        expect(titlesOf(await worker.save(), host)).toEqual({ "lantern-keeper": "3 of undefined, 1" })
+        await add(worker, host, chapter(4))
+        await worker.check()
+        expect(titlesOf(await worker.save(), host)).toEqual({ "lantern-keeper": "4 of 9, 9" })
+    }
 })

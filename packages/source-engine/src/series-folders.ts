@@ -3,6 +3,7 @@ import { withChapterShapes } from "./chapter-shapes"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
 import {
     deriveChapterShape,
+    endsInVolume,
     isBehindSeries,
     isLanguageFolder,
     isNamedLikeAFolder,
@@ -184,7 +185,7 @@ export function createSiteAdapter(
         const segments = segmentsOf(url.pathname)
         const own = site && foldersAt(site, segments)
         const name = own && segments[own.length]!
-        if (!name || isPieceOfSeries(name)) return undefined
+        if (!name || isPieceOfSeries(name) || endsInVolume([...own, name])) return undefined
         const at = new URL(url)
         at.pathname = `/${[...site!, ...segments.slice(own.length)].join("/")}`
         const kind = plain.match(at)
@@ -204,6 +205,8 @@ export function createSiteAdapter(
         const [own = "", name = ""] = [site, segments].map(folders => folders?.at(site!.length - 1))
         return own !== name && isNameOfSeries(own) && isNameOfSeries(name)
     }
+    const isBeside = (segments: readonly string[]): boolean =>
+        segments.length === site?.length && besideSeries(segments)
     const behindSeries = (url: URL): Place | undefined => {
         const segments = site ? segmentsOf(url.pathname) : []
         const [folder] = /^(?:v|vol|volume)[-_.]?\d{1,4}(?=[-_]|$)/i.exec(segments[site?.length ?? 0] ?? "") ?? []
@@ -242,8 +245,10 @@ export function createSiteAdapter(
         const segments = segmentsOf(url.pathname)
         if (segments.length < 2 || !isBehindSeries(segments.at(-1)!)) return null
         const series = new URL(url)
-        series.pathname = `/${segments.slice(0, -1).join("/")}`
-        return match(series) === "manga" ? parse(series) : null
+        const behindIt = segments.pop()!
+        series.pathname = `/${segments.join("/")}`
+        if (match(series) === "manga") return parse(series)
+        return isBeside(segments) ? (readerBehind(behindIt)?.parseMangaUrl!(series) ?? null) : null
     }
     const readerIn = (language: string): SiteAdapter => {
         const site = (chapter: string) => ({ ...profile, match: { ...profile.match, chapter } })
@@ -258,8 +263,7 @@ export function createSiteAdapter(
         if (place?.language) return readerIn(place.language)
         const segments = url && site && (!place || place.own) ? segmentsOf(url.pathname) : []
         const own = site && foldersAt(site, segments)
-        const isNewer = segments.length > 0 && segments.length === site?.length && besideSeries(segments)
-        if (!own) return place?.reader ?? (isNewer ? readerBehind("volume-1") : undefined) ?? plain
+        if (!own) return place?.reader ?? (isBeside(segments) ? readerBehind("volume-1") : undefined) ?? plain
         return adapterOf(
             inFolders(profile, site!, own),
             others.map(chapter => patternInFolders(chapter, site!, own))

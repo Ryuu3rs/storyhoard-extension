@@ -117,14 +117,14 @@ const STYLES: (Named & { style: string; added?: Named; at: (name: string, n: num
         style: "a volume in front of the chapter",
         id: "volume-3",
         series: "/lantern/volume-3",
-        added: { id: "lantern", series: "/lantern" },
+        added: { id: "lantern-volume-3", series: "/lantern/volume-3" },
         at: (name: string, n: number) => `/${name}/volume-3-chapter-${n}`
     },
     {
         style: "a volume folder",
         id: "volume-3",
         series: "/manga/lantern/volume-3",
-        added: { id: "lantern", series: "/manga/lantern" },
+        added: { id: "lantern-volume-3", series: "/manga/lantern/volume-3" },
         at: (name: string, n: number) => `/manga/${name}/volume-3/${n}`
     },
     {
@@ -137,7 +137,7 @@ const STYLES: (Named & { style: string; added?: Named; at: (name: string, n: num
         style: "a language and volume folder",
         id: "0",
         series: "/read/lantern/en/0",
-        added: { id: "lantern", series: "/read/lantern" },
+        added: { id: "lantern-volume-0", series: "/read/lantern/en/0" },
         at: (name: string, n: number) => `/read/${name}/en/0/${n}/`
     },
     {
