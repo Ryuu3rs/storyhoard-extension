@@ -495,12 +495,17 @@ export function isNonReaderSeries(slug: string, pathname: string): boolean {
     return POST_AREA.test(slug) || !PLAIN_CHAPTER_SEGMENT.test(chapter ?? "")
 }
 
+// No site has more folders between a series and its chapter. Each is an open piece of the pattern that reads the chapters
+// of the site, and a hundred of them take seconds to read one address.
+const MAX_BEHIND_SERIES = 8
+
 // The one rule for which folder names the series of the chapter at `chapterAt`: the last one in front of it that is no
 // volume, no language and not the word "issue", unless the folder in front of that one cannot be a series. Then it is all
 // there is to name one ("/manga/volume-3/chapter-1", "/comics/drama/it/chapter-3"). A season is a title of its own.
 function seriesAt(segs: readonly string[], chapterAt: number): number {
     let at = chapterAt - 1
-    for (; at >= 1 && (isBehindSeries(segs[at]!) || isVolumeAt(segs, at)); at--) {
+    const first = Math.max(1, at - MAX_BEHIND_SERIES)
+    for (; at >= first && (isBehindSeries(segs[at]!) || isVolumeAt(segs, at)); at--) {
         if (isIssueBehind(segs, at)) continue
         if (isVolumeAt(segs, at) ? READER_DIR_SEGMENT.test(segs[at - 1]!) : !isLanguageBehind(segs, at)) break
     }
