@@ -355,6 +355,130 @@ describe("a series opened for the first time on a site the reader added", () => 
     )
 })
 
+describe("a chapter whose number its site puts right, at an address that holds only an id", () => {
+    type Row = { id: string; url: string; sortKey: number }
+    const at = (n: number) => idOnly("quiet-garden", n)
+    const LAST = at(20)
+    // The chapters 1 to 12, then the one that is put right, then what came out after it.
+    const siteWith = (number: number) => {
+        const site = { number, after: [] as number[], onChapters: true }
+        const web: Web = {
+            page: url => {
+                const links = [
+                    ...upTo(12).map(n => ({ href: at(n), text: `Chapter ${n}` })),
+                    { href: LAST, text: `Chapter ${site.number}` },
+                    ...site.after.map(n => ({ href: at(n + 20), text: `Chapter ${n}` }))
+                ].reverse()
+                if (/\/quiet-garden\/?$/.test(url)) return { title: NAME, links }
+                if (!links.some(link => link.href === url)) return undefined
+                return { title: NAME, links: site.onChapters ? links : [], reader: true }
+            }
+        }
+        return { site, web }
+    }
+    const stateOf = async (worker: WholeWorker) => {
+        const device = await worker.save()
+        const [title] = rowsOf<Title & { lastReadChapterNumber?: number; lastReadChapterId?: string }>(device, "manga")
+        const rows = rowsOf<Row>(device, "chapters").filter(row => row.url === LAST)
+        const progress = rowsOf<{ chapterId: string; completed: boolean }>(device, "progress")
+        const isRead = rows.some(row => progress.some(({ chapterId, completed }) => completed && chapterId === row.id))
+        return { device, title: title!, rows, isRead, read: title!.lastReadChapterNumber }
+    }
+    const followed = async (number: number) => {
+        const { site, web } = siteWith(number)
+        const worker = await startWorker(ENTRY, web)
+        await worker.visit(at(11))
+        expect(await worker.add(at(11))).toMatchObject({ ok: true })
+        site.onChapters = false
+        await worker.visit(at(11))
+        await worker.check()
+        return { site, web, worker }
+    }
+    const FINDERS: Record<string, (worker: WholeWorker) => Promise<unknown>> = {
+        "a check": worker => worker.check(),
+        "opening it": worker => worker.visit(LAST),
+        "opening another one": worker => worker.visit(at(5))
+    }
+
+    it.each(
+        Object.keys(FINDERS).flatMap(finder =>
+            [true, false].flatMap(wasRead =>
+                (
+                    [
+                        [13, 13.5],
+                        [12.5, 13],
+                        [13, 31],
+                        [13.5, 13],
+                        [14, 13]
+                    ] as const
+                ).map(([wrong, right]) => [wrong, right, finder, wasRead] as const)
+            )
+        )
+    )(
+        "%s becomes %s, found by %s, read before: %s",
+        async (wrong, right, finder, wasRead) => {
+            const { site, worker } = await followed(wrong)
+            if (wasRead) await worker.visit(LAST)
+            const before = await stateOf(worker)
+            expect([before.title.latestChapterNumber, before.read]).toEqual([wrong, wasRead ? wrong : 11])
+
+            site.number = right
+            moveClockTo(Date.now() + HOUR)
+            await FINDERS[finder]!(worker)
+            const { title, rows, isRead, read } = await stateOf(worker)
+            expect(rows).toMatchObject([{ id: title.latestChapterId, sortKey: right }])
+            expect(title).toMatchObject({ latestChapterNumber: right })
+            expect(title.latestChapterAt).toBe(before.title.latestChapterAt)
+            expect(isRead).toBe(wasRead || finder === "opening it")
+            // The chapters between 13 and 31 were not opened.
+            if (wasRead && right - wrong <= 1) expect(read).toBe(Math.max(wrong, right))
+
+            await worker.visit(LAST)
+            await worker.check()
+            const opened = await stateOf(worker)
+            expect(opened).toMatchObject({ rows: [{ sortKey: right }], isRead: true })
+            // A reading under the wrong number is never taken back, and the visit came before the list was read.
+            expect(opened.read).toBe(wasRead || finder === "opening it" ? Math.max(wrong, right) : right)
+            expect(worker.notices).toEqual([])
+
+            site.after = [Math.floor(right) + 1]
+            for (let i = 0; i < 2; i++) {
+                await worker.check()
+                expect(worker.notices).toHaveLength(1)
+            }
+            expect((await stateOf(worker)).title.latestChapterNumber).toBe(site.after[0])
+        },
+        60_000
+    )
+
+    it("shown by a chapter page first: nothing is told and no second row is kept", async () => {
+        const { site, worker } = await followed(13)
+        await worker.visit(LAST)
+        Object.assign(site, { number: 13.5, onChapters: true })
+        await worker.visit(LAST)
+        await worker.check()
+        const { title, rows, read } = await stateOf(worker)
+        expect([title.latestChapterNumber, read, rows.map(row => row.sortKey)]).toEqual([13.5, 13.5, [13.5]])
+        expect(worker.notices).toEqual([])
+    }, 60_000)
+
+    it("kept twice by an earlier version: the next check leaves one row, read, and tells nothing", async () => {
+        const { site, web, worker } = await followed(13)
+        await worker.visit(LAST)
+        const { device, rows } = await stateOf(worker)
+        site.number = 13.5
+        const second = { ...rows[0]!, id: rows[0]!.id.replace(/13$/, "13.5"), title: "Ch.13.5", sortKey: 13.5 }
+        rowsOf<Row>(device, "chapters").push(second)
+        Object.assign(rowsOf<Title>(device, "manga")[0]!, { latestChapterNumber: 13.5, latestChapterId: second.id })
+        const next = await startWorker(ENTRY, web, device)
+        await next.check()
+        const { title, rows: left, isRead, read } = await stateOf(next)
+        expect(left.map(row => row.id)).toEqual([second.id])
+        expect([title.latestChapterNumber, title.latestChapterId, read, isRead]).toEqual([13.5, second.id, 13.5, true])
+        expect(next.notices).toEqual([])
+    }, 60_000)
+})
+
 describe("a library of 0.35.3", () => {
     const fixture = new URL("../../fixtures/released-0.35.3/library.json", import.meta.url)
     const released: SavedDevice = JSON.parse(readFileSync(fixture, "utf8"))
