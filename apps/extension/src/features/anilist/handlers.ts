@@ -174,8 +174,9 @@ const warnOfRemoval = (error: unknown) => console.warn("[StoryHoard] AniList rem
 
 // Deletes the list entry of a title that was removed here, unless another copy of the series is still there or the
 // title is back by now. One just added has no AniList id yet, so it goes by its id here, the address of its series, which
-// can have named it otherwise before, and its name. An entry that AniList refuses to look up or delete counts as done: it
-// would refuse again.
+// can have named it otherwise before, and its name. It is given the id then: without one, a second removal before the next
+// sync would leave the entry there. An entry that AniList refuses to look up or delete counts as done: it would refuse
+// again.
 async function deleteEntry(anilistId: number, removed: RemovedTitle, token: string): Promise<void> {
     const seriesAt = ({ mangaUrl = "" }: RemovedTitle) => chapterAddressKey(withoutIssue(mangaUrl.split("/")).join("/"))
     const address = seriesAt(removed)
@@ -183,9 +184,11 @@ async function deleteEntry(anilistId: number, removed: RemovedTitle, token: stri
     let isHere = false
     try {
         const { id, isNamed } = await getLeavingEntry(token, anilistId)
-        isHere = (await db.manga.toArray()).some(m =>
+        const here = (await db.manga.toArray()).filter(m =>
             m.anilistId === undefined ? isBack(m) || isNamed(m.title) : m.anilistId === anilistId
         )
+        isHere = here.length > 0
+        for (const m of here) if (m.anilistId === undefined) await setAnilistId(m.id, anilistId)
         if (id !== undefined && !isHere) await deleteMediaListEntry(token, id)
     } catch (error) {
         if (problemOf(error)) throw error

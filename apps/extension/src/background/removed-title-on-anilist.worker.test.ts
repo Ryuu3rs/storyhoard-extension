@@ -381,6 +381,29 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
         })
     })
 
+    // The one added again has no AniList id of its own before a sync looks it up.
+    it.each([
+        ["the same site", "demo", "Title 1"],
+        ["another site", "other", "Title 1"],
+        ["another site, which has another of its names", "other", "Der Erste Titel!"]
+    ])("goes when it is added again from %s and removed once more", async (_what, site, name) => {
+        const worker = await start(await linked(2))
+        aniList.otherNames.set(1, "Der erste Titel")
+        accountIs = "down"
+        await remove(worker, 1)
+        await quiet()
+        await add(worker, 1, site, name)
+        accountIs = "up"
+        await accountAlarm(worker)
+        await quiet()
+        expect([...list.keys()]).toEqual([1, 2])
+        await worker.ask({ type: "library:remove", mangaId: `${site}:manga:t1` })
+        await quiet()
+        await accountAlarm(worker)
+        await quiet()
+        expect([...list.keys()]).toEqual([2])
+    })
+
     // Releases up to 0.35.3 named a title after the folder of its chapters, which every series of a site can have. Read
     // again it is named after its series, and AniList may know that by another name than the site.
     describe.each(HOSTS)("under the name 0.35.3 gave it on %s", host => {
