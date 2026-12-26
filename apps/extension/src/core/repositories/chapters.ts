@@ -214,7 +214,7 @@ export async function fixupDanglingChapterIds(
 // opening chapter 12 never opens the other page.
 async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> {
     const stored = await db.chapters.get(visited.id)
-    return stored && isPlainerAddress(stored.url, visited.url, visited.sortKey)
+    return stored?.sourceId === visited.sourceId && isPlainerAddress(stored.url, visited.url, visited.sortKey)
         ? { ...visited, url: stored.url }
         : visited
 }

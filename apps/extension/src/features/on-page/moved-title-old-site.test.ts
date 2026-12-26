@@ -444,6 +444,22 @@ describe("a title moved to a site that lacks chapters that were read", () => {
         expect(before).toContainEqual(["completed", 6])
         expect(await readingsOf(ID)).toEqual(before)
     })
+    it("has the address of the site it is on for a chapter whose page neither site could be read on", async () => {
+        for (const id of [OLD_ID, NEW_ID]) {
+            const site = adapter({ id, hosts: [id], blocked: true })
+            site.listChapters = async () => (id === NEW_ID ? listing(NEW_ID, newCh, [6, 8, 10]) : []) as never
+            site.match = url =>
+                url.hostname === id ? (url.pathname.includes("/chapter-") ? "chapter" : "manga") : "none"
+            site.parseMangaUrl = url => ({ sourceMangaId: "demo-title", mangaUrl: `${url.origin}/manga/demo-title` })
+            sourceRegistry.unregister(id)
+            sourceRegistry.register(site)
+        }
+        await captureChapter(oldCh(12))
+        const there = `${newCh(12)}-50-lanterns`
+        await captureChapter(there)
+        const rows = (await db.chapters.where("mangaId").equals(ID).toArray()).filter(row => row.sortKey === 12)
+        expect(rows.filter(row => row.sourceId === NEW_ID).map(row => row.url)).toEqual([there])
+    })
     // A title takes the id of the site it is on when that site is followed, or when its series has another name there.
     describe.each([
         ["the site is followed", `detected:${NEW_ID}`, false],
