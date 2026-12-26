@@ -24,6 +24,7 @@ import {
     openedUnder,
     takeListEnd
 } from "./titles"
+import { touchedMark } from "./title-fields"
 import {
     isVisitRow,
     chapterAddressKey,
@@ -499,7 +500,12 @@ export async function linkMangaToUrl(
         [mangaId],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, async () => {
-                await db.manga.update(mangaId, { ...mangaPatch, latestWas: undefined })
+                const imported = (await db.manga.get(mangaId))?.imported
+                await db.manga.update(mangaId, {
+                    ...mangaPatch,
+                    latestWas: undefined,
+                    ...(imported ? { imported: touchedMark(imported) } : {})
+                })
                 await db.sourceLinks.put(sourceLink)
             }),
         ["sourceLinks"]
@@ -1631,7 +1637,9 @@ export async function trackExternalChapter(input: {
                 !isOtherPart(c, url) &&
                 !isWholeBesidePart(c, { url, sortKey: number }, stored)
         )
-        const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
+        // An earlier visit to this page may be filed under the id the title had before it moved.
+        const visit = stored.find(c => c.url === url && c.id.endsWith(`:ext:${chapterKey}`))
+        const chapterId = listed.length === 1 ? listed[0]!.id : (visit?.id ?? `${manga.id}:ext:${chapterKey}`)
         if (listed.length !== 1) {
             const row: ChapterRecord = {
                 id: chapterId,

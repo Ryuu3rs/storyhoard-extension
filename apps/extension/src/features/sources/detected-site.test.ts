@@ -323,3 +323,28 @@ describe("a visit and an observed list derive one number from one address", () =
         expect(rows.map(row => row.sortKey)).toEqual([visit])
     })
 })
+
+describe("the title a chapter behind a folder of its series is filed under", () => {
+    // Where the number stands alone behind the volume, each volume is a title, as releases up to 0.35.3 have it.
+    it.each([
+        ["/manga/lantern/volume-2/3", "lantern-volume-2", "/manga/lantern/volume-2"],
+        ["/manga/lantern/Vol.2/3", "lantern-vol.2", "/manga/lantern/Vol.2"],
+        ["/manga/lantern/volume-2/chapter/3", "lantern-volume-2", "/manga/lantern/volume-2"],
+        ["/lantern/volume-2-chapter-3", "lantern-volume-2", "/lantern/volume-2"],
+        ["/read/lantern/en/volume-2/3", "lantern-volume-2", "/read/lantern/en/volume-2"],
+        ["/read/lantern/en/2/3", "lantern-volume-2", "/read/lantern/en/2"],
+        ["/manga/lantern/season-2/volume-1/3", "lantern-season-2-volume-1", "/manga/lantern/season-2/volume-1"],
+        ["/manga/lantern/season-2/3", "lantern-season-2", "/manga/lantern/season-2"],
+        ["/manga/lantern/volume-2/chapter-3", "lantern", "/manga/lantern"],
+        ["/manga/lantern/volume-2-chapter-3", "lantern", "/manga/lantern"],
+        ["/reader/lantern/volume-2/c3", "lantern", "/reader/lantern"],
+        ["/read/lantern/en/chapter-3", "lantern", "/read/lantern/en"],
+        ["/manga/volume-2/chapter-3", "volume-2", "/manga/volume-2"]
+    ])("%s is of %s", (path, sourceMangaId, mangaUrl) => {
+        const { ownerOf, ...found } = page(`https://reader.example${path}`)
+        expect(found).toMatchObject({ sourceMangaId, mangaUrl: `https://reader.example${mangaUrl}` })
+        expect(ownerOf(u(`https://reader.example${path.replace(/\d+$/, "9")}`))).toBe(sourceMangaId)
+        const other = path.replace(/lantern/, "harbor")
+        if (other !== path) expect(ownerOf(u(`https://reader.example${other}`))).not.toBe(sourceMangaId)
+    })
+})

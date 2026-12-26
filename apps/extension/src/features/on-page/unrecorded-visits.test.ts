@@ -123,6 +123,19 @@ describe("what outlasts the worker", () => {
         expect((await (await freshWorker()).takeVisit(1, PAGE))?.()).toBe(false)
     })
 
+    it("goes on when a tab whose title was removed goes to an address of any length", async () => {
+        const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, PAGE, false)
+        await noteTitlesRemoved([TITLE])
+        for (const folder of ["/a", "/en", "/volume-1", "/1"]) {
+            const long = `https://reader.example/manga${folder.repeat(20_000)}/86/3`
+            await noteVisit(1, long, false)
+            expect((await takeVisit(1, long))?.()).toBe(true)
+            await noteVisit(1, PAGE, false)
+            await noteTitlesRemoved([TITLE])
+        }
+    })
+
     it("is the tab, page, order and two flags, without query or fragment, until the tab leaves or closes", async () => {
         const { forgetVisit, noteTitlesRemoved, noteVisit } = await freshWorker()
         const order = expect.any(Number)
@@ -248,6 +261,11 @@ describe("a tab that changes while a removal looks its title up", () => {
     it("keeps the page it moved on to", async () => {
         const worker = await removedWhile(({ noteVisit }) => noteVisit(1, NEXT, false))
         expect((await worker.takeVisit(1, NEXT))?.()).toBe(true)
+    })
+
+    it("may not add the title from the next page of that chapter", async () => {
+        const worker = await removedWhile(({ noteVisit }) => noteVisit(1, `${PAGE}/2`, false))
+        expect((await worker.takeVisit(1, `${PAGE}/2`))?.()).toBe(false)
     })
 
     it("is not kept once it closed", async () => {
@@ -523,6 +541,7 @@ describe("the right of every open page", () => {
         `https://reader.example/manga/${slug}/1?ch=3`,
         `https://reader.example/manga/${slug}/1?ch=4`
     ]
+    const chapterOf = (url: string) => url.replace(/(\/chapter-\d).*/, "$1")
 
     it.each(Array.from({ length: 60 }, (_, i) => i + 1))("holds in random order %i", async seed => {
         const next = random(seed * 7919)
@@ -547,8 +566,17 @@ describe("the right of every open page", () => {
                 const id = pick([1, 2, 3])
                 const slug = pick(SLUGS)
                 const url = pick(pagesOf(slug))
-                if (tabs.get(id)?.url !== url) tabs.set(id, { slug, url, removed: false })
+                const tab = tabs.get(id)
+                if (tab && chapterOf(tab.url) === url) tab.url = url
+                else if (tab?.url !== url) tabs.set(id, { slug, url, removed: false })
                 tell(id)
+            },
+            // Another page of the chapter: the same visit, as far as the title goes.
+            turn: () => {
+                const [id, tab] = pick([...tabs].filter(([, { url }]) => url.includes("/chapter-"))) ?? []
+                if (!tab) return
+                tab.url = chapterOf(tab.url) + pick(["", "/1", "/2", "/page/3", "/page-4"])
+                tell(id!)
             },
             scroll: () => tabs.size > 0 && tell(pick([...tabs.keys()]), `#p${steps.length}`),
             leave: () => {
@@ -581,7 +609,7 @@ describe("the right of every open page", () => {
         }
         const names = Object.keys(DOES)
         for (let i = 0; i < 30; i++) {
-            const step = pick(["open", "open", "scroll", "scroll", "remove", ...names])
+            const step = pick(["open", "open", "scroll", "scroll", "turn", "remove", ...names])
             steps.push(step)
             await DOES[step]!()
             if (next() < 0.4) await finish()
@@ -590,6 +618,104 @@ describe("the right of every open page", () => {
         const rights = []
         for (const [id, { url }] of tabs) rights.push([id, url, (await worker.visitMayAdd(id, url))()])
         expect(rights, steps.join(", ")).toEqual([...tabs].map(([id, { url, removed }]) => [id, url, !removed]))
+    })
+})
+
+describe("a tab the browser gives another number", () => {
+    const elsewhere = { id: "shelf.example:manga:demo" }
+    it.each([
+        ["with a mark of its own", true],
+        ["that has none", false]
+    ])("%s still may not add a title removed after the tabs were listed", async (_what, noted) => {
+        openTabs = [{ id: 1, url: PAGE }]
+        const { moveVisit, noteTitlesRemoved, noteVisit, tabListing, takeVisit } = await freshWorker()
+        if (noted) await noteVisit(1, PAGE, false)
+        const listing = tabListing()
+        await noteTitlesRemoved([elsewhere], listing)
+        openTabs = [{ id: 2, url: PAGE }]
+        await moveVisit(1, 2)
+        await noteTitlesRemoved([TITLE], listing)
+        await noteVisit(2, `${PAGE}#p4`, false)
+        expect((await takeVisit(2, `${PAGE}#p4`))?.() ?? false).toBe(false)
+        expect(await takeVisit(1, PAGE)).toBeUndefined()
+    })
+
+    it("keeps its visit, also across numbers and a stopped worker", async () => {
+        const first = await freshWorker()
+        await first.noteVisit(1, PAGE, false)
+        await first.moveVisit(1, 2)
+        await first.moveVisit(2, 3)
+        const { takeVisit } = await freshWorker()
+        expect(await takeVisit(1, PAGE)).toBeUndefined()
+        expect(await takeVisit(2, PAGE)).toBeUndefined()
+        expect((await takeVisit(3, PAGE))?.()).toBe(true)
+    })
+})
+
+describe("a page the browser tells of while it lists the tabs", () => {
+    const OTHER_TITLE = { id: "reader.example:manga:other-title" }
+    // The tab went from PAGE to OTHER; the list is from before that, or the event from before the list.
+    async function toldWhileListed(title: { id: string }, landsOn: string) {
+        const { noteTitlesRemoved, noteVisit, tabChange, tabListing, takeVisit } = await freshWorker()
+        let told: ReturnType<typeof tabChange> | undefined
+        vi.mocked(fakeBrowser.tabs.query).mockImplementationOnce((async () => {
+            told = tabChange(1, OTHER)
+            return [{ id: 1, url: PAGE }]
+        }) as never)
+        const listing = tabListing()
+        await noteTitlesRemoved([{ id: "shelf.example:manga:demo" }], listing)
+        await noteTitlesRemoved([title], listing)
+        await noteVisit(1, landsOn, false, landsOn === OTHER ? told : tabChange(1, landsOn))
+        return (await takeVisit(1, landsOn))?.() ?? false
+    }
+
+    it("counts as open, and so does the one in the list", async () => {
+        expect(await toldWhileListed(OTHER_TITLE, OTHER)).toBe(false)
+        expect(await toldWhileListed(TITLE, PAGE)).toBe(false)
+    })
+
+    it("may still add its title when another was removed", async () => {
+        expect(await toldWhileListed(TITLE, OTHER)).toBe(true)
+        expect(await toldWhileListed(OTHER_TITLE, PAGE)).toBe(true)
+    })
+})
+
+describe("a page the reader left and came back to before the worker handled either", () => {
+    async function leftAndBack(removedAfter: boolean) {
+        const before = await freshWorker()
+        await before.noteVisit(1, PAGE, false)
+        await before.noteTitlesRemoved([TITLE])
+        const { noteTitlesRemoved, noteVisit, tabChange, takeVisit } = await freshWorker()
+        await new Promise(resolve => setTimeout(resolve, 5))
+        tabChange(1, PAGE)
+        const left = tabChange(1, NEXT)
+        const back = tabChange(1, PAGE)
+        const turned = tabChange(1, `${PAGE}#p2`)
+        if (removedAfter) await noteTitlesRemoved([TITLE])
+        await noteVisit(1, NEXT, false, left)
+        await noteVisit(1, PAGE, false, back)
+        await noteVisit(1, `${PAGE}#p2`, false, turned)
+        return (await takeVisit(1, PAGE))?.() ?? false
+    }
+
+    it("is a new visit, which may add a title removed before it", async () => {
+        expect(await leftAndBack(false)).toBe(true)
+    })
+
+    it("may not add a title removed after it came back", async () => {
+        expect(await leftAndBack(true)).toBe(false)
+    })
+
+    it("counts from when it was opened, not from when the tab before it closed", async () => {
+        const { forgetVisit, noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, PAGE, false)
+        await noteTitlesRemoved([TITLE])
+        await forgetVisit(1)
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 3_600_000)
+        await noteVisit(1, PAGE, false)
+        clock.mockRestore()
+        await noteTitlesRemoved([TITLE])
+        expect((await takeVisit(1, PAGE))?.()).toBe(false)
     })
 })
 
@@ -624,6 +750,43 @@ describe("a removed title and a page opened before", () => {
         await noteVisit(1, PAGE, false)
         await noteTitlesRemoved([title])
         expect((await takeVisit(1, PAGE))?.()).toBe(mayAdd)
+    })
+
+    // Every series of a site can have a folder of that name, which releases up to 0.35.3 took for its series.
+    const season = (series: string) => address(`/manga/${series}/season-2`)
+    it.each([
+        ["by its series", { id: "reader.example:manga:demo-title-season-2" }, false],
+        ["by that folder", { id: "reader.example:manga:season-2", mangaUrl: season("demo-title") }, false],
+        ["by that folder, its address unknown", { id: "reader.example:manga:season-2" }, false],
+        [
+            "by that folder, known only by its last link",
+            { id: "reader.example:manga:season-2", lastReadChapterUrl: `${season("demo-title")}/chapter-1` },
+            false
+        ],
+        ["for another season", { id: "reader.example:manga:demo-title-season-3" }, true],
+        ["by that folder of another series", { id: "reader.example:manga:season-2", mangaUrl: season("other") }, true],
+        ["for another series", { id: "reader.example:manga:other-season-2", mangaUrl: season("other") }, true]
+    ])("decide for a season by the series it is of, the title named %s", async (_what, title, mayAdd) => {
+        const page = `${season("demo-title")}/chapter-2`
+        const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, page, false)
+        await noteTitlesRemoved([title])
+        expect((await takeVisit(1, page))?.()).toBe(mayAdd)
+    })
+
+    it.each([
+        ["its season", "season-2", true],
+        ["its part", "part-2", true],
+        ["it, read in one language", "en", false]
+    ])("keep a page of a series apart from %s", async (_what, folder, mayAdd) => {
+        const page = address("/manga/demo-title/chapter-2")
+        const mangaUrl = address(`/manga/demo-title/${folder}`)
+        const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, page, false)
+        await noteTitlesRemoved([
+            { id: `reader.example:manga:${folder}`, mangaUrl, lastReadChapterUrl: `${mangaUrl}/chapter-3` }
+        ])
+        expect((await takeVisit(1, page))?.()).toBe(mayAdd)
     })
 
     it.each([

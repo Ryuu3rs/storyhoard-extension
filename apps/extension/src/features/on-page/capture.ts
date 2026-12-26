@@ -1,5 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { stripSlugHash } from "@amr/source-engine"
+import { isBehindSeries, nameOfPiece, stripSlugHash } from "@amr/source-engine"
 import {
     SourceChallengeError,
     SourceRequestError,
@@ -54,16 +54,19 @@ import { whileBusy } from "../self-update"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
 import { nameAsOnceCut, seriesNameFromPage, type PageNameSignals } from "./series-name"
+import { removalsHeard } from "./unrecorded-visits"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
 // (e.g. rapid navigation events or the same URL from multiple listener paths).
 const capturingUrls = new Map<string, { mayAdd: () => boolean; done: Promise<unknown> }>()
 
-// A page turn in a reader that keeps the page in its address is the same chapter, so it costs no request
-// until this wait has passed. A chapter that failed gets a shorter wait, so a page that recovers still counts.
+// A page turn in a reader that keeps the page in its address is the same chapter, so it costs no request and writes no
+// second row until this wait has passed, whichever page was opened first. A chapter that failed gets a shorter wait, so
+// a page that recovers still counts. It ends when a title is removed, as another visit can bring that one back, and holds
+// back no visit that may add its title after one that may not.
 const PAGE_TURN_WAIT_MS = 10 * 60_000
 const FAILED_PAGE_TURN_WAIT_MS = 60_000
-const pageTurnWaitUntil = new Map<string, number>()
+const pageTurnWaits = new Map<string, { until: number; mayAdd: boolean; removals: number }>()
 
 // Captures under way, and the series page reads a visit starts without waiting for them, for the title and cover.
 const backgroundWork = new Set<Promise<void>>()
@@ -81,11 +84,11 @@ export async function backgroundWorkSettled(): Promise<void> {
     while (backgroundWork.size > 0) await Promise.allSettled([...backgroundWork])
 }
 
-function isPageTurnWaiting(chapterUrl: string): boolean {
-    const until = pageTurnWaitUntil.get(chapterUrl)
-    if (until === undefined) return false
-    if (until > Date.now()) return true
-    pageTurnWaitUntil.delete(chapterUrl)
+function isPageTurnWaiting(chapterUrl: string, mayAdd: boolean): boolean {
+    const wait = pageTurnWaits.get(chapterUrl)
+    if (!wait) return false
+    if (wait.until > Date.now() && wait.removals === removalsHeard()) return wait.mayAdd || !mayAdd
+    pageTurnWaits.delete(chapterUrl)
     return false
 }
 
@@ -96,24 +99,25 @@ export async function captureChapter(rawUrl: string, mayAdd: () => boolean = () 
     // page number comes off first: the site reads the chapter's address, not one page of it.
     const pageless = chapterUrlWithoutPage(rawUrl)
     const chapterUrl = readByItsOwnSource(pageless) ? pageless : sourceAddressFor(pageless)
-    const isPageTurn = pageless !== rawUrl
-    if (isPageTurn && isPageTurnWaiting(chapterUrl)) return { supported: true as const, added: false as const }
+    const isPageTurn = new URL(chapterUrl).pathname !== new URL(rawUrl).pathname
+    if (isPageTurn && isPageTurnWaiting(chapterUrl, mayAdd()))
+        return { supported: true as const, added: false as const }
     let running = capturingUrls.get(chapterUrl)
     while (running) {
         if (running.mayAdd() || !mayAdd()) return { supported: true as const, added: false as const }
         await running.done.catch(() => undefined)
         running = capturingUrls.get(chapterUrl)
     }
+    const removals = removalsHeard()
     const capture = doCaptureChapter(chapterUrl, mayAdd)
     capturingUrls.set(chapterUrl, { mayAdd, done: capture })
     try {
         inBackground(capture.then(() => undefined))
         const result = await capture
-        if (isPageTurn) {
-            pageTurnWaitUntil.set(
-                chapterUrl,
-                Date.now() + (result.supported && result.added ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS)
-            )
+        const isRecorded = result.supported && result.added
+        if (isPageTurn || isRecorded) {
+            const until = Date.now() + (isRecorded ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS)
+            pageTurnWaits.set(chapterUrl, { until, mayAdd: mayAdd(), removals })
         }
         return result
     } finally {
@@ -243,7 +247,8 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
             !tracked.onAnotherSite &&
             (tracked.created || isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId))
         ) {
-            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId))
+            const name = tracked.created ? tracked.title : undefined
+            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId, name))
         }
         await flashAddedBadge()
         return { supported: true as const, added: true as const, external: true as const, title: tracked.title }
@@ -588,6 +593,8 @@ export function isPlaceholderTitle(title: string, sourceMangaId: string): boolea
     if (slug.length === 0) return false
     const own = loose(title)
     if (own === slug || own === loose(stripSlugHash(decodedSlug(sourceMangaId)))) return true
+    // Releases up to 0.35.3 named a series after the volume or language behind it: "Volume 4", "En".
+    if (isBehindSeries(own.replaceAll(" ", "-"))) return true
     // Older Webtoons rows were named from the title_no key: "Title No:5656".
     const squash = (value: string): string => value.toLocaleLowerCase("en").replace(/[^\p{L}\p{N}]+/gu, "")
     return squash(title) === `titleno${squash(sourceMangaId)}`
@@ -604,7 +611,9 @@ function decodedSlug(slug: string): string {
 export async function refreshExternalMangaMetadata(
     sourceId: string,
     mangaInfo: { sourceMangaId: string; mangaUrl: string },
-    mangaId: string
+    mangaId: string,
+    // The name a new title got from its address alone, which can be a folder of the site ("Drama").
+    addressName?: string
 ): Promise<void> {
     try {
         const meta = await resolveMangaMetadata({
@@ -621,7 +630,8 @@ export async function refreshExternalMangaMetadata(
         // The stored title is read again first: the reader's own page may have named it while
         // the series page was being fetched, and that name is not traded for this one.
         const stored = await db.manga.get(mangaId)
-        const storedIsPlaceholder = !stored || isPlaceholderTitle(stored.title, mangaInfo.sourceMangaId)
+        const storedIsPlaceholder =
+            !stored || stored.title === addressName || isPlaceholderTitle(stored.title, mangaInfo.sourceMangaId)
         if (meta.title && !isSlugLikeTitle(meta.title) && storedIsPlaceholder) {
             details.name = {
                 title: meta.title,
@@ -732,7 +742,7 @@ export async function nameTitleFromPage(input: {
     if (!signals) return { outcome: "unread" }
     const shown = seriesNameFromPage(signals, { slug: input.sourceMangaId, host: pageUrl.hostname })
     if (!shown) return { outcome: "unread" }
-    const name = (await storedCutName(shown, input)) ?? shown
+    const name = nameOfPiece((await storedCutName(shown, input)) ?? shown, stored.mangaUrl)
     const sameName = (a: string, b: string): boolean =>
         a.toLocaleLowerCase("en").replace(/\s+/g, " ") === b.toLocaleLowerCase("en").replace(/\s+/g, " ")
     const renamed = await db.transaction("rw", db.manga, async () => {

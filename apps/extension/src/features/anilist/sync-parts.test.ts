@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { LibraryManga } from "../../core/db/database"
-import { FakeAniList, refused, type AniListRequest } from "../../test-support/fake-anilist"
+import { FakeAniList, refused, type AniListRequest, type Entry } from "../../test-support/fake-anilist"
 
 // The AniList sync against an AniList that keeps a list per account, through the real handlers, settings store, title
 // writes and alarms. The browser stops the background about half a minute after it woke, wherever the sync is then;
@@ -1217,6 +1217,49 @@ describe("with statuses going both ways, the side changed last wins and stays", 
         }
     )
 
+    // AniList only says when an entry was changed, not what: that shows in the rest of it. A device that saw Reading
+    // before and sees it again after a pause here may not have seen what was there in between.
+    describe("what was changed on AniList after a change here that was not sent yet", () => {
+        type Change = (list: Map<number, Entry>) => void
+        const LAST_SYNC: [what: string, there: [progress: number, status: string], row: LibraryManga][] = [
+            ["changed nothing", [11, "CURRENT"], title(1)],
+            ["sent the number", [5, "CURRENT"], title(1)],
+            ["sent Reading", [11, "PAUSED"], title(1, { readingStatusUpdatedAt: START - 8 * HOUR })]
+        ]
+        const THERE: [what: string, change: Change, stays: "there" | "here"][] = [
+            [
+                "the status, set to another one and back",
+                list => ["DROPPED", "CURRENT"].forEach(status => aniList.change(list, 1, { status })),
+                "there"
+            ],
+            ["a score", list => aniList.change(list, 1, { score: 8 }), "here"],
+            ["a number", list => aniList.change(list, 1, { progress: 15 }), "here"],
+            ["nothing", () => undefined, "here"]
+        ]
+        const cases = LAST_SYNC.flatMap(([last, there, row]) =>
+            THERE.flatMap(([what, change, stays]) =>
+                (["paused", "dropped"] as const).map(put => ({ last, there, row, what, change, stays, put }))
+            )
+        )
+        it.each(cases)("$put here, $what there, the last sync $last", async ({ there, row, change, stays, put }) => {
+            const { background, list, nextSync } = await given(BOTH, [row], [[1, ...there]])
+            await background.runAniListSync()
+            expect(list.get(1)).toMatchObject({ progress: 11, status: "CURRENT" })
+            pass(HOUR)
+            await background.ask("library:status", { mangaId: ID, status: put })
+            pass(HOUR)
+            change(list)
+
+            for (let i = 0; i < 3; i++) {
+                await nextSync()
+                const { readingStatus } = (await background.db.manga.get(ID))!
+                expect({ here: readingStatus, there: list.get(1)?.status }, `sync ${i + 1} after it`).toEqual(
+                    stays === "there" ? { here: undefined, there: "CURRENT" } : { here: put, there: put.toUpperCase() }
+                )
+            }
+        })
+    })
+
     // An entry has one time for all that is in it, and every number sent there moves it. None of these may be taken for
     // a status the reader chose there after what they did here.
     describe("a number that was sent is no status chosen there", () => {
@@ -1436,6 +1479,134 @@ describe("with statuses going both ways, the side changed last wins and stays", 
     })
 })
 
+// The reader added the same series from two sites and did not merge them: two titles here, one entry on AniList.
+describe("a series that is here twice has the status there that its copies would have as one title", () => {
+    const COPIES = [title(1), title(2, { anilistId: 1 })] as const
+    const MODES = [
+        { ways: "only sent", settings: { statusPush: true } },
+        { ways: "going both ways", settings: BOTH }
+    ]
+    type Status = LibraryManga["readingStatus"]
+    const thereAs = (status: Status) => status?.toUpperCase() ?? "CURRENT"
+    const set = (background: Background, { id }: LibraryManga, status: Status) =>
+        background.ask("library:status", { mangaId: id, status: status ?? null })
+
+    const CHANGES: [both: Status, then: Status][] = [
+        ["paused", undefined],
+        ["dropped", undefined],
+        ["paused", "dropped"],
+        ["dropped", "paused"],
+        [undefined, "paused"]
+    ]
+    const cases = MODES.flatMap(mode =>
+        CHANGES.flatMap(([both, then]) =>
+            COPIES.map(copy => ({
+                ...mode,
+                what: `both ${both ?? "reading"}, then ${copy.title} ${then ?? "reading"}`,
+                both,
+                then,
+                copy
+            }))
+        )
+    )
+    it.each(cases)("$what, statuses $ways", async ({ settings, both, then, copy }) => {
+        const { background, list, nextSync } = await given(settings, [...COPIES], [[1, 12]])
+        for (const each of COPIES) await set(background, each, both)
+        await nextSync()
+        await set(background, copy, then)
+
+        const before = aniList.saved.length
+        for (let i = 1; i <= 5; i++) {
+            await nextSync()
+            expect(list.get(1)?.status, `sync ${i} after it`).toBe(thereAs(then))
+        }
+        expect(aniList.saved.length - before, "one change is sent, and nothing after it").toBe(1)
+    })
+    it.each(
+        MODES.flatMap(mode =>
+            (["paused", "dropped"] as const).flatMap(put =>
+                [true, false].map(sent => ({ ...mode, put, sent, when: sent ? "after" : "before" }))
+            )
+        )
+    )(
+        "one $put, then the other read on $when that was sent: Reading, statuses $ways",
+        async ({ settings, put, sent }) => {
+            const { background, list, nextSync } = await given(settings, [...COPIES], [[1, 12]])
+            await set(background, COPIES[0], put)
+            if (sent) await nextSync()
+            expect(list.get(1)?.status).toBe(sent ? thereAs(put) : "CURRENT")
+            pass(HOUR)
+            await background.titles.setChapterNumbers(COPIES[1].id, { lastReadChapterNumber: 15 }, true)
+            for (let i = 1; i <= 4; i++) {
+                await nextSync()
+                expect(list.get(1), `sync ${i} after it`).toMatchObject({ status: "CURRENT", progress: 15 })
+            }
+
+            await set(background, COPIES[0], put)
+            for (let i = 1; i <= 4; i++) {
+                await nextSync()
+                expect(list.get(1), `sync ${i} after it was ${put} again`).toMatchObject({ status: thereAs(put) })
+            }
+        }
+    )
+
+    it.each(MODES)("a plan to read one says nothing once the other was read, statuses $ways", async ({ settings }) => {
+        const ended = { status: "completed", lastReadChapterNumber: 50, latestChapterNumber: 50 } as const
+        for (const [read, there] of [
+            [title(1, ended), "COMPLETED"],
+            [title(1), "CURRENT"]
+        ] as const) {
+            const planned = unread(title(2, { anilistId: 1, lastReadAt: undefined as never }))
+            const { background, list, nextSync } = await given(settings, [read, planned], [[1, 50, there]])
+            await set(background, planned, "planning")
+            const before = aniList.saved.length
+            for (let i = 1; i <= 4; i++) {
+                await nextSync()
+                expect(list.get(1)?.status, `sync ${i} after it`).toBe(there)
+            }
+            expect(aniList.saved.length).toBe(before)
+        }
+    })
+
+    it.each(["PAUSED", "DROPPED"])("%s set on AniList stays, although both were read since", async there => {
+        for (const settings of [{ statusPush: true }, BOTH]) {
+            const { list, nextSync } = await given(settings, [...COPIES], [[1, 12, there]])
+            for (let i = 1; i <= 4; i++) {
+                await nextSync()
+                expect(list.get(1)?.status, `sync ${i}`).toBe(there)
+            }
+        }
+    })
+    const SEEDS = Array.from({ length: 12 }, (_, i) => i + 1)
+    it.each(MODES.flatMap(mode => SEEDS.map(seed => ({ ...mode, seed }))))(
+        "whatever is changed on either, and whenever it syncs, statuses $ways (seed $seed)",
+        async ({ settings, seed }) => {
+            let state = seed * 7919
+            const random = (below: number) => (state = (state * 48_271) % 2_147_483_647) % below
+            const { background, list, nextSync } = await given(settings, [...COPIES], [[1, 12]])
+            let last: Status
+            for (let i = 0; i < 12; i++) {
+                pass((1 + random(50)) * MINUTE)
+                if (random(3) === 0) await nextSync()
+                const copy = COPIES[random(2)]!
+                if (random(4) === 0) {
+                    last = undefined
+                    await background.titles.setChapterNumbers(copy.id, { lastReadChapterNumber: 20 + i }, true)
+                } else {
+                    last = ([undefined, "paused", "dropped"] as const)[random(3)]
+                    await set(background, copy, last)
+                }
+            }
+            await nextSync()
+            const saved = aniList.saved.length
+            for (let i = 0; i < 4; i++) {
+                expect(list.get(1)?.status, `sync ${i + 1} after it`).toBe(thereAs(last))
+                await nextSync()
+            }
+            expect(aniList.saved.length, "nothing more is sent").toBe(saved)
+        }
+    )
+})
 describe("linking another AniList account", () => {
     const library = [1, 2, 3].map(n => title(n))
     const statuses = async (background: Background) => (await background.db.manga.toArray()).map(m => m.readingStatus)

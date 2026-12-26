@@ -122,7 +122,7 @@ const LISTENER_STEPS: [string, string][] = [
 ]
 
 // Events added by steps late in startup: still registered after an earlier step failed.
-const LATE_EVENTS = ["alarms.onAlarm", "tabs.onRemoved", "runtime.onStartup"]
+const LATE_EVENTS = ["alarms.onAlarm", "tabs.onRemoved", "tabs.onReplaced", "runtime.onStartup"]
 
 describe("worker startup survives a failing step", { timeout: 60_000 }, () => {
     it.each(MODULE_STEPS)("%s throwing still answers pages", async (step, path, name) => {

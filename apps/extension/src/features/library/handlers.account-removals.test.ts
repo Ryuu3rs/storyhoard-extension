@@ -124,10 +124,10 @@ describe("titles a library action removes here are removed from the account", ()
             ctx
         )
         expect(await db.manga.get(loser.id)).toBeUndefined()
-        expect(await db.syncShadow.get(loser.id)).toBeUndefined()
         expect(await getTombstoneMoves()).toEqual({ [loser.id]: primary.id })
 
         expect((await runAccountSync()).syncProblem).toBeUndefined()
+        expect(await db.syncShadow.get(loser.id)).toBeUndefined()
         expect(deletesSent()).toEqual([loser.id])
         expect(await getTombstones()).toEqual({})
     })
@@ -167,9 +167,9 @@ describe("titles a library action removes here are removed from the account", ()
         )) as { merged: number }
         expect(result.merged).toBe(1)
         expect(await db.manga.get(loserId)).toBeUndefined()
-        expect(await db.syncShadow.get(loserId)).toBeUndefined()
 
         expect((await runAccountSync()).syncProblem).toBeUndefined()
+        expect(await db.syncShadow.get(loserId)).toBeUndefined()
         expect(sent).toContainEqual(expect.objectContaining({ clientId: "demo:manga:foo" }))
         expect(deletesSent()).toEqual([loserId])
     })
@@ -220,9 +220,9 @@ describe("titles a library action removes here are removed from the account", ()
             ctx
         )
         expect(await db.manga.get(oldId)).toBeUndefined()
-        expect(await db.syncShadow.get(oldId)).toBeUndefined()
 
         expect((await runAccountSync()).syncProblem).toBeUndefined()
+        expect(await db.syncShadow.get(oldId)).toBeUndefined()
         expect(sent).toContainEqual(expect.objectContaining({ clientId: newId }))
         expect(deletesSent()).toEqual([oldId])
     })

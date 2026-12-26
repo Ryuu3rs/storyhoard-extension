@@ -2,6 +2,7 @@ import { looksLikeChapterUrl, looksLikeReaderPage } from "@amr/source-engine"
 import {
     addSourceFromTab,
     captureTabSignals,
+    chapterBesideSeries,
     deriveSeedListOnVisit,
     findSource,
     findUpgradeableSeed,
@@ -9,12 +10,16 @@ import {
     isAddableUrl,
     isInternalTab,
     isInternalUrl,
+    isPostOutsideSeries,
     knownSourceFor,
     learnSiteChapterAddress,
+    linksToItsSeries,
     onSourceDomain,
-    readingSourceFor
+    readingSourceFor,
+    sourceAddressFor
 } from "../sources"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
+import { trackExternalChapter } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, inBackground, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
@@ -193,7 +198,41 @@ async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
     const mayAdd = await takeVisit(tabId, rawUrl)
     // On the chapter's own address: the wait between page turns began when nothing read the site.
     if (mayAdd) void captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd.visit)
-    await injectPanelForTab(tabId, rawUrl)
+    await showSitePanel(tabId, rawUrl)
+}
+
+async function showSitePanel(tabId: number, rawUrl: string): Promise<void> {
+    if (await injectPanelForTab(tabId, rawUrl)) return
+    void recordOnceLinked(tabId, rawUrl, [0, ...RECHECK_DELAYS_MS]).catch(() => {})
+}
+
+// A chapter whose series only its page can tell is recorded once the page shows it, which its script may do late. It is
+// still the same visit then: a title removed meanwhile is not added.
+const recordOnceLinked = (tabId: number, rawUrl: string, delays: readonly number[]): Promise<void> =>
+    onVisit(tabId, rawUrl, async ({ visit }) => {
+        const source = chapterSourceOf(rawUrl)
+        const url = new URL(sourceAddressFor(rawUrl))
+        if (!source || !(await isPostOutsideSeries(source, url))) return
+        for (const delay of delays) {
+            if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay))
+            if (!(await linksToItsSeries(source, url, tabId))) continue
+            void captureVisit(rawUrl, visit)
+            await injectPanelForTab(tabId, rawUrl)
+            return
+        }
+    })
+
+// A chapter that has the address of a series on its site is recorded once its page shows that it is one.
+async function recordBesideSeries(tabId: number, rawUrl: string, delays: readonly number[]): Promise<void> {
+    if (!looksLikeChapterUrl(rawUrl)) return
+    for (const delay of delays) {
+        if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay))
+        const chapter = await chapterBesideSeries(new URL(rawUrl), tabId)
+        if (!chapter) continue
+        const { markReadOnVisit } = await getSettings()
+        await trackExternalChapter({ ...chapter, completed: markReadOnVisit, createIfMissing: false })
+        return
+    }
 }
 
 // Turning a site on can find dozens of its chapters open, so they are read a few at a time.
@@ -228,7 +267,7 @@ export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; ur
             forgetTab(id)
             await clearAddAvailableBadge(id).catch(() => {})
             captureInTurn(id, url)
-            await injectPanelForTab(id, url).catch(() => {})
+            await showSitePanel(id, url).catch(() => {})
         })
     )
 }
@@ -320,6 +359,7 @@ async function followTab(
                 console.warn("[StoryHoard] Working out a site's chapter list failed", error)
             })
         } else {
+            void recordBesideSeries(tabId, tab.url, [0, ...RECHECK_DELAYS_MS]).catch(() => {})
             await offerAddIfReader(tabId, tab.url)
         }
         return
@@ -330,6 +370,9 @@ async function followTab(
         // new chapter has rendered, as a full load's "complete" event does above.
         if (isChapterOfKnownSource(changeInfo.url)) {
             void nameTitleFromTab(tabId, changeInfo.url, SPA_SETTLE_MS).catch(() => {})
+            void recordOnceLinked(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
+        } else {
+            void recordBesideSeries(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
         }
         await offerAfterSettle(tabId, changeInfo.url)
     }

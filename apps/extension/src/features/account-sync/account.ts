@@ -2,8 +2,13 @@ import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
-import type { LibraryManga } from "../../core/db/database"
+import { detectedSourceIdFor } from "../../core/chapter-urls"
+import { movesOf } from "../../core/repositories/backups"
+import { setTimesBack } from "../../core/repositories/shadows"
+import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
+import { detectedNamesOf } from "../sources"
+import { same } from "./sync-merge"
 
 const TOMBSTONES_KEY = "accountTombstones"
 const TOMBSTONE_MOVES_KEY = "accountTombstoneMoves"
@@ -34,6 +39,10 @@ export type AccountProfile = {
     // Why the last sync did not finish. Cleared by the next one that does.
     // "permission": Firefox has not granted the browsingActivity data permission, so nothing is sent.
     syncProblem?: "suspended" | "failed" | "permission" | undefined
+    // Values the account refused in the last sync, so they are only on this device. The reader is told which.
+    notTaken?: Array<{ title: string; field: string }> | undefined
+    // How many more there were than `notTaken` names.
+    notTakenMore?: number | undefined
     autoSync: boolean
     // The community id last confirmed linked on the site; re-sent only when it changes.
     communityLinkedId?: string
@@ -279,6 +288,53 @@ export async function getMovedTitles(): Promise<Record<string, string>> {
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
 }
 
+// Titles the account shows under another id now. Noted before they move here, so one stopped in between is known.
+export async function noteMovedTitles(moves: readonly (readonly [mangaId: string, to: string])[]): Promise<void> {
+    if (moves.length === 0) return
+    await withTombstoneLock(async () => {
+        await browser.storage.local.set({ [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), moves) })
+    })
+}
+
+// The ids that titles have now, by the ones they had. A page or a reader keeps the one a title had when it was opened.
+// `sameSeries` leaves out the copies that went into another title: only a detected one that is under its site now counts.
+export async function movedIds(
+    mangaIds: readonly string[],
+    { sameSeries = false }: { sameSeries?: boolean } = {}
+): Promise<Map<string, string>> {
+    const now = new Map<string, string>()
+    if (mangaIds.length === 0) return now
+    const here = await db.manga.bulkGet([...mangaIds])
+    const gone = mangaIds.filter((_, i) => !here[i])
+    if (gone.length === 0) return now
+    const moved = await getMovedTitles()
+    for (const id of gone) {
+        const title = (await db.manga.bulkGet([...movesOf(id, moved)])).find(row => row !== undefined)
+        if (title && (!sameSeries || [...detectedIdsOf(title), folderIdOf(title)].includes(id))) now.set(id, title.id)
+    }
+    return now
+}
+
+type Placed = Pick<SyncItem, "sourceMangaId" | "mangaUrl">
+
+// The source a title's site has, or would have, on a device that only detected it.
+export function detectedSiteOf({ mangaUrl }: Placed): string | undefined {
+    return mangaUrl && URL.canParse(mangaUrl) ? detectedSourceIdFor(new URL(mangaUrl).hostname) : undefined
+}
+
+// The ids a title of an added site had, or would have, on a device that only detected its site.
+export function detectedIdsOf(title: Placed, chapters?: readonly (string | null | undefined)[]): string[] {
+    const site = detectedSiteOf(title)
+    return site ? detectedNamesOf(title, chapters).map(name => `${site}:manga:${name}`) : []
+}
+
+// The one releases up to 0.35.3 gave it: the last folder of its address, which can be a season or language that other
+// series of the site have too.
+export function folderIdOf(title: Placed): string | undefined {
+    const site = detectedSiteOf(title)
+    return site && `${site}:manga:${new URL(title.mangaUrl!).pathname.split("/").findLast(Boolean)}`
+}
+
 // A title removed without a move counts as moved no longer. When the list is full the removed ones go first.
 function movedTitlesWith(
     titles: Record<string, string>,
@@ -319,6 +375,16 @@ export async function getTombstones(): Promise<Record<string, number>> {
     return raw && typeof raw === "object" ? (raw as Record<string, number>) : {}
 }
 
+// This device's clock runs `ahead` of the account's (0 when it is right): the times of its titles and parked removals
+// that have not come yet go back.
+export async function setClockBack(ahead: number): Promise<void> {
+    await withTombstoneLock(async () => {
+        const list = await getTombstones()
+        const back = await setTimesBack(ahead, list, (await getAccountProfile()).lastSyncAt)
+        if (!same(back, list)) await browser.storage.local.set({ [TOMBSTONES_KEY]: back })
+    })
+}
+
 // Titles put back here before their removal went out: the account may still hold them, so nothing is removed.
 export async function forgetTombstones(mangaIds: readonly string[]): Promise<void> {
     const list = await getTombstones()
@@ -345,6 +411,9 @@ export async function clearTombstones(pushed: Record<string, number>): Promise<v
         if (changed) await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
     })
 }
+
+export const CLOCKS = ["clientUpdatedAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"] as const
+export type AccountClocks = { [clock in (typeof CLOCKS)[number]]?: number }
 
 export type SyncItem = {
     clientId: string
@@ -389,6 +458,9 @@ export type SyncItem = {
     // A partial row: absent keys keep the server's value, and null clears.
     patch?: boolean
     clientUpdatedAt: number
+    // Never sent. The times the account holds for the title that have not come yet: a value with one of them as its
+    // clock counts there next only with a later one.
+    accountClocks?: AccountClocks | undefined
     // Read-only, from a pull: what the server shows after its own title and cover fixes.
     displayTitle?: string | null
     displayCoverUrl?: string | null

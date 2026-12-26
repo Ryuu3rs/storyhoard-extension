@@ -4,7 +4,7 @@
 // sees only a token-free status view. Public metadata reads live separately in
 // metadata/anilist.ts and need no token.
 
-import { aniListRefusal, type MangaStatus } from "../metadata"
+import { aniListRefusal, namedLike, type MangaStatus } from "../metadata"
 import { isPlaceholderCoverUrl } from "../../core/cover-url"
 import { getProtected, updateProtected } from "../../core/protected-store"
 import { aniListStatusOf, type AniListRound, type AniListStatus } from "./round"
@@ -46,12 +46,39 @@ export type AniListConfig = {
     gone?: number[] | undefined
     // Ids the reader took off their list. An unread title among them is not added again.
     offList?: number[] | undefined
+    // Titles removed here whose entry still has to go from the list, by AniList id.
+    leaving?: Record<number, RemovedTitle> | undefined
     // Which status each title had on AniList when a sync with statuses last looked, and since when.
     statuses?: Record<number, StatusThere> | undefined
 }
 
-// `sent`: this device put it there, when, and over which other one, if that was older.
-export type StatusThere = { status: string; at: number; sent?: { at: number; over?: string | undefined } }
+// The id a title had here and the address of its series, which it keeps when it is filed under another id.
+export type RemovedTitle = { id: string; mangaUrl?: string | undefined }
+
+// `sent`: this device put it there, when, and over which other one, if that was older. `look`: the entry it was in.
+export type StatusThere = {
+    status: string
+    at: number
+    look?: EntryLook | undefined
+    sent?: { at: number; over?: string | undefined }
+}
+
+// When a list entry was changed last (in seconds), and a hash of all that is in it apart from its status.
+export type EntryLook = { at: number; rest: number }
+
+type ListEntry = { progress?: number | null; status?: string | null; updatedAt?: number | null }
+
+// All that can be changed in a list entry. A field left out here would make its change look like one of the status.
+const LIST_ENTRY = `progress status updatedAt score progressVolumes repeat priority private notes hiddenFromStatusLists
+    customLists advancedScores startedAt { year month day } completedAt { year month day }`
+
+function lookOf(entry: ListEntry): EntryLook {
+    let rest = 0
+    for (const char of JSON.stringify({ ...entry, status: null, updatedAt: null })) {
+        rest = (Math.imul(rest, 31) + char.codePointAt(0)!) | 0
+    }
+    return { at: entry.updatedAt ?? 0, rest }
+}
 
 const defaultConfig: AniListConfig = { autoSync: false, syncMembership: false }
 
@@ -132,14 +159,21 @@ export async function getViewerListEntry(
     token: string,
     mediaId: number
 ): Promise<
-    | { progress: number; status?: string; updatedAt?: number; totalChapters?: number; seriesFinished?: boolean }
+    | {
+          progress: number
+          look: EntryLook
+          status?: string
+          updatedAt?: number
+          totalChapters?: number
+          seriesFinished?: boolean
+      }
     | undefined
 > {
     const data = await anilistFetch<{
         Media: {
             chapters?: number | null
             status?: string | null
-            mediaListEntry: { progress?: number | null; status?: string | null; updatedAt?: number | null } | null
+            mediaListEntry: ListEntry | null
         } | null
     }>(
         token,
@@ -147,7 +181,7 @@ export async function getViewerListEntry(
             Media(id: $mediaId, type: MANGA) {
                 chapters
                 status
-                mediaListEntry { progress status updatedAt }
+                mediaListEntry { ${LIST_ENTRY} }
             }
         }`,
         { mediaId }
@@ -164,6 +198,7 @@ export async function getViewerListEntry(
     const seriesFinished = pub === "completed" || pub === "cancelled"
     return {
         progress: typeof entry.progress === "number" && Number.isFinite(entry.progress) ? entry.progress : 0,
+        look: lookOf(entry),
         seriesFinished,
         ...(typeof entry.status === "string" && entry.status ? { status: entry.status } : {}),
         ...(typeof entry.updatedAt === "number" && Number.isFinite(entry.updatedAt)
@@ -285,16 +320,16 @@ export function resolveStatusSync(input: {
 }
 
 // Sets absolute chapter progress on the user's list entry (creating it if absent).
-// Returns the stored progress AniList echoes back.
-export async function saveViewerProgress(token: string, mediaId: number, progress: number): Promise<number> {
-    const data = await anilistFetch<{ SaveMediaListEntry: { progress: number } }>(
+// Returns the entry as it is then.
+export async function saveViewerProgress(token: string, mediaId: number, progress: number): Promise<EntryLook> {
+    const data = await anilistFetch<{ SaveMediaListEntry: ListEntry }>(
         token,
         `mutation ($mediaId: Int, $progress: Int) {
-            SaveMediaListEntry(mediaId: $mediaId, progress: $progress) { progress }
+            SaveMediaListEntry(mediaId: $mediaId, progress: $progress) { ${LIST_ENTRY} }
         }`,
         { mediaId, progress }
     )
-    return data.SaveMediaListEntry.progress
+    return lookOf(data.SaveMediaListEntry)
 }
 
 // Validates a pasted token by querying the viewer's name; throws on an invalid token.
@@ -314,23 +349,43 @@ export async function getMediaListEntryId(token: string, mediaId: number): Promi
     return data.Media?.mediaListEntry?.id ?? undefined
 }
 
+// The same for an entry that may have to go, and what tells whether a title without an AniList id is that series: it
+// would be looked up by its name, and get this id.
+export async function getLeavingEntry(
+    token: string,
+    mediaId: number
+): Promise<{ id: number | undefined; isNamed: (title: string) => boolean }> {
+    const { Media } = await anilistFetch<{
+        Media: (Parameters<typeof namedLike>[0] & { mediaListEntry: { id: number } | null }) | null
+    }>(
+        token,
+        `query ($mediaId: Int) {
+            Media(id: $mediaId, type: MANGA) { mediaListEntry { id } title { romaji english native } synonyms }
+        }`,
+        { mediaId }
+    )
+    return { id: Media?.mediaListEntry?.id, isNamed: namedLike(Media ?? {}) }
+}
+
 // Adds/ensures the title on the user's list with a status (e.g. PLANNING for an
 // unread library title). Progress goes with it in the same change when it is given, and is not touched otherwise: sent
 // on its own first, it would stamp the entry as changed just now, newer than the status that belongs with it.
+// Returns the entry as it is then.
 export async function saveMediaStatus(
     token: string,
     mediaId: number,
     status: string,
     progress?: number
-): Promise<void> {
+): Promise<EntryLook> {
     const [declared, given] = progress === undefined ? ["", ""] : [", $progress: Int", ", progress: $progress"]
-    await anilistFetch(
+    const data = await anilistFetch<{ SaveMediaListEntry: ListEntry }>(
         token,
         `mutation ($mediaId: Int, $status: MediaListStatus${declared}) {
-            SaveMediaListEntry(mediaId: $mediaId, status: $status${given}) { id }
+            SaveMediaListEntry(mediaId: $mediaId, status: $status${given}) { ${LIST_ENTRY} }
         }`,
         { mediaId, status, progress }
     )
+    return lookOf(data.SaveMediaListEntry)
 }
 
 // One title pulled from the user's AniList manga list, flattened to the fields the

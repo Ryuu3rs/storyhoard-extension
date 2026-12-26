@@ -33,7 +33,7 @@ vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests, setProtected } = await import("../../core/protected-store")
 const { db } = await import("../../core/db/database")
-const { mergeMangaRecords, applyCleanupGroup } = await import("../../core/repositories/library")
+const { mergeMangaRecords, applyCleanupGroup, setMangaNote } = await import("../../core/repositories/library")
 const { restoreBackup, exportDatabase, createBackup } = await import("../../core/repositories/backups")
 const { getTombstones, recordTombstone, toSyncItem, removeEverywhere } = await import("../account-sync/account")
 const { runAccountSync, resetSyncBaseline, linkAccountWithToken } = await import("../account-sync/account-handlers")
@@ -937,7 +937,7 @@ describe("removals while a sync holds the account lock", () => {
 })
 
 describe("shadows after a removal", () => {
-    it("remove, merge, relink and clear each forget the removed ids' shadows, and nothing comes back", async () => {
+    it("remove and clear forget the removed ids' shadows, merge and relink once the account knows", async () => {
         const r = manga({ id: "demo:manga:r", title: "R" })
         const p = manga({ id: "demo:manga:p", title: "Same" })
         const l = manga({ id: "demo:manga:l", title: "Same" })
@@ -959,15 +959,16 @@ describe("shadows after a removal", () => {
             { type: "library:merge", primaryId: p.id, loserIds: [l.id] } as never,
             ctx
         )
-        expect(await db.syncShadow.get(l.id)).toBeUndefined()
+        expect(await db.syncShadow.get(l.id)).toBeDefined()
         expect(await db.syncShadow.get(p.id)).toBeDefined()
 
         tick()
         const url = mockResolve("other:manga:m2", "other", "m2")
         await libraryHandlers["library:relink"]!({ type: "library:relink", mangaId: m.id, url } as never, ctx)
-        expect(await db.syncShadow.get(m.id)).toBeUndefined()
+        expect(await db.syncShadow.get(m.id)).toBeDefined()
 
         await sync()
+        for (const { id } of [r, l, m]) expect(await db.syncShadow.get(id)).toBeUndefined()
         await sync()
         expect((await db.manga.toArray()).map(x => x.id).sort()).toEqual([p.id, "other:manga:m2"])
         expect([r.id, l.id, m.id].map(id => account.live(id))).toEqual([false, false, false])
@@ -983,7 +984,8 @@ describe("shadows after a removal", () => {
 
     it("library:remove whose shadow cleanup fails after the delete reports success and still mirrors to AniList", async () => {
         const id = "demo:manga:al"
-        await synced(manga({ id, title: "AL", anilistId: 4242 }))
+        const mangaUrl = "https://demo.example/manga/al"
+        await synced(manga({ id, title: "AL", anilistId: 4242, mangaUrl }))
         await linked()
         const realBulkDelete = db.syncShadow.bulkDelete.bind(db.syncShadow)
         let failed = false
@@ -1004,10 +1006,10 @@ describe("shadows after a removal", () => {
         // Expected: the caller is told it worked and the AniList mirror runs, as for any removal that went.
         expect({ outcome, anilist: vi.mocked(removeFromAniList).mock.calls }).toEqual({
             outcome: "ok",
-            anilist: [[4242]]
+            anilist: [[4242, id, mangaUrl]]
         })
     })
-    it("library:cleanup:apply whose shadow cleanup fails still counts the group as applied", async () => {
+    it("a note cleared after library:cleanup:apply folded its title in does not come back", async () => {
         const canonicalChapters: ChapterRecord[] = [1, 2].map(n => ({
             id: `demo:chapter:foo:${n}`,
             mangaId: "demo:manga:foo",
@@ -1020,9 +1022,9 @@ describe("shadows after a removal", () => {
         vi.mocked(resolveCoverFor).mockResolvedValue(undefined)
         vi.mocked(fetchCoverBlob).mockResolvedValue(undefined)
         const loserId = "demo:manga:read-foo-2"
-        await synced(manga({ id: loserId, title: "Read Foo 2", sourceUrl: "https://demo.example/manga/foo/ch-2" }))
+        const address = { sourceUrl: "https://demo.example/manga/foo/ch-2" }
         await linked()
-        vi.spyOn(db.syncShadow, "bulkDelete").mockRejectedValueOnce(new Error("AbortError: transaction aborted"))
+        await synced(manga({ id: loserId, title: "Read Foo 2", notes: "old", ...address }))
 
         const result = (await libraryHandlers["library:cleanup:apply"]!(
             {
@@ -1040,10 +1042,16 @@ describe("shadows after a removal", () => {
             } as never,
             ctx
         )) as { merged: number; failed: unknown[] }
-        vi.restoreAllMocks()
         expect({ merged: result.merged, failed: result.failed.length }).toEqual({ merged: 1, failed: 0 })
+        const note = async () => (await db.manga.get("demo:manga:foo"))?.notes
+        expect(await note()).toBe("old")
+        tick()
+        await setMangaNote("demo:manga:foo", undefined)
 
         await sync()
+        await sync()
+        expect(await note()).toBeUndefined()
+        expect(account.rows.get("demo:manga:foo")?.notes || null).toBeNull()
         expect(await db.manga.get(loserId)).toBeUndefined()
         expect(account.live(loserId)).toBe(false)
     })

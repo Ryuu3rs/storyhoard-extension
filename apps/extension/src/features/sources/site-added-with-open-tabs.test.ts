@@ -800,6 +800,78 @@ describe("a title removed while a chapter of it stays open", () => {
         }
     )
 
+    // The panel of a page no site reads reports its chapter, and the tab is on another page before that is recorded.
+    const report = (url: string, markRead: boolean) => {
+        let release!: () => void
+        settingsGate.wait = new Promise(resolve => (release = resolve))
+        const request = { type: "work:track-detected" as const, url, markRead }
+        const answer = readerHandlers["work:track-detected"]!(request, fromPage(SECOND_TAB, url)) as Promise<Answer>
+        settingsGate.wait = undefined
+        return { answer, release }
+    }
+    it.each(["not added", "added, on its www twin", "added since"])(
+        "stays removed when its panel reported the chapter before the tab left, the site %s",
+        async site => {
+            const url = site.includes("twin") ? SECOND_URL.replace("//", "//www.") : SECOND_URL
+            if (site.includes("twin")) {
+                await addFromFirstTab()
+                const { profile } = (await db.archProfiles.get(HOST))!
+                await putArchProfile(
+                    HOST,
+                    { ...(profile as SiteProfile), domains: [HOST], origins: [`https://${HOST}/*`] },
+                    "user"
+                )
+                await resyncStoredArchProfiles()
+            }
+            await openIn(SECOND_TAB, url)
+            if (site !== "added since") {
+                await readerHandlers["work:track-detected"]!(
+                    { type: "work:track-detected", url: url.replace("chapter-9", "chapter-8"), markRead: true },
+                    fromPage(THIRD_TAB, url)
+                )
+                expect(await siteTitles()).toHaveLength(1)
+            }
+            const { answer, release } = report(url, true)
+            if (site === "added since") {
+                await addFromFirstTab()
+                await settle()
+            }
+            const titles = await siteTitles()
+            expect(titles).toEqual([site === "not added" ? `detected:${SECOND_TITLE}` : SECOND_TITLE])
+            await openIn(SECOND_TAB, `https://${HOST}/`)
+            await remove(titles[0]!)
+            release()
+            await answer
+            await settle()
+            expect(await siteTitles()).toEqual([])
+        }
+    )
+
+    it("stays removed when its page was still to say which chapter it shows as the tab left", async () => {
+        const url = `https://${HOST}/read/other-title/en/86/3`
+        const id = `detected:${SECOND_TITLE}`
+        const mangaUrl = `https://${HOST}/read/other-title/en`
+        const site = { sourceId: `detected:${HOST}`, sourceMangaId: "other-title", sourceUrl: mangaUrl, mangaUrl }
+        const about = { title: "Other", normalizedTitle: "other", authors: [], status: "unknown" as const }
+        await db.manga.put({ id, ...site, ...about, addedAt: 1, updatedAt: 1 })
+        await openIn(SECOND_TAB, url)
+        let answerPage!: () => void
+        const page = new Promise<void>(resolve => (answerPage = resolve))
+        pageSignals.mockClear()
+        pageSignals.mockImplementationOnce(async () => {
+            await page
+            return { ...signalsOf(SECOND_URL), url, ogTitle: "Other Chapter 86", links: [] }
+        })
+        const { answer, release } = report(url, true)
+        release()
+        await vi.waitFor(() => expect(pageSignals).toHaveBeenCalled())
+        await openIn(SECOND_TAB, `https://${HOST}/`)
+        await remove(id)
+        answerPage()
+        expect(await answer).toMatchObject({ supported: true, tracked: false })
+        expect(await siteTitles()).toEqual([])
+    })
+
     it("stays removed when its visit was waiting for others to be read, and its tab was closed", async () => {
         await addFromFirstTab()
         await openIn(SECOND_TAB, `https://${HOST}/manga/other-title/chapter-8`)
@@ -835,6 +907,28 @@ describe("a title removed while a chapter of it stays open", () => {
         expect(await siteTitles()).toEqual([SECOND_TITLE])
     })
 
+    // A page turn is not read again for ten minutes.
+    it.each([
+        ["its tab closed before that", false],
+        ["a page turned after that", true]
+    ])("comes back with a later page of the same chapter opened right after the removal, %s", async (_how, turned) => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+        if (!turned) {
+            openTabs.delete(SECOND_TAB)
+            closeTab(SECOND_TAB)
+        }
+        await remove(SECOND_TITLE)
+        if (turned) await openIn(SECOND_TAB, `${SECOND_URL}/2`)
+        await settle()
+        expect(await siteTitles()).toEqual([])
+        await openIn(THIRD_TAB, `${SECOND_URL}/3`)
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+    })
+
     it("does not count against a title of the same name on another site", async () => {
         permissions.contains.mockResolvedValue(false)
         await open()
@@ -855,6 +949,38 @@ describe("a title removed while a chapter of it stays open", () => {
         permissions.contains.mockResolvedValue(true)
         await addFromFirstTab()
         expect(await secondTab()).toMatchObject({ titles: [SECOND_TITLE] })
+    })
+
+    // Releases up to 0.35.3 named a title after the folder of its chapters, which every series of a site can have.
+    it.each([
+        ["as this version names it", "lantern-keeper"],
+        ["as a release before named it", "en"]
+    ])("does not count against another series in a folder of the same name, filed %s", async (_how, name) => {
+        const page = (series: string, n: number) => `https://${HOST}/manga/${series}/en/chapter-${n}`
+        permissions.contains.mockResolvedValue(false)
+        await openIn(SECOND_TAB, page("other-title", 9))
+        const lantern = {
+            id: `detected:${HOST}:manga:${name}`,
+            title: "Lantern Keeper",
+            normalizedTitle: "lantern keeper",
+            sourceId: `detected:${HOST}`,
+            sourceMangaId: name,
+            sourceUrl: page("lantern-keeper", 4),
+            mangaUrl: `https://${HOST}/manga/lantern-keeper/en`,
+            authors: [],
+            status: "unknown" as const,
+            addedAt: 1,
+            updatedAt: 1
+        }
+        await db.manga.put(lantern)
+        await remove(lantern.id)
+        permissions.contains.mockResolvedValue(true)
+        openTabs.set(FIRST_TAB, { url: page("demo-title", 2), status: "complete" })
+        const type = "source:add-from-tab" as const
+        const added = addSourceHandlers[type]!({ type, url: page("demo-title", 2), tabId: FIRST_TAB }, fromPopup)
+        expect(await added).toMatchObject({ ok: true })
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
     })
 })
 
@@ -1340,15 +1466,19 @@ describe("tabs the browser restored when it started", () => {
         expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ lastReadChapterNumber: 9 })
     })
 
-    it("are not read again when the site they were read on is turned off and on", async () => {
+    it.each([
+        ["the chapter", SECOND_URL],
+        ["its third page", `${SECOND_URL}/3`]
+    ])("are not read again when the site they were read on is turned off and on, at %s", async (_page, url) => {
         const { setReadingStatus } = await import("../../core/repositories/titles")
         await addFromFirstTab()
-        await openIn(SECOND_TAB, SECOND_URL)
+        await openIn(SECOND_TAB, url)
         await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
         await setReadingStatus(SECOND_TITLE, "dropped")
         await switchOff()
         await restartBrowser()
-        openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "complete" })
+        openTabs.set(THIRD_TAB, { url, status: "complete" })
         await turnOnFromFirstTab()
         await settle()
         expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ readingStatus: "dropped" })
@@ -1365,6 +1495,24 @@ describe("tabs the browser restored when it started", () => {
         await settle()
         expect(await siteTitles()).toEqual([SECOND_TITLE])
     })
+})
+
+// Only the page can tell that the folder in front of its series is one of the site, by a link to the series.
+it("records a chapter of a series in another folder of the site, open when that is added", async () => {
+    const chapter = (series: string, n: number) => `https://${HOST}/comics/${series}/chapter-${n}`
+    permissions.contains.mockResolvedValue(false)
+    pageSignals.mockImplementation(async (id: number) => {
+        const { url } = openTabs.get(id)!
+        return { ...signalsOf(url), links: [{ href: new URL(url).pathname.replace(/\/[^/]*$/, ""), text: "Series" }] }
+    })
+    openTabs.set(FIRST_TAB, { url: chapter("drama/demo-title", 2), status: "complete" })
+    await openIn(SECOND_TAB, chapter("action/other-title", 9))
+    permissions.contains.mockResolvedValue(true)
+    const request = { type: "source:add-from-tab" as const, url: chapter("drama/demo-title", 2), tabId: FIRST_TAB }
+    expect(await addSourceHandlers["source:add-from-tab"]!(request, fromPopup)).toMatchObject({ ok: true })
+    await settle()
+    expect(await siteTitles()).toEqual([SECOND_TITLE])
+    expect(panelOn(SECOND_TAB)).toBe("followed")
 })
 
 it("records a chapter open on its second page when the site is added within a minute", async () => {

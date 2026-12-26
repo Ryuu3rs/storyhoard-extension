@@ -10,6 +10,7 @@ const {
     getViewerProgressMock,
     saveViewerProgressMock,
     getMediaListEntryIdMock,
+    getLeavingEntryMock,
     getViewerListEntryMock,
     saveMediaStatusMock,
     deleteMediaListEntryMock,
@@ -26,6 +27,7 @@ const {
     getViewerProgressMock: vi.fn(),
     saveViewerProgressMock: vi.fn(),
     getMediaListEntryIdMock: vi.fn(),
+    getLeavingEntryMock: vi.fn(),
     getViewerListEntryMock: vi.fn(),
     saveMediaStatusMock: vi.fn(),
     deleteMediaListEntryMock: vi.fn(),
@@ -52,6 +54,7 @@ vi.mock("./anilist", async () => {
         getViewerMangaList: getViewerMangaListMock,
         getViewerListEntry: getViewerListEntryMock,
         getMediaListEntryId: getMediaListEntryIdMock,
+        getLeavingEntry: getLeavingEntryMock,
         saveMediaStatus: saveMediaStatusMock,
         deleteMediaListEntry: deleteMediaListEntryMock,
         getKnownMembership: getKnownMembershipMock,
@@ -88,6 +91,7 @@ beforeEach(async () => {
     getViewerProgressMock.mockReset()
     saveViewerProgressMock.mockReset()
     getMediaListEntryIdMock.mockReset()
+    getLeavingEntryMock.mockReset()
     getViewerListEntryMock.mockReset()
     saveMediaStatusMock.mockReset()
     deleteMediaListEntryMock.mockReset()
@@ -220,10 +224,15 @@ describe("runAniListSync", () => {
 describe("removeFromAniList", () => {
     it("deletes the list entry when membership sync is on", async () => {
         const { removeFromAniList } = await import("./handlers")
-        getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
-        getMediaListEntryIdMock.mockResolvedValue(4242)
+        // The removal is stored first, and goes to AniList from there.
+        let held: object = { token: "t", autoSync: false, syncMembership: true }
+        getAniListConfigMock.mockImplementation(async () => held)
+        setAniListConfigMock.mockImplementation(
+            async (patch: (from: object) => object) => (held = { ...held, ...patch(held) })
+        )
+        getLeavingEntryMock.mockResolvedValue({ id: 4242, isNamed: () => false })
 
-        await removeFromAniList(55)
+        await removeFromAniList(55, "m1")
 
         expect(deleteMediaListEntryMock).toHaveBeenCalledWith("t", 4242)
     })
@@ -231,9 +240,9 @@ describe("removeFromAniList", () => {
     it("is a no-op when membership sync is off or the id is unknown", async () => {
         const { removeFromAniList } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
-        await removeFromAniList(55)
-        await removeFromAniList(undefined)
-        expect(getMediaListEntryIdMock).not.toHaveBeenCalled()
+        await removeFromAniList(55, "m1")
+        await removeFromAniList(undefined, "m1")
+        expect(getLeavingEntryMock).not.toHaveBeenCalled()
         expect(deleteMediaListEntryMock).not.toHaveBeenCalled()
     })
 })

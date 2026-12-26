@@ -130,7 +130,7 @@ export function aniListQuery<T>(gql: string, variables: Record<string, unknown>)
 }
 
 // All the names a result goes by.
-function namesOf(media: AniListMedia): string[] {
+function namesOf(media: Pick<AniListMedia, "title" | "synonyms">): string[] {
     return [media.title?.english, media.title?.romaji, media.title?.native, ...(media.synonyms ?? [])].filter(
         (name): name is string => typeof name === "string" && name.trim().length > 0
     )
@@ -170,16 +170,20 @@ export async function findOtherNames(term: string): Promise<string[]> {
 const nameKey = (name: string): string =>
     normalizeTitle(name.normalize("NFKD").replace(/\p{M}/gu, "")).replace(/[^\p{L}\p{N}]+/gu, "")
 
+// Tells whether a title is one of the names of the series.
+export function namedLike(media: Pick<AniListMedia, "title" | "synonyms">): (title: string) => boolean {
+    const names = new Set(namesOf(media).map(nameKey).filter(Boolean))
+    return title => names.has(nameKey(title))
+}
+
 // The result that really is the title searched for, or undefined. AniList's search is fuzzy and answers a
 // title it does not hold with whichever series it ranks first, which put another series' cover, genres and
 // AniList id on the title. A result counts only when one of its names is the title: a parent series or a
 // spin-off sharing its first words is a different entry, and linking it would send progress to the wrong
 // AniList entry. Comics win over novels of the same name, then the most read. Pure, exported for tests.
 export function namedMatch(results: readonly AniListMedia[], term: string): AniListMedia | undefined {
-    const wanted = nameKey(term)
-    if (!wanted) return undefined
     return results
-        .filter(media => namesOf(media).some(name => nameKey(name) === wanted))
+        .filter(media => namedLike(media)(term))
         .sort(
             (a, b) =>
                 Number(a.format === "NOVEL") - Number(b.format === "NOVEL") || (b.popularity ?? 0) - (a.popularity ?? 0)

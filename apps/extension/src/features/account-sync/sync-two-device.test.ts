@@ -1762,6 +1762,36 @@ describe("a site added on one device with its chapters open in other tabs", () =
         expect([a.manga.map(m => m.id), b.manga.map(m => m.id)]).toEqual([["y"], ["y"]])
     })
 
+    it.each([
+        ["before the page of the removal came keeps its title out", 0, ["y"]],
+        ["after it adds its title, though the last page is still to come", 1, [HARBOR, "y"]]
+    ])("a chapter of a title removed elsewhere, opened %s", async (_when, page, expected) => {
+        const [a, b] = await startWith(title("y"))
+        await on(b, () => db.manga.add(siteTitle(SITE, "harbor", 5)))
+        for (const change of [() => removeHere(HARBOR), () => rateHere("y", 4)]) {
+            await sync(b)
+            await on(b, change)
+        }
+        await sync(b)
+        const { handleTabUpdated } = await import("../on-page/tab-updated")
+        const url = chapterOf("harbor", 6)
+        account.pageSize = 1
+        const pull = account.pull.bind(account)
+        let pages = 0
+        vi.spyOn(account, "pull").mockImplementation(cursor => {
+            if (pages++ === page) {
+                openTabs.set(8, url)
+                void handleTabUpdated(8, { url, status: "loading" }, { url })
+            }
+            return pull(cursor)
+        })
+        await sync(a)
+        vi.mocked(account.pull).mockRestore()
+        expect(pages).toBeGreaterThan(1)
+        await on(a, () => siteIsOn(joinTabs))
+        expect(a.manga.map(m => m.id).sort()).toEqual(expected)
+    })
+
     describe("many removals in one answer", () => {
         const id = (slug: string) => `${SITE}:manga:${slug}`
         const books = (count: number) => Array.from({ length: count }, (_, i) => `book-${i}`)
@@ -1923,7 +1953,7 @@ describe("a site added on one device with its chapters open in other tabs", () =
             await staysGone(a, ["y"])
         })
 
-        it("applies removals and other changes in the order the account sent them", async () => {
+        it("applies removals after the other changes, in the order the account sent them", async () => {
             const [a, b] = await startWith(...books(3).map(slug => siteTitle(SITE, slug, 1)), title("y"), title("z"))
             for (const step of [
                 () => removeHere(id("book-0")),
@@ -1945,7 +1975,7 @@ describe("a site added on one device with its chapters open in other tabs", () =
             })
             await sync(a)
             set.mockRestore()
-            expect(seen).toEqual(["book-0 book-1 book-2 y z", "book-1 book-2 y4 z", "book-2 y4 z5"])
+            expect(seen).toEqual(["book-0 book-1 book-2 y4 z5", "book-1 book-2 y4 z5", "book-2 y4 z5"])
             await staysGone(a, ["y", "z"])
         })
 
@@ -3879,13 +3909,13 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
         }
         type AniListSync = (device: Device) => Promise<unknown>
 
-        async function open(was: Status) {
+        async function open(was: Status, ...more: LibraryManga[]) {
             const list = server.account("A", "reader")
             server.account("B", "reader")
             server.change(list, 7, { progress: 9, status: thereAs(was) })
             list.get(7)!.updatedAt -= 100_000
             const held = was ? { readingStatus: was, readingStatusUpdatedAt: Date.now() - 100_000_000 } : {}
-            const [a, b] = await startWith(row("t", 7, { lastReadAt: Date.now() - 200_000_000, ...held }))
+            const [a, b] = await startWith(row("t", 7, { lastReadAt: Date.now() - 200_000_000, ...held }), ...more)
             const state = () => [...[a, b].map(d => d.manga[0]!.readingStatus), list.get(7)!.status]
             // Three hours, as the alarms of both go.
             const threeHours = async (syncA: AniListSync, syncB: AniListSync) => {
@@ -4038,6 +4068,134 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
                 for (const device of [a, b]) await settled(device)
             }
         )
+
+        // Set and sent on one device, and set back on the AniList site before the other one looks there again: that one
+        // sees Reading, as it did the last time, but hears from the account of the pause in between.
+        const HOLDS = (["paused", "dropped"] as const).flatMap(hold =>
+            ["looked", "sent a chapter", "sent Reading"].map(before => ({ hold, before }))
+        )
+        it.each(HOLDS)("$hold on A, sent, and set back on AniList: it stays, B $before before", async cases => {
+            const { hold, before } = cases
+            const { a, b, list, threeHours } = await open(before === "sent Reading" ? "paused" : undefined)
+            const sync = syncing(BOTH)
+            for (let i = 0; i < 2; i++) await threeHours(sync, sync)
+            if (before === "sent a chapter") await on(b, () => readHere("t", 20))
+            if (before === "sent Reading") await on(b, () => titles.setReadingStatus("t", undefined))
+            await sync(b)
+            await converge(a, b)
+            later(60)
+
+            await on(a, () => titles.setReadingStatus("t", hold))
+            await sync(a)
+            await converge(a, b)
+            expect(list.get(7)?.status).toBe(thereAs(hold))
+            later(60)
+            server.change(list, 7, { status: "CURRENT" })
+            const saved = server.saved.length
+            later(60)
+
+            await sync(b)
+            expect(list.get(7)?.status, "after the sync of B").toBe("CURRENT")
+            for (let i = 0; i < 3; i++) {
+                expect(await threeHours(sync, sync)).toEqual([undefined, undefined, "CURRENT"])
+            }
+            expect(server.saved.length, "nothing is sent").toBe(saved)
+            for (const device of [a, b]) await settled(device)
+        })
+
+        it.each(["paused", "dropped"] as const)(
+            "%s on A and not sent yet, then a score given on AniList: it goes there all the same",
+            async hold => {
+                const { a, b, list, threeHours } = await open(undefined)
+                const sync = syncing(BOTH)
+                for (let i = 0; i < 2; i++) await threeHours(sync, sync)
+                await on(a, () => titles.setReadingStatus("t", hold))
+                await converge(a, b)
+                later(60)
+                server.change(list, 7, { score: 8 })
+                later(60)
+                for (let i = 0; i < 3; i++) expect(await threeHours(sync, sync)).toEqual([hold, hold, thereAs(hold)])
+            }
+        )
+
+        it.each(SEEDS)(
+            "set here and sent, then set on AniList: that stays, in whatever order all sync after it (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!
+                const { a, b, list, threeHours } = await open(undefined)
+                const toAniList = syncing(BOTH)
+                const all = [() => sync(a), () => sync(b), () => toAniList(a), () => toAniList(b)]
+                await threeHours(toAniList, toAniList)
+                for (let round = 0; round < 10; round++) {
+                    const [here, there] = shuffle([undefined, "paused", "dropped"] as const, random)
+                    const device = pick([a, b])
+                    await on(device, () => titles.setReadingStatus("t", here))
+                    later(20)
+                    await toAniList(device)
+                    for (const step of shuffle([() => sync(a), () => sync(b)], random).slice(0, pick([0, 1, 2]))) {
+                        await step()
+                    }
+                    later(60)
+                    server.change(list, 7, { status: thereAs(there) })
+                    for (const step of shuffle(all, random)) {
+                        later(1 + Math.floor(random() * 30))
+                        await step()
+                    }
+                    for (let i = 0; i < 2; i++) await threeHours(toAniList, toAniList)
+                    expect(await threeHours(toAniList, toAniList), `round ${round}: ${here}, then ${there}`).toEqual([
+                        there,
+                        there,
+                        thereAs(there)
+                    ])
+                }
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        // The same series from two sites, not merged: two titles on each device, one entry on AniList.
+        const TWICE: [how: string, a: AniListSync, b: AniListSync][] = [
+            ["both only send", syncing(PUSH), syncing(PUSH)],
+            ["A only takes statuses over, B only sends", syncing(PULL), syncing(PUSH)],
+            ["A does both, B only sends", syncing(BOTH), syncing(PUSH)],
+            ["both do both", syncing(BOTH), syncing(BOTH)]
+        ]
+        it.each(TWICE.flatMap(([how, syncA, syncB]) => SEEDS.map(seed => ({ how, syncA, syncB, seed }))))(
+            "a series that is here twice, whatever was set on either copy and either device ($how, seed $seed)",
+            async ({ syncA, syncB, seed }) => {
+                const random = rng(seed)
+                const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!
+                const other = row("u", 7, { sourceId: "other", lastReadAt: Date.now() - 200_000_000 })
+                const { a, b, list, threeHours } = await open(undefined, other)
+                await threeHours(syncA, syncB)
+
+                const set = (status: Status) => () =>
+                    on(pick([a, b]), () => titles.setReadingStatus(pick(["t", "u"]), status))
+                const edits = [
+                    set("paused"),
+                    set("dropped"),
+                    set(undefined),
+                    () => on(pick([a, b]), () => readHere(pick(["t", "u"]), 20))
+                ]
+                const syncs = [() => sync(a), () => sync(b), () => syncA(a), () => syncB(b)]
+                for (const step of shuffle([...edits, ...syncs, ...syncs, ...syncs], random)) {
+                    later(1 + Math.floor(random() * 60))
+                    await step()
+                }
+                for (let i = 0; i < 5; i++) await threeHours(syncA, syncB)
+
+                const statuses = () =>
+                    [a, b].map(d => ["t", "u"].map(id => d.manga.find(m => m.id === id)!.readingStatus))
+                const [rest, there, saved] = [statuses(), list.get(7)!.status, server.saved.length]
+                expect(rest[0]).toEqual(rest[1])
+                for (let i = 0; i < 3; i++) {
+                    await threeHours(syncA, syncB)
+                    expect([statuses(), list.get(7)!.status]).toEqual([rest, there])
+                }
+                expect(server.saved.length, "nothing more is sent").toBe(saved)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
     })
 
     it("an AniList that is down for hours is no reason to ask the account server at every try", async () => {
@@ -4058,11 +4216,12 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
 
     // B still knows the title's entry from its last sync, and is the first to find it gone.
     describe("an entry that is gone from AniList, but not because the reader took the title off", () => {
-        async function known() {
+        async function known(id = "t") {
             const list = server.account("A", "reader")
             server.account("B", "reader")
-            for (const id of [1, 7]) server.change(list, id, { progress: 9, status: "CURRENT" })
-            const [a, b] = await startWith(row("one", 1), row("t", 7))
+            server.otherNames.set(7, "Title t")
+            for (const media of [1, 7]) server.change(list, media, { progress: 9, status: "CURRENT" })
+            const [a, b] = await startWith(row("one", 1), row(id, 7, { title: "Title t" }))
             for (const device of [a, b]) link(device, { syncMembership: true })
             for (const device of [a, b]) await finish(device)
             await converge(a, b)
@@ -4089,6 +4248,207 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             expect(statuses(a, b)).toEqual([all, all])
             expect(list.get(7)).toMatchObject({ progress: 12, status: "CURRENT" })
         })
+
+        // Until the network was not asked for a while. An AniList entry goes some time after its title was removed.
+        async function idle() {
+            for (let turns = 0, asked = 0; turns < 1000; turns++) {
+                if (fetchMock.mock.calls.length > asked) turns = 0
+                asked = fetchMock.mock.calls.length
+                await new Promise(resolve => setImmediate(resolve))
+            }
+        }
+        // A step on a device and all it starts there.
+        const step = (device: Device, run: () => Promise<unknown>, { aniListDown = false } = {}) =>
+            part(device, aniListDown ? { requests: 0, how: "silent" } : undefined, undefined, async () => {
+                await run()
+                await idle()
+            })
+        // The app's own Add, which does not know the title's AniList id, and a chapter read there.
+        async function addHere(site: string) {
+            tick()
+            const mangaUrl = `https://${site}.example/manga/t`
+            const request = { type: "library:add", sourceId: site, sourceMangaId: "t", mangaUrl, title: "Title t" }
+            await libraryHandlers["library:add"]!(request as never, ctx)
+            await readHere(`${site}:manga:t`, 12)
+        }
+        const gone = (a: Device, b: Device, list: Map<number, unknown>) => {
+            const onlyOne = [["one", undefined]]
+            expect(statuses(a, b)).toEqual([onlyOne, onlyOne])
+            expect([...account.live().keys()]).toEqual(["one"])
+            expect([...list.keys()]).toEqual([1])
+        }
+
+        it.each(["hears of it at once", "is down until B has synced with AniList"])(
+            "removed on A while the account %s: it does not come back as dropped by B",
+            async how => {
+                const { a, b, list } = await known()
+                const answers = fetchMock.getMockImplementation()!
+                if (how.startsWith("is down")) {
+                    fetchMock.mockImplementation(async (input, init) =>
+                        String(input).includes("/api/sync") ? json({ error: "bad gateway" }, 502) : answers(input, init)
+                    )
+                }
+                await step(a, () => removeHere("t"))
+                vi.setSystemTime(Date.now() + 300_000)
+                await step(b, runAniListSync)
+                fetchMock.mockImplementation(answers)
+                for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                for (const device of [a, b]) await finish(device)
+                for (const device of [a, b]) await step(device, runAccountSync)
+                gone(a, b, list)
+            }
+        )
+
+        it.each([
+            ["asks the account, and does not drop it", false, []],
+            ["cannot ask the account, and drops it only until it hears of that", true, [["t", "dropped"]]]
+        ])("removed on A while a sync of B is halfway: B %s", async (_, down, dropped) => {
+            const { a, b, list } = await known()
+            const answers = fetchMock.getMockImplementation()!
+            await part(b, { requests: 99, how: "silent" }, async () => {
+                const at = Date.now()
+                account.apply([{ clientId: "t", title: "t", normalizedTitle: "t", deleted: true, clientUpdatedAt: at }])
+                list.delete(7)
+                if (down) {
+                    fetchMock.mockImplementation(async (input, init) =>
+                        String(input).includes("/api/sync") ? json({ error: "bad gateway" }, 502) : answers(input, init)
+                    )
+                }
+            })
+            fetchMock.mockImplementation(answers)
+            expect(statuses(b)).toEqual([[["one", undefined], ...dropped]])
+            await converge(b, a)
+            for (const device of [a, b]) await finish(device)
+            await converge(a, b)
+            gone(a, b, list)
+        })
+
+        // Invariant 3, for AniList too: both sides sync whenever their alarms go off, and the account can be out of
+        // reach at any time.
+        it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+            "removed on A: it is gone everywhere in the end, whoever syncs when (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const { a, b, list } = await known()
+                const answers = fetchMock.getMockImplementation()!
+                let down = false
+                fetchMock.mockImplementation(async (input, init) =>
+                    down && String(input).includes("/api/sync")
+                        ? json({ error: "bad gateway" }, 502)
+                        : answers(input, init)
+                )
+                const steps: Record<string, () => Promise<unknown>> = {
+                    "A removes it": () => step(a, () => removeHere("t")),
+                    "the account goes down": async () => (down = true),
+                    "the account is back": async () => (down = false),
+                    "account sync of A": () => step(a, runAccountSync),
+                    "account sync of B": () => step(b, runAccountSync),
+                    "AniList sync of A": () => step(a, runAniListSync),
+                    "AniList sync of B": () => step(b, runAniListSync),
+                    "AniList sync of B by its alarm": () => step(b, runDueAniListSync)
+                }
+                const order = shuffle([...Object.keys(steps), "AniList sync of B", "account sync of B"], random)
+                for (const name of order) {
+                    vi.setSystemTime(Date.now() + 60_000 * (1 + Math.floor(random() * 90)))
+                    await steps[name]!()
+                }
+                down = false
+                for (let round = 0; round < 2; round++) {
+                    for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                    for (const device of [a, b]) await finish(device)
+                }
+                for (const device of [a, b, a]) await step(device, runAccountSync)
+                gone(a, b, list)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        const there = (a: Device, b: Device, list: Map<number, unknown>, id: string) => {
+            const both = ["one", id].sort()
+            const reading = both.map(held => [held, undefined])
+            expect(statuses(a, b)).toEqual([reading, reading])
+            expect([...account.live().keys()].sort()).toEqual(both)
+            expect(list.get(7)).toMatchObject({ progress: 12, status: "CURRENT" })
+        }
+
+        it("added again on B while its entry waits on A for AniList: it stays, also when A does not know yet", async () => {
+            const { a, b, list } = await known()
+            await step(a, () => removeHere("t"), { aniListDown: true })
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(b, runAccountSync)
+            await step(b, () => addHere("other"))
+            await step(b, runAccountSync)
+            await step(b, runAniListSync)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(a, runAniListSync)
+            expect(list.has(7)).toBe(true)
+            await finish(b)
+            for (const device of [b, a, b, a]) await step(device, runAccountSync)
+            there(a, b, list, "other:manga:t")
+        })
+
+        it("removed on A and added again there, which only the account knows: B asks it before it drops the title", async () => {
+            const { a, b, list } = await known("demo:manga:t")
+            await step(a, () => removeHere("demo:manga:t"))
+            expect(list.has(7)).toBe(false)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(a, () => addHere("demo"), { aniListDown: true })
+            await step(a, runAccountSync)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(b, runAniListSync)
+            for (const device of [b, a, b, a]) await step(device, runAccountSync)
+            for (const device of [b, a]) await finish(device)
+            for (const device of [a, b, a]) await step(device, runAccountSync)
+            there(a, b, list, "demo:manga:t")
+        })
+
+        // The account and AniList can be out of reach at any time, so the entry of the removed title can still wait to go
+        // when the title is back, with or without another device having synced since.
+        it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+            "removed on A and added again there: it is no dropped title in the end, whoever syncs when (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const site = seed % 2 === 0 ? "demo" : "other"
+                const { a, b, list } = await known("demo:manga:t")
+                const answers = fetchMock.getMockImplementation()!
+                let accountDown = false
+                let aniListDown = random() < 0.5
+                fetchMock.mockImplementation(async (input, init) =>
+                    accountDown && String(input).includes("/api/sync")
+                        ? json({ error: "bad gateway" }, 502)
+                        : answers(input, init)
+                )
+                const act = (device: Device, run: () => Promise<unknown>) => () =>
+                    step(device, run, { aniListDown: aniListDown && device === a })
+                const changes = [act(a, () => removeHere("demo:manga:t")), act(a, () => addHere(site))]
+                const change = () => changes.shift()!()
+                const steps: Record<string, () => Promise<unknown>> = {
+                    "A removes it": change,
+                    "A adds it again": change,
+                    "the account goes down": async () => (accountDown = true),
+                    "the account is back": async () => (accountDown = false),
+                    "A cannot reach AniList": async () => (aniListDown = true),
+                    "A reaches AniList": async () => (aniListDown = false),
+                    "account sync of A": act(a, runAccountSync),
+                    "account sync of B": act(b, runAccountSync),
+                    "AniList sync of A": act(a, runAniListSync),
+                    "AniList sync of B": act(b, runAniListSync)
+                }
+                const order = shuffle([...Object.keys(steps), ...Object.keys(steps).slice(-4)], random)
+                for (const name of order) {
+                    vi.setSystemTime(Date.now() + 60_000 * (1 + Math.floor(random() * 90)))
+                    await steps[name]!()
+                }
+                accountDown = aniListDown = false
+                for (let round = 0; round < 2; round++) {
+                    for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                    for (const device of shuffle([a, b], random)) await finish(device)
+                }
+                for (const device of [a, b, a]) await step(device, runAccountSync)
+                there(a, b, list, `${site}:manga:t`)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
 
         it("marked dropped, and set back to Reading on A: B does not drop it again", async () => {
             const { a, b, list } = await known()
@@ -4668,7 +5028,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         tick()
         await on(a, () => EDITS[field]!.clear(way.id))
         await converge(b, a)
-        expect(account.rows.get(way.id)?.[field] ?? null).toBeNull()
+        expect(account.rows.get(way.id)?.[field] || null).toBeNull()
         for (const device of [a, b]) expect(only(device)[field as keyof LibraryManga], device.name).toBeUndefined()
         await quiet(a, b)
     })
@@ -4740,9 +5100,10 @@ describe("a title added on a device that has not pulled it yet", () => {
             fetchMock.mockImplementation(online)
         }
     }
+    // The account holds a cleared note as an empty text.
     const everywhere = (field: string, id: string, ...devices: Device[]) => [
         ...devices.map(device => device.manga.find(m => m.id === id)?.[field as keyof LibraryManga]),
-        account.rows.get(id)?.[field] ?? undefined
+        (field === "notes" ? account.rows.get(id)?.[field] || null : account.rows.get(id)?.[field]) ?? undefined
     ]
 
     it("a rating set on a title whose first push failed survives another device adding the title", async () => {
@@ -5254,8 +5615,7 @@ describe("a title added on a device that has not pulled it yet", () => {
 
     it("a title A found a site for after B added it without one stays checked on A", () => staysChecked("A"))
 
-    // Open, and not about empty fields: the add with no site carries the flag, B keeps its own site but takes the flag.
-    it.fails("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
+    it("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
 
     // B's row reaches the account between A's pull and A's push.
     async function bArrivesDuringAPush(b: Partial<LibraryManga>, rateOnA: boolean) {
