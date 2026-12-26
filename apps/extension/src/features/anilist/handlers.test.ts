@@ -10,6 +10,7 @@ const {
     getViewerProgressMock,
     saveViewerProgressMock,
     getMediaListEntryIdMock,
+    getLeavingEntryMock,
     getViewerListEntryMock,
     saveMediaStatusMock,
     deleteMediaListEntryMock,
@@ -26,6 +27,7 @@ const {
     getViewerProgressMock: vi.fn(),
     saveViewerProgressMock: vi.fn(),
     getMediaListEntryIdMock: vi.fn(),
+    getLeavingEntryMock: vi.fn(),
     getViewerListEntryMock: vi.fn(),
     saveMediaStatusMock: vi.fn(),
     deleteMediaListEntryMock: vi.fn(),
@@ -52,6 +54,7 @@ vi.mock("./anilist", async () => {
         getViewerMangaList: getViewerMangaListMock,
         getViewerListEntry: getViewerListEntryMock,
         getMediaListEntryId: getMediaListEntryIdMock,
+        getLeavingEntry: getLeavingEntryMock,
         saveMediaStatus: saveMediaStatusMock,
         deleteMediaListEntry: deleteMediaListEntryMock,
         getKnownMembership: getKnownMembershipMock,
@@ -88,6 +91,7 @@ beforeEach(async () => {
     getViewerProgressMock.mockReset()
     saveViewerProgressMock.mockReset()
     getMediaListEntryIdMock.mockReset()
+    getLeavingEntryMock.mockReset()
     getViewerListEntryMock.mockReset()
     saveMediaStatusMock.mockReset()
     deleteMediaListEntryMock.mockReset()
@@ -226,7 +230,7 @@ describe("removeFromAniList", () => {
         setAniListConfigMock.mockImplementation(
             async (patch: (from: object) => object) => (held = { ...held, ...patch(held) })
         )
-        getMediaListEntryIdMock.mockResolvedValue(4242)
+        getLeavingEntryMock.mockResolvedValue({ id: 4242, isNamed: () => false })
 
         await removeFromAniList(55, "m1")
 
@@ -238,7 +242,7 @@ describe("removeFromAniList", () => {
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
         await removeFromAniList(55, "m1")
         await removeFromAniList(undefined, "m1")
-        expect(getMediaListEntryIdMock).not.toHaveBeenCalled()
+        expect(getLeavingEntryMock).not.toHaveBeenCalled()
         expect(deleteMediaListEntryMock).not.toHaveBeenCalled()
     })
 })

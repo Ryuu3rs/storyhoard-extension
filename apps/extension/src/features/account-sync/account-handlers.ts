@@ -64,6 +64,7 @@ import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, tabListing } from "../o
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
+import { sendRemovals } from "../anilist"
 import { syncDataAllowed } from "./sync-data-permission"
 import { buildPatch, MERGED_FIELDS, mergePulled, same, type SyncValues } from "./sync-merge"
 import { WORK_SOURCE_ID, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
@@ -647,7 +648,10 @@ async function refreshAccountStatus(run: AccountRun, token: string): Promise<voi
 // then parked removals. A revoked token flips `invalid` and stops future runs until the user re-links.
 export async function runAccountSync(): Promise<AccountProfile> {
     if (running) return getAccountProfile()
-    return (running = syncUntilCurrent())
+    const profile = await (running = syncUntilCurrent())
+    // Titles leave AniList only once the account heard that they were removed.
+    void sendRemovals()
+    return profile
 }
 
 // What the reader changed on their other devices, for a sync that is about to send out what is set here. Waits for the
@@ -655,18 +659,14 @@ export async function runAccountSync(): Promise<AccountProfile> {
 export async function hearOtherDevices(oldMs = 0): Promise<void> {
     const { token, autoSync, invalid, lastSyncAt } = await getAccountProfile()
     const isOld = Math.abs(Date.now() - lastSyncAt) >= oldMs
-    if (token && autoSync && !invalid && isOld) await (running ?? runAccountSync())
+    if (token && autoSync && !invalid && isOld) await (running ??= syncUntilCurrent())
 }
 
-const TELL_WITHIN_MS = 24 * 60 * 60_000
-
-// The titles removed here of which the account, and so the reader's other devices, still has to hear. One that could
-// not be told for a whole day no longer counts, and none does without a sync that would tell it.
-export async function untoldRemovals(): Promise<Set<string>> {
-    const { token, autoSync, invalid } = await getAccountProfile()
-    if (!token || !autoSync || invalid) return new Set()
-    const parked = Object.entries(await getTombstones())
-    return new Set(parked.flatMap(([id, at]) => (Date.now() - at < TELL_WITHIN_MS ? [id] : [])))
+// The titles removed here of which the account, and so the reader's other devices, still has to hear, and when each was
+// removed. One is told too once a link that was revoked is made again. Without a link there is no account to tell.
+export async function untoldRemovals(): Promise<Record<string, number>> {
+    const { token } = await getAccountProfile()
+    return token ? await getTombstones() : {}
 }
 
 async function syncUntilCurrent(): Promise<AccountProfile> {

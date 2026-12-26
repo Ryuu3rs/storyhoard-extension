@@ -97,12 +97,28 @@ async function linked(titles: number, { withAccount = true } = {}): Promise<Save
 }
 
 const remove = (worker: WholeWorker, n: number) => worker.ask({ type: "library:remove", mangaId: idOf(n) })
+// The app's own Add. It does not know the title's AniList id.
+const add = (worker: WholeWorker, n: number, site: string, name = `Title ${n}`) =>
+    worker.ask({
+        type: "library:add",
+        sourceId: site,
+        sourceMangaId: `t${n}`,
+        mangaUrl: `https://${site}.example/manga/t${n}`,
+        title: name
+    })
 const accountAlarm = (worker: WholeWorker) => worker.tell("alarms.onAlarm", { name: ACCOUNT_ALARM })
+const accountByHand = async (worker: WholeWorker) => {
+    await worker.ask({ type: "account:sync" })
+    await quiet()
+}
 const aniListByHand = async (worker: WholeWorker) => {
     await worker.ask({ type: "anilist:sync" })
     await quiet()
 }
 const IN_ORDER = ["account heard 1", "AniList lost 1"]
+const aniListIsDown = () => {
+    throw new TypeError("Failed to fetch")
+}
 
 describe("a title removed here, with its AniList entry", { timeout: 60_000 }, () => {
     it("is gone from the library at once, however long the account and AniList take", async () => {
@@ -154,16 +170,11 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
             hears: true
         },
         "AniList is busy": { begins: () => (aniList.before = () => refused(429, "Too Many Requests.")), hears: true },
-        "AniList is down": {
-            begins: () =>
-                (aniList.before = () => {
-                    throw new TypeError("Failed to fetch")
-                }),
-            hears: true
-        }
+        "AniList is down": { begins: () => (aniList.before = aniListIsDown), hears: true }
     }
     const cases = Object.entries(TROUBLE).flatMap(([what, trouble]) => [
         { what, ...trouble, next: "account sync", sync: accountAlarm },
+        { what, ...trouble, next: "account sync by hand", sync: accountByHand },
         ...(trouble.hears ? [{ what, ...trouble, next: "AniList sync", sync: aniListByHand }] : [])
     ])
     it.each(cases)("goes with the next $next when $what", async ({ begins, stopped, hears, sync }) => {
@@ -219,11 +230,15 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
             expect(happened).toEqual(["AniList lost 1"])
         })
 
-        it("when the link was revoked on the site", async () => {
+        it("when a link that was revoked on the site is not made again for a day", async () => {
             const worker = await start(await linked(2))
             accountIs = "refusing"
             await remove(worker, 1)
             await quiet()
+            await aniListByHand(worker)
+            expect(happened).toEqual([])
+            moveClockTo(Date.now() + 24 * HOUR)
+            await aniListByHand(worker)
             expect(happened).toEqual(["AniList lost 1"])
         })
 
@@ -241,6 +256,40 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
         })
     })
 
+    it("goes once the account heard of it over a new link when the old one was revoked", async () => {
+        const worker = await start(await linked(2))
+        accountIs = "refusing"
+        await remove(worker, 1)
+        await quiet()
+        accountIs = "up"
+        await worker.ask({ type: "account:link", token: "weeb_test_token_0987654321" })
+        await quiet()
+        expect(happened).toEqual(IN_ORDER)
+    })
+
+    // Its account alarm may come half an hour after the start: Firefox forgets alarms when it is closed.
+    it.each<[string, (worker: WholeWorker) => Promise<unknown>]>([
+        ["the account alarm", accountAlarm],
+        ["an AniList sync by hand", aniListByHand],
+        ["the removal of another title", worker => remove(worker, 2).then(quiet)]
+    ])(
+        "goes only after the account when the computer was off for two days and %s comes first",
+        async (_what, first) => {
+            const offline = await start(await linked(3))
+            accountIs = "down"
+            aniList.before = aniListIsDown
+            await remove(offline, 1)
+            await quiet()
+            const left = await offline.copy()
+            accountIs = "up"
+            aniList.before = undefined
+            const worker = await start(left)
+            moveClockTo(Date.now() + 48 * HOUR)
+            await first(worker)
+            expect(happened.filter(what => what.endsWith("1"))).toEqual(IN_ORDER)
+        }
+    )
+
     it("does not come back with an AniList import while its entry is still there", async () => {
         const worker = await start(await linked(2))
         accountIs = "down"
@@ -253,11 +302,20 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
 
     describe("keeps its entry when, before that goes,", () => {
         const changes: [string, (worker: WholeWorker) => Promise<unknown>][] = [
+            ["it is added again", worker => add(worker, 1, "demo")],
+            ["it is added again from another site", worker => add(worker, 1, "other")],
             [
-                "it is added again",
+                "it is added again from another site, which has another of its names",
+                worker => {
+                    aniList.otherNames.set(1, "Der erste Titel")
+                    return add(worker, 1, "other", "Der Erste Titel!")
+                }
+            ],
+            [
+                "another copy of it has its AniList id",
                 async () => {
                     const { db } = await import("../core/db/database")
-                    await db.manga.put({ ...title(1), id: "other:manga:t1", sourceId: "other", addedAt: Date.now() })
+                    await db.manga.put({ ...title(1), id: "other:manga:x", title: "X", sourceId: "other" })
                 }
             ],
             [
@@ -276,32 +334,72 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
                 }
             ]
         ]
-        it.each(changes)("%s", async (_what, change) => {
+        const waits: [string, () => void][] = [
+            ["the account", () => (accountIs = "down")],
+            ["AniList", () => (aniList.before = aniListIsDown)]
+        ]
+        describe.each(waits)("while %s is down,", (_which, goesDown) => {
+            it.each(changes)("%s", async (_what, change) => {
+                const worker = await start(await linked(2))
+                goesDown()
+                await remove(worker, 1)
+                await quiet()
+                await change(worker)
+                accountIs = "up"
+                aniList.before = undefined
+                await accountAlarm(worker)
+                await quiet()
+                expect(happened).toEqual(["account heard 1"])
+                expect([...list.keys()]).toEqual([1, 2])
+            })
+        })
+
+        it("it is added again on another device, and AniList is synced here before the account", async () => {
             const worker = await start(await linked(2))
-            accountIs = "down"
+            aniList.before = aniListIsDown
             await remove(worker, 1)
             await quiet()
-            await change(worker)
-            accountIs = "up"
-            await accountAlarm(worker)
-            await quiet()
+            moveClockTo(Date.now() + HOUR / 6)
+            const {
+                id: _id,
+                addedAt: clientUpdatedAt,
+                ...rest
+            } = { ...title(1), sourceId: "other", addedAt: Date.now() }
+            account.apply([{ ...rest, anilistId: null, clientId: "other:manga:t1", clientUpdatedAt }])
+            aniList.before = undefined
+            await aniListByHand(worker)
             expect(happened).toEqual(["account heard 1"])
             expect([...list.keys()]).toEqual([1, 2])
         })
     })
 
+    it("goes when only titles of another name or another AniList id are added before it does", async () => {
+        const worker = await start(await linked(2))
+        accountIs = "down"
+        await remove(worker, 1)
+        await quiet()
+        await add(worker, 3, "other")
+        const { db } = await import("../core/db/database")
+        await db.manga.put({ ...title(1), id: "other:manga:t1", sourceId: "other", anilistId: 4 })
+        accountIs = "up"
+        await accountAlarm(worker)
+        await quiet()
+        expect(happened).toEqual(IN_ORDER)
+    })
+
     it.each([
-        { how: "refuses to look up", status: 404, asked: 1 },
-        { how: "always fails on", status: 500, asked: 3 }
-    ])("one title AniList $how holds up none of the others", async ({ status, asked }) => {
-        const worker = await start(await linked(4))
-        const lookups = () => aniList.requests.filter(({ mediaId }: AniListRequest) => mediaId === 1).length
-        aniList.before = ({ mediaId }) => (mediaId === 1 ? refused(status, "Not Found.") : undefined)
-        for (const n of [1, 2, 3]) await remove(worker, n)
-        for (let looks = 0; looks < 4; looks++) await quiet()
-        expect([...list.keys()]).toEqual([1, 4])
+        { how: "one title AniList refuses to look up holds", failing: [1], status: 404, asked: 1 },
+        { how: "one title AniList always fails on holds", failing: [1], status: 500, asked: 3 },
+        { how: "three titles AniList always fails on hold", failing: [1, 2, 3], status: 500, asked: 9 }
+    ])("$how up none of the others", async ({ failing, status, asked }) => {
+        const worker = await start(await linked(6))
+        const isFailing = ({ mediaId = 0 }: AniListRequest) => failing.includes(mediaId)
+        aniList.before = request => (isFailing(request) ? refused(status, "Not Found.") : undefined)
+        for (const n of [1, 2, 3, 4, 5]) await remove(worker, n)
+        for (let looks = 0; looks < 6; looks++) await quiet()
+        expect([...list.keys()]).toEqual([...failing, 6])
         for (let i = 0; i < 2; i++) await accountAlarm(worker)
-        expect(lookups()).toBe(asked)
+        expect(aniList.requests.filter(isFailing)).toHaveLength(asked)
     })
 
     it("is sent to neither while Firefox does not allow it, and to both once it does", async () => {
