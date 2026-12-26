@@ -26,8 +26,7 @@ export type ProfileRunObservation = {
     empty: number
     short: number
     // The titles behind after the run, out of so many of the site, and whether the address of one was asked in it.
-    // `isPart`: a check of titles the reader named, which does not put off the daily read of a degraded site.
-    behind?: { ids: string[]; of: number; isAsked: boolean; isPart?: boolean }
+    behind?: { ids: string[]; of: number; isAsked: boolean }
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -35,6 +34,8 @@ const BAD_RUNS_TO_DEGRADE = 2
 const BROKEN_AFTER_MS = 7 * DAY_MS
 // A degraded site is still read, but on scheduled runs only once a day, so it stops costing every run.
 export const SLOW_LANE_MS = DAY_MS
+// The same for a title by itself, an hour less for a check at the same time every day.
+const TITLE_SLOW_LANE_MS = 23 * 60 * 60 * 1000
 // Checks that follow each other sooner than this can all meet one short time that a site is away. An hour less than
 // half a day, for a check twice a day.
 const SAME_TIME_AWAY_MS = 11 * 60 * 60 * 1000
@@ -52,14 +53,16 @@ export function nextProfileHealth(
     const { behind } = observation
     if (checked === 0 && !behind?.ids.length && !previous?.behind) return previous
     const { behind: _before, ...base }: ProfileHealth = previous ?? { state: "healthy", badRuns: 0, lastRunAt: now }
-    if (behind?.ids.length) Object.assign(base, { behind: behind.ids })
+    // A site that shows no list at all any more is marked for that, whoever was behind before.
+    const isBlank = checked > 1 && count(observation.empty) >= checked
+    if (behind?.ids.length && !isBlank) Object.assign(base, { behind: behind.ids })
     const isHealthy = base.state === "healthy"
     const isBad = checked > 0 && count(observation.empty) + count(observation.short) >= Math.min(2, checked)
     // Judged by all of the site's titles, because a check can hold only some of them. While too many are behind, lists
     // that are whole without an address do not clear the site, and only a check that asked for one speaks against it.
     const isBehind = !!behind && behind.ids.length >= Math.min(2, behind.of)
     const bad = isBad || (isBehind && behind.isAsked && !(isHealthy && wasJustBad(base, now)))
-    if (!bad && (isBehind || checked === 0)) return isHealthy || behind?.isPart ? base : { ...base, lastRunAt: now }
+    if (!bad && (isBehind || checked === 0)) return isHealthy || !isBehind ? base : { ...base, lastRunAt: now }
     const { degradedSince: _since, runsSinceHeal: _runs, ...rest } = base
     const runsSinceHeal = base.runsSinceHeal === undefined ? undefined : base.runsSinceHeal + 1
     const next: ProfileHealth = {
@@ -98,11 +101,21 @@ export function isDegradedHealth(record: ProfileHealth | undefined): boolean {
     return record?.state === "degraded" || record?.state === "broken"
 }
 
-// A degraded or broken source whose titles a scheduled run already read in the last day.
-export function inSlowLane(record: ProfileHealth | undefined, now: number): boolean {
+// Whether a scheduled run leaves a title of a degraded or broken source alone, because it was read in the last day. While
+// two titles or more are behind, the source is judged by those, so only they are left alone, each since its own last
+// check, and the others keep their usual turn. Otherwise all of them are, since the last run that read the source.
+export function inSlowLane(
+    record: ProfileHealth | undefined,
+    now: number,
+    id: string,
+    checkedAt: number | undefined
+): boolean {
     if (!record || !isDegradedHealth(record)) return false
-    const since = now - record.lastRunAt
-    return Number.isFinite(since) && since >= 0 && since < SLOW_LANE_MS
+    const { behind = [], lastRunAt } = record
+    const isOwn = behind.length > 1
+    if (isOwn && !behind.includes(id)) return false
+    const since = now - (isOwn ? (checkedAt ?? -Infinity) : lastRunAt)
+    return since >= 0 && since < (isOwn ? TITLE_SLOW_LANE_MS : SLOW_LANE_MS)
 }
 
 // The last run was a bad one, a short time ago.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+    inSlowLane,
     nextProfileHealth,
     profileHealthNeedsRollBack,
     sanitizeProfileHealth,
@@ -166,13 +167,41 @@ describe("a site whose lists end early while the addresses it names for them do 
         expect(record).toMatchObject({ state: "degraded", degradedSince: T0, lastRunAt: T0 + DAY })
         expect(nextProfileHealth(record, check(2, true), T0 + 7 * DAY)).toMatchObject({ state: "broken" })
         expect(nextProfileHealth(record, check(0, true, 5), T0 + 7 * DAY)).toMatchObject({ state: "healthy" })
-        const one = check(2, false, 1)
-        const asked = nextProfileHealth(start, { ...one, behind: { ...one.behind!, isPart: true } }, T0 + DAY / 2)
-        expect(asked).toMatchObject({ state: "degraded", lastRunAt: T0 })
+    })
+
+    it("forgets who was behind once the site shows no list at all any more", () => {
+        const start = nextProfileHealth(undefined, check(2, true), T0)
+        const read = (titles: number, empty: number) =>
+            nextProfileHealth(start, { ...check(2, false, titles), empty }, T0 + DAY)
+        expect(read(5, 5)).toMatchObject({ state: "degraded" })
+        expect(read(5, 5)).not.toHaveProperty("behind")
+        expect(read(5, 4)).toHaveProperty("behind")
+        // One empty page in a check of one title says that of nobody else.
+        expect(read(1, 1)).toHaveProperty("behind")
     })
 
     it("makes no record of a site none of whose titles was read", () => {
         expect(nextProfileHealth(undefined, check(0, true), T0)).toBeUndefined()
+    })
+})
+
+describe("the titles a scheduled run leaves alone", () => {
+    const HOUR = DAY / 24
+    // The site was last read an hour ago, the title before that.
+    it.each<[string, Partial<ProfileHealth> | undefined, string, number | undefined, boolean]>([
+        ["none of a site without a record", undefined, "a", 1, false],
+        ["none of a healthy site, whoever is behind", { state: "healthy", behind: ["a", "b"] }, "a", 1, false],
+        ["any of a site marked for other reasons", {}, "a", 30, true],
+        ["any of a site with one behind", { behind: ["a"] }, "b", 30, true],
+        ["one behind that was read today", { behind: ["a", "b"] }, "a", 22.9, true],
+        ["not one behind that was read yesterday", { behind: ["a", "b"] }, "a", 23.1, false],
+        ["not one behind that was never read", { behind: ["a", "b"] }, "a", undefined, false],
+        ["not one behind that was read by a clock ahead", { behind: ["a", "b"] }, "a", -2, false],
+        ["not the others", { behind: ["a", "b"] }, "c", 1, false],
+        ["not the others of a broken site", { state: "broken", behind: ["a", "b"] }, "c", 1, false]
+    ])("%s", (_, change, id, hoursAgo, expected) => {
+        const record = change && { state: "degraded" as const, badRuns: 2, lastRunAt: T0 - HOUR, ...change }
+        expect(inSlowLane(record, T0, id, hoursAgo === undefined ? undefined : T0 - hoursAgo * HOUR)).toBe(expected)
     })
 })
 

@@ -725,7 +725,8 @@ async function runUpdateCheck(
                 }
                 if (
                     scheduled &&
-                    (isBackedOff(schedule.backoff, host, now) || inSlowLane(health[sourceOf(item)], now))
+                    (isBackedOff(schedule.backoff, host, now) ||
+                        inSlowLane(health[sourceOf(item)], now, item.id, lastChecked[item.id]))
                 ) {
                     continue
                 }
@@ -1424,7 +1425,7 @@ async function runUpdateCheck(
             const ids = titles.filter(link => link.sourceId === id).map(link => link.mangaId)
             const run = profileRuns.get(id) ?? { checked: 0, empty: 0, short: 0 }
             const { isAsked = false } = site
-            const behind = { ids: titlesBehind(site, ids, before), of: ids.length, isAsked, isPart: isAskedFor }
+            const behind = { ids: titlesBehind(site, ids, before), of: ids.length, isAsked }
             profileRuns.set(id, { ...run, behind })
         }
         await recordProfileRuns(profileRuns, Date.now(), rollBackHealedRecipe).catch(error =>
