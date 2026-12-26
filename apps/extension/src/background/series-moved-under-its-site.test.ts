@@ -62,6 +62,7 @@ function devices(saved: Partial<Record<Device, SavedDevice>>) {
     const web: Web = { page: seasonWeb, api: (url, init) => accountAnswer(account, url, init) }
     let now = released.at
     return {
+        account,
         saved: saved as Record<Device, SavedDevice>,
         async on(device: Device, ...runs: Run[]) {
             for (const run of runs) {
@@ -208,4 +209,22 @@ it("a title of 0.35.3 that counts another series on B stays when A moves the one
         const harbor = [2, 3, 4].map(n => addressOf(host, n, "Iron Harbor"))
         expect(readOn(saved.B, host), host).toEqual({ progress: harbor, history: harbor })
     }
+}, 120_000)
+
+it("a title of 0.35.3 in which each device counted a series of its own keeps both when A adds the site", async () => {
+    const { account, on, saved } = devices({ A: leftBy0353(), B: leftBy0353InHarbor() })
+    await on("A", syncs)
+    await on("B", syncs, reads(9, "Iron Harbor"), syncs)
+    await on("A", syncs, addsSites, syncs)
+    for (const device of ["B", "A", "B", "A"] as const) await on(device, syncs)
+    for (const host of SITES) {
+        const pagesOn = (device: Device) => titlesOf(saved[device], host).map(title => title["mangaUrl"])
+        expect(pagesOn("A").sort(), host).toEqual(pagesOn("B").sort())
+        expect(readOn(saved.A, host), `A ${host}`).toEqual(all(host, 2, 3))
+        const harbor = [2, 3, 9].map(n => addressOf(host, n, "Iron Harbor"))
+        expect(readOn(saved.B, host), `B ${host}`).toEqual({ progress: harbor, history: harbor })
+    }
+    const { seq } = account
+    for (const device of ["A", "B"] as const) await on(device, syncs)
+    expect(account.seq).toBe(seq)
 }, 120_000)
