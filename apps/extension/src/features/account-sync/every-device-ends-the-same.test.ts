@@ -886,6 +886,50 @@ describe("a detected title moves under its site", () => {
         return endsWithNote([a, b], "old\n\nfrom the file")
     })
 
+    scenario(
+        "a note too long for the account stays on A when a restore or import rewrites it, whoever adds the site then",
+        async (random, seed) => {
+            account.limits = { notes: 5000 }
+            const long = "n".repeat(5001)
+            const moves = seed % 4 < 2
+            const [a, b] = await withNote(seed % 2 ? "short" : undefined)
+            await writeNote(a, long)
+            if (random() < 0.6) await rate(a, idOn(a), 2)
+            if (random() < 0.7) await syncTimes(1, a, b)
+            const onB = () =>
+                random() < 0.5 ? rate(b, idOn(b), 4) : moves ? sync(b) : writeNote(b, "from B").then(() => sync(b))
+            const rewritten = async () => {
+                if (random() < 0.5) {
+                    await on(a, () => createBackup("auto"))
+                    await writeNote(a, random() < 0.5 ? "" : "oops")
+                    if (random() < 0.3) await sync(a)
+                    await goBack(a, "auto")
+                    return long
+                }
+                const held = titlesOf(a).find(({ id }) => id === HARBOR_DETECTED)!
+                await importFile(a, await fileWith(a, { ...held, notes: "from the file" }))
+                if (random() < 0.5) return `${long}\n\nfrom the file`
+                await goBack(a, "pre-import")
+                return long
+            }
+            const early = random() < 0.5
+            if (early) await onB()
+            const text = await rewritten()
+            if (!early) await onB()
+
+            const adders = !moves ? [] : random() < 0.5 ? [a] : [a, b]
+            for (const device of shuffled(adders, random)) await addSite(device)
+            const syncs = (device: Device) =>
+                adders.includes(device) ? withSiteAdded(() => sync(device)) : sync(device)
+            for (const device of [...shuffled([a, b], random), a, b, a, b]) await syncs(device)
+            const ended = everywhere(moves ? HARBOR : HARBOR_DETECTED, "notes", a, b).map(value => value || null)
+            return {
+                right: ended[0] === text && ended[1] === ended[2],
+                ended: ended.map(value => String(value).replace(long, "long"))
+            }
+        },
+        { orders: Array.from({ length: 24 }, (_, i) => i) }
+    )
     const movedOnA = async (random: () => number, onB: (b: Device) => Promise<unknown>, when: "before" | "after") => {
         const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 9))) as [Device, Device]
         const syncA = () => anHourLater(0, () => withSiteAdded(() => sync(a)))

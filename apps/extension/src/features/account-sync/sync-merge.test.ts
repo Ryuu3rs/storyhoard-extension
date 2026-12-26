@@ -414,6 +414,19 @@ describe("mergePulled when what the account holds is not known for sure", () => 
         expect(mergePulled(mine, { ...known, relinked: true }, theirs, 6000).changes.rating).toBe(4)
     })
 
+    it("keeps a note or tags the account cannot take, however new its own are", () => {
+        const known = { ...base, outdated: "rewritten" as const }
+        const theirs = account({ notes: "theirs", categories: ["theirs"], status: null, clientUpdatedAt: 9000 })
+        const pull = (mine: Partial<SyncItem>, shown = known) =>
+            mergePulled({ ...base, status: null, ...mine }, shown, theirs, 6000).kept
+        const [note, tag, many] = ["n".repeat(5000), "g".repeat(100), Array.from({ length: 100 }, (_, i) => `tag ${i}`)]
+        expect(pull({ notes: note, categories: [tag] })).toEqual([])
+        expect(pull({ notes: note, categories: many })).toEqual([])
+        expect(pull({ notes: `${note}n`, categories: ["fits", `${tag}g`] })).toEqual(["notes", "categories"])
+        expect(pull({ notes: `${note}n`, categories: [...many, "tag"] })).toEqual(["notes", "categories"])
+        // One it showed before it did take.
+        expect(pull({ notes: `${note}n` }, { ...known, notes: `${note}n` })).toEqual([])
+    })
     it("lets the newer row decide between two values when nothing is known", () => {
         const other = { ...base, rating: 5 }
         expect(mergePulled(base, undefined, other, 6000).kept).toEqual(["rating"])

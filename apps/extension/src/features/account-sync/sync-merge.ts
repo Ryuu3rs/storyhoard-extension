@@ -133,8 +133,21 @@ export function joinNotes(first: string, second: string): string {
     return [first, ...second.split("\n\n").filter(part => !held.includes(part))].join("\n\n")
 }
 
-// The longest note the account takes.
+// The longest note and tag the account takes, and how many tags of one title.
 const NOTE_LIMIT = 5000
+const TAG_LIMIT = 100
+
+// The account refuses such a note, or all the tags, so the reader has them on this device only: whatever it shows
+// instead is no later version of them.
+function isOnlyHere(field: MergedField, value: unknown, known: KnownAccount | undefined): boolean {
+    const isTooLong =
+        field === "notes"
+            ? typeof value === "string" && value.length > NOTE_LIMIT
+            : field === "categories" &&
+              Array.isArray(value) &&
+              (value.length > TAG_LIMIT || value.some(tag => tag.length > TAG_LIMIT))
+    return isTooLong && !same(value, known?.[field])
+}
 
 // The notes of a title that got one on two devices before either saw the other's, so none is an edit of another. In
 // one order whichever device joins them. Nothing when an earlier note is known, and nothing longer than the account
@@ -246,8 +259,10 @@ export type KnownAccount = SyncValues & {
 
 // The note here as the reader left it. One a restore put back is no change of theirs until they write in it, so it
 // counts as the one the account last showed.
-export const ownNote = (notes: string | null | undefined, known: KnownAccount | undefined): string | null =>
-    (known?.restoredNote !== undefined && same(notes, known.restoredNote) ? known.notes : notes) ?? null
+export function ownNote(notes: string | null | undefined, known: KnownAccount | undefined): string | null {
+    const isPutBack = known?.restoredNote !== undefined && same(notes, known.restoredNote)
+    return (isPutBack && !isOnlyHere("notes", notes, known) ? known.notes : notes) ?? null
+}
 
 // Whether the account shows what a push of this device held whose answer never came.
 const wasSent = (known: KnownAccount | undefined, field: MergedField, value: unknown): boolean =>
@@ -266,7 +281,7 @@ function isLocalEdit(
     localUpdatedAt: number,
     remoteIsNewer: boolean
 ): boolean {
-    if (wasSent(known, field, remote[field])) return true
+    if (isOnlyHere(field, local[field], known) || wasSent(known, field, remote[field])) return true
     if (known && (known.outdated !== "rewritten" || known.intact?.includes(field))) {
         const editedHere = !same(local[field], known[field])
         // Edits made while signed out are pushed late, so one made since on another device may be the newer.

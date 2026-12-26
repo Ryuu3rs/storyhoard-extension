@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
 import { FakeAccount, accountAnswer, type Item } from "../../test-support/fake-account"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
@@ -14,10 +14,20 @@ const { _resetProtectedStoreForTests, setProtected } = await import("../../core/
 const { db } = await import("../../core/db/database")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { setRating } = await import("../../core/repositories/titles")
+const { createBackup, exportDatabase } = await import("../../core/repositories/backups")
+const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { runAccountSync } = await import("./account-handlers")
 
 const LONG = "n".repeat(5001)
+const LINKED = {
+    token: "weeb_test_token",
+    userId: "u1",
+    invalid: false,
+    lastPushAt: 0,
+    lastSyncAt: 0,
+    autoSync: true
+}
 
 function title(extra: Partial<LibraryManga> = {}): LibraryManga {
     return {
@@ -50,14 +60,7 @@ beforeEach(async () => {
     await _resetProtectedStoreForTests()
     fakeBrowser.reset()
     vi.spyOn(fakeBrowser.tabs, "query").mockResolvedValue([])
-    await setProtected("account", {
-        token: "weeb_test_token",
-        userId: "u1",
-        invalid: false,
-        lastPushAt: 0,
-        lastSyncAt: 0,
-        autoSync: true
-    })
+    await setProtected("account", LINKED)
     account = new FakeAccount()
     account.limits = { title: 300, normalizedTitle: 300, notes: 5000 }
     fetchMock.mockImplementation(async (input, init) => {
@@ -155,6 +158,123 @@ describe("a value the account refuses", () => {
         const profile = await sync()
         expect(requests).toHaveLength(1)
         expect(profile.notTaken).toBeUndefined()
+    })
+})
+
+// The account never had such a value, so what it shows is no later version of it, whatever rewrote the library here.
+describe("a value too long for the account stays here", () => {
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] })
+        account.limits["categories"] = 100
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+    })
+    const tick = () => vi.setSystemTime(Date.now() + 1000)
+    const send = (handlers: object, message: { type: string } & Record<string, unknown>) => {
+        tick()
+        const handler = (handlers as Record<string, (request: unknown, ctx: unknown) => Promise<unknown>>)[
+            message.type
+        ]!
+        return handler(message, { sender: {} })
+    }
+    const importTitle = async (row: LibraryManga) => {
+        const file = await exportDatabase()
+        const envelope = { ...file, data: { ...file.data, manga: [row] } }
+        await send(dataSyncSettingsHandlers, { type: "data:import", envelope, resolutions: {} })
+    }
+    const goBack = async (reason: "auto" | "pre-import") => {
+        const point = (await db.backups.toArray()).filter(backup => backup.reason === reason).at(-1)!
+        await send(dataSyncSettingsHandlers, { type: "data:backup:restore", id: point.id })
+    }
+    const syncLater = () => (tick(), sync())
+
+    const TAG = "g".repeat(101)
+    type Value = string | string[]
+    type Kind = { field: "notes" | "categories"; write: (value: Value) => Promise<unknown> } & Record<
+        "short" | "long" | "none" | "oops" | "file" | "added" | "fits",
+        Value
+    >
+    const note: Kind = {
+        field: "notes",
+        write: value => send(libraryHandlers, { type: "library:note", mangaId: "t", note: value }),
+        short: "short",
+        long: LONG,
+        none: "",
+        oops: "oops",
+        file: "from the file",
+        added: `${LONG}\n\nfrom the file`,
+        fits: "fits"
+    }
+    const tags: Kind = {
+        field: "categories",
+        write: value => send(libraryHandlers, { type: "library:categories", mangaId: "t", categories: value }),
+        short: ["old"],
+        long: ["old", TAG],
+        none: [],
+        oops: ["oops"],
+        file: ["file"],
+        added: ["old", TAG, "file"],
+        fits: ["old", "new"]
+    }
+    const takenBack = async (mistake: () => Promise<unknown>) => {
+        await createBackup("auto")
+        await mistake()
+        await goBack("auto")
+    }
+    const importMore = async ({ field, file }: Kind) => importTitle({ ...(await db.manga.get("t"))!, [field]: file })
+    const rewrites: Record<string, { act: (kind: Kind) => Promise<unknown>; ends?: "added" }> = {
+        "cleared by mistake and taken back": { act: ({ write, none }) => takenBack(() => write(none)) },
+        "overwritten by mistake and taken back": { act: ({ write, oops }) => takenBack(() => write(oops)) },
+        "cleared by mistake, synced and taken back": {
+            act: ({ write, none }) => takenBack(() => write(none).then(syncLater))
+        },
+        "put back with a library cleared by mistake": {
+            act: () => takenBack(() => send(libraryHandlers, { type: "library:clear" }))
+        },
+        "put back with a title removed by mistake": {
+            act: () => takenBack(() => send(libraryHandlers, { type: "library:remove", mangaId: "t" }))
+        },
+        "added to by a file": { act: importMore, ends: "added" },
+        "added to by a file, undone": { act: kind => importMore(kind).then(() => goBack("pre-import")) }
+    }
+    for (const [name, { act, ends = "long" }] of Object.entries(rewrites)) {
+        for (const [kind, held] of [note, tags].flatMap(kind => [[kind, false] as const, [kind, true] as const])) {
+            const { field, write } = kind
+            it(`${field} ${name}, with ${held ? "shorter" : "no"} ${field} on the account`, async () => {
+                const here = async () => (await db.manga.get("t"))![field]
+                await db.manga.put(title(held ? { [field]: kind.short } : {}))
+                await syncLater()
+                await write(kind.long)
+                await send(libraryHandlers, { type: "library:rate", mangaId: "t", rating: 4 })
+                await syncLater()
+                expect(account.rows.get("t")).toMatchObject({ rating: 4, [field]: held ? kind.short : null })
+
+                await act(kind)
+                expect(await here()).toEqual(kind[ends])
+                for (let i = 0; i < 2; i++) {
+                    expect((await syncLater()).notTaken).toEqual([{ title: "Harbor", field }])
+                    expect(await here()).toEqual(kind[ends])
+                }
+                await write(kind.fits)
+                await syncLater()
+                expect(account.rows.get("t")).toMatchObject({ rating: 4, [field]: kind.fits })
+            })
+        }
+    }
+    it("a note a file brings to a new device of the account", async () => {
+        await db.manga.put(title({ notes: "short" }))
+        await sync()
+        await note.write(LONG)
+        await send(libraryHandlers, { type: "library:rate", mangaId: "t", rating: 4 })
+        await syncLater()
+        const row = (await db.manga.get("t"))!
+        await db.manga.clear()
+        await db.syncShadow.clear()
+        await setProtected("account", LINKED)
+        await importTitle(row)
+        await syncLater()
+        expect(await db.manga.get("t")).toMatchObject({ notes: LONG, rating: 4 })
     })
 })
 
