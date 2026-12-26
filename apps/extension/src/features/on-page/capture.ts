@@ -33,12 +33,19 @@ import {
     saveResolvedChapter,
     trackExternalChapter
 } from "../../core/repositories/chapters"
-import { chapterUrlWithoutPage, EXTERNAL_CHAPTER_TITLE, isSiteWideUrl, seriesMatchers } from "../../core/chapter-urls"
+import {
+    chapterUrlWithoutPage,
+    EXTERNAL_CHAPTER_TITLE,
+    humanizeSlug,
+    isSiteWideUrl,
+    seriesMatchers
+} from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { saveProgress } from "../../core/repositories/progress"
 import { cacheCover, hasFreshCover } from "../../core/repositories/covers"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { diag } from "../../core/log"
+import { sanitizePageText } from "../../core/page-text"
 import { titleKey } from "../../core/work-identity"
 import { ADD_AVAILABLE_BADGE } from "./follow-all-offer"
 import {
@@ -639,6 +646,7 @@ export async function refreshExternalMangaMetadata(
             mangaUrl: mangaInfo.mangaUrl
         })
         if (!meta) return
+        const name = meta.title ? await nameBesideOthers(named, mangaInfo.sourceMangaId, meta.title) : ""
         const details: SeriesDetails = {}
         // Only replace the title trackExternalChapter already humanized (dashes/underscores
         // -> spaced, title-cased) when resolveManga returned a REAL title, not an adapter's
@@ -649,10 +657,7 @@ export async function refreshExternalMangaMetadata(
         const stored = await db.manga.get(mangaId)
         const storedIsPlaceholder = !stored || isPlaceholderName(stored, mangaInfo.sourceMangaId)
         if (meta.title && !isSlugLikeTitle(meta.title) && storedIsPlaceholder) {
-            details.name = {
-                title: meta.title,
-                normalizedTitle: meta.title.toLocaleLowerCase("en").replace(/\s+/g, " ")
-            }
+            details.name = { title: name, normalizedTitle: asKey(name) }
         }
         if (meta.coverUrl && !stored) details.coverUrl = meta.coverUrl
         if (Object.keys(details).length > 0) await setSeriesDetails(mangaId, details)
@@ -688,11 +693,14 @@ async function readPageName(tabId: number, pageUrl: URL): Promise<PageNameSignal
     }
 }
 
-const asKey = (name: string): string => name.toLocaleLowerCase("en").replace(/\s+/g, " ")
+const asKey = (name = ""): string => name.toLocaleLowerCase("en").replace(/\s+/g, " ")
+
+// Not one of the built-in sources, which give their own names again at every visit.
+const isAddedOrSeen = (sourceId: string): boolean => isProfileSource(sourceId) || getSourceById(sourceId) === undefined
 
 // A title whose saved name can have a site's words around it, or the name the account shows for it, which the account
-// makes out of the saved one. A name out of a catalog has none, and a built-in source gives its own again at every visit.
-// Longer names than any page text is read in stay as they are.
+// makes out of the saved one. A name out of a catalog has none. Longer names than any page text is read in stay as they
+// are.
 function canHaveSiteWords({ id, title = "", displayTitle = "", sourceId, sourceMangaId }: LibraryManga): boolean {
     const names = [displayTitle, title]
     return (
@@ -700,19 +708,23 @@ function canHaveSiteWords({ id, title = "", displayTitle = "", sourceId, sourceM
         names.every(name => name.length <= 400) &&
         sourceMangaId !== undefined &&
         !/^(?:anilist|import|weeb):/.test(id) &&
-        (isProfileSource(sourceId) || getSourceById(sourceId) === undefined)
+        isAddedOrSeen(sourceId)
     )
 }
 
 type IsTaken = (title: LibraryManga, name: string) => boolean
 
+const siteOf = ({ sourceId = "" }: LibraryManga): string => sourceId.replace(DETECTED_SOURCE_PREFIX, "")
+
 // Two titles of one site are two series, and the account's list tells them apart by nothing but their names. So a name is
 // taken when another title of the site has it, or could have it with more words off: then neither gets it, whichever is
 // looked at first and on whichever device, unless it is the address of only one of them. Titles saved under one and the
 // same name are one entry already.
-function takenNames(titles: readonly LibraryManga[]): IsTaken {
-    const placeOf = ({ sourceId = "" }: LibraryManga, name: string): string =>
-        `${sourceId.replace(DETECTED_SOURCE_PREFIX, "")}\n${titleKey(name)}`
+// A title still called after its address (`isNew`) leaves the name only to one that has it or whose address it is. When its
+// own address is the name too, but for a number, the site may list the series again: they share the name, unless the other
+// got it just here, by losing a site's words. Those two were two entries before.
+function takenNames(titles: readonly LibraryManga[], { isNew = false } = {}): IsTaken {
+    const placeOf = (row: LibraryManga, name: string): string => `${siteOf(row)}\n${titleKey(name)}`
     const holders = new Map<string, LibraryManga[]>()
     for (const row of titles) {
         const names = [row.title, row.displayTitle].flatMap(name => titleForms(name ?? ""))
@@ -727,13 +739,30 @@ function takenNames(titles: readonly LibraryManga[]): IsTaken {
         const isSame = (row: LibraryManga): boolean =>
             asKey(row.title) === asKey(title.title) ||
             seriesSlugKey(row.sourceMangaId ?? "") === seriesSlugKey(title.sourceMangaId ?? "")
-        return (holders.get(placeOf(title, name)) ?? []).some(
-            row => !isSame(row) && (titleKey(row.title) === titleKey(name) || !isOwn(title) || isOwn(row))
-        )
+        const isCleaned = (row: LibraryManga): boolean =>
+            isNameGivenHere(row) && nameAsOnceCut(row.title, row.sourceMangaId ?? "") === undefined
+        return (holders.get(placeOf(title, name)) ?? []).some(row => {
+            if (isSame(row)) return false
+            const hasIt = titleKey(row.title) === titleKey(name)
+            if (isNew) return isOwn(title) ? hasIt && isCleaned(row) : hasIt || isOwn(row)
+            return hasIt || !isOwn(title) || isOwn(row)
+        })
     }
 }
 
 const namesInLibrary = async (): Promise<IsTaken> => takenNames(await db.manga.toArray())
+
+// The name a title still called after its address gets from a page that shows `shown`: that one, or what the address calls
+// it when the name is another title's. An address without words calls it nothing.
+async function nameBesideOthers(title: LibraryManga | undefined, slug: string, shown: string): Promise<string> {
+    const called = sanitizePageText(humanizeSlug(decodedSlug(slug)))
+    if (!title || titleKey(called) === titleKey(shown) || !hintedSeriesTitle(called, { heading: called })) return shown
+    if (!isAddedOrSeen(title.sourceId)) return shown
+    const site = siteOf(title)
+    const rows = await db.manga.where("sourceId").anyOf(site, `${DETECTED_SOURCE_PREFIX}${site}`).toArray()
+    if (!takenNames(rows, { isNew: true })({ ...title, sourceMangaId: slug }, shown)) return shown
+    return /\p{Lu}/u.test(title.title) && titleKey(title.title) === titleKey(called) ? title.title : called
+}
 
 // Gives the title its real name back, as far as its address or the given page shows it. The name it has now, if any.
 // The account's name for it is looked at first: it has fewer words that are not the title's. One without a site's words
@@ -845,20 +874,22 @@ export async function nameTitleFromPage(input: {
     }
     const shown = seriesNameFromPage(signals, { slug: input.sourceMangaId, host: pageUrl.hostname })
     if (!shown) return { outcome: "unread" }
-    const name = (await storedCutName(shown, input)) ?? shown
-    const renamed = await db.transaction("rw", db.manga, async () => {
+    const found = (await storedCutName(shown, input)) ?? shown
+    const name = await db.transaction("rw", db.manga, async () => {
         const row = await db.manga.get(input.mangaId)
-        if (!row || !isPlaceholderName(row, input.sourceMangaId) || asKey(row.title) === asKey(name)) return false
+        if (!row || !isPlaceholderName(row, input.sourceMangaId) || asKey(row.title) === asKey(found)) return undefined
+        const name = await nameBesideOthers(row, input.sourceMangaId, found)
+        const isGivenHere = name !== found || nameAsOnceCut(name, input.sourceMangaId) !== undefined
         await trackTitles([input.mangaId], () =>
             db.manga.update(input.mangaId, {
                 title: name,
                 normalizedTitle: asKey(name),
-                ...(nameAsOnceCut(name, input.sourceMangaId) !== undefined ? { pageName: name } : {})
+                ...(isGivenHere ? { pageName: name } : {})
             })
         )
-        return true
+        return name === row.title ? undefined : name
     })
-    if (!renamed) {
+    if (name === undefined) {
         pageNameSettled.add(settledKey)
         return { outcome: "kept" }
     }

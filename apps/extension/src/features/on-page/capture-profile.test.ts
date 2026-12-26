@@ -40,10 +40,11 @@ vi.mock("../../core/repositories/titles", async importOriginal => ({
 }))
 
 vi.mock("../../core/db/database", () => ({
-    db: { manga: { get: mocks.mangaGet } }
+    db: { manga: { get: mocks.mangaGet, where: () => ({ anyOf: () => ({ toArray: async () => [] }) }) } }
 }))
 vi.mock("../sources/sources", () => ({
     findSource: mocks.findSource,
+    getSourceById: vi.fn(),
     resolveChapterUrl: mocks.resolveChapterUrl,
     resolveMangaMetadata: mocks.resolveMangaMetadata
 }))

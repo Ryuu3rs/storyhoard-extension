@@ -6760,7 +6760,10 @@ describe("a title saved with its site's words around the name", () => {
                     vi.stubGlobal("browser", fakeBrowser)
                 )
             })
-        const PAIRS: [string, [Saved, string], [Saved, string]][] = [
+        // A title whose page was read once is not read again while the background runs, whichever device it is on.
+        const novelOf = (seed: number) => `${SLUG}-novel-3f9c2b7${seed}`
+        const mangaOf = (seed: number) => `${SLUG}-3f9c2b6${seed}`
+        const pairsOf = (seed: number): [string, [Saved, string], [Saved, string]][] => [
             [
                 "a manga and a novel",
                 [{ slug: SLUG, as: SAVED, share: `Manga ${NAME} Read`, heading: NAME }, NAME],
@@ -6778,9 +6781,19 @@ describe("a title saved with its site's words around the name", () => {
                     { slug: "blade-song-online-4821", as: "Blade Song Online Manga", heading: "Blade Song Online" },
                     "Blade Song Online"
                 ]
+            ],
+            [
+                "a manga and a novel still called after its address",
+                [{ slug: SLUG, as: SAVED, share: `Manga ${NAME} Read`, heading: NAME }, NAME],
+                [{ slug: novelOf(seed), as: `${NAME} Novel`, heading: NAME }, `${NAME} Novel`]
+            ],
+            [
+                "a manga that only its page names and a novel still called after its address",
+                [{ slug: mangaOf(seed), as: `${NAME} Manga`, heading: NAME }, NAME],
+                [{ slug: novelOf(seed), as: `${NAME} Novel`, share: NAME, heading: NAME }, `${NAME} Novel`]
             ]
         ]
-        it.each(PAIRS.flatMap(([kind, one, two]) => SEEDS.map(seed => [kind, seed, one, two] as const)))(
+        it.each(SEEDS.flatMap(seed => pairsOf(seed).map(([kind, one, two]) => [kind, seed, one, two] as const)))(
             "%s: both keep a name of their own everywhere (seed %i)",
             async (_, seed, [one, oneEnds], [two, twoEnds]) => {
                 const rows = [one, two].map(({ slug, as }) => title(slug, { ...named(as), lastReadChapterNumber: 1 }))

@@ -505,11 +505,11 @@ describe("a name saved with the site's words around it", () => {
 
     // The account's list joins titles that have one name, and shows the chapter of the furthest read.
     describe("beside another title of its site", () => {
-        type Saved = { slug: string; as: string; heading: string; ends: string }
+        type Saved = { slug: string; as: string; heading: string; ends: string; share?: string }
         const title = (slug: string, as: string, heading: string, ends: string): Saved => ({ slug, as, heading, ends })
         const untagged = (name: string) => name.replace(/^\[\w+\]:? /, "")
-        const look = async ({ slug, as, heading }: Saved, chapter: number) => {
-            const page = { url: chapterAt(slug, chapter), ...shared(untagged(as), `${heading} Chapter ${chapter}`) }
+        const look = async ({ slug, as, heading, share = untagged(as) }: Saved, chapter: number) => {
+            const page = { url: chapterAt(slug, chapter), ...shared(share, `${heading} Chapter ${chapter}`) }
             showPage(page)
             await nameTitleFromPage({
                 tabId: TAB_ID,
@@ -602,6 +602,109 @@ describe("a name saved with the site's words around it", () => {
                         if (first === second) same.push(`${JSON.stringify([one, two])}, ${order}: ${first}`)
                     }
             expect(same).toEqual([])
+        })
+
+        const calledAfterAddress = (slug: string, heading: string): Saved => {
+            const as = slug.replace(/-/g, " ").replace(/(^| )[a-z]/g, letter => letter.toLocaleUpperCase("en"))
+            return { ...title(slug, as, heading, as), share: heading }
+        }
+
+        // Such a title gets the name its page shows. Unless that one has it, or will have it by its address.
+        it("a title still called after its address never takes the name of that one", async () => {
+            const kinds = [saved("Lantern Keeper"), "[Novel] Lantern Keeper", "Lantern Keeper Manga", "Lantern Keeper"]
+            const places = ["lantern-keeper-", "lantern-keeper-manga-", "4"]
+            const others = kinds.flatMap(as => places.map(place => ({ as, place })))
+            const own = ["lantern-keeper-novel-", "novel-lantern-keeper-", "the-old-keeper-", "lk-"]
+            // The address of one listed again is the name too, and may share it with a title that always had it.
+            const again = { place: "lantern-keeper-", others: others.filter(({ as }) => as !== "Lantern Keeper") }
+            const same: string[] = []
+            let next = 20_000
+            for (const { place, others: beside } of [...own.map(place => ({ place, others })), again])
+                for (const other of beside)
+                    for (const order of ORDERS) {
+                        const pair = [
+                            title(`${other.place}${next++}`, other.as, "Lantern Keeper", ""),
+                            calledAfterAddress(`${place}${next++}`, "Lantern Keeper")
+                        ]
+                        const [first, second] = await namesAfter(pair, order)
+                        if (first === second) same.push(`${place} beside ${JSON.stringify(other)}, ${order}: ${first}`)
+                    }
+            expect(same).toEqual([])
+        })
+
+        it("leaves that name to the title at its address, whichever is opened first", async () => {
+            let next = 30_000
+            for (const as of [saved("Lantern Keeper"), "Lantern Keeper Manga", "Lantern Keeper"])
+                for (const order of ORDERS) {
+                    const pair = [
+                        title("lantern-keeper", as, "Lantern Keeper", "Lantern Keeper"),
+                        calledAfterAddress(`lantern-keeper-novel-${next++}`, "Lantern Keeper")
+                    ]
+                    expect(await namesAfter(pair, order), `${as}, ${order}`).toEqual(pair.map(({ ends }) => ends))
+                }
+        })
+
+        it("one that keeps the name of its address keeps it for good, with its series page and its own read once", async () => {
+            await seedTitle("lantern-keeper", "Lantern Keeper")
+            sources.resolveMangaMetadata.mockResolvedValue({ title: "Lantern Keeper" })
+            const page = shared("Lantern Keeper", "Lantern Keeper")
+            await visit("lantern-keeper-novel", 2, page)
+            const kept = { title: "Lantern Keeper Novel", normalizedTitle: "lantern keeper novel" }
+            expect(await row("lantern-keeper-novel")).toMatchObject({ ...kept, pageName: kept.title })
+            sources.resolveMangaMetadata.mockClear()
+            executeScript.mockClear()
+            await db.manga.delete(mangaIdOf("lantern-keeper"))
+            for (const chapter of [3, 4]) await visit("lantern-keeper-novel", chapter, page)
+            expect(await row("lantern-keeper-novel")).toMatchObject({ ...kept, lastReadChapterNumber: 4 })
+            expect(sources.resolveMangaMetadata).not.toHaveBeenCalled()
+            expect(executeScript).not.toHaveBeenCalled()
+        })
+
+        it("its series page does not give it that name either, and a name written like an address gets readable", async () => {
+            const refresh = (slug: string) =>
+                refreshExternalMangaMetadata(
+                    SOURCE_ID,
+                    { sourceMangaId: slug, mangaUrl: `${ORIGIN}/comics/${slug}/` },
+                    mangaIdOf(slug)
+                )
+            await seedTitle("lantern-keeper", "Lantern Keeper")
+            sources.resolveMangaMetadata.mockResolvedValue({ title: "Lantern Keeper" })
+            for (const [slug, called] of [
+                ["lantern-keeper-novel", "Lantern Keeper Novel"],
+                ["lantern-keeper-web-novel", "Lantern Keeper WEB Novel"],
+                ["lantern-keeper-novel-3f9c2b71", "lantern-keeper-novel-3f9c2b71"],
+                ["novel-lantern-keeper", "Untitled"]
+            ] as const) {
+                await seedTitle(slug, called)
+                await refresh(slug)
+            }
+            expect(await nameOf("lantern-keeper-novel")).toBe("Lantern Keeper Novel")
+            expect(await nameOf("lantern-keeper-web-novel")).toBe("Lantern Keeper WEB Novel")
+            expect(await nameOf("lantern-keeper-novel-3f9c2b71")).toBe("Lantern Keeper Novel")
+            expect(await nameOf("novel-lantern-keeper")).toBe("Novel Lantern Keeper")
+            sources.resolveMangaMetadata.mockResolvedValue({ title: "The Lantern Keeper: Embers" })
+            await refresh("lantern-keeper-novel")
+            expect(await nameOf("lantern-keeper-novel")).toBe("The Lantern Keeper: Embers")
+        })
+
+        it("shares the name as before when its address says nothing more than a number, or is on another site", async () => {
+            const page = shared("Lantern Keeper", "Lantern Keeper")
+            await seedTitle("lantern-keeper", "Lantern Keeper")
+            for (const slug of ["51001", "lantern-keeper-51002", "51003-lantern-keeper"]) {
+                await visit(slug, 2, page)
+                expect(await nameOf(slug), slug).toBe("Lantern Keeper")
+            }
+            await db.manga.clear()
+            await seedTitle("lantern-keeper", "Lantern Keeper", onAnotherSite("lantern-keeper"))
+            await visit("lantern-keeper-novel-51004", 2, page)
+            expect(await nameOf("lantern-keeper-novel-51004")).toBe("Lantern Keeper")
+        })
+
+        it("a damaged title that has only a name for it from the account does not stop the clean-up", async () => {
+            await seedTitle("lantern-keeper", saved("Lantern Keeper"))
+            await seedTitle("48220", "", { title: undefined as never, displayTitle: "Lantern Keeper" })
+            await cleanSavedNames()
+            expect(await nameOf("lantern-keeper")).toBe("Lantern Keeper")
         })
 
         it("is still cleaned when that one is the same series: at a new address, or under the same saved name", async () => {
