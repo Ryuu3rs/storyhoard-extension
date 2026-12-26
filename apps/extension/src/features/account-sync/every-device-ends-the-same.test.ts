@@ -737,6 +737,55 @@ describe("a detected title moves under its site", () => {
         return endsWithNote(devices, "")
     })
 
+    // What each device makes of the note "old" before it knows of the other's change, and how the two end together.
+    const bothChange = [
+        ["", "mine", "mine"],
+        ["old\n\none", "old\n\ntwo", "old\n\none\n\ntwo"],
+        ["another", "", "another"],
+        ["", "", ""]
+    ] as const
+    scenario(
+        "of two changes to a note on devices that both add the site, none is lost",
+        async (random, seed) => {
+            const [first, second, text] = bothChange[seed % 4]!
+            const devices = shuffled(await withNote("old"), random)
+            const [a, b] = devices as [Device, Device]
+            const syncs = (device: Device) => withSiteAdded(() => sync(device))
+            const acts = (device: Device, note: string) =>
+                shuffled([() => writeNote(device, note), () => addSite(device)], random)
+            const [onA, onB] = [acts(a, first), acts(b, second)]
+            // A may sync at any time after its change, B only once it has done both.
+            while (onA.length + onB.length > 0) {
+                const next = onB.length === 0 || (onA.length > 0 && random() < 0.5) ? onA : onB
+                await next.shift()!()
+                const { id, notes = "" } = titlesOf(a).find(row => row.id !== "y")!
+                if (next === onA && notes === first && random() < 0.5) await (id === HARBOR ? syncs(a) : sync(a))
+            }
+            for (const device of shuffled(devices, random)) await syncs(device)
+            for (const device of [a, b, a, b]) await syncs(device)
+            return endsWithNote(devices, text)
+        },
+        { orders: Array.from({ length: 24 }, (_, i) => i) }
+    )
+
+    scenario(
+        "a note cleared and synced before A or C adds the site stays cleared when B adds it later",
+        async random => {
+            const devices = await sharing(["A", "B", "C"], title("y"), { ...harbor(DETECTED, 3), notes: "old" })
+            const [a, b, c] = devices as [Device, Device, Device]
+            const syncs = (device: Device) => withSiteAdded(() => sync(device))
+            await writeNote(a, "")
+            await syncTimes(1, a, c)
+            const mover = random() < 0.5 ? a : c
+            await addSite(mover)
+            await syncs(mover)
+            await addSite(b)
+            for (const device of shuffled([b, mover], random)) await syncs(device)
+            for (const device of [b, mover, b, mover]) await syncs(device)
+            return endsWithNote([b, mover], "")
+        }
+    )
+
     const movedOnA = async (random: () => number, onB: (b: Device) => Promise<unknown>, when: "before" | "after") => {
         const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 9))) as [Device, Device]
         const syncA = () => anHourLater(0, () => withSiteAdded(() => sync(a)))

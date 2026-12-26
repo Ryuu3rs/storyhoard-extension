@@ -150,8 +150,9 @@ function notesWrittenApart(
     return joined.length <= NOTE_LIMIT ? joined : undefined
 }
 
-// The note of a title that moved to another id here, once the account shows its old id again: a change on either side
-// since the account last showed that one (`was`) stands, and of two changes neither is lost.
+// The note of a title that moved to another id here, once the account shows its old id again, or the new one from a
+// device that moved it too: a change on either side since the account last showed the old one (`was`) stands, and of two
+// changes neither is lost.
 export function noteAfterMove(
     mine: string | null = null,
     was: KnownAccount | undefined,
@@ -312,17 +313,21 @@ export function mergePulled(
     const changes: Record<string, unknown> = {}
     const kept: MergedField[] = []
     const remoteIsNewer = (remote.clientUpdatedAt ?? 0) > localUpdatedAt
-    const knownNote: KnownAccount | undefined =
-        before && known?.notes === undefined ? { ...known, notes: before, outdated: "relinked" } : known
+    const movedNote: KnownAccount | undefined =
+        before && known?.notes === undefined ? { ...known, notes: before, outdated: "relinked" } : undefined
 
     for (const field of MERGED_FIELDS) {
         if (!(field in remote) || same(local[field], remote[field])) continue
-        const held = field === "notes" ? knownNote : known
+        const held = field === "notes" ? (movedNote ?? known) : known
         if (isLocalEdit(field, local, held, remote, localUpdatedAt, remoteIsNewer)) kept.push(field)
         else changes[field] = remote[field] ?? null
     }
 
-    const notes = fromFile ? undefined : notesWrittenApart(local, knownNote, remote)
+    const notes = fromFile
+        ? undefined
+        : movedNote
+          ? noteAfterMove(local.notes, movedNote, remote.notes)
+          : notesWrittenApart(local, known, remote)
     if (notes === local.notes && notes !== undefined) keep(changes, kept, "notes")
     else if (notes !== undefined) take(changes, kept, "notes", notes)
     applyProgressRule(local, remote, changes, kept)

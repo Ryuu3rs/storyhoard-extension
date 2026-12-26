@@ -493,7 +493,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     const saved = withEarlierNotes({ ...values } as SyncShadow, stored)
     return mergeSyncedManga(item.clientId, saved, local => {
         const mine = toSyncItem(local)
-        const fromFile = local.notes === local.fileNote
+        const fromFile = !!local.notes && local.notes === local.fileNote
         const { changes } = mergePulled(mine, held, values, local.updatedAt, { fromFile, before })
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
         // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
@@ -1036,7 +1036,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             // A device that has yet to move this title takes no note (null) for one never seen, so a note cleared here
             // goes as "".
             const lastShown = shadow ?? shadows.get(movedFrom.get(manga.id) ?? "")
-            if (row?.notes === null && lastShown?.notes) row = { ...row, notes: "" }
+            if (row?.notes === null && (lastShown?.notes || lastShown?.earlierNotes)) row = { ...row, notes: "" }
             if (row) rows.push(row)
             if (row || held?.sent) {
                 const known = shadow ?? { clientId: manga.id, outdated: "rewritten" as const }
