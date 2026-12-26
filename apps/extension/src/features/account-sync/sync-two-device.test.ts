@@ -1762,6 +1762,36 @@ describe("a site added on one device with its chapters open in other tabs", () =
         expect([a.manga.map(m => m.id), b.manga.map(m => m.id)]).toEqual([["y"], ["y"]])
     })
 
+    it.each([
+        ["before the page of the removal came keeps its title out", 0, ["y"]],
+        ["after it adds its title, though the last page is still to come", 1, [HARBOR, "y"]]
+    ])("a chapter of a title removed elsewhere, opened %s", async (_when, page, expected) => {
+        const [a, b] = await startWith(title("y"))
+        await on(b, () => db.manga.add(siteTitle(SITE, "harbor", 5)))
+        for (const change of [() => removeHere(HARBOR), () => rateHere("y", 4)]) {
+            await sync(b)
+            await on(b, change)
+        }
+        await sync(b)
+        const { handleTabUpdated } = await import("../on-page/tab-updated")
+        const url = chapterOf("harbor", 6)
+        account.pageSize = 1
+        const pull = account.pull.bind(account)
+        let pages = 0
+        vi.spyOn(account, "pull").mockImplementation(cursor => {
+            if (pages++ === page) {
+                openTabs.set(8, url)
+                void handleTabUpdated(8, { url, status: "loading" }, { url })
+            }
+            return pull(cursor)
+        })
+        await sync(a)
+        vi.mocked(account.pull).mockRestore()
+        expect(pages).toBeGreaterThan(1)
+        await on(a, () => siteIsOn(joinTabs))
+        expect(a.manga.map(m => m.id).sort()).toEqual(expected)
+    })
+
     describe("many removals in one answer", () => {
         const id = (slug: string) => `${SITE}:manga:${slug}`
         const books = (count: number) => Array.from({ length: count }, (_, i) => `book-${i}`)

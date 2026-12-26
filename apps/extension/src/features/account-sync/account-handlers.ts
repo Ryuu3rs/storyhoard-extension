@@ -83,7 +83,7 @@ import {
     joinOlderNames,
     moveTitlesUnder
 } from "../sources"
-import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, tabListing } from "../on-page"
+import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, removalHeard, tabListing } from "../on-page"
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
@@ -565,8 +565,9 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
 
 // Applies one server row by the three-way rules in sync-merge. Local edits survive, a clear can travel,
 // and a server-only change arrives even when its row clock did not move. Returns whether the library
-// changed. Rows applied one after another share `tabs`, so the open tabs are listed once for all their removals.
-export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promise<boolean> {
+// changed. Rows applied one after another share `tabs`, so the open tabs are listed once for all their removals. One held
+// back since it was `heard` takes nothing from a page opened after that, when its title is not here.
+export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?: number): Promise<boolean> {
     const item = parseSyncItem(raw)
     if (!item) {
         diag.warn("account-sync", "skipped a malformed pulled row", {
@@ -587,7 +588,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
         if (!local) {
             // A removal made here comes back from the account later, when its chapter may have been opened again.
             const isEcho = async () => (await getMovedTitles())[item.clientId] !== undefined
-            await noteTitlesRemoved([{ ...item, id: item.clientId }], tabs, isEcho).catch(() => undefined)
+            await noteTitlesRemoved([{ ...item, id: item.clientId }], tabs, isEcho, heard).catch(() => undefined)
             return false
         }
         if (local.updatedAt > item.clientUpdatedAt) return false
@@ -1023,6 +1024,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             const removals: SyncItem[] = []
             // A removal may be a move to a title on a later page, so they wait for the last one.
             const gone = new Map<string, SyncItem>()
+            const heardAt = new Map<string, number>()
             pendingPromotions = queued
             pendingRemovals = removals
             let isWhole = false
@@ -1040,13 +1042,15 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         )
                     }
                     const items: unknown[] = Array.isArray(page?.items) ? page.items : []
-                    const tabs = tabListing()
+                    const [heard, tabs] = [removalHeard(), tabListing()]
                     for (const raw of items) {
                         const item = raw as SyncItem
                         const clientId = text(item?.clientId)
                         if (clientId) gone.delete(clientId)
-                        if (clientId && item.deleted === true) gone.set(clientId, item)
-                        else await commit(() => applyRemoteItem(item, tabs))
+                        if (clientId && item.deleted === true) {
+                            gone.set(clientId, item)
+                            heardAt.set(clientId, heard)
+                        } else await commit(() => applyRemoteItem(item, tabs))
                     }
                     const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined
                     const advanced = next !== undefined && next !== cursor
@@ -1065,7 +1069,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 for (const clientId of gone.keys()) shownGone.add(clientId)
                 await commit(() => foldMoved(gone))
                 const tabs = tabListing()
-                for (const item of gone.values()) await commit(() => applyRemoteItem(item, tabs))
+                for (const [id, item] of gone) await commit(() => applyRemoteItem(item, tabs, heardAt.get(id)))
             } catch (error) {
                 pendingPromotions = pendingRemovals = undefined
                 // The other removals come again with the next run, which starts from the same place.

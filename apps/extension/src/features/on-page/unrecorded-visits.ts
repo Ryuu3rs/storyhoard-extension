@@ -316,6 +316,8 @@ export type RemovedTitle = { id: string } & {
 
 let removals = 0
 export const removalsHeard = (): number => removals
+// Where a removal is in what this worker heard, for one that is noted only later.
+export const removalHeard = (): number => ++changes
 
 // Titles leave the library: visits to them this device heard of before no longer add them. Settles once that is stored,
 // so a worker stopped after the removal still knows. Removals that follow each other share one `listing`. `isEcho` says
@@ -323,10 +325,10 @@ export const removalsHeard = (): number => removals
 export async function noteTitlesRemoved(
     titles: readonly RemovedTitle[],
     listing = tabListing(),
-    isEcho?: () => Promise<boolean>
+    isEcho?: () => Promise<boolean>,
+    heard = removalHeard()
 ): Promise<void> {
     if (titles.length === 0) return
-    const heard = ++changes
     removals++
     const held = await visits()
     await hearListedTabs(listing, held)
