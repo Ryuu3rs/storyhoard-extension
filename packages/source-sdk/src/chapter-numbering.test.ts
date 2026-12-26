@@ -407,7 +407,10 @@ describe("halvesByEnding", () => {
         ["14-2-years-later", ["14-3-days-to-live"], "14.2"],
         ["1-2-vf", ["1-1-vf"], "1.2"],
         ["1-10-vf", ["1-1-vf"], "1.10"],
-        ["2-1-vf", ["1-1-vf", "1-2-vf"], "2.1"]
+        ["2-1-vf", ["1-1-vf", "1-2-vf"], "2.1"],
+        ["6-5-the-extra", ["6-the-calm"], "6.5"],
+        ["6-5-the-extra", ["6"], "6.5"],
+        ["06_5_the_extra", ["6.html"], "6.5"]
     ])("reads %s as a part beside %j", (chapter, others, part) => {
         expect(siblings(...others)(at(chapter), Number.parseInt(part))).toBe(part)
         expect(siblings(chapter, ...others)(at(chapter), Number.parseInt(part))).toBe(part)
@@ -415,6 +418,7 @@ describe("halvesByEnding", () => {
 
     it.each([
         ["14-2-years-later", ["14-the-storm"]],
+        ["14-5-years-later", ["15-the-storm", "14.5", "14-6", "5-the-calm", "13-14-seas"]],
         ["14-2-years-later", ["14-5-extra", "14-6", "14.5"]],
         ["14-2-years-later", ["13-3-days-to-live", "15-7-seas"]],
         ["14-2-years-later", ["14-2-days-later"]],
@@ -431,6 +435,14 @@ describe("halvesByEnding", () => {
         const halfOf = halvesByEnding(["/2-5-demo-chapter-2-1-the-gate", "/2-5-demo-chapter-2-2-the-gate"])
         expect(halfOf("/2-5-demo-chapter-2-3-the-gate", 2)).toBe("2.3")
         expect(halfOf("/2-5-demo-chapter-2-the-start", 2)).toBeUndefined()
+    })
+
+    it("takes no date for a chapter and its half", () => {
+        const dated = ["2024-03-13-chapter-3-vf", "2024-04-15-chapter-4-vf", "2024-03-20-chapter-3-5-vf"]
+        const halfOf = halvesByEnding(dated)
+        expect(dated.map((address, at) => halfOf(address, [3, 4, 3][at]!))).toEqual([undefined, undefined, "3.5"])
+        const behind = ["chapter-1-2024-01-05-vf", "chapter-1-2024-01-09-vf"]
+        expect(halvesByEnding(behind)(behind[0]!, 1)).toBeUndefined()
     })
 
     it("compares the part of the address that has the chapter, in whatever folder it is", () => {
@@ -453,7 +465,10 @@ describe("the decimal part of a chapter address", () => {
         ["5-part-1-of-2", "5.1"],
         ["5-part-2-of-the-plan", "5"],
         ["5-part-12", "5"],
-        ["5-parting-1", "5"]
+        ["5-parting-1", "5"],
+        ["5-5-part-1", "5.5"],
+        ["5_5_part_2.html", "5.5"],
+        ["5-5-part-1-of-the-plan", "5"]
     ])("%s is %s", (text, number) => expect(read(text)).toBe(number))
 })
 
@@ -493,7 +508,9 @@ describe("halvesByEnding on a page of long links", () => {
         ["digits", "1".repeat(1900)],
         ["letters", "a".repeat(1900)],
         ["slashes", `${"/".repeat(1900)}a`],
-        ["chapters", "chapter-1".repeat(205)]
+        ["chapters", "chapter-1".repeat(205)],
+        ["halves", "a1-5-".repeat(380)],
+        ["numbers", "1-5-".repeat(475)]
     ])(
         "is quick with %s",
         (_, long) => {

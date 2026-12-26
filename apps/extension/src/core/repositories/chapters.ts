@@ -1,11 +1,13 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import {
+    CHAPTER_WORDS,
     chapterNumberKey,
     halvesByEnding,
     isNumberedChapter,
     isPlainerAddress,
     latestNumberedChapter,
     partNumbersIn,
+    pathToChapter,
     sanitizePageText
 } from "@amr/source-sdk"
 import { trackTitles, db, type LatestWas, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
@@ -37,14 +39,26 @@ import {
     VOLATILE_PARAMS,
     EXTERNAL_CHAPTER_TITLE,
     chapterPage,
+    isOtherPageOfSite,
     type SeriesMatchers
 } from "../chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../config"
-import { chapterNumberInPath, misreadFrom, realHalfOf } from "../chapter-number"
+import { chapterNumberInAddress, chapterTextInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { recordFirstTitleAdded } from "./analytics"
 
 const chaptersOf = (mangaId: string) => db.chapters.where("mangaId").equals(mangaId).toArray()
+
+// A title and all that hangs on its chapters: what a transaction needs in which a chapter's row can move.
+export const CHAPTER_TABLES = [
+    db.manga,
+    db.chapters,
+    db.progress,
+    db.historyEvents,
+    db.downloads,
+    db.pageBookmarks
+] as const
+const CHAPTER_STORES = ["chapters", "progress", "historyEvents", "downloads", "pageBookmarks"] as const
 
 // Re-points one fallback-created "loser" manga's read progress/history onto the
 // canonical chapter list, per CHAPTER rather than blindly re-pointing everything to a
@@ -220,8 +234,9 @@ function oneSpelling({ id, sortKey }: Pick<ChapterRecord, "id" | "sortKey">): st
 // Chapters read as whole numbers, each under the row the title already holds it by when that can be a real half or part
 // ("chapter-12-5-the-extra", see misreadFrom) or its own rows show that the words after the number are the site's (see
 // halvesByEnding), and the list has no other chapter with that number. A visit without a list (`listed` is empty) moves
-// one row it is about, so there the row has to be a real half (see realHalfOf). A number the title holds written another
-// way keeps the id it has (see oneSpelling). Every list and visit goes through this before it is stored.
+// one row it is about, so there the row has to be a real half (see realHalfOf), and a visit that has no number belongs to
+// the row a list gave that page. A number the title holds written another way keeps the id it has (see oneSpelling). Every
+// list and visit goes through this before it is stored.
 export function underTheirHalves<T extends ChapterRecord>(
     chapters: readonly T[],
     stored: readonly ChapterRecord[],
@@ -232,7 +247,9 @@ export function underTheirHalves<T extends ChapterRecord>(
     const heldAt = new Map(decimals.reverse().map(row => [chapterPage(row.url), row]))
     const numbers = new Set(listed.map(chapter => chapter.sortKey))
     const heldAs = ({ url, sortKey }: T) => {
-        if (listed.length === 0) return realHalfOf(url, sortKey, stored)
+        if (listed.length === 0) {
+            return isNumberedChapter(sortKey) ? realHalfOf(url, sortKey, stored) : numberedRowAt(url, stored)
+        }
         const row = heldAt.size > 0 ? heldAt.get(chapterPage(url)) : undefined
         return row && misreadFrom(row.url, row.sortKey, sortKey) === "title" ? row : undefined
     }
@@ -253,6 +270,11 @@ export function underTheirHalves<T extends ChapterRecord>(
     })
 }
 
+function numberedRowAt(url: string, rows: readonly ChapterRecord[]): ChapterRecord | undefined {
+    const page = chapterPage(url)
+    return rows.find(row => isNumberedChapter(row.sortKey) && chapterPage(row.url) === page)
+}
+
 // Returns the visited chapter as it was stored, or false when nothing was.
 export async function saveResolvedChapter<T extends ChapterRecord>(input: {
     manga: MangaRecord
@@ -265,7 +287,7 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
     return await trackTitles(
         [input.manga.id],
         () =>
-            db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents], async () => {
+            db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
                 const mangaId = input.manga.id
                 if (!input.chapters) await setHalvesApart({ ...input.chapter, mangaId }, await chaptersOf(mangaId))
                 const stored = await chaptersOf(mangaId)
@@ -360,7 +382,7 @@ export async function putChapters(
     const written = await trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
+            db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
                 const rows = chapters.map(chapter => ({ ...chapter, mangaId }))
                 const title = await db.manga.get(mangaId)
                 if (!title) {
@@ -465,7 +487,7 @@ export async function saveLinkedChapters(
     await trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
+            db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
                 const rows = await putChapters(
                     chapters.map(chapter => ({ ...chapter, mangaId })),
                     how
@@ -570,11 +592,11 @@ export async function repairMangahubChapters(input: {
 // comes from the row the read visit moved onto, else the furthest completed real chapter, else it is cleared:
 // an internal id says nothing about how far the user got. Returns true when it changed anything.
 export async function clampIdSizedChapterNumbers(mangaId: string): Promise<boolean> {
-    return trackTitles([mangaId], () => clampIdSizedRows(mangaId), ["chapters", "progress", "historyEvents"])
+    return trackTitles([mangaId], () => clampIdSizedRows(mangaId), CHAPTER_STORES)
 }
 
 async function clampIdSizedRows(mangaId: string): Promise<boolean> {
-    return db.transaction("rw", db.chapters, db.manga, db.progress, db.historyEvents, async () => {
+    return db.transaction("rw", CHAPTER_TABLES, async () => {
         const existing = await db.manga.get(mangaId)
         if (existing === undefined) return false
         const rows = await chaptersOf(mangaId)
@@ -650,61 +672,62 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
 // into the list row for the same number, so a chapter is one row, carrying the progress and history the visit
 // made, and the title's read position keeps pointing at a row that exists. A visit to one part of a chapter that was
 // filed under the whole number goes to that part, and so does the read position when it was that whole number: one the
-// reader has moved since stays. Must run inside a transaction over chapters, manga, progress and historyEvents.
+// reader has moved since stays. Must run inside a transaction over CHAPTER_TABLES.
 export async function foldVisitRows(
-    manga: {
-        id: string
-        lastReadChapterId?: string | undefined
-        lastReadChapterNumber?: number | undefined
-        latestChapterId?: string | undefined
-    },
+    title: ReadTitle,
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
+    const partOf = partsAmong(listed)
     const ids = new Set(listed.map(chapter => chapter.id))
-    const spelled = new Map(listed.map(chapter => [oneSpelling(chapter), chapter.id]))
-    const moves = new Map<string, string>()
-    const visits = stored.filter(chapter => {
-        const twin = ids.has(chapter.id) ? undefined : spelled.get(oneSpelling(chapter))
-        if (twin) moves.set(chapter.id, twin)
-        else if (isVisitRow(chapter.id) || chapter.id.startsWith(DETECTED_SOURCE_PREFIX))
-            return isNumberedChapter(chapter.sortKey)
-        return false
-    })
-    if (visits.length + moves.size === 0) return
-    const numbers = new Set(listed.map(chapter => chapter.sortKey))
-    let readTo: ChapterRecord | undefined
-    for (const visit of visits) {
-        const part = listed.find(chapter => isPartFiledWhole(visit, chapter))
-        const isSame = (c: ChapterRecord) => c.sortKey === visit.sortKey && !isOtherPart(c, visit.url)
-        const same = !part && numbers.has(visit.sortKey) ? listed.filter(isSame) : []
-        const target = part ?? same.find(chapter => chapter.url === visit.url) ?? same.at(-1)
-        if (!target || target.id === visit.id) continue
-        moves.set(visit.id, target.id)
-        if (
-            part &&
-            manga.lastReadChapterNumber === visit.sortKey &&
-            (await db.progress.get(visit.id))?.completed &&
-            part.sortKey > (readTo?.sortKey ?? -1)
-        ) {
-            readTo = part
-        }
+    const spelled = new Map(listed.map(chapter => [oneSpelling(chapter), chapter]))
+    const byNumber = new Map<number, ChapterRecord[]>()
+    for (const chapter of listed) byNumber.set(chapter.sortKey, [...(byNumber.get(chapter.sortKey) ?? []), chapter])
+    const moves = new Map<ChapterRecord, ChapterRecord>()
+    for (const row of stored) {
+        const twin = ids.has(row.id) ? undefined : spelled.get(oneSpelling(row))
+        const isVisited = isVisitRow(row.id) || row.id.startsWith(DETECTED_SOURCE_PREFIX)
+        if (!twin && !(isVisited && isNumberedChapter(row.sortKey))) continue
+        const same = (byNumber.get(row.sortKey) ?? []).filter(chapter => !isOtherPart(chapter, row.url))
+        const target = partOf(row) ?? twin ?? same.find(chapter => chapter.url === row.url) ?? same.at(-1)
+        if (target && target.id !== row.id) moves.set(row, target)
     }
+    await moveReadRows(title, moves)
+}
+
+type ReadTitle = Pick<LibraryManga, "id"> & {
+    [Field in "lastReadChapterId" | "lastReadChapterNumber" | "latestChapterId" | "progressResetAt"]?:
+        | LibraryManga[Field]
+        | undefined
+}
+
+// Moves rows onto others with all that hangs on them. When the title was read up to such a row (its whole number, for a
+// part of that chapter, or no number), it is now read up to the other one, unless the reader or another device set the
+// title back after that reading. Must run inside a transaction over CHAPTER_TABLES.
+async function moveReadRows(title: ReadTitle, moves: ReadonlyMap<ChapterRecord, ChapterRecord>): Promise<void> {
     if (moves.size === 0) return
+    const progress = await db.progress.bulkGet([...moves.keys()].map(row => row.id))
+    const readTo = latestNumberedChapter(
+        [...moves].flatMap(([{ sortKey }, next], at) => {
+            const isRead = progress[at]?.completed && progress[at].updatedAt >= (title.progressResetAt ?? 0)
+            const isPosition = sortKey === title.lastReadChapterNumber && Math.trunc(next.sortKey) === sortKey
+            return isRead && (isPosition || !isNumberedChapter(sortKey)) ? [next] : []
+        })
+    )
     await trackTitles(
-        [manga.id],
+        [title.id],
         async () => {
-            await moveChapterRows(manga, moves)
-            if (!readTo || readTo.sortKey <= ((await db.manga.get(manga.id))?.lastReadChapterNumber ?? -1)) return
-            await db.manga.update(manga.id, { lastReadChapterNumber: readTo.sortKey, lastReadChapterId: readTo.id })
+            await moveChapterRows(title, new Map([...moves].map(([row, next]) => [row.id, next.id])))
+            if (!readTo || readTo.sortKey <= ((await db.manga.get(title.id))?.lastReadChapterNumber ?? -1)) return
+            await db.manga.update(title.id, { lastReadChapterNumber: readTo.sortKey, lastReadChapterId: readTo.id })
         },
-        ["chapters", "progress", "historyEvents"]
+        CHAPTER_STORES
     )
 }
 
 // Linking a title to another site by hand leaves the rows of its old one. Each moves onto the listed row of the same
 // number with its progress and history. One the list lacks goes, as with Change source, unless it was read. Must run
-// inside a transaction over chapters, manga, progress and historyEvents.
+// inside a transaction over CHAPTER_TABLES.
 async function dropOldSiteRows(
     title: LibraryManga,
     stored: readonly ChapterRecord[],
@@ -727,19 +750,29 @@ async function dropOldSiteRows(
             unread.push(id)
     }
     await db.chapters.bulkDelete(unread)
-    await trackTitles([title.id], () => moveChapterRows(title, moves), ["chapters", "progress", "historyEvents"])
+    await trackTitles([title.id], () => moveChapterRows(title, moves), CHAPTER_STORES)
 }
 
-// The listed parts of a chapter the title holds under the whole number: chapters it had already, not new ones.
+// The listed chapters a title holds already: parts of one it has under the whole number, and one that was opened at an
+// address that says no number.
 export function partsFiledWhole(stored: readonly ChapterRecord[], listed: readonly ChapterRecord[]): ChapterRecord[] {
+    const held = new Set(stored.map(partsAmong(listed)))
+    const unnumbered = new Set(stored.flatMap(row => (isNumberedChapter(row.sortKey) ? [] : [chapterPage(row.url)])))
     return listed.filter(
-        chapter => !Number.isInteger(chapter.sortKey) && stored.some(row => isPartFiledWhole(row, chapter))
+        chapter => held.has(chapter) || (isNumberedChapter(chapter.sortKey) && unnumbered.has(chapterPage(chapter.url)))
     )
+}
+
+// The rows that are surely the chapter just opened: those at its page, and one of it that was filed under the whole
+// number. A row with its number at another address can be one part of it, which only the list of the series tells.
+export function rowsAtChapter(stored: readonly ChapterRecord[], chapter: ChapterRecord): ChapterRecord[] {
+    const [isPart, page] = [partsAmong([chapter]), chapterPage(chapter.url, { atAnyPage: true })]
+    return stored.filter(row => isPart(row) || chapterPage(row.url, { atAnyPage: true }) === page)
 }
 
 // The parts of a chapter an address names (see partNumbersIn) and the half chapter a page file is named after, which
 // an older release read as the whole number too ("chapter-12-5.html" as 12). The day of a date is no half chapter.
-const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=$|[?#])/gi
+const HALF_IN_FILE = /(?<![\d.]|\d[-_])(\d+)[-_](\d\d?)\.[a-z]{3,5}(?=\/?(?:$|[?#]))/gi
 
 function halvesInFiles(address: string, whole: number): string[] {
     return [...address.matchAll(HALF_IN_FILE)].flatMap(([, number, half]) =>
@@ -751,30 +784,45 @@ function partsNamedIn(address: string, whole: number): number[] {
     return [...partNumbersIn(address, whole), ...halvesInFiles(address, whole).map(Number)]
 }
 
-// What an address says of the place its link stood in, never of the chapter: "?ref=latest", "#comments".
-const LINK_PLACE = /(?<=[?&])(?:ref|referrer|from)=[^&#\d]*(?=[&#]|$)|#[a-z_-]+$/gi
+// What an address says of the place its link stood in or of how a chapter is shown, never of the chapter: "?ref=latest",
+// "?from=chapter-3", "?style=paged", "#comments".
+const LINK_PLACE = new RegExp(
+    String.raw`(?<=[?&])(?:(?:ref|referrer|from)=(?:${CHAPTER_WORDS})[-_]?\d[^&#]*|(?:ref|referrer|from|style|view|mode|layout)=[^&#\d]*(?=[&#]|$))|#[a-z_-]+$`,
+    "gi"
+)
 
-// Whether a visit was filed under the whole number of a chapter published in parts ("chapter-5-part-2" once read as 5),
-// or of a half chapter whose site was not known yet to end every address in the same words ("chapter-12-5-vf"), and
-// this is that part or half.
-export function isPartFiledWhole(
-    visit: { url: string; sortKey: number },
-    chapter: { url: string; sortKey: number }
-): boolean {
-    if (visit.sortKey === chapter.sortKey || Math.trunc(chapter.sortKey) !== visit.sortKey) return false
-    const [address, own] = [visit.url, chapter.url].map(url => chapterAddressKey(url.replace(LINK_PLACE, "")))
-    return (
-        own !== undefined &&
-        // Also opened at a later page: "/chapter-12-5-the-extra/3".
-        (address === own || address?.replace(/\/\d{1,3}$/, "") === own) &&
-        (partsNamedIn(chapter.url, visit.sortKey).includes(chapter.sortKey) ||
-            misreadFrom(chapter.url, chapter.sortKey, visit.sortKey) === "title")
-    )
+const isPartNamedIn = (address: string, whole: number, part: number) =>
+    partsNamedIn(address, whole).includes(part) || misreadFrom(address, part, whole) === "title"
+
+// Finds the listed part or half a row is that was filed under the whole number of its chapter: one of a chapter published
+// in parts ("chapter-5-part-2" once read as 5), or a half whose site was not known yet to end every address in the same
+// words ("chapter-12-5-vf").
+export function partsAmong(
+    listed: readonly ChapterRecord[]
+): (row: Pick<ChapterRecord, "url" | "sortKey">) => ChapterRecord | undefined {
+    const placeOf = (url: string) => url.replace(LINK_PLACE, "").replace(/^[^?#]*/, path => pathToChapter(path))
+    const keyOf = (place: string, whole: number) => {
+        const address = chapterAddressKey(place)
+        return address && `${whole} ${address}`
+    }
+    const parts = new Map<string, ChapterRecord>()
+    for (const chapter of listed) {
+        const [part, whole] = [chapter.sortKey, Math.trunc(chapter.sortKey)]
+        if (part === whole) continue
+        const place = placeOf(chapter.url)
+        const key = keyOf(place, whole)
+        if (key && !parts.has(key) && isPartNamedIn(place, whole, part)) parts.set(key, chapter)
+    }
+    return ({ url, sortKey }) => {
+        const key = parts.size > 0 && keyOf(placeOf(url), sortKey)
+        // Also opened at a later page: "/chapter/12-5-the-extra/3".
+        return key ? (parts.get(key) ?? parts.get(key.replace(/\/\d{1,3}$/, ""))) : undefined
+    }
 }
 
 // Rows an older release filed for this same address under a number it misread (see misreadFrom), moved onto the row
-// just visited with their progress and history. Only the very same address counts, and only a number that came from
-// misreading it: any other number for the address can be the page's own word. `readBySource`: the source's own
+// just visited with their progress and history. Only the very same page counts, and only a number that came from
+// misreading its address: any other number for the address can be the page's own word. `readBySource`: the source's own
 // pattern read the new number, the one that made the old one. A number read from the path alone moves only dates,
 // which nothing reads as decimals any more; for a titled address the source may still disagree with the path, and
 // the row would move back and forth. The title keeps its read number: 6.2024 still means chapter 6 was read and not
@@ -783,7 +831,7 @@ export function isPartFiledWhole(
 // know of them; reading the chapter catches up with it instead (see readThrough). A real half chapter (see
 // realHalfOf) stays, also when the whole one only turned up after the visit was saved, and so does a titled address
 // beside another decimal of the chapter, as either can be the real one. Returns the row the visit belongs to. Must run
-// inside a transaction over chapters, manga, progress and historyEvents.
+// inside a transaction over CHAPTER_TABLES.
 export async function foldMisreadRows(
     manga: { id: string; lastReadChapterId?: string | undefined; latestChapterId?: string | undefined },
     stored: readonly ChapterRecord[],
@@ -792,20 +840,22 @@ export async function foldMisreadRows(
 ): Promise<string> {
     const half = realHalfOf(visited.url, visited.sortKey, stored)
     if (half) return half.id
-    const address = chapterAddressKey(visited.url)
-    if (address === undefined) return visited.id
     const page = chapterPage(visited.url)
+    if (page === undefined) return visited.id
     const isOtherDecimal = (other: ChapterRecord, sortKey: number) =>
-        Math.trunc(other.sortKey) === visited.sortKey && other.sortKey !== sortKey && chapterPage(other.url) !== page
+        Math.trunc(other.sortKey) === visited.sortKey &&
+        other.sortKey !== sortKey &&
+        !partNumbersIn(other.url, visited.sortKey).includes(other.sortKey) &&
+        isOtherPageOfSite(other.url, visited.url)
     const misreads = stored.filter(row => {
-        if (row.id === visited.id || chapterAddressKey(row.url) !== address) return false
+        if (row.id === visited.id || chapterPage(row.url) !== page) return false
         const misread = misreadFrom(row.url, row.sortKey, visited.sortKey)
         if (misread === "title" && stored.some(other => isOtherDecimal(other, row.sortKey))) return false
         return misread === "date" || (misread !== undefined && readBySource)
     })
     if (misreads.length === 0) return visited.id
     const moves = new Map(misreads.map(row => [row.id, visited.id]))
-    await trackTitles([manga.id], () => moveChapterRows(manga, moves), ["chapters", "progress", "historyEvents"])
+    await trackTitles([manga.id], () => moveChapterRows(manga, moves), CHAPTER_STORES)
     return visited.id
 }
 
@@ -814,27 +864,46 @@ export async function foldMisreadRows(
 // misread here when the list has another chapter with it: the list has the row's own number otherwise (see
 // underTheirHalves). Runs before the list is stored, as that other chapter can have the row's id.
 export async function foldMisreadList(
-    manga: Parameters<typeof moveChapterRows>[0],
+    title: ReadTitle,
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const listedAt = new Map(listed.map(chapter => [chapterAddressKey(chapter.url), chapter]))
-    const folded: [string, ChapterRecord][] = []
-    for (const { id, url, sortKey } of stored) {
-        const address = chapterAddressKey(url)
-        const chapter = address && listedAt.get(address)
-        if (!chapter || chapter.id === id) continue
-        if (oneSpelling(chapter) === oneSpelling({ id, sortKey }) || misreadFrom(url, sortKey, chapter.sortKey))
-            folded.push([id, chapter])
-    }
-    if (folded.length === 0) return
+    const listedAt = listedAtPage(listed)
+    await moveOntoListed(title, stored, row => {
+        const chapter = listedAt(row)
+        return chapter && isMisread(row, chapter) ? chapter : undefined
+    })
+}
+
+function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
+    const byPage = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
+    return ({ url }) => (URL.canParse(url) ? byPage.get(chapterPage(url)) : undefined)
+}
+
+const isMisread = (row: ChapterRecord, chapter: ChapterRecord) =>
+    oneSpelling(chapter) === oneSpelling(row) || misreadFrom(row.url, row.sortKey, chapter.sortKey) !== undefined
+
+// All at once, as the listed chapter a row moves onto can have the id of another row that moves.
+async function moveOntoListed(
+    title: ReadTitle,
+    stored: readonly ChapterRecord[],
+    listedAs: (row: ChapterRecord) => ChapterRecord | undefined
+): Promise<void> {
+    const moves = new Map(
+        stored.flatMap(row => {
+            const next = listedAs(row)
+            return next && next.id !== row.id ? [[row, next] as const] : []
+        })
+    )
+    if (moves.size === 0) return
     await trackTitles(
-        [manga.id],
+        [title.id],
         async () => {
-            await db.chapters.bulkPut(folded.map(([, chapter]) => chapter))
-            await moveChapterRows(manga, new Map(folded.map(([id, chapter]) => [id, chapter.id])))
+            // The new row has to exist before the pointers move onto it.
+            await db.chapters.bulkPut([...new Set(moves.values())])
+            await moveReadRows(title, moves)
         },
-        ["chapters", "progress", "historyEvents"]
+        CHAPTER_STORES
     )
 }
 
@@ -842,7 +911,7 @@ export async function foldMisreadList(
 // taken for it, the row would move to the part later and take the visit along. Both addresses can name a part in the
 // name of the series, so the row's has to name one more, and that of the whole chapter can name a part behind its path
 // ("?from=chapter-5-part-2"), so the paths alone can show it too.
-function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
+function isPartOnlyOf(row: { url: string; sortKey: number }, url: string): boolean {
     const names = (address: string) => partsNamedIn(address, row.sortKey).length
     const path = (address: string) => address.split(/[?#]/)[0]!
     return names(row.url) > names(url) || names(path(row.url)) > names(path(url))
@@ -851,59 +920,89 @@ function isPartOnlyOf(row: ChapterRecord, url: string): boolean {
 // Before a visit is written, every half chapter filed under its whole number moves to a row of its own with its reading,
 // as it would be read had it been opened now. An older release filed it there ("chapter-12-5.html" as 12, told apart
 // from the whole one when that is opened), or a visit did before the addresses of two others showed that it is a half
-// ("chapter-12-5-vf", see halvesByEnding). Must run inside a transaction over chapters, manga, progress and
-// historyEvents.
+// ("chapter-12-5-vf", see halvesByEnding). So does part 10 of a chapter filed as part 1. Must run inside a transaction
+// over CHAPTER_TABLES.
 async function setHalvesApart(visited: ChapterRecord, held: readonly ChapterRecord[]): Promise<void> {
     const halfOf = halvesByEnding([...held.map(row => row.url), visited.url])
-    const halfIn = ({ id, url, sortKey: number }: ChapterRecord) => {
-        // A site can list a second upload in a file ("chapter-12-2.html") as 12, so only a visit's own row is a half.
-        const isOwnRow = id === visited.id && number === visited.sortKey
-        const isWholeOpened = isOwnRow && halvesInFiles(visited.url, number).length === 0
-        const [file, another] = isWholeOpened ? halvesInFiles(url, number) : []
-        return file && !another && chapterNumberInPath(url) === Number(file) ? file : halfOf(url, number)
-    }
-    let left = held
-    for (const row of held) {
-        const { id, sortKey: number } = row
-        const whole = String(number)
-        const half = id.endsWith(whole) && URL.canParse(row.url) ? halfIn(row) : undefined
-        if (!half || !left.includes(row)) continue
-        const sortKey = Number(half)
-        const own = left.find(chapter => chapter.sortKey === sortKey) ?? {
-            ...row,
-            id: id.slice(0, -whole.length) + (isVisitRow(id) ? sortKey : half),
-            title: row.title.replace(new RegExp(`^(Ch\\.|Chapter )${whole}(?![\\d.])`), `$1${half}`),
-            sortKey
+    const halfIn = ({ id, url, sortKey }: ChapterRecord) => {
+        const whole = Math.trunc(sortKey)
+        const half = halfOf(url, whole)
+        if (whole !== sortKey) {
+            const isWhole = half === undefined && isWholeBesidePart({ url, sortKey }, visited, held)
+            return isWhole ? String(whole) : partText(url, sortKey, half)
         }
-        const rows = left.filter(row => isPartFiledWhole(row, own) && halfIn(row))
-        const title = rows.length > 0 && (await db.manga.get(visited.mangaId))
-        if (!title) continue
-        left = [...left.filter(row => !rows.includes(row)), own]
-        await trackTitles(
-            [title.id],
-            async () => {
-                await db.chapters.put(own)
-                await dropRenumberedRows(title, rows, [own])
-                await foldVisitRows(title, rows, [own])
-                if (title.latestChapterNumber !== number) return
-                await db.manga.update(title.id, moveLatest(title, own, [], Date.now(), false))
-            },
-            ["chapters", "progress", "historyEvents"]
-        )
+        // A site can list a second upload in a file ("chapter-12-2.html") as 12, so only a visit's own row is a half.
+        const isOwnRow = id === visited.id && sortKey === visited.sortKey
+        return isOwnRow && isPartOnlyOf({ url, sortKey }, visited.url) ? chapterTextInPath(url) : half
     }
-}
-// Whether the two addresses side by side show that the row is one part of a chapter and the address another part of it
-// or the whole ("chapter-13-10-the-gate" and "chapter-13-1-the-gate", both 13.1 as numbers).
-function isOtherPart(row: ChapterRecord, url: string): boolean {
-    const [halfOf, whole] = [halvesByEnding([row.url, url]), Math.trunc(row.sortKey)]
-    const part = halfOf(row.url, whole)
-    return part !== undefined && part !== halfOf(url, whole)
+    const ids = new Set(held.map(row => row.id))
+    const others = new Map<number, ChapterRecord[]>()
+    for (const row of held) others.set(row.sortKey, [...(others.get(row.sortKey) ?? []), row])
+    const added = new Map<string, ChapterRecord>()
+    const moves = new Map<ChapterRecord, ChapterRecord>()
+    for (const row of held) {
+        const [own, half] = [String(row.sortKey), URL.canParse(row.url) ? halfIn(row) : undefined]
+        const sortKey = Number(half)
+        if (!half || half === own || !row.id.endsWith(own)) continue
+        const isPart = !Number.isInteger(sortKey)
+        if (isPart && !isPartNamedIn(row.url, Math.trunc(sortKey), sortKey)) continue
+        const isSame = (other: ChapterRecord) =>
+            other !== row && !isOtherPart(other, row.url) && !isPartOnlyOf(other, row.url)
+        const id = row.id.slice(0, -own.length) + half
+        const title = row.title.replace(new RegExp(`^(Ch\\.|Chapter )${own}(?![\\d.])`), `$1${half}`)
+        const same = others.get(sortKey)?.find(isSame) ?? added.get(half)
+        if (!same && ids.has(id)) continue
+        const next = same ?? { ...row, id, title, sortKey }
+        moves.set(row, next)
+        added.set(half, next)
+    }
+    const title = moves.size > 0 && (await db.manga.get(visited.mangaId))
+    if (!title) return
+    await trackTitles(
+        [title.id],
+        async () => {
+            await db.chapters.bulkPut([...added.values()])
+            await moveReadRows(title, moves)
+            const [, latest] = [...moves].find(([row]) => row.sortKey === title.latestChapterNumber) ?? []
+            if (!latest || latest.sortKey <= title.latestChapterNumber!) return
+            await db.manga.update(title.id, moveLatest(title, latest, [], Date.now(), false))
+        },
+        CHAPTER_STORES
+    )
 }
 
-// Move each chapter row's progress, history and the title's read/latest pointers onto another row id, then
-// delete the old row. Moves can chain (A to B while B moves to C), so every moving row's progress and history
-// is read before anything changes, and a row that another move lands on is kept. Must run inside a transaction
-// over chapters, manga, progress and historyEvents.
+// Whether a row filed as a part is the whole chapter, whose title starts with that number ("chapter-14-2-years-later" as
+// 14.2): the site names the part that is opened by the word ("chapter-14-part-1"), and would name this one so too.
+function isWholeBesidePart(
+    row: { url: string; sortKey: number },
+    opened: { url: string; sortKey: number },
+    rows: readonly ChapterRecord[]
+): boolean {
+    const whole = Math.trunc(row.sortKey)
+    return (
+        partNumbersIn(opened.url, whole).includes(opened.sortKey) &&
+        misreadFrom(row.url, row.sortKey, whole) === "title" &&
+        !realHalfOf(row.url, whole, rows)
+    )
+}
+
+// A half or part as its address writes it, as part 10 of chapter 13 is "13.10" and part 1 "13.1", both 13.1 as a number.
+function partText(address: string, part: number, text = chapterTextInPath(address)): string {
+    return !Number.isInteger(part) && Number(text) === part ? text!.replace(/^0+(?=\d)/, "") : String(part)
+}
+
+// Whether the two addresses side by side show that the row is one part of a chapter and the address another part of it
+// or the whole ("chapter-13-10-the-gate" and "chapter-13-1-the-gate", both 13.1 as numbers).
+function isOtherPart({ url: own, sortKey }: ChapterRecord, url: string): boolean {
+    const [halfOf, whole] = [halvesByEnding([own, url]), Math.trunc(sortKey)]
+    const part = halfOf(own, whole)
+    return part !== undefined ? part !== halfOf(url, whole) : partText(own, sortKey) !== partText(url, sortKey)
+}
+
+// Move each chapter row's progress, history, bookmarked pages, download and the title's read/latest pointers onto
+// another row id, then delete the old row. Moves can chain (A to B while B moves to C), so all that is keyed by a moving
+// row is read before anything changes, and a row that another move lands on is kept. Must run inside a transaction over
+// CHAPTER_TABLES.
 async function moveChapterRows(
     manga: {
         id: string
@@ -942,10 +1041,35 @@ async function moveChapterRows(
         if (manga.latestWas?.id === fromId) patch.latestWas = { ...manga.latestWas, id: toId }
     }
     await db.progress.bulkPut([...landed.values()])
+    // A chapter that was read and is then opened again under its other row was read once. An earlier reading stays beside
+    // the one the row has, as an imported file can bring one.
+    const events = await db.historyEvents
+        .where("chapterId")
+        .anyOf([...fromIds, ...targets])
+        .sortBy("occurredAt")
+    const known = new Set<string>()
+    const again: number[] = []
+    for (const { id, chapterId, type } of events) {
+        const toId = moves.get(chapterId)
+        if (toId === undefined) known.add(`${type} ${chapterId}`)
+        else if (known.has(`${type} ${toId}`)) again.push(id!)
+    }
+    await db.historyEvents.bulkDelete(again)
     await db.historyEvents
         .where("chapterId")
         .anyOf(fromIds)
         .modify(event => void (event.chapterId = moves.get(event.chapterId)!))
+    const marks = await db.pageBookmarks.where("chapterId").anyOf(fromIds).toArray()
+    await db.pageBookmarks.bulkDelete(marks.map(mark => mark.id))
+    await db.pageBookmarks.bulkPut(
+        marks.map(mark => {
+            const chapterId = moves.get(mark.chapterId)!
+            return { ...mark, id: `${chapterId}:${mark.pageIndex}`, chapterId }
+        })
+    )
+    const saved = await db.downloads.where("chapterId").anyOf(fromIds).toArray()
+    await db.downloads.bulkDelete(fromIds)
+    await db.downloads.bulkPut(saved.map(copy => ({ ...copy, chapterId: moves.get(copy.chapterId)! })))
     if (Object.keys(patch).length > 0) await db.manga.update(manga.id, patch)
 }
 
@@ -955,58 +1079,30 @@ async function moveChapterRows(
 //   number now (a "Vol.4 - Chapter 26.2" entry once stored as chapter 4). The page relabelled nothing.
 // - a row saved with no number (a visit to an address that holds only the site's chapter id), which the
 //   list's label now numbers. A read visit then moves the read chapter forward to it.
-// - a part of a chapter filed under the whole number (see isPartFiledWhole), also where the address was written another
+// - a part of a chapter filed under the whole number (see partsAmong), also where the address was written another
 //   way (a trailing slash, a tracking parameter), which takes the read position along when it was that whole number.
 // A relabelled numbered link keeps its first row (see recordObservedChapters). Must run inside a transaction
-// over chapters, manga, progress and historyEvents.
+// over CHAPTER_TABLES.
 export async function dropRenumberedRows(
-    manga: {
-        id: string
-        lastReadChapterId?: string | undefined
-        lastReadChapterNumber?: number | undefined
-        latestChapterId?: string | undefined
-    },
+    title: ReadTitle,
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
     const listedByUrl = new Map(listed.map(chapter => [chapter.url, chapter]))
-    const listedParts = listed.filter(chapter => !Number.isInteger(chapter.sortKey))
-    const moves = new Map<string, string>()
-    let readTo: ChapterRecord | undefined
-    for (const row of stored) {
-        if (isVisitRow(row.id)) continue
-        const next = listedByUrl.get(row.url) ?? listedParts.find(chapter => isPartFiledWhole(row, chapter))
-        if (!next || next.id === row.id || next.sortKey === row.sortKey) continue
-        const renumbered = next.title === row.title
-        const numbered = !isNumberedChapter(row.sortKey) && isNumberedChapter(next.sortKey)
-        const part = isPartFiledWhole(row, next)
-        if (!renumbered && !numbered && !part) continue
-        moves.set(row.id, next.id)
-        if (
-            (numbered || (part && manga.lastReadChapterNumber === row.sortKey)) &&
-            (await db.progress.get(row.id))?.completed &&
-            next.sortKey > (readTo?.sortKey ?? -1)
-        ) {
-            readTo = next
-        }
-    }
-    const others = stored.filter(row => !moves.has(row.id))
-    await foldMisreadList(manga, others, listed)
-    if (moves.size === 0) return
-    const read =
-        readTo && readTo.sortKey > (manga.lastReadChapterNumber ?? -1)
-            ? { lastReadChapterNumber: readTo.sortKey, lastReadChapterId: readTo.id }
-            : undefined
-    await trackTitles(
-        [manga.id],
-        async () => {
-            // The new row has to exist before the pointers move onto it.
-            await db.chapters.bulkPut(listed.filter(chapter => [...moves.values()].includes(chapter.id)))
-            await moveChapterRows(manga, moves)
-            if (read) await db.manga.update(manga.id, read)
-        },
-        ["chapters", "progress", "historyEvents"]
-    )
+    const [listedAt, partOf] = [listedAtPage(listed), partsAmong(listed)]
+    await moveOntoListed(title, stored, row => {
+        const atPage = listedAt(row)
+        const isNumbered = isNumberedChapter(row.sortKey)
+        const part = partOf(row)
+        const next = listedByUrl.get(row.url) ?? part ?? (isNumbered ? undefined : atPage)
+        const isRenumbered =
+            next &&
+            !isVisitRow(row.id) &&
+            next.sortKey !== row.sortKey &&
+            (next.title === row.title || !isNumbered || next.sortKey === part?.sortKey)
+        if (isRenumbered) return next
+        return atPage && isMisread(row, atPage) ? atPage : undefined
+    })
 }
 
 // The series a title is on: its series address as the source reads it, else the id stored with it, else what its
@@ -1249,321 +1345,302 @@ export async function trackExternalChapter(input: {
     // names no series to file the chapter under.
     reason?: "not-kept" | "unnamed"
 }> {
-    const result = await db.transaction(
-        "rw",
-        [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents],
-        async () => {
-            const now = Date.now()
-            const url = chapterUrlWithoutPage(input.url)
-            const u = new URL(url)
-            const addressForNumber = `${u.pathname
-                .split("/")
-                .filter(segment => !OPAQUE_ID.test(segment))
-                .join("/")}${u.search}`
-            // Some sites (e.g. Webtoons) never put the literal word "chapter" in the URL -
-            // they use an episode_no query param instead - so also match that generic shape.
-            // Also accepts a bare ch/chapter/ep/episode param with no "no=" suffix (e.g.
-            // ?ch=7), routing that case into the well-supported ch-N key shape below instead
-            // of the fallback path.
-            const queryMatch = addressForNumber.match(/[?&](?:episode|chapter|ep|ch)(?:[-_]?no)?=(\d+(?:\.\d+)?)/i)
-            const parsedNumber =
-                chapterNumberInPath(addressForNumber) ??
-                (queryMatch?.[1] !== undefined ? Number(queryMatch[1]) : undefined)
-            // MangaHub chapter URLs are /chapter/{slug}/chapter-{N} where N is frequently an
-            // internal id (>= 100_000), not the real chapter number. Parsing it verbatim here
-            // poisoned the chapter row's title/sortKey AND (via saveProgress) lastReadChapterNumber -
-            // the "Updates page shows wrong chapter numbers for MangaHub" bug. Now that the regex
-            // also parses a bare /chapter/<numericId> shape, ANY source addressing chapters by a
-            // large numeric id would mint the same poisoned row - so apply the INTERNAL_ID_MIN
-            // floor to every source (no real series reaches 100_000 chapters), dropping an
-            // internal-id-sized number so the row stays unnumbered until the update-check fills
-            // the real one.
-            const urlNumber =
-                parsedNumber !== undefined && parsedNumber >= ID_SIZED_CHAPTER_MIN ? undefined : parsedNumber
-            const given = input.number
-            let number =
-                given !== undefined && Number.isFinite(given) && given >= 0 && given < ID_SIZED_CHAPTER_MIN
-                    ? given
-                    : urlNumber
+    const result = await db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
+        const now = Date.now()
+        const url = chapterUrlWithoutPage(input.url)
+        const u = new URL(url)
+        const parsedNumber = chapterNumberInAddress(u)
+        // MangaHub chapter URLs are /chapter/{slug}/chapter-{N} where N is frequently an
+        // internal id (>= 100_000), not the real chapter number. Parsing it verbatim here
+        // poisoned the chapter row's title/sortKey AND (via saveProgress) lastReadChapterNumber -
+        // the "Updates page shows wrong chapter numbers for MangaHub" bug. Now that the regex
+        // also parses a bare /chapter/<numericId> shape, ANY source addressing chapters by a
+        // large numeric id would mint the same poisoned row - so apply the INTERNAL_ID_MIN
+        // floor to every source (no real series reaches 100_000 chapters), dropping an
+        // internal-id-sized number so the row stays unnumbered until the update-check fills
+        // the real one.
+        const urlNumber = parsedNumber !== undefined && parsedNumber >= ID_SIZED_CHAPTER_MIN ? undefined : parsedNumber
+        const given = input.number
+        let number =
+            given !== undefined && Number.isFinite(given) && given >= 0 && given < ID_SIZED_CHAPTER_MIN
+                ? given
+                : urlNumber
 
-            let manga = await titleOnSite({ ...input, url })
-            if (!manga) {
-                // Last, a full table scan for a title of any source whose series address this one starts with (a row
-                // with a hostname as its source id is found only here). It scales with library size and this runs on
-                // every navigation on tracked sites, so the indexed lookups above come first.
-                const matchers = input.matchers ?? {}
-                const series = input.mangaInfo?.sourceMangaId ?? matchers.seriesIdOf?.(url)
-                // An older title can be stored under a folder of the site, which every series there starts with.
-                const isOtherSeries = (m: LibraryManga) => {
-                    const own = m.sourceId === input.sourceId ? seriesOf(m, matchers) : undefined
-                    return series !== undefined && own !== undefined && own !== series
-                }
-                const all = await db.manga.toArray()
-                const under = (address: string) =>
-                    all.find(
-                        m =>
-                            m.mangaUrl &&
-                            !isSiteWideUrl(m.mangaUrl) &&
-                            startsWithUrlPrefix(address, m.mangaUrl) &&
-                            !isOtherSeries(m)
-                    )
-                // Then at the site's other address: a title synced from a device that added the site keeps the one it
-                // was added from.
-                manga =
-                    under(url) ??
-                    under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
+        let manga = await titleOnSite({ ...input, url })
+        if (!manga) {
+            // Last, a full table scan for a title of any source whose series address this one starts with (a row
+            // with a hostname as its source id is found only here). It scales with library size and this runs on
+            // every navigation on tracked sites, so the indexed lookups above come first.
+            const matchers = input.matchers ?? {}
+            const series = input.mangaInfo?.sourceMangaId ?? matchers.seriesIdOf?.(url)
+            // An older title can be stored under a folder of the site, which every series there starts with.
+            const isOtherSeries = (m: LibraryManga) => {
+                const own = m.sourceId === input.sourceId ? seriesOf(m, matchers) : undefined
+                return series !== undefined && own !== undefined && own !== series
             }
-            const slug = manga ? null : deriveSlug(u)
-            // The title that has the id this address would be added under is this one, wherever it is read now, unless
-            // the id is only the chapter's own number.
-            const namesake =
-                !manga && !input.mangaInfo && slug ? await db.manga.get(`${input.sourceId}:manga:${slug}`) : undefined
-            const isNamed = namesake === undefined || guessedSeriesOf(url, input.matchers ?? {}) !== undefined
-            if (isNamed) manga ??= namesake
-
-            const created = !manga
-            const otherSite =
-                manga !== undefined &&
-                isOnAnotherSite(manga, {
-                    sourceId: input.sourceId,
-                    url,
-                    domains: input.domains,
-                    isSource: input.isSource
-                })
-            // Nothing here says which title this is, so it cannot be said whether the library keeps it. A
-            // placeholder would be named after the site, and every later chapter on that site would land on it.
-            if (!manga && !input.mangaInfo && (!slug || !isNamed)) {
-                return {
-                    tracked: false,
-                    title: "",
-                    chapterNumber: null,
-                    mangaId: "",
-                    created: false,
-                    reason: "unnamed" as const
-                }
-            }
-            if (!manga && (input.createIfMissing === false || input.mayCreate?.() === false)) {
-                // Mark-read-on-visit with auto-add off: the title isn't tracked, so record nothing.
-                return {
-                    tracked: false,
-                    title: "",
-                    chapterNumber: null,
-                    mangaId: "",
-                    created: false,
-                    reason: "not-kept" as const
-                }
-            }
-            if (!manga) {
-                const title =
-                    sanitizePageText(humanizeSlug(placeholderSlug(u, slug))) ||
-                    sanitizePageText(humanizeSlug(input.mangaInfo?.sourceMangaId ?? "")) ||
-                    input.mangaInfo?.sourceMangaId ||
-                    slug ||
-                    "Untitled"
-                const mangaId = input.mangaInfo
-                    ? `${input.sourceId}:manga:${input.mangaInfo.sourceMangaId}`
-                    : `${input.sourceId}:manga:${slug}`
-                const mangaUrl = input.mangaInfo?.mangaUrl ?? deriveMangaUrl(u, slug)
-                manga = {
-                    id: mangaId,
-                    title,
-                    normalizedTitle: title.toLocaleLowerCase("en"),
-                    sourceId: input.sourceId,
-                    sourceUrl: url,
-                    mangaUrl,
-                    ...(input.mangaInfo ? { sourceMangaId: input.mangaInfo.sourceMangaId } : {}),
-                    authors: [],
-                    status: "unknown",
-                    addedAt: now,
-                    updatedAt: now,
-                    ...(input.autoAdded ? { autoAddedAt: now } : {})
-                }
-                const added = manga
-                await trackTitles(
-                    [added.id],
-                    async () => {
-                        await db.manga.put(added)
-                        // Persist sourceMangaId on the link too - listMangaChapters (sources.ts)
-                        // refuses to refresh a link without it ("The source link cannot be
-                        // refreshed"), so an external-tracked title added while scraping was blocked
-                        // could never pick up new chapters through the background update check.
-                        await db.sourceLinks.put({
-                            mangaId: added.id,
-                            sourceId: input.sourceId,
-                            url: mangaUrl,
-                            ...(input.mangaInfo ? { sourceMangaId: input.mangaInfo.sourceMangaId } : {}),
-                            title: added.title,
-                            addedAt: now,
-                            updatedAt: now
-                        })
-                    },
-                    ["sourceLinks"]
+            const all = await db.manga.toArray()
+            const under = (address: string) =>
+                all.find(
+                    m =>
+                        m.mangaUrl &&
+                        !isSiteWideUrl(m.mangaUrl) &&
+                        startsWithUrlPrefix(address, m.mangaUrl) &&
+                        !isOtherSeries(m)
                 )
-            } else if (
-                !otherSite &&
-                input.mangaInfo &&
-                manga.sourceMangaId !== input.mangaInfo.sourceMangaId &&
-                !(await wasFiledEarlier(manga, url, input.mangaInfo.sourceMangaId, input.matchers ?? {}))
-            ) {
-                // Backfill a corrected/rotated source id (and series URL) onto a matched record.
-                // Two cases: (1) a legacy/fallback record that never stored a sourceMangaId, so the
-                // genre/cover resolvers' fast-path can start working; (2) a slug ROTATION (Asura) -
-                // the entry was matched by its stable base slug but the live slug moved, so update it
-                // to the live slug/URL and the background update-check keeps fetching the right page.
-                // The manga id is left unchanged so progress/history/bookmarks keyed to it survive.
-                const sourceMangaId = input.mangaInfo.sourceMangaId
-                const nextMangaUrl =
-                    input.mangaInfo.mangaUrl && input.mangaInfo.mangaUrl !== manga.mangaUrl
-                        ? input.mangaInfo.mangaUrl
-                        : undefined
-                const matched = manga
-                // A latest link to another series came with the id this corrects. The newest chapter's own address
-                // replaces it when that one is on the corrected series.
-                const seriesIdOf = (address: string | undefined) =>
-                    address ? input.matchers?.seriesIdOf?.(address) : undefined
-                const base = input.matchers?.normalizeSlug ?? ((slug: string) => slug)
-                const linked = seriesIdOf(matched.sourceUrl)
-                const newest = matched.latestChapterId ? await db.chapters.get(matched.latestChapterId) : undefined
-                const latestUrl = seriesIdOf(newest?.url) === sourceMangaId ? newest!.url : url
-                await trackTitles([matched.id], () =>
-                    db.manga.update(matched.id, {
-                        sourceMangaId,
-                        ...(nextMangaUrl ? { mangaUrl: nextMangaUrl } : {}),
-                        ...(linked && base(linked) !== base(sourceMangaId) ? { sourceUrl: latestUrl } : {}),
-                        updatedAt: now
-                    } as Partial<LibraryManga>)
-                )
-                manga.sourceMangaId = sourceMangaId
-                const link = await db.sourceLinks.get(manga.id)
-                if (link) {
-                    await trackKeys("sourceLinks", [link.mangaId], () =>
-                        db.sourceLinks.put({
-                            ...link,
-                            sourceMangaId,
-                            ...(nextMangaUrl ? { url: nextMangaUrl } : {}),
-                            updatedAt: now
-                        })
-                    )
-                }
-            }
-
-            // A number read from the page's text is the page's word, not the site's list: one far past everything
-            // the title knows is a series name ("Mob Psycho 100") or a stray, not this chapter.
-            if (
-                number !== undefined &&
-                number === given &&
-                number !== urlNumber &&
-                !created &&
-                !input.numberFromSource
-            ) {
-                const knownMax = Math.max(
-                    ...[manga.latestChapterNumber, manga.lastReadChapterNumber].filter(isNumberedChapter)
-                )
-                if (Number.isFinite(knownMax) && number - knownMax > MAX_GAP) number = urlNumber
-            }
-
-            const stored = number === undefined ? [] : await chaptersOf(manga.id)
-            const readBySource = number === given
-            if (number !== undefined) {
-                const half =
-                    realHalfOf(url, number, stored)?.sortKey ?? halvesByEnding(stored.map(c => c.url))(url, number)
-                number = Number(half ?? number)
-            }
-
-            const answer = {
-                tracked: true,
-                title: manga.title,
-                chapterNumber: number ?? null,
-                mangaId: manga.id,
-                created,
-                ...(otherSite ? { onAnotherSite: true } : {})
-            }
-            // All a visit to a site the title was moved away from can say is that the chapter was read.
-            if (otherSite && input.completed === false) return answer
-
-            const lastSegment = u.pathname.split("/").filter(Boolean).pop() ?? "ext"
-            let chapterKey: string
-            if (number !== undefined) {
-                chapterKey = `ch-${number}`
-            } else {
-                // No parseable chapter number - two genuinely different chapters whose
-                // number lives only in a query string the regex above doesn't recognize
-                // (e.g. an opaque ?id=N param) would otherwise collide onto the same bare-
-                // pathname key. Fold in non-volatile query params to disambiguate that case,
-                // while a URL with no query string (or only volatile params like utm_source)
-                // keeps the exact key it always has - no migration, no existing tracked
-                // chapter loses its id.
-                const stableParams = [...u.searchParams.entries()]
-                    .filter(([k]) => !VOLATILE_PARAMS.test(k))
-                    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-                    .map(([k, v]) => `${k}=${v}`)
-                    .join("&")
-                chapterKey = stableParams ? `${lastSegment}?${stableParams}`.slice(0, 200) : lastSegment
-            }
-            // A chapter the title's list already holds under its own id is that same chapter: record the visit
-            // against it rather than minting a second row for the number. Only when exactly one row has the number.
-            const listed = stored.filter(
-                c => c.sortKey === number && !isVisitRow(c.id) && !isPartOnlyOf(c, url) && !isOtherPart(c, url)
-            )
-            const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
-            if (listed.length !== 1) {
-                const row: ChapterRecord = {
-                    id: chapterId,
-                    mangaId: manga.id,
-                    sourceId: input.sourceId,
-                    title: number !== undefined ? `Chapter ${number}` : EXTERNAL_CHAPTER_TITLE,
-                    url,
-                    sortKey: number ?? Number.POSITIVE_INFINITY
-                }
-                await setHalvesApart(row, stored)
-                const kept = await withPlainAddress(row)
-                await trackKeys("chapters", [chapterId], () => db.chapters.put(kept))
-            }
-            if (number !== undefined && Number.isInteger(number)) {
-                const visited = { id: chapterId, url, sortKey: number }
-                await foldMisreadRows(manga, stored, visited, { readBySource })
-            }
-            // Before the visit is saved: a part read under the whole number was started and finished already.
-            if (number !== undefined && !Number.isInteger(number)) {
-                const rows = await chaptersOf(manga.id)
-                const visited = rows.filter(row => row.id === chapterId)
-                const whole = rows.filter(row => visited.some(part => isPartFiledWhole(row, part)))
-                const current = whole.length > 0 ? await db.manga.get(manga.id) : undefined
-                if (current) await foldVisitRows(current, whole, visited)
-            }
-            // A visit recorded against a row the list gave, which may already hold a reading position, keeps the
-            // furthest page rather than resetting it.
-            if (input.completed !== false) {
-                const prior = listed.length === 1 ? await db.progress.get(chapterId) : undefined
-                const progress = {
-                    mangaId: manga.id,
-                    chapterId,
-                    pageIndex: prior?.pageIndex ?? 0,
-                    pageCount: prior?.pageCount ?? 1,
-                    completed: true,
-                    updatedAt: now
-                }
-                await saveProgress(progress, url)
-            }
-            // A chapter the user opened exists, even when the site's own list stops short of it. It raises a known
-            // latest chapter, within the step a list is trusted with. A title with no latest yet is left alone so
-            // its first list stays the baseline and announces nothing. One on a site the title was moved away from
-            // says nothing about the site it is on now.
-            const title = await db.manga.get(manga.id)
-            if (title && !otherSite && number !== undefined) {
-                const opened = { id: chapterId, url, sortKey: number }
-                const isNew = isNewRelease(manga, opened, stored)
-                const known = title.latestChapterNumber ?? Infinity
-                const latestWas = openedUnder(title, opened, stored)
-                const raised =
-                    number > known && number - known <= MAX_GAP
-                        ? moveLatest(title, opened, stored, now, isNew)
-                        : latestWas && { latestWas, ...(isNew ? { latestChapterAt: now } : {}) }
-                if (raised) await trackTitles([title.id], () => db.manga.update(title.id, raised))
-            }
-            return answer
+            // Then at the site's other address: a title synced from a device that added the site keeps the one it
+            // was added from.
+            manga =
+                under(url) ??
+                under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
         }
-    )
+        const slug = manga ? null : deriveSlug(u)
+        // The title that has the id this address would be added under is this one, wherever it is read now, unless
+        // the id is only the chapter's own number.
+        const namesake =
+            !manga && !input.mangaInfo && slug ? await db.manga.get(`${input.sourceId}:manga:${slug}`) : undefined
+        const isNamed = namesake === undefined || guessedSeriesOf(url, input.matchers ?? {}) !== undefined
+        if (isNamed) manga ??= namesake
+
+        const created = !manga
+        const otherSite =
+            manga !== undefined &&
+            isOnAnotherSite(manga, {
+                sourceId: input.sourceId,
+                url,
+                domains: input.domains,
+                isSource: input.isSource
+            })
+        // Nothing here says which title this is, so it cannot be said whether the library keeps it. A
+        // placeholder would be named after the site, and every later chapter on that site would land on it.
+        if (!manga && !input.mangaInfo && (!slug || !isNamed)) {
+            return {
+                tracked: false,
+                title: "",
+                chapterNumber: null,
+                mangaId: "",
+                created: false,
+                reason: "unnamed" as const
+            }
+        }
+        if (!manga && (input.createIfMissing === false || input.mayCreate?.() === false)) {
+            // Mark-read-on-visit with auto-add off: the title isn't tracked, so record nothing.
+            return {
+                tracked: false,
+                title: "",
+                chapterNumber: null,
+                mangaId: "",
+                created: false,
+                reason: "not-kept" as const
+            }
+        }
+        if (!manga) {
+            const title =
+                sanitizePageText(humanizeSlug(placeholderSlug(u, slug))) ||
+                sanitizePageText(humanizeSlug(input.mangaInfo?.sourceMangaId ?? "")) ||
+                input.mangaInfo?.sourceMangaId ||
+                slug ||
+                "Untitled"
+            const mangaId = input.mangaInfo
+                ? `${input.sourceId}:manga:${input.mangaInfo.sourceMangaId}`
+                : `${input.sourceId}:manga:${slug}`
+            const mangaUrl = input.mangaInfo?.mangaUrl ?? deriveMangaUrl(u, slug)
+            manga = {
+                id: mangaId,
+                title,
+                normalizedTitle: title.toLocaleLowerCase("en"),
+                sourceId: input.sourceId,
+                sourceUrl: url,
+                mangaUrl,
+                ...(input.mangaInfo ? { sourceMangaId: input.mangaInfo.sourceMangaId } : {}),
+                authors: [],
+                status: "unknown",
+                addedAt: now,
+                updatedAt: now,
+                ...(input.autoAdded ? { autoAddedAt: now } : {})
+            }
+            const added = manga
+            await trackTitles(
+                [added.id],
+                async () => {
+                    await db.manga.put(added)
+                    // Persist sourceMangaId on the link too - listMangaChapters (sources.ts)
+                    // refuses to refresh a link without it ("The source link cannot be
+                    // refreshed"), so an external-tracked title added while scraping was blocked
+                    // could never pick up new chapters through the background update check.
+                    await db.sourceLinks.put({
+                        mangaId: added.id,
+                        sourceId: input.sourceId,
+                        url: mangaUrl,
+                        ...(input.mangaInfo ? { sourceMangaId: input.mangaInfo.sourceMangaId } : {}),
+                        title: added.title,
+                        addedAt: now,
+                        updatedAt: now
+                    })
+                },
+                ["sourceLinks"]
+            )
+        } else if (
+            !otherSite &&
+            input.mangaInfo &&
+            manga.sourceMangaId !== input.mangaInfo.sourceMangaId &&
+            !(await wasFiledEarlier(manga, url, input.mangaInfo.sourceMangaId, input.matchers ?? {}))
+        ) {
+            // Backfill a corrected/rotated source id (and series URL) onto a matched record.
+            // Two cases: (1) a legacy/fallback record that never stored a sourceMangaId, so the
+            // genre/cover resolvers' fast-path can start working; (2) a slug ROTATION (Asura) -
+            // the entry was matched by its stable base slug but the live slug moved, so update it
+            // to the live slug/URL and the background update-check keeps fetching the right page.
+            // The manga id is left unchanged so progress/history/bookmarks keyed to it survive.
+            const sourceMangaId = input.mangaInfo.sourceMangaId
+            const nextMangaUrl =
+                input.mangaInfo.mangaUrl && input.mangaInfo.mangaUrl !== manga.mangaUrl
+                    ? input.mangaInfo.mangaUrl
+                    : undefined
+            const matched = manga
+            // A latest link to another series came with the id this corrects. The newest chapter's own address
+            // replaces it when that one is on the corrected series.
+            const seriesIdOf = (address: string | undefined) =>
+                address ? input.matchers?.seriesIdOf?.(address) : undefined
+            const base = input.matchers?.normalizeSlug ?? ((slug: string) => slug)
+            const linked = seriesIdOf(matched.sourceUrl)
+            const newest = matched.latestChapterId ? await db.chapters.get(matched.latestChapterId) : undefined
+            const latestUrl = seriesIdOf(newest?.url) === sourceMangaId ? newest!.url : url
+            await trackTitles([matched.id], () =>
+                db.manga.update(matched.id, {
+                    sourceMangaId,
+                    ...(nextMangaUrl ? { mangaUrl: nextMangaUrl } : {}),
+                    ...(linked && base(linked) !== base(sourceMangaId) ? { sourceUrl: latestUrl } : {}),
+                    updatedAt: now
+                } as Partial<LibraryManga>)
+            )
+            manga.sourceMangaId = sourceMangaId
+            const link = await db.sourceLinks.get(manga.id)
+            if (link) {
+                await trackKeys("sourceLinks", [link.mangaId], () =>
+                    db.sourceLinks.put({
+                        ...link,
+                        sourceMangaId,
+                        ...(nextMangaUrl ? { url: nextMangaUrl } : {}),
+                        updatedAt: now
+                    })
+                )
+            }
+        }
+
+        // A number read from the page's text is the page's word, not the site's list: one far past everything
+        // the title knows is a series name ("Mob Psycho 100") or a stray, not this chapter.
+        if (number !== undefined && number === given && number !== urlNumber && !created && !input.numberFromSource) {
+            const knownMax = Math.max(
+                ...[manga.latestChapterNumber, manga.lastReadChapterNumber].filter(isNumberedChapter)
+            )
+            if (Number.isFinite(knownMax) && number - knownMax > MAX_GAP) number = urlNumber
+        }
+
+        const stored = number === undefined ? [] : await chaptersOf(manga.id)
+        const readBySource = number === given
+        let half: string | undefined
+        if (number !== undefined) {
+            half = halvesByEnding(stored.map(c => c.url))(url, number)
+            number = Number(half ?? realHalfOf(url, number, stored)?.sortKey ?? number)
+        }
+
+        const answer = {
+            tracked: true,
+            title: manga.title,
+            chapterNumber: number ?? null,
+            mangaId: manga.id,
+            created,
+            ...(otherSite ? { onAnotherSite: true } : {})
+        }
+        // All a visit to a site the title was moved away from can say is that the chapter was read.
+        if (otherSite && input.completed === false) return answer
+
+        const lastSegment = u.pathname.split("/").filter(Boolean).pop() ?? "ext"
+        let chapterKey: string
+        if (number !== undefined) {
+            chapterKey = `ch-${partText(url, number, half)}`
+        } else {
+            // No parseable chapter number - two genuinely different chapters whose
+            // number lives only in a query string the regex above doesn't recognize
+            // (e.g. an opaque ?id=N param) would otherwise collide onto the same bare-
+            // pathname key. Fold in non-volatile query params to disambiguate that case,
+            // while a URL with no query string (or only volatile params like utm_source)
+            // keeps the exact key it always has - no migration, no existing tracked
+            // chapter loses its id.
+            const stableParams = [...u.searchParams.entries()]
+                .filter(([k]) => !VOLATILE_PARAMS.test(k))
+                .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+                .map(([k, v]) => `${k}=${v}`)
+                .join("&")
+            chapterKey = stableParams ? `${lastSegment}?${stableParams}`.slice(0, 200) : lastSegment
+        }
+        // A chapter the title's list already holds under its own id is that same chapter: record the visit
+        // against it rather than minting a second row for the number. Only when exactly one row has the number.
+        const listed = stored.filter(
+            c =>
+                c.sortKey === number &&
+                !isVisitRow(c.id) &&
+                !isPartOnlyOf(c, url) &&
+                !isOtherPart(c, url) &&
+                !isWholeBesidePart(c, { url, sortKey: number }, stored)
+        )
+        const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
+        if (listed.length !== 1) {
+            const row: ChapterRecord = {
+                id: chapterId,
+                mangaId: manga.id,
+                sourceId: input.sourceId,
+                title: number !== undefined ? `Chapter ${number}` : EXTERNAL_CHAPTER_TITLE,
+                url,
+                sortKey: number ?? Number.POSITIVE_INFINITY
+            }
+            await setHalvesApart(row, stored)
+            const kept = await withPlainAddress(row)
+            await trackKeys("chapters", [chapterId], () => db.chapters.put(kept))
+        }
+        if (number !== undefined && Number.isInteger(number)) {
+            const visited = { id: chapterId, url, sortKey: number }
+            await foldMisreadRows(manga, stored, visited, { readBySource })
+        }
+        // Before the visit is saved: a part read under the whole number was started and finished already.
+        if (number !== undefined && !Number.isInteger(number)) {
+            const rows = await chaptersOf(manga.id)
+            const visited = rows.filter(row => row.id === chapterId)
+            const whole = rows.filter(partsAmong(visited))
+            const current = whole.length > 0 ? await db.manga.get(manga.id) : undefined
+            if (current) await foldVisitRows(current, whole, visited)
+        }
+        // A visit to a chapter that already holds a reading position keeps its page rather than resetting it.
+        if (input.completed !== false) {
+            const prior = await db.progress.get(chapterId)
+            const progress = {
+                mangaId: manga.id,
+                chapterId,
+                pageIndex: prior?.pageIndex ?? 0,
+                pageCount: prior?.pageCount ?? 1,
+                completed: true,
+                updatedAt: now
+            }
+            await saveProgress(progress, url)
+        }
+        // A chapter the user opened exists, even when the site's own list stops short of it. It raises a known
+        // latest chapter, within the step a list is trusted with. A title with no latest yet is left alone so
+        // its first list stays the baseline and announces nothing. One on a site the title was moved away from
+        // says nothing about the site it is on now.
+        const title = await db.manga.get(manga.id)
+        if (title && !otherSite && number !== undefined) {
+            const opened = { id: chapterId, url, sortKey: number }
+            const isNew = isNewRelease(manga, opened, stored)
+            const known = title.latestChapterNumber ?? Infinity
+            const latestWas = openedUnder(title, opened, stored)
+            const raised =
+                number > known && number - known <= MAX_GAP
+                    ? moveLatest(title, opened, stored, now, isNew)
+                    : latestWas && { latestWas, ...(isNew ? { latestChapterAt: now } : {}) }
+            if (raised) await trackTitles([title.id], () => db.manga.update(title.id, raised))
+        }
+        return answer
+    })
     // Outside the transaction (storage is not a Dexie table, and touching it inside would commit the
     // txn early): the first genuine user add fires the onboarding funnel event, once ever.
     if (result.created) void recordFirstTitleAdded()

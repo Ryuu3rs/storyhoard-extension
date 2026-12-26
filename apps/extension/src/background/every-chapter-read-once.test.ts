@@ -6,7 +6,7 @@ import { startWorker, type SavedDevice, type WholeWorker } from "../test-support
 
 // Every opened chapter is read once and under its own number, whichever page the site was added from and in whatever
 // order the chapters are opened. The table is every way to write the number (zeros in front, the sign before a half) with
-// everything that can follow it, each on a made-up site of its own.
+// everything that can follow it, and every word and date that can stand in front of it, each on a made-up site of its own.
 
 const ENTRY = () => import("../../entrypoints/background")
 const ZEROS = ["", "00"]
@@ -16,28 +16,45 @@ const ENDINGS: Record<string, (at: number) => string> = {
     nothing: () => "",
     vf: () => "-vf",
     "read-online": () => "-read-online",
-    title: at => `-${TITLES[at]}`
+    title: at => `-${TITLES[at]}`,
+    file: () => ".html",
+    // A half chapter can be split up again.
+    part: at => (Number.isInteger(NUMBERS[at]) ? "" : "-part-1")
 }
 const NUMBERS = [1, 2, 3, 3.5, 4, 5]
+// The month is the number of the chapter, so the day could be read as its half.
+const DATED = "2024-0m-1d-chapter"
+const dated = (word: string, ending: string) =>
+    word.replace("0m", `0${ending.replace(/^0+/, "")[0]}`).replace("1d", `1${ending.length % 10}`)
+const WORDS = ["chap", "ch", "episode", "ep", "issue"]
 
-const shapes = ZEROS.flatMap(zeros =>
-    DECIMALS.flatMap((decimal, sign) =>
-        Object.entries(ENDINGS).map(([name, ending]) => ({
-            name: `${zeros && "zeros-"}${["dash", "underscore", "dot"][sign]}-${name}`,
-            chapters: NUMBERS.map(
-                (number, at): Chapter => [zeros + String(number).replace(".", decimal) + ending(at), number]
-            ),
-            // Only a label tells such a half from a title that starts with a number.
-            needsLabel: decimal !== "." && name === "title"
-        }))
-    )
-)
-type Shape = (typeof shapes)[number]
-const siteFor = ({ name, chapters }: Shape, use: string): ReaderSite => ({
-    ...siteOf("plain", `${name}-${use}`),
-    before: chapters,
-    after: []
+const shapeOf = (word: string, zeros: string, sign: number, ending: string) => ({
+    word,
+    name: [word, zeros && "zeros", ["dash", "underscore", "dot"][sign], ending].filter(Boolean).join("-"),
+    chapters: NUMBERS.map(
+        (number, at): Chapter => [zeros + String(number).replace(".", DECIMALS[sign]!) + ENDINGS[ending]!(at), number]
+    ),
+    // Only a label tells such a half from a title that starts with a number.
+    needsLabel: DECIMALS[sign] !== "." && ending === "title"
 })
+const shapes = [
+    ...ZEROS.flatMap(zeros =>
+        DECIMALS.flatMap((_, sign) => Object.keys(ENDINGS).map(ending => shapeOf("chapter", zeros, sign, ending)))
+    ),
+    ...WORDS.flatMap(word => ["nothing", "vf", "file"].map(ending => shapeOf(word, "", 0, ending))),
+    shapeOf("ep", "", 0, "part"),
+    ...["nothing", "vf", "title"].map(ending => shapeOf(DATED, "", 0, ending))
+]
+type Shape = (typeof shapes)[number]
+const siteFor = ({ word, name, chapters }: Shape, use: string): ReaderSite => {
+    const site = siteOf("plain", `${name}-${use}`)
+    return {
+        ...site,
+        at: (ending, where) => site.at(ending, where).replace(/chapter-(?=[^/]*$)/, `${dated(word, ending)}-`),
+        before: chapters,
+        after: []
+    }
+}
 
 const needsLabel = (address: string) =>
     shapes.some(shape => shape.needsLabel && new URL(address).hostname.startsWith(`plain-${shape.name}-`))
@@ -167,8 +184,127 @@ it.each([true, false])(
         await worker.check()
         expect(readOn(await worker.save(), sites)).toEqual(opened(sites, orders, 3))
     },
-    60_000
+    180_000
 )
+
+// A half or part whose address only shows that it can be one, and whose page does not name it.
+describe("a half chapter with a title of its own", () => {
+    const WHOLES: Chapter[] = [
+        ["4-the-gate", 4],
+        ["5-the-storm", 5],
+        ["6-the-calm", 6]
+    ]
+    const HALF: Chapter = ["6-5-the-extra", 6.5]
+
+    it.each(["out half check", "out check half check", "out half whole half check"])(
+        "is new and leaves the whole one as it was: %s",
+        async steps => {
+            const site: ReaderSite = { ...siteOf("plain", "own-title"), before: WHOLES, after: [HALF] }
+            let listed = WHOLES
+            const page = webOf([site], () => listed)
+            // The words of its link give no number.
+            const nameless = (address: string) => {
+                const { links = [], ...found } = page(address) ?? {}
+                const words = (text: string) => (text.endsWith("6.5") ? "The Extra" : text)
+                return { title: "", ...found, links: links.map(({ href, text }) => ({ href, text: words(text) })) }
+            }
+            const worker = await startWorker(ENTRY, { page: nameless })
+            await worker.visit(site.at("5-the-storm"))
+            expect(await worker.add(site.at("5-the-storm"))).toMatchObject({ ok: true })
+            const read = new Set([5])
+            for (const step of steps.split(" ")) {
+                if (step === "out") listed = [...WHOLES, HALF]
+                else if (step === "check") await worker.check()
+                else {
+                    const [ending, number] = step === "half" ? HALF : WHOLES[2]!
+                    await worker.visit(site.at(ending))
+                    read.add(number)
+                }
+            }
+            const { chapters, position, latest } = keptOf(await worker.save(), site)
+            expect({ position, latest }).toEqual({ position: 6.5, latest: 6.5 })
+            expect(chapters).toEqual(listed.map(chapter => [...chapter, read.has(chapter[1]), read.has(chapter[1])]))
+        }
+    )
+
+    it("keeps the number a list gave it when it is opened on a site that is not added", async () => {
+        const site = siteOf("part-of-a-title", "named-by-list")
+        const page = webOf([site], ({ before }) => before)
+        let isListShown = true
+        const listing = (address: string) => {
+            const found = page(isListShown ? site.seriesUrl : address)
+            const links = found?.links.map(link => ({ ...link, href: new URL(link.href, address).href })) ?? []
+            return found && { ...found, links, reader: true }
+        }
+        const worker = await startWorker(ENTRY, { page: listing })
+        await worker.visit(site.at("12-the-calm"))
+        isListShown = false
+        await worker.visit(site.at("13-1-the-gate"))
+        const { chapters, position } = keptOf(await worker.save(), site)
+        expect({ position, chapters }).toEqual({
+            position: 13.1,
+            chapters: [
+                ["11-home", 11, false, false],
+                ["12-the-calm", 12, true, true],
+                ["13-1-the-gate", 13.1, true, true]
+            ]
+        })
+    })
+})
+
+// The address holds only the id the site gave the chapter, and the number is in the words of its link.
+it.each(["6 7 8 check", "8 list check", "8 list 8 check", "8 list 7 8 check", "7 list 8 check"])(
+    "has a chapter once and read, whose address says no number: %s",
+    async steps => {
+        const chapters: Chapter[] = [5, 6, 7, 8].map(number => [String(9475000 + number), number])
+        const site: ReaderSite = { ...siteOf("word-as-folder", "ids"), before: chapters, after: [] }
+        let listed = steps.includes("list") ? chapters.slice(0, 2) : chapters
+        const page = webOf([site], () => listed)
+        const web = { page: (address: string) => page(address) ?? { title: "", links: [], reader: true } }
+        const worker = await startWorker(ENTRY, web)
+        await worker.visit(site.at(chapters[0]![0]))
+        expect(await worker.add(site.at(chapters[0]![0]))).toMatchObject({ ok: true })
+        const read = new Set<number>()
+        for (const step of `5 ${steps}`.split(" ")) {
+            if (step === "list") listed = chapters
+            else if (step === "check") await worker.check()
+            else {
+                await worker.visit(site.at(chapters[Number(step) - 5]![0]))
+                read.add(Number(step))
+            }
+        }
+        const { chapters: rows, position, latest } = keptOf(await worker.save(), site)
+        expect({ position, latest }).toEqual({ position: 8, latest: 8 })
+        expect(rows).toEqual(chapters.map(chapter => [...chapter, read.has(chapter[1]), read.has(chapter[1])]))
+    }
+)
+
+// Opened before the list has it, and not written the way the list does.
+it.each([
+    ["a slash at the end", (address: string) => `${address}/`],
+    ["the site's other name", (address: string) => address.replace("://", "://www.")],
+    ["words of the place its link stood in", (address: string) => `${address}?utm_source=home`]
+])("has a chapter once and read, whose address says no number, opened with %s", async (_name, written) => {
+    const chapters: Chapter[] = [5, 6, 7, 8].map(number => [String(9475000 + number), number])
+    const site: ReaderSite = { ...siteOf("word-as-folder", "ids-again"), before: chapters, after: [] }
+    let listed = chapters.slice(0, 3)
+    const page = webOf([site], () => listed)
+    const web = { page: (address: string) => page(address) ?? { title: "", links: [], reader: true } }
+    const worker = await startWorker(ENTRY, web)
+    const [first, last] = [site.at(chapters[0]![0]), site.at(chapters[3]![0])]
+    await worker.visit(first)
+    expect(await worker.add(first)).toMatchObject({ ok: true })
+    await worker.visit(first)
+    await worker.check()
+    await worker.visit(written(last))
+    listed = chapters
+    const { announced } = await worker.check()
+    const { chapters: rows, position, latest } = keptOf(await worker.save(), site)
+    expect({ position, latest, announced }).toEqual({ position: 8, latest: 8, announced: [] })
+    expect(rows).toEqual(
+        chapters.map(([ending, number]) => [ending, number, ...Array(2).fill([5, 8].includes(number))])
+    )
+})
 
 // "00" beside "0" is another chapter, with its own mark. Any other number with zeros in front is the chapter without
 // them (see one-number-written-three-ways.test.ts).

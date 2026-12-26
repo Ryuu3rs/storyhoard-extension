@@ -7,6 +7,7 @@ import {
     readThrough,
     realHalfOf
 } from "./chapter-number"
+import { chapterAddressKey, chapterPage } from "./chapter-urls"
 
 describe("chapterNumberInPath", () => {
     it("reads the chapter keyword after a series name that starts with a number", () => {
@@ -92,7 +93,9 @@ describe("misreadFrom", () => {
         ["/manga/x/chapter-12-105", 12.105, 12, "digits"],
         ["/manga/x/c12-105/", 12.105, 12, "digits"],
         ["/manga/x/12-105", 12.105, 12, "digits"],
-        ["/manga/7-12-things/chapter-7-12-more", 7.12, 7, "title"]
+        ["/manga/7-12-things/chapter-7-12-more", 7.12, 7, "title"],
+        ["/manga/x/chapter-1_5-read-online/1", 1.5, 1, "title"],
+        ["/x-chapter-1-5-read-online/1", 1.5, 1, "title"]
     ])("%s read as %d is a misreading of %d (%s)", (path, wrong, right, kind) => {
         expect(misreadFrom(at(path), wrong, right)).toBe(kind)
     })
@@ -106,6 +109,9 @@ describe("misreadFrom", () => {
         ["/manga/x/chapter-14-2-years-later", 14.2, 13],
         ["/manga/x/chapter-14-2-years-later", 14, 14],
         ["/manga/x/chapter-12-5/2", 12.5, 12],
+        ["/manga/episode-2-5-demo/2", 2.5, 2],
+        ["/chapter/episode-2-5-demo/2", 2.5, 2],
+        ["/episode-2-5-demo/2", 2.5, 2],
         ["/manga/x/chapter-112-105", 12.105, 12],
         ["/manga/x/chapter-12-1055", 12.105, 12],
         ["/manga/x/5e8a14-2-years-later", 14.2, 14],
@@ -119,11 +125,36 @@ describe("misreadFrom", () => {
     })
 })
 
+// The reader's own page can list 2,000 links with an address of 2,048 characters each.
+describe("addresses full of numbers and slashes", () => {
+    it.each(["a1-5-", "1-5-", "ch-1-5-", "/ch-1-5", "1-part-1-", "1,1", "/"])("are read quickly: %s", text => {
+        const addresses = Array.from(
+            { length: 500 },
+            (_, at) => `https://reader.example/manga/demo/${text.repeat(1900 / text.length)}chapter-1-5-t${at}`
+        )
+        const readers: [string, (address: string) => unknown][] = [
+            ["misreadFrom", address => misreadFrom(address, 1.5, 1)],
+            ["halfNamedBy", address => halfNamedBy("Chapter 1.5", address, 1)],
+            ["chapterNumberInPath", chapterNumberInPath],
+            ["chapterPage", chapterPage],
+            ["chapterPage, at any page", address => chapterPage(address, { atAnyPage: true })],
+            ["chapterAddressKey", chapterAddressKey]
+        ]
+        for (const [name, read] of readers) {
+            const started = process.cpuUsage()
+            addresses.forEach(address => read(address))
+            expect(process.cpuUsage(started).user / 1000, name).toBeLessThan(500)
+        }
+    })
+})
+
 describe("halfNamedBy", () => {
     const at = (path: string) => `https://reader.example${path}`
 
     it.each([
         ["/manga/x/chapter-13-1-the-gate", "Chapter 13.1 (14.2 MB)", 13.1],
+        ["/manga/x/chapter-13-1-the-gate", "13.1 Minor Troubles", 13.1],
+        ["/manga/x/chapter-13-1-the-gate", "13.1 K-Day", 13.1],
         ["/manga/2-5-dimensional-demo/chapter-13-1-the-gate", "2.5 Dimensional Demo Chapter 13.1", 13.1],
         ["/2-5-dimensional-demo-chapter-13-1-the-gate", "Chapter 13.1", 13.1],
         ["/2-5-dimensional-demo-chapter-2-1-the-gate", "2.5 Dimensional Demo Chapter 2.1", 2.1]
@@ -144,7 +175,10 @@ describe("halfNamedBy", () => {
         expect(halfNamedBy("2.5 Dimensional Demo", at(path), read)).toBeUndefined()
     })
 
-    it.each(["14.2 MB", "14.2MB", "14.2K views", "Chapter 14 (14.2 MB)"])("'%s' is a size or a count", label => {
+    it.each([
+        ...["14.2 MB", "14.2MB", "14.2K views", "Chapter 14 (14.2 MB)"],
+        ...["14.2 MiB", "14,2 МБ", "14.2 min", "14,2 мин"]
+    ])("'%s' is a size, a count or a time", label => {
         expect(halfNamedBy(label, at("/manga/x/chapter-14-2-years-later"), 14)).toBeUndefined()
     })
 })
@@ -210,6 +244,17 @@ describe("realHalfOf", () => {
 
     it("is the row that says 12.5 with nothing beside it", () => {
         expect(realHalfOf(half.url, 12, [row(11, "chapter-11"), half])).toBe(half)
+    })
+
+    it("is the row the site's list named so, and not one with a name made from its number", () => {
+        const listed = { ...row(12.1, "chapter-12-1-the-gate"), id: "x:chapter:demo:12.1" }
+        const named = { ...listed, title: "Chapter 12.1 - The Gate" }
+        expect(realHalfOf(listed.url, 12, [named])).toBe(named)
+        for (const title of ["Ch.12.1", "Ch.12.1 - The Gate", "The Gate", "Chapter 12", "Chapter 12.2"]) {
+            expect(realHalfOf(listed.url, 12, [{ ...listed, title }]), title).toBeUndefined()
+        }
+        const visited = { ...named, id: "x:manga:demo:ext:ch-12.1", title: "Chapter 12.1" }
+        expect(realHalfOf(listed.url, 12, [visited])).toBeUndefined()
     })
 
     const part = row(12.2, "chapter-12-2-years-later")

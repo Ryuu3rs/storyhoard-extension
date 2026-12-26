@@ -207,13 +207,14 @@ export function normalizeRemote(item: SyncItem): SyncValues {
     return values
 }
 
-// Sync values as stored on a library row: null clears the field.
+// Sync values as stored on a library row: null clears the field. A name from the account is no longer the page's.
 function toLocalPatch(changes: SyncValues): Record<string, unknown> {
     const patch: Record<string, unknown> = {}
     for (const [field, value] of Object.entries(changes)) {
         if (field === "clientId" || field === "clientUpdatedAt") continue
         patch[field] = value ?? undefined
     }
+    if (changes.title) patch["pageName"] = undefined
     return patch
 }
 
