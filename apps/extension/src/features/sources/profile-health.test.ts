@@ -3,8 +3,8 @@ import {
     nextProfileHealth,
     profileHealthNeedsRollBack,
     sanitizeProfileHealth,
-    wasJustBad,
-    type ProfileHealth
+    type ProfileHealth,
+    type ProfileRunObservation
 } from "./profile-health"
 
 const DAY = 24 * 60 * 60 * 1000
@@ -21,22 +21,6 @@ function after(observations: Array<ReturnType<typeof run>>, start?: ProfileHealt
     }
     return record
 }
-
-describe("wasJustBad", () => {
-    it.each([
-        ["an hour after a bad run", 1, 1, true],
-        ["at the next of two checks a day", 1, 12, false],
-        ["an hour after a good run", 0, 1, false],
-        ["with a clock that was a week ahead", 1, -7 * 24, false]
-    ])("%s", (_, badRuns, hours, expected) => {
-        const record: ProfileHealth = { state: "healthy", badRuns, lastRunAt: T0 }
-        expect(wasJustBad(record, T0 + (hours * DAY) / 24)).toBe(expected)
-    })
-
-    it("is not said of a site that was never read", () => {
-        expect(wasJustBad(undefined, T0)).toBe(false)
-    })
-})
 
 describe("nextProfileHealth", () => {
     it("stays healthy on a clean run", () => {
@@ -97,6 +81,101 @@ describe("nextProfileHealth", () => {
     })
 })
 
+describe("a site whose lists end early while the addresses it names for them do not answer", () => {
+    // A check that read `whole` lists that need no address, on a site of twelve titles unless said otherwise.
+    const check = (behind: number, isAsked: boolean, whole = 0, of = 12): ProfileRunObservation => ({
+        ...run(whole),
+        behind: { ids: Array.from({ length: behind }, (_, i) => `title-${i}`), of, isAsked }
+    })
+    const HOUR = DAY / 24
+
+    it.each<[string, Array<[number, ProfileRunObservation]>, Partial<ProfileHealth>]>([
+        [
+            "asked again after a day, with whole lists read every hour between",
+            [
+                [0, check(2, true, 5)],
+                ...[1, 2, 9, 20].map(at => [at, check(2, false, 5)] as [number, ProfileRunObservation]),
+                [28, check(2, true, 5)]
+            ],
+            { state: "degraded", badRuns: 2 }
+        ],
+        [
+            "asked twice in the time it can be away for",
+            [
+                [0, check(2, true)],
+                [5, check(2, true, 5)]
+            ],
+            { state: "healthy", badRuns: 1 }
+        ],
+        [
+            "asked twice a day",
+            [
+                [0, check(2, true, 5)],
+                [12, check(2, true, 5)]
+            ],
+            { state: "degraded" }
+        ],
+        [
+            "asked a day apart, the second time beside whole lists",
+            [
+                [0, check(2, true)],
+                [24, check(2, true, 5)]
+            ],
+            { state: "degraded" }
+        ],
+        ["never asked", [0, 24, 48].map(at => [at, check(5, false, 3)]), { state: "healthy", badRuns: 0 }],
+        [
+            "one title of twelve behind",
+            [0, 24, 48].map(at => [at, check(1, true, 11)]),
+            { state: "healthy", badRuns: 0 }
+        ],
+        [
+            "one title of twelve behind, read by itself",
+            [0, 24, 48].map(at => [at, check(1, true)]),
+            { state: "healthy", badRuns: 0 }
+        ],
+        ["the only title behind", [0, 24].map(at => [at, check(1, true, 0, 1)]), { state: "degraded" }],
+        [
+            "an answer between",
+            [
+                [0, check(2, true)],
+                [24, check(0, true, 1)],
+                [48, check(2, true)]
+            ],
+            { state: "healthy", badRuns: 1 }
+        ],
+        [
+            "a clock that was a week ahead",
+            [
+                [7 * 24, check(2, true)],
+                [0, check(2, true)]
+            ],
+            { state: "degraded" }
+        ]
+    ])("%s", (_, checks, expected) => {
+        let record: ProfileHealth | undefined
+        for (const [at, observation] of checks) record = nextProfileHealth(record, observation, T0 + at * HOUR)
+        expect(record).toMatchObject(expected)
+        const { ids } = checks.at(-1)![1].behind!
+        expect(record!.behind).toEqual(ids.length ? ids : undefined)
+    })
+
+    it("keeps a site that is taken for broken to one read a day, also when nothing is asked in it", () => {
+        const start: ProfileHealth = { state: "degraded", badRuns: 2, lastRunAt: T0, degradedSince: T0 }
+        const record = nextProfileHealth(start, check(2, false, 5), T0 + DAY)
+        expect(record).toMatchObject({ state: "degraded", degradedSince: T0, lastRunAt: T0 + DAY })
+        expect(nextProfileHealth(record, check(2, true), T0 + 7 * DAY)).toMatchObject({ state: "broken" })
+        expect(nextProfileHealth(record, check(0, true, 5), T0 + 7 * DAY)).toMatchObject({ state: "healthy" })
+        const one = check(2, false, 1)
+        const asked = nextProfileHealth(start, { ...one, behind: { ...one.behind!, isPart: true } }, T0 + DAY / 2)
+        expect(asked).toMatchObject({ state: "degraded", lastRunAt: T0 })
+    })
+
+    it("makes no record of a site none of whose titles was read", () => {
+        expect(nextProfileHealth(undefined, check(0, true), T0)).toBeUndefined()
+    })
+})
+
 describe("profileHealthNeedsRollBack", () => {
     const healed: ProfileHealth = {
         state: "healthy",
@@ -134,6 +213,7 @@ describe("sanitizeProfileHealth", () => {
                 badRuns: 2,
                 lastRunAt: 5,
                 degradedSince: 4,
+                behind: ["a", 7, "b"],
                 heal: { at: 3, ok: false, message: "x" }
             },
             badState: { state: "on-fire", badRuns: 0, lastRunAt: 1 },
@@ -142,7 +222,11 @@ describe("sanitizeProfileHealth", () => {
             badHeal: { state: "healthy", badRuns: 0, lastRunAt: 1, heal: { at: "soon", ok: true } }
         })
         expect(Object.keys(kept).sort()).toEqual(["badHeal", "good"])
-        expect(kept["good"]).toMatchObject({ state: "degraded", heal: { ok: false, message: "x" } })
+        expect(kept["good"]).toMatchObject({
+            state: "degraded",
+            behind: ["a", "b"],
+            heal: { ok: false, message: "x" }
+        })
         expect(kept["badHeal"]).not.toHaveProperty("heal")
         expect(sanitizeProfileHealth("nonsense")).toEqual({})
     })

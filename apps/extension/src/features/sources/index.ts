@@ -28,13 +28,7 @@ export {
     type OfficialSite
 } from "./official-sources"
 export { ALL_SITES_ORIGIN, allSitesPermission } from "./permissions"
-export {
-    inSlowLane,
-    readProfileHealth,
-    recordProfileRuns,
-    wasJustBad,
-    type ProfileRunObservation
-} from "./profile-health"
+export { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObservation } from "./profile-health"
 export { runSourceMigrationSeed } from "./seed-register"
 export { onSiteApprovalsChanged } from "./site-approvals"
 export { recordChallengedSites } from "./site-session"

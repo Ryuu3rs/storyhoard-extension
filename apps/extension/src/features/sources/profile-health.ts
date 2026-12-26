@@ -12,13 +12,23 @@ export type ProfileHealth = {
     badRuns: number
     degradedSince?: number
     lastRunAt: number
+    // The titles, by id, whose lists end early because the addresses their pages name for them did not answer, since
+    // one of the site last did.
+    behind?: string[]
     heal?: ProfileHeal
     healedAt?: number
     runsSinceHeal?: number
 }
 
 // One source in one update-check run: titles whose list was read, and of those how many came back empty or short.
-export type ProfileRunObservation = { checked: number; empty: number; short: number }
+export type ProfileRunObservation = {
+    checked: number
+    empty: number
+    short: number
+    // The titles behind after the run, out of so many of the site, and whether the address of one was asked in it.
+    // `isPart`: a check of titles the reader named, which does not put off the daily read of a degraded site.
+    behind?: { ids: string[]; of: number; isAsked: boolean; isPart?: boolean }
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const BAD_RUNS_TO_DEGRADE = 2
@@ -39,9 +49,17 @@ export function nextProfileHealth(
     now: number
 ): ProfileHealth | undefined {
     const checked = count(observation.checked)
-    if (checked === 0) return previous
-    const bad = count(observation.empty) + count(observation.short) >= Math.min(2, checked)
-    const base: ProfileHealth = previous ?? { state: "healthy", badRuns: 0, lastRunAt: now }
+    const { behind } = observation
+    if (checked === 0 && !behind?.ids.length && !previous?.behind) return previous
+    const { behind: _before, ...base }: ProfileHealth = previous ?? { state: "healthy", badRuns: 0, lastRunAt: now }
+    if (behind?.ids.length) Object.assign(base, { behind: behind.ids })
+    const isHealthy = base.state === "healthy"
+    const isBad = checked > 0 && count(observation.empty) + count(observation.short) >= Math.min(2, checked)
+    // Judged by all of the site's titles, because a check can hold only some of them. While too many are behind, lists
+    // that are whole without an address do not clear the site, and only a check that asked for one speaks against it.
+    const isBehind = !!behind && behind.ids.length >= Math.min(2, behind.of)
+    const bad = isBad || (isBehind && behind.isAsked && !(isHealthy && wasJustBad(base, now)))
+    if (!bad && (isBehind || checked === 0)) return isHealthy || behind?.isPart ? base : { ...base, lastRunAt: now }
     const { degradedSince: _since, runsSinceHeal: _runs, ...rest } = base
     const runsSinceHeal = base.runsSinceHeal === undefined ? undefined : base.runsSinceHeal + 1
     const next: ProfileHealth = {
@@ -52,7 +70,7 @@ export function nextProfileHealth(
     if (!bad) return { ...next, state: "healthy", badRuns: 0 }
     const badRuns = base.badRuns + 1
     if (badRuns < BAD_RUNS_TO_DEGRADE) return { ...next, state: "healthy", badRuns }
-    const wasDegraded = base.state !== "healthy" && base.degradedSince !== undefined && base.degradedSince <= now
+    const wasDegraded = !isHealthy && base.degradedSince !== undefined && base.degradedSince <= now
     const degradedSince = wasDegraded ? base.degradedSince! : now
     return {
         ...next,
@@ -88,8 +106,8 @@ export function inSlowLane(record: ProfileHealth | undefined, now: number): bool
 }
 
 // The last run was a bad one, a short time ago.
-export const wasJustBad = (record: ProfileHealth | undefined, now: number): boolean =>
-    !!record?.badRuns && Math.abs(now - record.lastRunAt) < SAME_TIME_AWAY_MS
+const wasJustBad = ({ badRuns, lastRunAt }: ProfileHealth, now: number): boolean =>
+    badRuns > 0 && Math.abs(now - lastRunAt) < SAME_TIME_AWAY_MS
 
 const STATES = new Set<string>(["healthy", "degraded", "broken"])
 const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -117,6 +135,7 @@ function sanitizeRecord(value: unknown): ProfileHealth | undefined {
         badRuns: Math.floor(raw["badRuns"]),
         lastRunAt: raw["lastRunAt"],
         ...(isTime(raw["degradedSince"]) ? { degradedSince: raw["degradedSince"] } : {}),
+        ...(Array.isArray(raw["behind"]) ? { behind: raw["behind"].filter(id => typeof id === "string") } : {}),
         ...(heal ? { heal } : {}),
         ...(isTime(raw["healedAt"]) ? { healedAt: raw["healedAt"] } : {}),
         ...(isTime(raw["runsSinceHeal"]) ? { runsSinceHeal: Math.floor(raw["runsSinceHeal"]) } : {})
@@ -187,7 +206,7 @@ export async function recordHealAttempt(sourceId: string, now: number, failure: 
         if (failure !== undefined) {
             return { ...records, [sourceId]: { ...previous, heal: { at: now, ok: false, message: failure } } }
         }
-        const { degradedSince: _since, ...rest } = previous
+        const { degradedSince: _since, behind: _behind, ...rest } = previous
         return {
             ...records,
             [sourceId]: {

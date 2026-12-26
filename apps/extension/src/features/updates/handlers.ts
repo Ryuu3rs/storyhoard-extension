@@ -39,7 +39,6 @@ import {
     resolveGenresFor,
     rollBackHealedRecipe,
     searchManga,
-    wasJustBad,
     type ListRow,
     type ProfileRunObservation
 } from "../sources"
@@ -102,6 +101,7 @@ import {
     lookFurther,
     noteLook,
     silenceOf,
+    titlesBehind,
     titlesSharing,
     waitsForPage,
     wantsPage,
@@ -1167,7 +1167,10 @@ async function runUpdateCheck(
                     await noteLook(link, look, chapters)
                     const stoppedShort = applied.stoppedShort || look?.read?.goesOn === true
                     const silence = look && !look.page && !isWaiting ? silenceOf(look) : undefined
-                    if (silence && stoppedShort && !seenLimit) look!.site.short += 1
+                    const address = look?.read?.address
+                    const isBehind = stoppedShort && (!!silence || (!isWaiting && address === "gone"))
+                    if (look && !seenLimit) look.site.ends.set(item.id, isBehind)
+                    if (look && !seenLimit && isBehind && address !== "unasked") look.site.isAsked = true
                     if (!profileListed) await noteChapterHighWater(highWater, item, latest)
                     // A list that is whole without that address was read well, whatever became of it.
                     else if (silence ? !stoppedShort : !isWaiting)
@@ -1409,12 +1412,20 @@ async function runUpdateCheck(
             for (const id of moved) movedTitles.delete(id)
         }
         await browser.storage.local.set(finalWrite)
-        // Lists that end early because an address did not answer say something of the site only when some were asked and
-        // none answered, and not again while it can still be away since the run before.
+        // Lists that end early for want of an answer are judged with those of the site's other titles, read now or not. A
+        // site read in opened pages is judged by those, so there only what this run asked for counts.
         const records = await readProfileHealth()
-        for (const [id, { isUp, failed, short }] of addresses) {
-            const isTold = failed > 0 && !isUp && !wasJustBad(records[id], Date.now())
-            for (let left = isTold ? short : 0; left > 0; left--) noteProfileRun(id, "short")
+        let titles: SourceLinkRecord[] | undefined
+        for (const [id, site] of addresses) {
+            const isTab = isTabListSource(id)
+            const before = isTab ? undefined : records[id]?.behind
+            if (isTab ? !site.isAsked : !before && ![...site.ends.values()].includes(true)) continue
+            titles ??= await checkedLinks()
+            const ids = titles.filter(link => link.sourceId === id).map(link => link.mangaId)
+            const run = profileRuns.get(id) ?? { checked: 0, empty: 0, short: 0 }
+            const { isAsked = false } = site
+            const behind = { ids: titlesBehind(site, ids, before), of: ids.length, isAsked, isPart: isAskedFor }
+            profileRuns.set(id, { ...run, behind })
         }
         await recordProfileRuns(profileRuns, Date.now(), rollBackHealedRecipe).catch(error =>
             diag.warn("update-check", "recording source health failed", { error })

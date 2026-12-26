@@ -5,9 +5,11 @@ import {
     DAY,
     HOUR,
     latestOf,
+    namesAddress,
     range,
     seriesUrl,
     siteOf,
+    tierOf,
     withTitlesLike,
     type Shelf,
     type Shown,
@@ -407,26 +409,30 @@ describe("a site whose address for the rest of its lists does not always answer"
         expect(askedLists()).toHaveLength(2)
     }, 60_000)
 
-    // A reader who follows one or two long titles there beside eleven whose page links all their chapters. For the long
-    // ones the address is away for good, and the reader reads on there every second day.
+    // A reader who follows a few long titles there beside others whose page links all their chapters.
+    async function mixed(count: number, linked: number) {
+        const whole = ["big-whole", ...range(1, linked - 1).map(i => `big-whole-${i}x`)]
+        const longs = ["big-first", ...more("big", count)]
+        const shelf: Shelf = Object.fromEntries([
+            ...longs.map(name => [name, { out: 100, linked: 63, rest: "address" } as Shown] as const),
+            ...whole.map(name => [name, { out: 30, linked: 30, rest: "address" } as Shown] as const)
+        ])
+        const { web, site } = siteOf(shelf)
+        let worker = await startWorker(ENTRY, web)
+        await addedFrom(worker, "big-first", 70)
+        // A title of a site that is added already is followed once it is read.
+        await worker.visit(chapterUrl("big-whole", 25))
+        const device = withTitlesLike(await worker.save(), "big-first", longs.slice(1))
+        worker = await startWorker(ENTRY, web, withTitlesLike(device, "big-whole", whole.slice(1)))
+        for (let check = 0; check < 3; check++) await worker.check(24 * 60)
+        return { worker, site, shelf, longs, whole }
+    }
+
+    // For the long ones the address is away for good, and the reader reads on there every second day.
     it.each([1, 2])(
         "costs no title its notice whose page links every chapter: %i that need it, 11 that do not",
         async count => {
-            const long: Shown = { out: 100, linked: 63, rest: "address" }
-            const whole = ["big-whole", ...range(1, 10).map(i => `big-whole-${i}x`)]
-            const longs = ["big-first", ...more("big", count)]
-            const shelf: Shelf = Object.fromEntries([
-                ...longs.map(name => [name, { ...long }] as const),
-                ...whole.map(name => [name, { out: 30, linked: 30, rest: "address" as const }] as const)
-            ])
-            const { web, site } = siteOf(shelf)
-            let worker = await startWorker(ENTRY, web)
-            await addedFrom(worker, "big-first", 70)
-            // A title of a site that is added already is followed once it is read.
-            await worker.visit(chapterUrl("big-whole", 25))
-            const device = withTitlesLike(await worker.save(), "big-first", longs.slice(1))
-            worker = await startWorker(ENTRY, web, withTitlesLike(device, "big-whole", whole.slice(1)))
-            for (let check = 0; check < 3; check++) await worker.check(24 * 60)
+            const { worker, site, shelf, whole } = await mixed(count, 11)
             site.isBad = () => true
             const health = []
             const untold = []
@@ -446,6 +452,36 @@ describe("a site whose address for the rest of its lists does not always answer"
             expect(health.includes("degraded")).toBe(count > 1)
         },
         240_000
+    )
+
+    // From one day on the address refuses the extension, while an opened page shows every chapter. The pages of the others
+    // name one that refuses too, one that answers, or none.
+    it.each([
+        { every: 1, count: 2, linked: 5, answers: 403, others: "refuses" },
+        { every: 1, count: 3, linked: 8, answers: 500, others: "is not named" },
+        { every: 3, count: 12, linked: 5, answers: 404, others: "refuses" },
+        { every: 6, count: 2, linked: 11, answers: 403, others: "answers" }
+    ])(
+        "is read in opened pages after a visit: a check every $every h, $count titles that need it get a $answers, for $linked others it $others",
+        async ({ every, count, linked, answers, others }) => {
+            const { worker, shelf, longs, whole } = await mixed(count, linked)
+            await worker.ask({ type: "settings:update", settings: { updateIntervalMinutes: every * 60 } })
+            const refuse = (name: string) =>
+                Object.assign(shelf[name]!, { rest: "page", script: namesAddress(name), answers })
+            for (const name of longs) refuse(name).out = 101
+            for (const name of whole) {
+                if (others === "refuses") refuse(name)
+                if (others === "is not named") shelf[name]!.rest = "page"
+            }
+            const from = Date.now() + DAY
+            for (let hour = 0; hour < 72; hour += every) {
+                if (hour === 48) await worker.visit(chapterUrl("big-first", 71))
+                await worker.checkOnSchedule(from + hour * HOUR)
+            }
+            expect(tierOf(await worker.save())).toBe("tab")
+            expect(await upToDate(worker, longs, 101)).toBe(count)
+        },
+        120_000
     )
 
     it.each<["address" | "page"]>([["address"], ["page"]])(

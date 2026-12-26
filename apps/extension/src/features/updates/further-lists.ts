@@ -32,10 +32,12 @@ const BAD_ANSWERS = 6
 export type ListAddresses = {
     // What those in a row that did not answer count for.
     failed: number
-    // One of them did.
+    // One of them brought more than the links.
     isUp?: boolean
-    // The titles whose list ends early because of one that did not.
-    short: number
+    // The titles read in this check, by id, and whether their list ends early for want of an answer.
+    ends: Map<string, boolean>
+    // One of those was asked for.
+    isAsked?: boolean
 }
 
 export type FurtherLook = {
@@ -97,7 +99,7 @@ export async function lookFurther(
     const short = state.short[link.sourceId] ?? {}
     const own = state.looks[keyOf(link)]
     const { page, address, seen = false } = own ?? {}
-    const site = addresses.get(link.sourceId) ?? { failed: 0, short: 0 }
+    const site: ListAddresses = addresses.get(link.sourceId) ?? { failed: 0, ends: new Map() }
     addresses.set(link.sourceId, site)
     const isSilent = site.failed >= BAD_ANSWERS
     const isResting = address !== undefined && !isAskedFor && !hasRested(address)
@@ -110,7 +112,8 @@ export async function lookFurther(
             onRead: read => {
                 look.read = read
                 if (read.address === "failed") site.failed += address?.failed ? 1 : BAD_ANSWERS / 2
-                else if (read.address && read.address !== "unasked") Object.assign(site, { failed: 0, isUp: true })
+                else if (read.address && read.address !== "unasked") site.failed = 0
+                if (read.address === "more") site.isUp = true
             }
         },
         hasMissed: (page?.misses ?? 0) > 0,
@@ -174,6 +177,13 @@ export function linksEndAt(look: FurtherLook | undefined, chapters: SourceChapte
 export function silenceOf({ read, silence, address }: FurtherLook): Silence | undefined {
     if (read?.address === "failed") return address?.failed ? "old" : "new"
     return read?.address === "unasked" ? silence : undefined
+}
+
+// The titles of a site whose lists end early since an address of it last brought more than the links: those read in this
+// check, and of the ones that were behind before it those it did not read.
+export function titlesBehind({ isUp, ends }: ListAddresses, titles: string[], before: string[] = []): string[] {
+    const earlier = new Set(before)
+    return isUp ? [] : titles.filter(id => ends.get(id) ?? earlier.has(id))
 }
 
 // Whether a title's list was looked for as far as it goes, so that a chapter found past the links from now on is new. An
