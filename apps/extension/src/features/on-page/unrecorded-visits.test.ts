@@ -263,6 +263,11 @@ describe("a tab that changes while a removal looks its title up", () => {
         expect((await worker.takeVisit(1, NEXT))?.()).toBe(true)
     })
 
+    it("may not add the title from the next page of that chapter", async () => {
+        const worker = await removedWhile(({ noteVisit }) => noteVisit(1, `${PAGE}/2`, false))
+        expect((await worker.takeVisit(1, `${PAGE}/2`))?.()).toBe(false)
+    })
+
     it("is not kept once it closed", async () => {
         await removedWhile(({ forgetVisit }) => forgetVisit(1))
         expect(await stored()).toEqual({ openChapterPages: [] })
@@ -651,13 +656,15 @@ describe("a page the browser tells of while it lists the tabs", () => {
     const OTHER_TITLE = { id: "reader.example:manga:other-title" }
     // The tab went from PAGE to OTHER; the list is from before that, or the event from before the list.
     async function toldWhileListed(title: { id: string }, landsOn: string) {
-        const { noteTitlesRemoved, noteVisit, tabChange, takeVisit } = await freshWorker()
+        const { noteTitlesRemoved, noteVisit, tabChange, tabListing, takeVisit } = await freshWorker()
         let told: ReturnType<typeof tabChange> | undefined
         vi.mocked(fakeBrowser.tabs.query).mockImplementationOnce((async () => {
             told = tabChange(1, OTHER)
             return [{ id: 1, url: PAGE }]
         }) as never)
-        await noteTitlesRemoved([title])
+        const listing = tabListing()
+        await noteTitlesRemoved([{ id: "shelf.example:manga:demo" }], listing)
+        await noteTitlesRemoved([title], listing)
         await noteVisit(1, landsOn, false, landsOn === OTHER ? told : tabChange(1, landsOn))
         return (await takeVisit(1, landsOn))?.() ?? false
     }
