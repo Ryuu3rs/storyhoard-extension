@@ -431,4 +431,20 @@ describe("a site that asks every visitor without its cookie for a browser check"
         expect(row()).toEqual([])
         expect(await latest()).toBe(11)
     })
+
+    it("is read with the session although a visit just read the same page without it", async () => {
+        await setSiteSession(ORIGIN, true)
+        vi.spyOn(Date, "now").mockImplementation(() => (now += 1_000))
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: string | URL, init?: RequestInit) => {
+                const body = listPage(1, init?.credentials === "include" ? 11 : 10)
+                return Object.defineProperty(new Response(body), "url", { value: String(input) })
+            })
+        )
+        await listChaptersBySource(SITE, "lantern", `${ORIGIN}/manga/lantern`)
+        await checkUpdates([SITE])
+
+        expect(await latest()).toBe(11)
+    })
 })

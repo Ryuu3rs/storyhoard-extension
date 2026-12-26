@@ -19,6 +19,7 @@ import {
     listPageOf,
     tabOriginsForSource
 } from "../sources"
+import { notifyNewChapters } from "./notifications"
 
 // Manga IDs currently having their chapter list refreshed, mapped to the in-flight
 // refresh promise - dedupes concurrent calls for the same manga (e.g. capturing
@@ -46,6 +47,13 @@ const REFRESH_COOLDOWN_MS = 10 * 60 * 1000
 // rapid burst of triggers is still gated enough to prevent the tab storm.
 const FAILED_REFRESH_RETRY_MS = 60 * 1000
 const lastRefreshStartedAt = new Map<string, number>()
+
+// A new chapter in a list read for a page or the app is told here: the next check finds it already stored. Not of a
+// title that the checks leave alone, nor of one just added: its first list holds what was there before.
+export function tellOf({ title, addedAt, manualTracking, onHold }: LibraryManga): void {
+    const isJustAdded = Date.now() - addedAt < REFRESH_COOLDOWN_MS
+    if (!isJustAdded && !manualTracking && !onHold) void notifyNewChapters([title])
+}
 
 // A scheduled (background) read of a JS-built chapter list renders its page in a real tab, which costs
 // far more than a fetch, so it is held to a much longer per-title cooldown than the on-demand refresh
@@ -307,6 +315,7 @@ export async function mineAndCacheEpisodesFromHtml(
     const stored = await putChapters(dbChapters, {
         reading: reading ?? (await startListReading(mangaId)),
         counted: dbChapters,
+        onNew: tellOf,
         foldVisits: true,
         // Self-heal: rows of another series, mined from "Recommended for you" links before the title_no filter
         // above existed. Their id embeds a DIFFERENT sourceMangaId. A visit's own row stays.
@@ -382,11 +391,15 @@ export async function listChaptersWithTabFallback(
     }
 
     // Standard path: SW-fetch the chapter list then persist + update latest count.
-    let chapters = await listChaptersBySource(source!.manifest.id, sourceMangaId, mangaUrl).catch(error => {
-        // A tab may clear a challenge the plain fetch cannot, so the tab tier below still gets its turn.
-        if (error instanceof SourceChallengeError && source!.chapterListViaMangaPageTab) return []
-        throw error
-    })
+    const title = await db.manga.get(mangaId)
+    const lastRead = title?.lastReadChapterUrl ?? title?.sourceUrl
+    let chapters = await listChaptersBySource(source!.manifest.id, sourceMangaId, mangaUrl, undefined, lastRead).catch(
+        error => {
+            // A tab may clear a challenge the plain fetch cannot, so the tab tier below still gets its turn.
+            if (error instanceof SourceChallengeError && source!.chapterListViaMangaPageTab) return []
+            throw error
+        }
+    )
     // Bot-walled manga page (e.g. Comix behind Cloudflare): the SW fetch 403s so the list
     // comes back empty. Tab-render the manga page with the user's real session and re-run
     // the adapter's own listChapters against that HTML, which the source parses normally.
@@ -408,6 +421,7 @@ export async function listChaptersWithTabFallback(
     const stored = await putChapters(chapters, {
         reading: await reading,
         counted: await chaptersForUpdateCheck(mangaId, chapters, (await getSettings()).language, profileListed),
+        onNew: tellOf,
         foldVisits: profileListed,
         ...(source!.manifest.id === "mangahub"
             ? { prune: (ids: Set<string>) => purgeStaleMangahubChapterRows(mangaId, ids) }

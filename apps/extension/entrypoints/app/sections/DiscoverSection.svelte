@@ -50,6 +50,7 @@
     import { openExternal } from "../../../src/ui/open-external"
     import { account } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"
+    import { updateSetting } from "../../../src/ui/save-setting"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { SUGGESTIONS_PAGE, suggestions as suggestionsStore } from "../../../src/ui/stores/suggestions.svelte"
@@ -652,10 +653,8 @@
     // Flip the "mix it up" ordering and re-render from the (cheap, cached) handler so the
     // change is visible immediately without a fresh AniList fetch.
     async function toggleDiversify() {
-        try {
-            await settingsStore.update({ discoverDiversify: !(settings?.discoverDiversify ?? true) })
-        } catch {}
-        void loadSuggestions(false)
+        if (await updateSetting({ discoverDiversify: !(settings?.discoverDiversify ?? true) }))
+            void loadSuggestions(false)
     }
     // Suggestions past the top-3 podium feed the paginated grid; keep its lazy-load slice
     // counting against this so the podium picks are never duplicated below. Based on the

@@ -10,10 +10,16 @@ import {
     previewImport,
     restoreBackup
 } from "../../core/repositories/backups"
-import { getSettings, updateSettings } from "../../settings"
+import { getSettings, updateSettings, withSearch } from "../../settings"
 import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "./sync"
 import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
-import { forgetOpened, resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
+import {
+    forgetOpened,
+    isDetectedSourceId,
+    joinOlderNames,
+    resyncStoredArchProfiles,
+    runSourceMigrationSeed
+} from "../sources"
 import { removeReturnedSamples } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 import { beginUserSourcesInit, userSourcesReady } from "../../background/user-sources-ready"
@@ -29,16 +35,20 @@ const autoBackupSigKey = "autoBackupSig"
 // Samples it brought back with their sample covers go first (store builds), then the sources the new
 // library uses are seeded (a restore may have wiped the profile rows) and the live registry is brought in
 // line with the stored rows, dropping sources the restore removed. A sync that was running starts over at once, so
-// anything that needs the library's sites waits for them as it does when the worker starts.
+// anything that needs the library's sites waits for them as it does when the worker starts. A series the rows name as
+// releases up to 0.35.3 did joins its title here.
 async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<typeof importDatabase>) {
     let sources: Promise<void> | undefined
-    const { manga, chapters, skipped } = await resetSyncBaseline(async account => {
+    const { manga, chapters, skipped, stayed } = await resetSyncBaseline(async account => {
         const result = await rewrite(account)
         sources = reapplyStoredSources()
         return result
     })
     await sources
-    return { manga, chapters, skipped }
+    for (const id of await db.manga.orderBy("sourceId").uniqueKeys()) {
+        if (isDetectedSourceId(String(id))) await joinOlderNames(String(id)).catch(() => undefined)
+    }
+    return { manga, chapters, skipped, ...(stayed ? { stayed } : {}) }
 }
 
 function reapplyStoredSources(): Promise<void> {
@@ -64,8 +74,8 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     "data:import": async request => {
         // Pre-import safety net: snapshot the current library before applying any
         // mutation, so a bad import/merge can always be undone via data:backup:restore.
-        await createBackup("pre-import")
-        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account }))
+        const point = await createBackup("pre-import", true)
+        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account, point }))
     },
     ...(LAB_BUILD ? { "data:seed": () => seedDatabase(sampleEntries(Date.now())) } : {}),
     // Response: BackupSummary[] = { id, createdAt, reason }[] - small and safe to
@@ -121,7 +131,8 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         await configureUpdateAlarm()
         await configureBackupAlarm(settings.autoBackup)
         return settings
-    }
+    },
+    "settings:search": ({ ids, on }) => updateSettings(now => withSearch(now, ids, on))
 }
 
 export async function autoPush() {

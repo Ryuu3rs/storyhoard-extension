@@ -67,6 +67,7 @@
     // loaded and asks again only for what a stale mark says has changed.
     let stats = $state<Stats>()
     let statsLoadedVersion = 0
+    let readFailed = $state(false)
     let activity = $state<ActivityDay[]>([])
     let analyticsSummary = $state<AnalyticsSummary | null>(null)
     let analyticsLoaded = false
@@ -101,15 +102,24 @@
     // in the page bumps statsVersion to mark the numbers stale, and they are fetched again while Stats shows.
     $effect(() => {
         if (statsVersion !== statsLoadedVersion) {
-            statsLoadedVersion = statsVersion
-            void sendRuntimeMessage<typeof stats>({ type: "stats:get" }).then(result => {
-                stats = result
-            })
-            void sendRuntimeMessage<ActivityDay[]>({ type: "activity:get" })
-                .then(d => (activity = d))
-                .catch(() => undefined)
+            void readNumbers()
         }
     })
+
+    async function readNumbers() {
+        statsLoadedVersion = statsVersion
+        readFailed = false
+        try {
+            await Promise.all([
+                sendRuntimeMessage<typeof stats>({ type: "stats:get" }).then(result => (stats = result)),
+                sendRuntimeMessage<ActivityDay[]>({ type: "activity:get" }).then(d => (activity = d))
+            ])
+        } catch {
+            // Read again when Stats is next opened.
+            statsLoadedVersion = 0
+            readFailed = true
+        }
+    }
 
     $effect(() => {
         if (!analyticsLoaded) {
@@ -132,6 +142,12 @@
     })
 </script>
 
+{#if readFailed}
+    <p role="alert">
+        Your reading numbers could not all be read, so some of what is shown here is missing or old. Nothing is lost.
+        <button type="button" class="link-btn" onclick={() => void readNumbers()}>Try again</button>
+    </p>
+{/if}
 <div class="stat-row">
     <div class="stat-box"><strong>{stats?.completedChapters ?? 0}</strong><span>Completed</span></div>
     <div class="stat-box"><strong>{stats?.mangaCount ?? 0}</strong><span>Saved</span></div>
@@ -203,7 +219,7 @@
 {/if}
 
 <p class="shelf-label" style="margin-top:24px">Reading activity</p>
-<ActivityHeatmap data={activity} />
+{#if !readFailed || activity.length > 0}<ActivityHeatmap data={activity} />{/if}
 
 <p class="muted" style="margin-top:24px">
     {stats?.achievements.filter(a => a.unlocked).length ?? 0} / {stats?.achievements.length ?? 0} unlocked

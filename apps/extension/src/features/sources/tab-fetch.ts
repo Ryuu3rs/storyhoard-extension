@@ -53,6 +53,8 @@ export function isInternalUrl(url: string | undefined): boolean {
     return url !== undefined && internalUrls.has(url)
 }
 
+export const hiddenTabOpen = (): boolean => internalUrls.size + internalTabIds.size > 0
+
 // A Cloudflare (or similar) managed challenge reports "complete" for the interim
 // "Just a moment..." page itself, then auto-solves and reloads the real page a
 // few seconds later - a second "complete" event we'd otherwise miss since we

@@ -86,7 +86,12 @@ async function untilWritten() {
 }
 
 // Opens the Library on the shown rows; the stored ones may be newer.
-async function openLibrary(shown: Record<string, Numbers>, stored: Record<string, Numbers>, failing: string[] = []) {
+async function openLibrary(
+    shown: Record<string, Numbers>,
+    stored: Record<string, Numbers>,
+    failing: string[] = [],
+    updateStatus: unknown = null
+) {
     const { mount } = await import("svelte")
     const { db } = await import("./core/db/database")
     const { libraryHandlers } = await import("./features/library/handlers")
@@ -108,6 +113,7 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
             writes.push(Promise.resolve(write))
             return { ok: true, data: await write }
         }
+        if (request.type === "updates:get" && updateStatus) return { ok: true, data: updateStatus }
         if (request.type === "settings:get") return { ok: true, data: defaultSettings }
         if (request.type === "title:sources") return { ok: true, data: { rows: [], needsRelink: false } }
         if (request.type === "health:ping") return { ok: true, data: true }
@@ -136,6 +142,7 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
     await click(/^All\b/)
     return {
         click,
+        text: () => target.textContent!.replace(/\s+/g, " "),
         libraryPage,
         openTitle: async (name: string) => {
             nav.openTitle(id(name))
@@ -245,5 +252,34 @@ describe("Caught up on a title read past the newest chapter the site lists", { t
         await select(page)
         expect(page.libraryPage.bulkMessage).toBe("")
         expect(page.libraryPage.selectedIds.size).toBe(0)
+    })
+})
+
+describe("the page of a title whose list ended below its latest chapter in the last check", { timeout: 30_000 }, () => {
+    const status = (row: object) => ({
+        ...{ checked: 1, updated: 0, failed: 0, checkedAt: 1, shortLists: { "reader.example": 1 } },
+        listTitles: [{ mangaId: id("a"), sourceId: "reader.example", kind: "short", ...row }]
+    })
+    const open = async (numbers: Numbers, row: object) => {
+        const page = await openLibrary({ a: numbers }, { a: numbers }, [], status(row))
+        await page.openTitle("a")
+        return page
+    }
+
+    it("says which two numbers differ, that the site shows more when opened, and offers the site's number", async () => {
+        const page = await open({ read: 60, latest: 100 }, { listed: 63, saved: 100 })
+        expect(page.text()).toContain("The last check found chapters up to 63, but 100 is saved. If 100 is wrong: Use")
+        expect(page.text()).toContain("newer chapters are picked up when you open this title there.")
+        await page.click("Use the site's number")
+        expect(sendMessage).toHaveBeenCalledWith({ type: "updates:use-listed-number", mangaId: id("a") })
+    })
+
+    it("offers no number below what was read, and says nothing for a check of an older version", async () => {
+        const read = await open({ read: 80, latest: 80 }, { listed: 63 })
+        expect(read.text()).toContain("The last check found chapters up to 63. Newer chapters are picked up when")
+        expect(read.text()).not.toContain("Use the site's number")
+        document.body.innerHTML = ""
+        const older = await open({ read: 80, latest: 80 }, {})
+        expect(older.text()).not.toContain("The last check found chapters")
     })
 })

@@ -36,18 +36,12 @@ const WRITE = writePattern("manga")
 const TRACKER = /\b(trackTitles|trackAllTitles|trackKeys|trackStores|afterCommit)\s*$/
 // The trackers that watch the titles table themselves.
 const TITLE_TRACKER = /\b(trackTitles|trackAllTitles)\s*$/
-// Names every store a title tracker can watch besides the titles themselves.
-const ALL_TITLE_STORES = /\bTITLE_STORES\b/
-// The stores TITLE_STORES lists.
-const TITLE_STORE_NAMES = new Set([
-    "sourceLinks",
-    "chapters",
-    "progress",
-    "historyEvents",
-    "downloads",
-    "pageBookmarks",
-    "covers"
-])
+// The lists of stores that are handed to a title tracker by name, and what is in them.
+const CHAPTER_STORES = ["chapters", "progress", "historyEvents", "downloads", "pageBookmarks"]
+const STORE_LISTS: [RegExp, string[]][] = [
+    [/\bTITLE_STORES\b/, ["sourceLinks", ...CHAPTER_STORES, "covers"]],
+    [/\bCHAPTER_STORES\b/, CHAPTER_STORES]
+]
 // Schema upgrades run while the database opens, before any page or listener exists.
 const UNTRACKED = new Set(["core/db/database.ts:AmrDatabase"])
 
@@ -100,7 +94,9 @@ function namesStore(raw: string, code: string, open: number, store: string): boo
     const before = code.slice(Math.max(0, open - 40), open)
     if (store === "manga") return TITLE_TRACKER.test(before) || /\bafterCommit\s*$/.test(before)
     const call = raw.slice(open, closingParen(code, open) + 1)
-    if (TITLE_TRACKER.test(before) && ALL_TITLE_STORES.test(call) && TITLE_STORE_NAMES.has(store)) return true
+    if (TITLE_TRACKER.test(before) && STORE_LISTS.some(([name, stores]) => name.test(call) && stores.includes(store))) {
+        return true
+    }
     return call.includes(`"${store}"`)
 }
 

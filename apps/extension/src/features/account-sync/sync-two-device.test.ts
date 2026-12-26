@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import type { Table } from "dexie"
 import { fakeBrowser } from "wxt/testing"
 import { FakeAccount, type Item, type Row } from "../../test-support/fake-account"
+import { FakeAniList, refused } from "../../test-support/fake-anilist"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CoverCacheRecord, LibraryManga } from "../../core/db/database"
@@ -33,7 +34,7 @@ vi.mock("../library/covers", async importOriginal => ({
     ...(await importOriginal<typeof import("../library/covers")>()),
     fetchCoverBlob: vi.fn()
 }))
-vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn(), tellOf: vi.fn() }))
 // A step run while the startup repair takes its backup, between deciding and deleting.
 const backupWindow = vi.hoisted(() => ({ during: undefined as (() => Promise<void>) | undefined }))
 vi.mock("../../core/repositories/backups", async importOriginal => {
@@ -75,7 +76,7 @@ const { sourceRegistry } = await import("@amr/sources")
 const { _resetProtectedStoreForTests, getProtected, setProtected } = await import("../../core/protected-store")
 const { db } = await import("../../core/db/database")
 const { getTombstones, toSyncItem } = await import("./account")
-const { accountHandlers, resetSyncBaseline, runAccountSync } = await import("./account-handlers")
+const { accountHandlers, hearOtherDevices, resetSyncBaseline, runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { buildPatch } = await import("./sync-merge")
 const { resolveChapterUrl, findSource, listChaptersForSource, resolveCoverFor, resolveMangaMetadata } =
@@ -86,13 +87,16 @@ const { refreshExternalMangaMetadata } = await import("../on-page")
 const { nameTitleFromPage, repairSiteWideStubs } = await import("../on-page/capture")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
-const { applyUpdateCheckResult } = await import("../../core/repositories/library")
+const { applyUpdateCheckResult, useListedLatest } = await import("../../core/repositories/library")
 const titles = await import("../../core/repositories/titles")
-const { runAniListImport, runAniListSync } = await import("../anilist/handlers")
+const { abortAniListSync, runAniListImport, runAniListSync, runDueAniListSync } = await import("../anilist/handlers")
+const { aniListStatusToLocal, resolveStatusSync } = await import("../anilist/anilist")
+const { anilistAlarmName, configureAccountAlarm, configureAniListAlarm } = await import("../../background/alarms")
 const { detectedPageFor } = await import("../sources")
 const { chaptersFromObservedList, recordObservedChapters } = await import("../on-page/observed-chapter-list")
-const { linkMangaToUrl, putChapters, startListReading, trackExternalChapter } =
+const { linkMangaToUrl, putChapters, saveResolvedChapter, startListReading, trackExternalChapter } =
     await import("../../core/repositories/chapters")
+const { saveProgress } = await import("../../core/repositories/progress")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
@@ -1658,6 +1662,72 @@ describe("a site added on one device with its chapters open in other tabs", () =
         }
     )
 
+    // Minutes B's clock is off by.
+    const clocks = { "is right": 0, "is a minute slow": -1, "is an hour slow": -60, "is an hour fast": 60 }
+    it.each(cases(Object.keys(clocks) as (keyof typeof clocks)[]))(
+        "removed on the other device, whose clock $timing: a page heard of before stays without it, one opened later adds it (seed $seed)",
+        async ({ timing, seed }) => {
+            const [a, b] = await startWith(title("y"))
+            let isOpen = false
+            let isRemoved = false
+            let heardFirst: "page" | "removal" | undefined
+            const open = async () => {
+                isOpen = true
+                heardFirst ??= "page"
+                await on(a, () => openTab(8, chapterOf("harbor", 6)))
+            }
+            const syncA = async () => {
+                await sync(a)
+                if (isRemoved) heardFirst ??= "removal"
+            }
+            const thenB = (act: () => Promise<unknown>) => async () => {
+                const now = Date.now()
+                vi.setSystemTime(now + clocks[timing] * 60_000)
+                await act()
+                vi.setSystemTime(now + 5000)
+                // Both devices share this worker, so what B does to A's open tab is undone.
+                const { closeTab } = await import("../on-page/tab-updated")
+                closeTab(8)
+                if (isOpen) await on(a, () => openTab(8, chapterOf("harbor", 6)))
+            }
+            const random = rng(seed)
+            const steps = [
+                thenB(() => on(b, () => db.manga.put(siteTitle(SITE, "harbor", 5)))),
+                thenB(() => sync(b)),
+                thenB(() => on(b, () => removeHere(HARBOR))),
+                thenB(async () => {
+                    await sync(b)
+                    isRemoved = true
+                }),
+                syncA
+            ]
+            for (const step of [open, syncA, syncA]) steps.splice(Math.floor(random() * (steps.length + 1)), 0, step)
+            for (const step of steps) await step()
+            expect(account.rows.get(HARBOR)?.deleted).toBe(true)
+
+            await on(a, () => siteIsOn(joinTabs))
+            expect(a.manga.map(m => m.id).sort()).toEqual(heardFirst === "page" ? ["y"] : [HARBOR, "y"])
+            if (heardFirst !== "page") return
+            await converge(a, b)
+            expect([a.manga.map(m => m.id), b.manga.map(m => m.id)]).toEqual([["y"], ["y"]])
+        }
+    )
+
+    it.each(SEEDS)("a removal made here does not count again when the account tells of it (seed %i)", async seed => {
+        const [a, b] = await startWith(siteTitle(SITE, "harbor", 5), title("y"))
+        await on(a, () => removeHere(HARBOR))
+        tick()
+        const steps = [() => sync(a), () => sync(a), () => on(a, () => rateHere("y", 4))]
+        const open = () => on(a, () => openTab(8, chapterOf("harbor", 6)))
+        for (const step of [open, ...shuffle(steps, rng(seed))]) await step()
+        await on(a, () => siteIsOn(joinTabs))
+        await converge(a, b)
+        expect([a.manga.map(m => m.id).sort(), b.manga.map(m => m.id).sort()]).toEqual([
+            [HARBOR, "y"],
+            [HARBOR, "y"]
+        ])
+    })
+
     it.each(["elsewhere.example", "detected:elsewhere.example"])(
         "removing the title of the same name on %s does not count against the one open here, after a sync either",
         async sourceId => {
@@ -1690,6 +1760,36 @@ describe("a site added on one device with its chapters open in other tabs", () =
         await on(a, () => siteIsOn(joinTabs))
         await converge(a, b)
         expect([a.manga.map(m => m.id), b.manga.map(m => m.id)]).toEqual([["y"], ["y"]])
+    })
+
+    it.each([
+        ["before the page of the removal came keeps its title out", 0, ["y"]],
+        ["after it adds its title, though the last page is still to come", 1, [HARBOR, "y"]]
+    ])("a chapter of a title removed elsewhere, opened %s", async (_when, page, expected) => {
+        const [a, b] = await startWith(title("y"))
+        await on(b, () => db.manga.add(siteTitle(SITE, "harbor", 5)))
+        for (const change of [() => removeHere(HARBOR), () => rateHere("y", 4)]) {
+            await sync(b)
+            await on(b, change)
+        }
+        await sync(b)
+        const { handleTabUpdated } = await import("../on-page/tab-updated")
+        const url = chapterOf("harbor", 6)
+        account.pageSize = 1
+        const pull = account.pull.bind(account)
+        let pages = 0
+        vi.spyOn(account, "pull").mockImplementation(cursor => {
+            if (pages++ === page) {
+                openTabs.set(8, url)
+                void handleTabUpdated(8, { url, status: "loading" }, { url })
+            }
+            return pull(cursor)
+        })
+        await sync(a)
+        vi.mocked(account.pull).mockRestore()
+        expect(pages).toBeGreaterThan(1)
+        await on(a, () => siteIsOn(joinTabs))
+        expect(a.manga.map(m => m.id).sort()).toEqual(expected)
     })
 
     describe("many removals in one answer", () => {
@@ -1853,7 +1953,7 @@ describe("a site added on one device with its chapters open in other tabs", () =
             await staysGone(a, ["y"])
         })
 
-        it("applies removals and other changes in the order the account sent them", async () => {
+        it("applies removals after the other changes, in the order the account sent them", async () => {
             const [a, b] = await startWith(...books(3).map(slug => siteTitle(SITE, slug, 1)), title("y"), title("z"))
             for (const step of [
                 () => removeHere(id("book-0")),
@@ -1875,7 +1975,7 @@ describe("a site added on one device with its chapters open in other tabs", () =
             })
             await sync(a)
             set.mockRestore()
-            expect(seen).toEqual(["book-0 book-1 book-2 y z", "book-1 book-2 y4 z", "book-2 y4 z5"])
+            expect(seen).toEqual(["book-0 book-1 book-2 y4 z5", "book-1 book-2 y4 z5", "book-2 y4 z5"])
             await staysGone(a, ["y", "z"])
         })
 
@@ -2281,6 +2381,174 @@ describe("a chapter filed under a misread number, opened again on two devices", 
     )
 })
 
+// A part that was kept as the whole chapter ("chapter-13-part-2" as 13) is the latest of both devices.
+describe("a latest chapter whose number is corrected, on two devices", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const url = `${series}/chapter-13-part-2`
+    const row = (number: number, at = `${series}/chapter-${number}`) => ({
+        ...{ id: `demo:chapter:m:${number}`, mangaId: id, sourceId: "demo" },
+        ...{ title: `Ch.${number}`, url: at, sortKey: number }
+    })
+
+    it.each(SEEDS)("both and the account have it, and only the next one is told (seed %s)", async seed => {
+        const [a, b] = await startWith(
+            title(id, {
+                ...{ sourceMangaId: "m", sourceUrl: url, mangaUrl: series, latestChapterNumber: 13 },
+                ...{ lastReadChapterNumber: 12, lastReadAt: Date.now() }
+            })
+        )
+        for (const device of [a, b])
+            await on(device, async () => {
+                await db.chapters.bulkPut([row(12), row(13, url)])
+                const latest = { latestChapterId: row(13).id, latestChapterAt: 7 }
+                await db.manga.update(id, { lastReadChapterId: row(12).id, ...latest })
+            })
+        const list = [row(12), row(13.2, url)]
+        const told: string[] = []
+        const check = (device: Device) =>
+            on(device, async () => {
+                tick()
+                const before = await db.manga.get(id)
+                const { advanced } = await applyUpdateCheckResult({
+                    ...{ mangaId: id, chapters: list, latest: list.at(-1), profileListed: true },
+                    previousLatestChapterId: before?.latestChapterId,
+                    previousLatestChapterNumber: before?.latestChapterNumber
+                })
+                if (advanced) told.push(device.name)
+            })
+        const open = (device: Device) =>
+            on(device, () => {
+                tick()
+                return trackExternalChapter({
+                    ...{ url, sourceId: "demo", number: 13.2, createIfMissing: false },
+                    mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                })
+            })
+        const steps = [
+            ...[() => check(a), () => check(b), () => open(a), () => sync(a), () => sync(b)],
+            ...[() => check(a), () => sync(b), () => sync(a)]
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const device of [a, b]) await check(device)
+        await converge(a, b)
+        const everywhere = () => [a.manga[0], b.manga[0], account.rows.get(id)]
+        for (const title of everywhere()) {
+            expect(title).toMatchObject({ latestChapterNumber: 13.2, lastReadChapterNumber: 13.2 })
+            expect(title?.latestResetAt ?? title?.progressResetAt ?? undefined).toBeUndefined()
+        }
+        expect(told).toEqual([])
+        for (const { manga } of [a, b])
+            expect(manga[0]).toMatchObject({ latestChapterId: row(13.2).id, latestChapterAt: 7 })
+
+        list.push(row(14))
+        for (const step of shuffle([() => check(a), () => check(b), () => sync(a), () => sync(b)], rng(seed)))
+            await step()
+        await converge(a, b)
+        for (const device of [a, b]) await check(device)
+        for (const title of everywhere()) expect(title).toMatchObject({ latestChapterNumber: 14 })
+        expect(told.length).toBeGreaterThan(0)
+        expect(new Set(told).size).toBe(told.length)
+        await converge(a, b)
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
+// The address holds only an id, and the site gives its newest chapter another number. Both devices have it, a read it.
+describe.each([
+    [13, 13.5],
+    [12.5, 13],
+    [13.5, 13]
+])("a newest chapter that its site lists as %s and then as %s, on two devices", (wrong, right) => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const url = `${series}/chapter/9475013`
+    const LINK = { mangaId: id, sourceId: "demo", sourceMangaId: "m" }
+    const row = (number: number, at = `${series}/chapter/${9475000 + number}`) => ({
+        ...{ id: `demo:chapter:m:${number}`, mangaId: id, sourceId: "demo" },
+        ...{ title: `Ch.${number}`, url: at, sortKey: number }
+    })
+
+    it.each(SEEDS)("both have it once and read, and only the next one is told (seed %s)", async seed => {
+        const [a, b] = await startWith(
+            title(id, {
+                ...{ sourceMangaId: "m", sourceUrl: url, mangaUrl: series, latestChapterNumber: wrong },
+                ...{ lastReadChapterNumber: 12, lastReadAt: Date.now() }
+            })
+        )
+        for (const device of [a, b])
+            await on(device, async () => {
+                await db.chapters.bulkPut([row(12), row(wrong, url)])
+                const latest = { latestChapterId: row(wrong).id, latestChapterAt: 7 }
+                await db.manga.update(id, { lastReadChapterId: row(12).id, ...latest })
+            })
+        const list = [row(12), row(right, url)]
+        const told: string[] = []
+        const check = (device: Device) =>
+            on(device, async () => {
+                tick()
+                const before = await db.manga.get(id)
+                const { advanced } = await applyUpdateCheckResult({
+                    ...{ mangaId: id, chapters: list, latest: list.at(-1), profileListed: true },
+                    previousLatestChapterId: before?.latestChapterId,
+                    previousLatestChapterNumber: before?.latestChapterNumber
+                })
+                if (advanced) told.push(device.name)
+            })
+        const open = (device: Device) =>
+            on(device, async () => {
+                tick()
+                const now = Date.now()
+                const { title, normalizedTitle, authors, status, addedAt } = (await db.manga.get(id))!
+                const opened = await saveResolvedChapter({
+                    manga: { id, title, normalizedTitle, authors, status, addedAt, updatedAt: now },
+                    chapter: { ...row(Number.POSITIVE_INFINITY, url), id: "demo:chapter:m:9475013" },
+                    sourceLink: { ...LINK, url: series, addedAt: 1, updatedAt: now }
+                })
+                if (!opened) throw new Error("the title is gone")
+                const page = { pageIndex: 0, pageCount: 1, completed: true, updatedAt: now }
+                await saveProgress({ ...page, mangaId: id, chapterId: opened.id }, url)
+            })
+        await open(a)
+        const steps = [
+            ...[() => check(a), () => check(b), () => open(b), () => sync(a), () => sync(b)],
+            ...[() => check(a), () => sync(b), () => sync(a)]
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const device of [a, b]) await check(device)
+        await converge(a, b)
+        const highest = Math.max(wrong, right)
+        for (const device of [a, b])
+            await on(device, async () => {
+                const rows = (await db.chapters.toArray()).filter(chapter => chapter.url === url)
+                expect(rows).toMatchObject([{ id: row(right).id, sortKey: right }])
+                expect(await db.progress.get(row(right).id)).toMatchObject({ completed: true })
+                const kept = await db.manga.get(id)
+                expect(kept).toMatchObject({ lastReadChapterNumber: highest, latestChapterAt: 7 })
+                if (right > wrong) expect(kept).toMatchObject({ latestChapterId: row(right).id })
+            })
+        for (const title of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+            expect(title).toMatchObject({ latestChapterNumber: highest, lastReadChapterNumber: highest })
+            expect(title?.latestResetAt ?? title?.progressResetAt ?? undefined).toBeUndefined()
+        }
+        expect(told).toEqual([])
+
+        list.push(row(14))
+        for (const step of shuffle([() => check(a), () => check(b), () => sync(a), () => sync(b)], rng(seed)))
+            await step()
+        await converge(a, b)
+        for (const device of [a, b]) await check(device)
+        for (const title of [a.manga[0], b.manga[0], account.rows.get(id)])
+            expect(title).toMatchObject({ latestChapterNumber: 14 })
+        expect(told.length).toBeGreaterThan(0)
+        expect(new Set(told).size).toBe(told.length)
+        await converge(a, b)
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("a list check over chapters 0.35.3 misread, on two devices", () => {
     const id = "demo:manga:m"
     const series = "https://demo.example/manga/m"
@@ -2516,7 +2784,10 @@ describe("a half chapter with a title in its address, on two devices", () => {
             for (const step of steps) await step()
             await converge(a, b)
 
-            expect([await numbersOn(a), await numbersOn(b)]).toEqual([[12, 12.5], [12]])
+            expect([await numbersOn(a), await numbersOn(b)]).toEqual([
+                [12, 12.5],
+                [12, 12.5]
+            ])
             await onRows(a, async () => {
                 expect((await db.chapters.get(half))?.url).toBe(HALF)
                 expect(await db.progress.get(half)).toMatchObject({ completed: true })
@@ -2535,7 +2806,7 @@ describe("a half chapter with a title in its address, on two devices", () => {
         }
     )
 
-    // The list reads the half chapter as 12. A holds both chapters from visits, B only the whole one.
+    // The list reads the half chapter as 12, and the whole one tells it apart. A holds both from visits, B only that one.
     it.each(SEEDS)("keeps every read chapter when both devices refresh the list (seed %i)", async seed => {
         const listedId = (n: number) => `demo:chapter:m:${n}`
         const refresh = async () => {
@@ -2588,7 +2859,7 @@ describe("a half chapter with a title in its address, on two devices", () => {
 
         expect([await numbersOn(a), await numbersOn(b)]).toEqual([
             [12, 12.5, 13],
-            [12, 13]
+            [12, 12.5, 13]
         ])
         const readOn = (device: Device) =>
             onRows(device, async () => {
@@ -2987,12 +3258,12 @@ describe("an AniList completion pulled on one device", () => {
 
 // --- the AniList pass ---------------------------------------------------------------------------------------
 
-// One AniList pass on the loaded device, AniList answering `entry` for every title. `duringProgress` runs while the
-// progress pass is on the network, before the status pass.
+// One AniList pass on the loaded device, AniList answering `entry` for every title. `during` runs while AniList is
+// asked about one.
 async function aniListPass(
     directions: { push: boolean; pull: boolean },
     entry: Record<string, unknown>,
-    duringProgress?: () => Promise<void>
+    during?: () => Promise<void>
 ) {
     aniList.getAniListConfig.mockResolvedValue({
         token: "t",
@@ -3002,13 +3273,12 @@ async function aniListPass(
         statusPull: directions.pull
     })
     aniList.setAniListConfig.mockResolvedValue({})
-    aniList.getViewerProgress.mockImplementation(async () => {
+    aniList.getViewerListEntry.mockImplementation(async () => {
         tick()
-        await duringProgress?.()
+        await during?.()
         tick()
-        return 9999
+        return entry
     })
-    aniList.getViewerListEntry.mockResolvedValue(entry)
     aniList.saveMediaStatus.mockReset()
     aniList.saveMediaStatus.mockResolvedValue(undefined)
     const realTimeout = globalThis.setTimeout
@@ -3106,47 +3376,1104 @@ describe("a status the AniList pass writes, stamped with the pass's time", () =>
     })
 
     // WEEB-78: A's pass starts (P), B pauses and syncs (after P), then the reader sets DROPPED on AniList (newest).
-    // A's status pass reads DROPPED and pulls it stamped P, so the account keeps B's PAUSED, and B, with status push
-    // only, pushes PAUSED over the reader's newest AniList change. Came with stamping pulls with the pass's start;
-    // heals once any device pulls. One representative seed.
-    it.fails(
-        "WEEB-78 an AniList change made after the pass started beats a push-only device's older status",
-        async () => {
-            account.pageSize = 2
-            const [a, b] = await startWith(onAniList())
-            tick()
-            const passStarted = Date.now()
-            vi.setSystemTime(passStarted + 5_000)
-            await on(b, () => titles.setReadingStatus("t", "paused"))
-            await on(b, () => runAccountSync())
-            const droppedOnAniList = passStarted + 20_000
-            vi.setSystemTime(passStarted)
-            await on(a, () =>
-                aniListPass(
-                    { push: false, pull: true },
-                    { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) },
-                    async () => {
-                        vi.setSystemTime(passStarted + 30_000)
-                    }
-                )
+    // A's status pass reads DROPPED and stamps it with AniList's own, later time. Stamped P, it would lose to B's PAUSED
+    // on the account, and B, with status push only, would push PAUSED over the reader's newest AniList change. One
+    // representative seed.
+    it("WEEB-78 an AniList change made after the pass started beats a push-only device's older status", async () => {
+        account.pageSize = 2
+        const [a, b] = await startWith(onAniList())
+        tick()
+        const passStarted = Date.now()
+        vi.setSystemTime(passStarted + 5_000)
+        await on(b, () => titles.setReadingStatus("t", "paused"))
+        await on(b, () => runAccountSync())
+        const droppedOnAniList = passStarted + 20_000
+        vi.setSystemTime(passStarted)
+        await on(a, () =>
+            aniListPass(
+                { push: false, pull: true },
+                { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) },
+                async () => {
+                    vi.setSystemTime(passStarted + 30_000)
+                }
             )
-            vi.setSystemTime(passStarted + 60_000)
-            await sync(a)
-            await sync(b)
-            await converge(a, b)
-            const onAccount = account.rows.get("t")?.["readingStatus"]
-            await on(b, () =>
-                aniListPass(
-                    { push: true, pull: false },
-                    { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) }
-                )
+        )
+        vi.setSystemTime(passStarted + 60_000)
+        await sync(a)
+        await sync(b)
+        await converge(a, b)
+        const onAccount = account.rows.get("t")?.["readingStatus"]
+        await on(b, () =>
+            aniListPass(
+                { push: true, pull: false },
+                { progress: 9, status: "DROPPED", updatedAt: Math.floor(droppedOnAniList / 1000) }
             )
-            expect({ onAccount, pushedByB: aniList.saveMediaStatus.mock.calls }).toEqual({
-                onAccount: "dropped",
-                pushedByB: []
+        )
+        expect({ onAccount, pushedByB: aniList.saveMediaStatus.mock.calls }).toEqual({
+            onAccount: "dropped",
+            pushedByB: []
+        })
+    })
+})
+
+// Both devices sync with one AniList account, each in parts that end anywhere: a busy or silent AniList, or a waiting
+// update. Every device keeps its own place, its own token and what it knows of the list.
+describe("AniList syncs that are cut off, on two devices of one AniList account", () => {
+    const FINISHED = 50
+    let server: FakeAniList
+    let kept: Map<Device, { config: unknown; round: unknown }>
+    const realSetTimeout = globalThis.setTimeout
+
+    beforeEach(async () => {
+        const real = await vi.importActual<typeof import("../anilist/anilist")>("../anilist/anilist")
+        for (const name of Object.keys(aniList) as (keyof typeof aniList)[]) {
+            aniList[name].mockReset().mockImplementation(real[name] as never)
+        }
+        server = new FakeAniList()
+        kept = new Map()
+        const other = fetchMock.getMockImplementation()!
+        fetchMock.mockImplementation(async (input, init) =>
+            String(input).startsWith("https://graphql.anilist.co") ? server.answer(init) : other(input, init)
+        )
+        vi.stubGlobal("setTimeout", (run: () => void) => {
+            run()
+            return 0
+        })
+    })
+    afterEach(() => {
+        vi.stubGlobal("setTimeout", realSetTimeout)
+        for (const mock of Object.values(aniList)) mock.mockReset()
+    })
+
+    const link = (device: Device, switches: object) =>
+        kept.set(device, {
+            config: { token: device.name, autoSync: true, syncMembership: false, ...switches },
+            round: undefined
+        })
+
+    // One part of a sync on `device`, ended by the first `requests` answers when that is given.
+    async function part(
+        device: Device,
+        cut?: { requests: number; how: "busy" | "silent" | "update" },
+        during?: () => Promise<void>,
+        run: () => Promise<unknown> = runAniListSync
+    ) {
+        const held = kept.get(device) ?? {
+            config: { token: device.name, autoSync: true, syncMembership: true, statusPush: true, statusPull: true },
+            round: undefined
+        }
+        await on(device, async () => {
+            await setProtected("anilistConfig", held.config)
+            await setProtected("anilistRound", held.round)
+            let answered = 0
+            server.before = async () => {
+                tick()
+                if (answered === 1) await during?.()
+                if (cut === undefined || answered++ < cut.requests) return
+                if (cut.how === "update") abortAniListSync()
+                else if (cut.how === "busy") return refused(429, "Too Many Requests.")
+                else throw new TypeError("Failed to fetch")
+            }
+            await run()
+            server.before = undefined
+            const { round } = (await getProtected("anilistConfig")) as { round?: { waitUntil?: number } }
+            // The alarm waits as long as AniList has to be left alone.
+            if (round?.waitUntil) vi.setSystemTime(Math.max(Date.now(), round.waitUntil))
+            kept.set(device, { config: await getProtected("anilistConfig"), round: await getProtected("anilistRound") })
+        })
+        return (kept.get(device)!.config as { round?: { done: number } }).round
+    }
+    // The rounds go on until each device has done every title once more.
+    async function finish(device: Device) {
+        for (let parts = 0; await part(device); parts++) expect(parts, "a round ends").toBeLessThan(5)
+        await part(device)
+    }
+
+    const row = (id: string, anilistId: number, extra: Partial<LibraryManga> = {}) =>
+        title(id, {
+            anilistId,
+            lastReadChapterNumber: 9,
+            lastReadChapterUrl: chapterUrl(id, 9),
+            lastReadAt: Date.now() - 10_000_000,
+            latestChapterNumber: 60,
+            ...extra
+        })
+    const library = () => [
+        row("reads", 1),
+        row("one-status", 2),
+        row("two-statuses", 3),
+        row("reset", 4, {
+            status: "completed",
+            latestChapterNumber: FINISHED,
+            lastReadChapterNumber: FINISHED,
+            lastReadChapterUrl: chapterUrl("reset", FINISHED)
+        })
+    ]
+
+    // Invariants 1 and 7: the furthest chapter read, the status last set and a reset end on the account, on both
+    // devices and on AniList, wherever the parts of a sync ended.
+    it.each(cases(["edits between the parts", "a chapter read during a part"] as const))(
+        "end the same everywhere ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            server.totals.set(4, FINISHED)
+            for (const id of [1, 2, 3]) server.change(list, id, { progress: 9, status: "CURRENT" })
+            server.change(list, 4, { progress: FINISHED, status: "COMPLETED" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const [a, b] = await startWith(...library())
+
+            const cut = () => ({
+                requests: Math.floor(random() * 14),
+                how: (["busy", "silent", "update"] as const)[Math.floor(random() * 3)]!
             })
+            const editor = (["A", "B", "AniList"] as const)[Math.floor(random() * 3)]!
+            const onDevice = (name: "A" | "B") => (name === "A" ? a : b)
+            const edits: Record<string, () => Promise<unknown>> = {
+                "A reads": () => on(a, () => readHere("reads", 20)),
+                "B reads": () => on(b, () => readHere("reads", 15)),
+                "the one status": async () => {
+                    if (editor === "AniList") server.change(list, 2, { status: "DROPPED" })
+                    else await on(onDevice(editor), () => titles.setReadingStatus("one-status", "dropped"))
+                },
+                "A pauses": () => on(a, () => titles.setReadingStatus("two-statuses", "paused")),
+                "B drops": () => on(b, () => titles.setReadingStatus("two-statuses", "dropped")),
+                "a reset": () =>
+                    on(random() < 0.5 ? a : b, () => titles.setChapterNumbers("reset", { lastReadChapterNumber: 10 }))
+            }
+            const syncs = ["A", "B", "A", "B", "A part", "B part", "A part", "B part", "A part", "B part"]
+            for (const step of shuffle([...Object.keys(edits), ...syncs], random)) {
+                tick()
+                if (edits[step]) await edits[step]()
+                else if (!step.endsWith("part")) await sync(step === "A" ? a : b)
+                else {
+                    const reads = timing === "a chapter read during a part" && step === "A part"
+                    await part(step === "A part" ? a : b, cut(), reads ? () => readHere("reads", 25) : undefined)
+                }
+            }
+            const furthest = Math.max(...[a, b].map(d => d.manga.find(m => m.id === "reads")!.lastReadChapterNumber!))
+
+            for (let round = 0; round < 2; round++) {
+                await converge(a, b)
+                for (const device of [a, b]) await finish(device)
+            }
+            await converge(a, b)
+
+            const places = {
+                account: [...account.rows].map(([id, row]) => ({ ...row, id }) as Partial<LibraryManga>),
+                A: a.manga,
+                B: b.manga
+            }
+            const status = list.get(3)!.status
+            expect(["PAUSED", "DROPPED"]).toContain(status)
+            for (const [place, rows] of Object.entries(places)) {
+                const row = (id: string) => rows.find(m => m.id === id)!
+                expect(row("reads").lastReadChapterNumber, place).toBe(furthest)
+                expect(row("one-status").readingStatus, place).toBe("dropped")
+                expect(row("two-statuses").readingStatus?.toUpperCase(), place).toBe(status)
+                expect(row("reset").lastReadChapterNumber, place).toBe(10)
+            }
+            expect(furthest).toBeGreaterThanOrEqual(20)
+            expect([...list].map(([id, e]) => [id, e.progress, e.status])).toEqual([
+                [1, furthest, "CURRENT"],
+                [2, 9, "DROPPED"],
+                [3, 9, status],
+                [4, FINISHED, "COMPLETED"]
+            ])
+            for (const device of [a, b]) await settled(device)
         }
     )
+
+    // What the reader did last holds, on whichever side they did it: a title taken off the AniList list stays off it
+    // and is dropped here, a hold taken back on one device stays taken back, and a drop made on B after a pause on
+    // AniList is not lost to that pause, however late A hears of either.
+    it.each(SEEDS)(
+        "a removal on AniList, a hold taken back and a drop after a pause there last (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            for (const id of [1, 5, 6, 7])
+                server.change(list, id, { progress: 9, status: id === 6 ? "PAUSED" : "CURRENT" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const held = { readingStatus: "paused" as const, readingStatusUpdatedAt: Date.now() - 90_000_000 }
+            const [a, b] = await startWith(
+                row("stays", 1),
+                row("taken-off", 5),
+                row("taken-back", 6, held),
+                row("paused-there", 7)
+            )
+            for (const device of [a, b]) await finish(device)
+
+            const cut = () => ({
+                requests: Math.floor(random() * 14),
+                how: (["busy", "silent", "update"] as const)[Math.floor(random() * 3)]!
+            })
+            const pausedThenDropped = [
+                async () => server.change(list, 7, { status: "PAUSED" }),
+                () => on(b, () => titles.setReadingStatus("paused-there", "dropped"))
+            ]
+            const edits: Record<string, () => Promise<unknown>> = {
+                "taken off": async () => list.delete(5),
+                "taken back": () => on(random() < 0.5 ? a : b, () => titles.setReadingStatus("taken-back", undefined)),
+                "paused there": () => pausedThenDropped.shift()!(),
+                "then dropped": () => pausedThenDropped.shift()!()
+            }
+            const syncs = ["A", "B", "A", "B", "A part", "B part", "A part", "B part", "A part", "B part"]
+            for (const step of shuffle([...Object.keys(edits), ...syncs], random)) {
+                tick()
+                if (edits[step]) await edits[step]()
+                else if (step.endsWith("part")) await part(step === "A part" ? a : b, cut())
+                else await sync(step === "A" ? a : b)
+            }
+            for (let round = 0; round < 2; round++) {
+                await converge(a, b)
+                for (const device of [a, b]) await finish(device)
+            }
+            await converge(a, b)
+
+            const wanted = {
+                stays: undefined,
+                "taken-off": "dropped",
+                "taken-back": undefined,
+                "paused-there": "dropped"
+            }
+            for (const device of [a, b]) {
+                const statuses = device.manga.map(m => [m.id, m.readingStatus])
+                expect(Object.fromEntries(statuses), device.name).toEqual(wanted)
+                await settled(device)
+            }
+            expect([...list].map(([id, e]) => [id, e.status])).toEqual([
+                [1, "CURRENT"],
+                [6, "CURRENT"],
+                [7, "DROPPED"]
+            ])
+        }
+    )
+
+    // Every number B sends stamps the entry as changed just now, and neither device may take that for a status the
+    // reader chose there.
+    it.each(cases(["A has both switches on", "A turns them on in between"] as const))(
+        "what is read and set on a device that sends numbers only gets its status through the other one ($timing, seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            server.totals.set(4, FINISHED)
+            server.change(list, 1, { progress: 9, status: "CURRENT" })
+            server.change(list, 2, { progress: 0, status: "PLANNING" })
+            server.change(list, 3, { progress: 9, status: "CURRENT" })
+            server.change(list, 4, { progress: FINISHED, status: "COMPLETED" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const ended = { status: "completed", latestChapterNumber: FINISHED } as const
+            const { lastReadChapterNumber: _number, lastReadAt: _at, ...planned } = row("begun", 2)
+            const [a, b] = await startWith(
+                row("read-to-the-end", 1, ended),
+                planned as LibraryManga,
+                row("paused", 3),
+                row("read-again", 4, { ...ended, lastReadChapterNumber: FINISHED })
+            )
+            const both = { statusPush: true, statusPull: true }
+            link(a, timing === "A has both switches on" ? both : {})
+            link(b, {})
+
+            const edits: Record<string, () => Promise<unknown>> = {
+                "read to the end": () => on(b, () => readHere("read-to-the-end", FINISHED)),
+                begun: () => on(b, () => readHere("begun", 3)),
+                "read and paused": () =>
+                    on(b, async () => {
+                        await readHere("paused", 12)
+                        tick()
+                        await titles.setReadingStatus("paused", "paused")
+                    }),
+                "read again": async () => server.change(list, 4, { status: "REPEATING" }),
+                "both switches": async () => {
+                    const held = kept.get(a)!
+                    kept.set(a, { ...held, config: { ...(held.config as object), ...both } })
+                }
+            }
+            const syncs = ["A", "B", "A", "B", "A part", "B part", "A part", "B part", "A part", "B part"]
+            const cut = () => ({ requests: Math.floor(random() * 14), how: "update" as const })
+            for (const step of shuffle([...Object.keys(edits), ...syncs], random)) {
+                tick()
+                if (edits[step]) await edits[step]()
+                else if (step.endsWith("part")) await part(step === "A part" ? a : b, cut())
+                else await sync(step === "A" ? a : b)
+            }
+            for (let round = 0; round < 2; round++) {
+                await converge(a, b)
+                for (const device of [b, a]) await finish(device)
+            }
+            await converge(a, b)
+
+            expect([...list].map(([id, e]) => [id, e.progress, e.status])).toEqual([
+                [1, FINISHED, "COMPLETED"],
+                [2, 3, "CURRENT"],
+                [3, 12, "PAUSED"],
+                [4, FINISHED, "REPEATING"]
+            ])
+            for (const device of [a, b]) {
+                const statuses = device.manga.filter(m => m.readingStatus).map(m => [m.id, m.readingStatus])
+                expect(statuses, device.name).toEqual([["paused", "paused"]])
+                await settled(device)
+            }
+        }
+    )
+
+    it("a pause set on B lasts, although A sends an earlier chapter to AniList before it heard of the pause", async () => {
+        const list = server.account("A", "reader")
+        server.account("B", "reader")
+        server.change(list, 7, { progress: 9, status: "CURRENT" })
+        const [a, b] = await startWith(row("t", 7))
+        for (const device of [a, b]) link(device, { statusPush: true, statusPull: true })
+        for (const device of [a, b]) await finish(device)
+
+        await on(a, () => readHere("t", 20))
+        tick()
+        await on(b, () => titles.setReadingStatus("t", "paused"))
+        tick()
+        await finish(a)
+        expect(list.get(7)?.progress).toBe(20)
+        await converge(a, b)
+        for (const device of [a, b]) await finish(device)
+        await converge(a, b)
+        expect([...a.manga, ...b.manga].map(m => m.readingStatus)).toEqual(["paused", "paused"])
+        expect(list.get(7)).toMatchObject({ progress: 20, status: "PAUSED" })
+    })
+
+    describe("an automatic sync on a device that was off while the reader changed a status on the other one", () => {
+        const HOUR = 3_600_000
+        const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
+        // What a browser that forgets its alarms does in its first hours: it sets them, and they go off in turn.
+        const startBrowser = async () => {
+            await fakeBrowser.alarms.clearAll()
+            const made = new Map<string, number>()
+            const create = vi
+                .spyOn(fakeBrowser.alarms, "create")
+                .mockImplementation(
+                    (async (
+                        name: string,
+                        { delayInMinutes, periodInMinutes }: { delayInMinutes?: number; periodInMinutes: number }
+                    ) => void made.set(name, delayInMinutes ?? periodInMinutes)) as never
+                )
+            await configureAccountAlarm()
+            await configureAniListAlarm()
+            expect([...made.keys()].sort()).toEqual(["account-sync", anilistAlarmName].sort())
+            const started = Date.now()
+            for (const [name, minutes] of [...made].sort(([, x], [, y]) => x - y)) {
+                vi.setSystemTime(Math.max(Date.now(), started + minutes * 60_000))
+                if (name === anilistAlarmName) await runDueAniListSync()
+                else await runAccountSync()
+            }
+            create.mockRestore()
+        }
+        // Both devices and AniList have title "t" as `was`. In the evening B is closed, and A makes it `now`.
+        async function evening(was: "paused" | "dropped", now: "paused" | "dropped", halfway: boolean) {
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            for (const id of [1, 2, 7]) server.change(list, id, { progress: 9, status: "CURRENT" })
+            const [a, b] = await startWith(
+                row("one", 1),
+                row("two", 2),
+                row("t", 7, { lastReadAt: Date.now() - 20_000_000 })
+            )
+            link(a, { statusPush: true, statusPull: true })
+            link(b, { statusPush: true })
+            await on(b, () => titles.setReadingStatus("t", was))
+            await converge(a, b)
+            for (const device of [b, a]) await finish(device)
+            await converge(a, b)
+            expect(list.get(7)?.status).toBe(was.toUpperCase())
+
+            later(4 * HOUR)
+            if (halfway) expect(await part(b, { requests: 1, how: "update" })).toMatchObject({ total: 3 })
+            later(HOUR)
+            await on(a, () => titles.setReadingStatus("t", now))
+            await sync(a)
+            await finish(a)
+            expect(list.get(7)?.status).toBe(now.toUpperCase())
+            later(10 * HOUR)
+            return { a, b, list }
+        }
+
+        const CHANGES = [
+            ["paused", "dropped"],
+            ["dropped", "paused"]
+        ] as const
+        it.each(CHANGES.flatMap(([was, now]) => [false, true].map(halfway => ({ was, now, halfway }))))(
+            "$was made $now is not sent back (a sync was halfway: $halfway)",
+            async ({ was, now, halfway }) => {
+                const { a, b, list } = await evening(was, now, halfway)
+                await part(b, undefined, undefined, startBrowser)
+                expect(list.get(7)?.status, "after the start").toBe(now.toUpperCase())
+
+                await converge(a, b)
+                for (const device of [a, b]) await finish(device)
+                await converge(a, b)
+                expect(list.get(7)?.status).toBe(now.toUpperCase())
+                for (const device of [a, b]) {
+                    expect(device.manga.find(m => m.id === "t")?.readingStatus, device.name).toBe(now)
+                    await settled(device)
+                }
+            }
+        )
+
+        it("waits for the account sync that already runs, as when both alarms go off at once", async () => {
+            const { b, list } = await evening("paused", "dropped", false)
+            const answers = fetchMock.getMockImplementation()!
+            fetchMock.mockImplementation(async (input, init) => {
+                const isSlow = !String(input).startsWith("https://graphql.anilist.co")
+                for (let i = 0; isSlow && i < 300; i++) await new Promise(resolve => setImmediate(resolve))
+                return answers(input, init)
+            })
+            await part(b, undefined, undefined, () => Promise.all([runAccountSync(), runDueAniListSync()]))
+            expect(list.get(7)?.status).toBe("DROPPED")
+        })
+
+        it.each(["is down", "never answers"])("syncs all the same when the account server %s", async how => {
+            const { b } = await evening("paused", "dropped", false)
+            const before = server.requests.length
+            const answers = fetchMock.getMockImplementation()!
+            let giveUp = () => {}
+            const silence = new Promise<never>((_, reject) => (giveUp = () => reject(new TypeError("Failed to fetch"))))
+            silence.catch(() => {})
+            fetchMock.mockImplementation(async (input, init) => {
+                if (String(input).startsWith("https://graphql.anilist.co")) return answers(input, init)
+                return how === "is down" ? json({ error: "bad gateway" }, 502) : silence
+            })
+            const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+                const controller = new AbortController()
+                setImmediate(() => controller.abort())
+                return controller.signal
+            })
+            await part(b, undefined, undefined, async () => {
+                await runDueAniListSync()
+                timeout.mockRestore()
+                giveUp()
+                await hearOtherDevices()
+            })
+            expect(server.requests.length).toBeGreaterThan(before)
+            const { round, lastSyncAt } = kept.get(b)!.config as { round?: unknown; lastSyncAt: number }
+            expect(round).toBeUndefined()
+            expect(lastSyncAt).toBeGreaterThan(Date.now() - HOUR)
+        })
+    })
+
+    // Both browsers are open, and every three hours A syncs with AniList some minutes before B does, and before either
+    // tells the account. A device that takes over what AniList still has stamps it later than the reader set the status
+    // that B is about to send, and B must not send that back as if it were new.
+    describe("a status comes to rest, on both devices and on AniList", () => {
+        const MINUTE = 60_000
+        const later = (minutes: number) => vi.setSystemTime(Date.now() + minutes * MINUTE)
+        const BOTH = { statusPush: true, statusPull: true }
+        const PUSH = { statusPush: true }
+        const PULL = { statusPull: true }
+        type Status = LibraryManga["readingStatus"]
+        const thereAs = (status: Status) => status?.toUpperCase() ?? "CURRENT"
+
+        // 0.35.3 with statuses going both ways, for the title "t". It goes by the time of the whole entry, which the
+        // number it sends first moves, and stamps what it takes over with the start of its sync.
+        const oldVersionSync = (device: Device) =>
+            on(device, async () => {
+                const list = server.account(device.name)
+                const startedAt = Date.now()
+                const { lastReadChapterNumber = 0, lastReadAt = 0, ...manga } = (await db.manga.get("t"))!
+                if (lastReadChapterNumber > list.get(7)!.progress) {
+                    tick()
+                    server.change(list, 7, { progress: lastReadChapterNumber })
+                }
+                const { status, updatedAt } = list.get(7)!
+                const decision = resolveStatusSync({
+                    local: {
+                        kind: manga.readingStatus ?? "reading",
+                        ts: manga.readingStatusUpdatedAt ?? lastReadAt,
+                        explicit: manga.readingStatus !== undefined
+                    },
+                    remote: { status, ts: updatedAt * 1000 },
+                    push: true,
+                    pull: true
+                })
+                if (decision.action === "push") server.change(list, 7, { status: decision.status })
+                if (decision.action !== "pullLocal") return
+                const { readingStatus } = aniListStatusToLocal(decision.status)
+                await titles.setReadingStatus("t", readingStatus ?? undefined, startedAt)
+            })
+
+        const syncing = (switches: object) => (device: Device) => {
+            if (!kept.has(device)) link(device, switches)
+            return part(device, undefined, undefined, runDueAniListSync)
+        }
+        type AniListSync = (device: Device) => Promise<unknown>
+
+        async function open(was: Status, ...more: LibraryManga[]) {
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            server.change(list, 7, { progress: 9, status: thereAs(was) })
+            list.get(7)!.updatedAt -= 100_000
+            const held = was ? { readingStatus: was, readingStatusUpdatedAt: Date.now() - 100_000_000 } : {}
+            const [a, b] = await startWith(row("t", 7, { lastReadAt: Date.now() - 200_000_000, ...held }), ...more)
+            const state = () => [...[a, b].map(d => d.manga[0]!.readingStatus), list.get(7)!.status]
+            // Three hours, as the alarms of both go.
+            const threeHours = async (syncA: AniListSync, syncB: AniListSync) => {
+                await syncA(a)
+                later(5)
+                await syncB(b)
+                later(5)
+                await converge(a, b)
+                later(170)
+                return state()
+            }
+            return { a, b, list, state, threeHours }
+        }
+
+        const CHANGES: [was: Status, now: Status][] = [
+            [undefined, "paused"],
+            [undefined, "dropped"],
+            ["paused", "dropped"],
+            ["dropped", "paused"],
+            ["paused", undefined],
+            ["dropped", undefined],
+            ["planning", "paused"]
+        ]
+        const PAIRS: [how: string, a: AniListSync, b: AniListSync][] = [
+            ["A only takes statuses over, B only sends", syncing(PULL), syncing(PUSH)],
+            ["A only takes statuses over, B does both", syncing(PULL), syncing(BOTH)],
+            ["A still has 0.35.3, B only sends", oldVersionSync, syncing(PUSH)],
+            ["A still has 0.35.3, B does both", oldVersionSync, syncing(BOTH)]
+        ]
+        const cases = PAIRS.flatMap(([how, syncA, syncB]) =>
+            CHANGES.map(([was, now]) => ({
+                what: `${was ?? "reading"} made ${now ?? "reading"}, ${how}`,
+                syncA,
+                syncB,
+                was,
+                now
+            }))
+        )
+        it.each(cases)("set once: $what", async ({ syncA, syncB, was, now }) => {
+            const { a, b, threeHours } = await open(was)
+            // Both know what was there before.
+            for (let i = 0; i < 2; i++) await threeHours(syncA, syncB)
+            await on(a, () => readHere("t", 20))
+            later(1)
+            await on(b, () => titles.setReadingStatus("t", now))
+            await converge(a, b)
+            later(30)
+
+            await threeHours(syncA, syncB)
+            const saved = server.saved.length
+            for (let i = 0; i < 6; i++) {
+                expect(await threeHours(syncA, syncB), `${(i + 2) * 3} hours after`).toEqual([now, now, thereAs(now)])
+            }
+            expect(server.saved.length, "nothing more is sent").toBe(saved)
+        })
+
+        it("set on both devices before either heard of the other: the last one, dropped, stays", async () => {
+            const { a, b, threeHours } = await open(undefined)
+            const sync = syncing(BOTH)
+            for (let i = 0; i < 2; i++) await threeHours(sync, sync)
+            await on(b, () => titles.setReadingStatus("t", "paused"))
+            later(40)
+            await on(a, () => titles.setReadingStatus("t", "dropped"))
+            later(80)
+            await sync(b)
+            await converge(a, b)
+            later(60)
+            for (let i = 0; i < 3; i++) await threeHours(sync, sync)
+            for (let i = 0; i < 3; i++) {
+                expect(await threeHours(sync, sync)).toEqual(["dropped", "dropped", "DROPPED"])
+            }
+        })
+
+        it.each(["paused", "dropped"] as const)(
+            "%s here, then changed on AniList: B, which only sends, takes it back only until it hears of that",
+            async was => {
+                const now = was === "paused" ? "dropped" : "paused"
+                const { a, b, list, threeHours } = await open(undefined)
+                for (let i = 0; i < 2; i++) await threeHours(syncing(BOTH), syncing(PUSH))
+                await on(b, () => titles.setReadingStatus("t", was))
+                for (let i = 0; i < 2; i++) await threeHours(syncing(BOTH), syncing(PUSH))
+                server.change(list, 7, { status: thereAs(now) })
+                later(60)
+
+                await syncing(BOTH)(a)
+                await syncing(PUSH)(b)
+                expect([a.manga[0]!.readingStatus, list.get(7)!.status]).toEqual([now, thereAs(was)])
+                await converge(a, b)
+                later(170)
+                for (let i = 0; i < 3; i++) await threeHours(syncing(BOTH), syncing(PUSH))
+                for (let i = 0; i < 3; i++) {
+                    expect(await threeHours(syncing(BOTH), syncing(PUSH))).toEqual([now, now, thereAs(now)])
+                }
+            }
+        )
+
+        // A has no AniList, so what it took back is the reader's. B cannot tell, but a chapter read after that can.
+        it("a pause taken back on A just before B sent it goes from AniList with the next chapter read", async () => {
+            const { a, b, state, list, threeHours } = await open(undefined)
+            const none = async () => {}
+            await threeHours(none, syncing(BOTH))
+            await on(b, () => titles.setReadingStatus("t", "paused"))
+            await converge(a, b)
+            later(60)
+            await on(a, () => titles.setReadingStatus("t", undefined))
+            later(5)
+            await threeHours(none, syncing(BOTH))
+            expect(await threeHours(none, syncing(BOTH))).toEqual([undefined, undefined, "PAUSED"])
+
+            await on(a, () => readHere("t", 10))
+            await converge(a, b)
+            await threeHours(none, syncing(BOTH))
+            expect(state()).toEqual([undefined, undefined, "CURRENT"])
+            expect(list.get(7)?.progress).toBe(10)
+        })
+
+        const SHUFFLED: [how: string, a: AniListSync, b: AniListSync][] = [
+            ...PAIRS,
+            ["both do both", syncing(BOTH), syncing(BOTH)],
+            ["A does both, B only sends", syncing(BOTH), syncing(PUSH)]
+        ]
+        it.each(SHUFFLED.flatMap(([how, syncA, syncB]) => SEEDS.map(seed => ({ how, syncA, syncB, seed }))))(
+            "whatever was set, wherever, and in whatever order all synced ($how, seed $seed)",
+            async ({ syncA, syncB, seed }) => {
+                const random = rng(seed)
+                account.pageSize = 1 + Math.floor(random() * 3)
+                const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!
+                const { a, b, threeHours } = await open(pick([undefined, "paused", "dropped"] as const))
+                await threeHours(syncA, syncB)
+
+                const set = (status: Status) => () => on(pick([a, b]), () => titles.setReadingStatus("t", status))
+                const edits = [
+                    set("paused"),
+                    set("dropped"),
+                    set(undefined),
+                    () => on(pick([a, b]), () => readHere("t", 20))
+                ]
+                const syncs = [() => sync(a), () => sync(b), () => syncA(a), () => syncB(b)]
+                for (const step of shuffle([...edits, ...syncs, ...syncs, ...syncs], random)) {
+                    later(1 + Math.floor(random() * 60))
+                    await step()
+                }
+                for (let i = 0; i < 5; i++) await threeHours(syncA, syncB)
+
+                const rest = await threeHours(syncA, syncB)
+                const saved = server.saved.length
+                expect(new Set(rest.map(it => it?.toUpperCase() ?? "CURRENT")).size, `${rest}`).toBe(1)
+                for (let i = 0; i < 3; i++) expect(await threeHours(syncA, syncB)).toEqual(rest)
+                expect(server.saved.length).toBe(saved)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        // Set and sent on one device, and set back on the AniList site before the other one looks there again: that one
+        // sees Reading, as it did the last time, but hears from the account of the pause in between.
+        const HOLDS = (["paused", "dropped"] as const).flatMap(hold =>
+            ["looked", "sent a chapter", "sent Reading"].map(before => ({ hold, before }))
+        )
+        it.each(HOLDS)("$hold on A, sent, and set back on AniList: it stays, B $before before", async cases => {
+            const { hold, before } = cases
+            const { a, b, list, threeHours } = await open(before === "sent Reading" ? "paused" : undefined)
+            const sync = syncing(BOTH)
+            for (let i = 0; i < 2; i++) await threeHours(sync, sync)
+            if (before === "sent a chapter") await on(b, () => readHere("t", 20))
+            if (before === "sent Reading") await on(b, () => titles.setReadingStatus("t", undefined))
+            await sync(b)
+            await converge(a, b)
+            later(60)
+
+            await on(a, () => titles.setReadingStatus("t", hold))
+            await sync(a)
+            await converge(a, b)
+            expect(list.get(7)?.status).toBe(thereAs(hold))
+            later(60)
+            server.change(list, 7, { status: "CURRENT" })
+            const saved = server.saved.length
+            later(60)
+
+            await sync(b)
+            expect(list.get(7)?.status, "after the sync of B").toBe("CURRENT")
+            for (let i = 0; i < 3; i++) {
+                expect(await threeHours(sync, sync)).toEqual([undefined, undefined, "CURRENT"])
+            }
+            expect(server.saved.length, "nothing is sent").toBe(saved)
+            for (const device of [a, b]) await settled(device)
+        })
+
+        it.each(["paused", "dropped"] as const)(
+            "%s on A and not sent yet, then a score given on AniList: it goes there all the same",
+            async hold => {
+                const { a, b, list, threeHours } = await open(undefined)
+                const sync = syncing(BOTH)
+                for (let i = 0; i < 2; i++) await threeHours(sync, sync)
+                await on(a, () => titles.setReadingStatus("t", hold))
+                await converge(a, b)
+                later(60)
+                server.change(list, 7, { score: 8 })
+                later(60)
+                for (let i = 0; i < 3; i++) expect(await threeHours(sync, sync)).toEqual([hold, hold, thereAs(hold)])
+            }
+        )
+
+        it.each(SEEDS)(
+            "set here and sent, then set on AniList: that stays, in whatever order all sync after it (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!
+                const { a, b, list, threeHours } = await open(undefined)
+                const toAniList = syncing(BOTH)
+                const all = [() => sync(a), () => sync(b), () => toAniList(a), () => toAniList(b)]
+                await threeHours(toAniList, toAniList)
+                for (let round = 0; round < 10; round++) {
+                    const [here, there] = shuffle([undefined, "paused", "dropped"] as const, random)
+                    const device = pick([a, b])
+                    await on(device, () => titles.setReadingStatus("t", here))
+                    later(20)
+                    await toAniList(device)
+                    for (const step of shuffle([() => sync(a), () => sync(b)], random).slice(0, pick([0, 1, 2]))) {
+                        await step()
+                    }
+                    later(60)
+                    server.change(list, 7, { status: thereAs(there) })
+                    for (const step of shuffle(all, random)) {
+                        later(1 + Math.floor(random() * 30))
+                        await step()
+                    }
+                    for (let i = 0; i < 2; i++) await threeHours(toAniList, toAniList)
+                    expect(await threeHours(toAniList, toAniList), `round ${round}: ${here}, then ${there}`).toEqual([
+                        there,
+                        there,
+                        thereAs(there)
+                    ])
+                }
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        // The same series from two sites, not merged: two titles on each device, one entry on AniList.
+        const TWICE: [how: string, a: AniListSync, b: AniListSync][] = [
+            ["both only send", syncing(PUSH), syncing(PUSH)],
+            ["A only takes statuses over, B only sends", syncing(PULL), syncing(PUSH)],
+            ["A does both, B only sends", syncing(BOTH), syncing(PUSH)],
+            ["both do both", syncing(BOTH), syncing(BOTH)]
+        ]
+        it.each(TWICE.flatMap(([how, syncA, syncB]) => SEEDS.map(seed => ({ how, syncA, syncB, seed }))))(
+            "a series that is here twice, whatever was set on either copy and either device ($how, seed $seed)",
+            async ({ syncA, syncB, seed }) => {
+                const random = rng(seed)
+                const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!
+                const other = row("u", 7, { sourceId: "other", lastReadAt: Date.now() - 200_000_000 })
+                const { a, b, list, threeHours } = await open(undefined, other)
+                await threeHours(syncA, syncB)
+
+                const set = (status: Status) => () =>
+                    on(pick([a, b]), () => titles.setReadingStatus(pick(["t", "u"]), status))
+                const edits = [
+                    set("paused"),
+                    set("dropped"),
+                    set(undefined),
+                    () => on(pick([a, b]), () => readHere(pick(["t", "u"]), 20))
+                ]
+                const syncs = [() => sync(a), () => sync(b), () => syncA(a), () => syncB(b)]
+                for (const step of shuffle([...edits, ...syncs, ...syncs, ...syncs], random)) {
+                    later(1 + Math.floor(random() * 60))
+                    await step()
+                }
+                for (let i = 0; i < 5; i++) await threeHours(syncA, syncB)
+
+                const statuses = () =>
+                    [a, b].map(d => ["t", "u"].map(id => d.manga.find(m => m.id === id)!.readingStatus))
+                const [rest, there, saved] = [statuses(), list.get(7)!.status, server.saved.length]
+                expect(rest[0]).toEqual(rest[1])
+                for (let i = 0; i < 3; i++) {
+                    await threeHours(syncA, syncB)
+                    expect([statuses(), list.get(7)!.status]).toEqual([rest, there])
+                }
+                expect(server.saved.length, "nothing more is sent").toBe(saved)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+    })
+
+    it("an AniList that is down for hours is no reason to ask the account server at every try", async () => {
+        server.account("A", "reader")
+        const [a] = await startWith(row("t", 7))
+        link(a, { statusPush: true, statusPull: true })
+        const asked = () =>
+            fetchMock.mock.calls.filter(([url, init]) => String(url).includes("/api/sync/v2") && !init?.body).length
+        vi.setSystemTime(Date.now() + 4 * 3_600_000)
+        const before = asked()
+        const end = Date.now() + 10 * 3_600_000
+        let tries = 0
+        for (; Date.now() < end; tries++) await part(a, { requests: 0, how: "silent" }, undefined, runDueAniListSync)
+        expect(tries).toBeGreaterThan(50)
+        // No more often than the account's own alarm does.
+        expect(asked() - before).toBeLessThanOrEqual(20)
+    })
+
+    // B still knows the title's entry from its last sync, and is the first to find it gone.
+    describe("an entry that is gone from AniList, but not because the reader took the title off", () => {
+        async function known(id = "t") {
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            server.otherNames.set(7, "Title t")
+            for (const media of [1, 7]) server.change(list, media, { progress: 9, status: "CURRENT" })
+            const [a, b] = await startWith(row("one", 1), row(id, 7, { title: "Title t" }))
+            for (const device of [a, b]) link(device, { syncMembership: true })
+            for (const device of [a, b]) await finish(device)
+            await converge(a, b)
+            vi.setSystemTime(Date.now() + 3_600_000)
+            return { a, b, list }
+        }
+        const statuses = (...devices: Device[]) => devices.map(d => d.manga.map(m => [m.id, m.readingStatus]))
+
+        it("removed on A and added again there from another site: B does not mark it dropped", async () => {
+            const { a, b, list } = await known()
+            await part(a, undefined, undefined, async () => {
+                await removeHere("t")
+                await vi.waitFor(() => expect(list.has(7)).toBe(false))
+                await new Promise(resolve => setImmediate(resolve))
+            })
+            await on(a, () => db.manga.put(row("again", 7, { sourceId: "other", lastReadChapterNumber: 12 })))
+            await converge(a, b)
+            await finish(b)
+            await converge(a, b)
+            const all = [
+                ["again", undefined],
+                ["one", undefined]
+            ]
+            expect(statuses(a, b)).toEqual([all, all])
+            expect(list.get(7)).toMatchObject({ progress: 12, status: "CURRENT" })
+        })
+
+        // Until the network was not asked for a while. An AniList entry goes some time after its title was removed.
+        async function idle() {
+            for (let turns = 0, asked = 0; turns < 1000; turns++) {
+                if (fetchMock.mock.calls.length > asked) turns = 0
+                asked = fetchMock.mock.calls.length
+                await new Promise(resolve => setImmediate(resolve))
+            }
+        }
+        // A step on a device and all it starts there.
+        const step = (device: Device, run: () => Promise<unknown>, { aniListDown = false } = {}) =>
+            part(device, aniListDown ? { requests: 0, how: "silent" } : undefined, undefined, async () => {
+                await run()
+                await idle()
+            })
+        // The app's own Add, which does not know the title's AniList id, and a chapter read there.
+        async function addHere(site: string) {
+            tick()
+            const mangaUrl = `https://${site}.example/manga/t`
+            const request = { type: "library:add", sourceId: site, sourceMangaId: "t", mangaUrl, title: "Title t" }
+            await libraryHandlers["library:add"]!(request as never, ctx)
+            await readHere(`${site}:manga:t`, 12)
+        }
+        const gone = (a: Device, b: Device, list: Map<number, unknown>) => {
+            const onlyOne = [["one", undefined]]
+            expect(statuses(a, b)).toEqual([onlyOne, onlyOne])
+            expect([...account.live().keys()]).toEqual(["one"])
+            expect([...list.keys()]).toEqual([1])
+        }
+
+        it.each(["hears of it at once", "is down until B has synced with AniList"])(
+            "removed on A while the account %s: it does not come back as dropped by B",
+            async how => {
+                const { a, b, list } = await known()
+                const answers = fetchMock.getMockImplementation()!
+                if (how.startsWith("is down")) {
+                    fetchMock.mockImplementation(async (input, init) =>
+                        String(input).includes("/api/sync") ? json({ error: "bad gateway" }, 502) : answers(input, init)
+                    )
+                }
+                await step(a, () => removeHere("t"))
+                vi.setSystemTime(Date.now() + 300_000)
+                await step(b, runAniListSync)
+                fetchMock.mockImplementation(answers)
+                for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                for (const device of [a, b]) await finish(device)
+                for (const device of [a, b]) await step(device, runAccountSync)
+                gone(a, b, list)
+            }
+        )
+
+        it.each([
+            ["asks the account, and does not drop it", false, []],
+            ["cannot ask the account, and drops it only until it hears of that", true, [["t", "dropped"]]]
+        ])("removed on A while a sync of B is halfway: B %s", async (_, down, dropped) => {
+            const { a, b, list } = await known()
+            const answers = fetchMock.getMockImplementation()!
+            await part(b, { requests: 99, how: "silent" }, async () => {
+                const at = Date.now()
+                account.apply([{ clientId: "t", title: "t", normalizedTitle: "t", deleted: true, clientUpdatedAt: at }])
+                list.delete(7)
+                if (down) {
+                    fetchMock.mockImplementation(async (input, init) =>
+                        String(input).includes("/api/sync") ? json({ error: "bad gateway" }, 502) : answers(input, init)
+                    )
+                }
+            })
+            fetchMock.mockImplementation(answers)
+            expect(statuses(b)).toEqual([[["one", undefined], ...dropped]])
+            await converge(b, a)
+            for (const device of [a, b]) await finish(device)
+            await converge(a, b)
+            gone(a, b, list)
+        })
+
+        // Invariant 3, for AniList too: both sides sync whenever their alarms go off, and the account can be out of
+        // reach at any time.
+        it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+            "removed on A: it is gone everywhere in the end, whoever syncs when (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const { a, b, list } = await known()
+                const answers = fetchMock.getMockImplementation()!
+                let down = false
+                fetchMock.mockImplementation(async (input, init) =>
+                    down && String(input).includes("/api/sync")
+                        ? json({ error: "bad gateway" }, 502)
+                        : answers(input, init)
+                )
+                const steps: Record<string, () => Promise<unknown>> = {
+                    "A removes it": () => step(a, () => removeHere("t")),
+                    "the account goes down": async () => (down = true),
+                    "the account is back": async () => (down = false),
+                    "account sync of A": () => step(a, runAccountSync),
+                    "account sync of B": () => step(b, runAccountSync),
+                    "AniList sync of A": () => step(a, runAniListSync),
+                    "AniList sync of B": () => step(b, runAniListSync),
+                    "AniList sync of B by its alarm": () => step(b, runDueAniListSync)
+                }
+                const order = shuffle([...Object.keys(steps), "AniList sync of B", "account sync of B"], random)
+                for (const name of order) {
+                    vi.setSystemTime(Date.now() + 60_000 * (1 + Math.floor(random() * 90)))
+                    await steps[name]!()
+                }
+                down = false
+                for (let round = 0; round < 2; round++) {
+                    for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                    for (const device of [a, b]) await finish(device)
+                }
+                for (const device of [a, b, a]) await step(device, runAccountSync)
+                gone(a, b, list)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        const there = (a: Device, b: Device, list: Map<number, unknown>, id: string) => {
+            const both = ["one", id].sort()
+            const reading = both.map(held => [held, undefined])
+            expect(statuses(a, b)).toEqual([reading, reading])
+            expect([...account.live().keys()].sort()).toEqual(both)
+            expect(list.get(7)).toMatchObject({ progress: 12, status: "CURRENT" })
+        }
+
+        it("added again on B while its entry waits on A for AniList: it stays, also when A does not know yet", async () => {
+            const { a, b, list } = await known()
+            await step(a, () => removeHere("t"), { aniListDown: true })
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(b, runAccountSync)
+            await step(b, () => addHere("other"))
+            await step(b, runAccountSync)
+            await step(b, runAniListSync)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(a, runAniListSync)
+            expect(list.has(7)).toBe(true)
+            await finish(b)
+            for (const device of [b, a, b, a]) await step(device, runAccountSync)
+            there(a, b, list, "other:manga:t")
+        })
+
+        it("removed on A and added again there, which only the account knows: B asks it before it drops the title", async () => {
+            const { a, b, list } = await known("demo:manga:t")
+            await step(a, () => removeHere("demo:manga:t"))
+            expect(list.has(7)).toBe(false)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(a, () => addHere("demo"), { aniListDown: true })
+            await step(a, runAccountSync)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(b, runAniListSync)
+            for (const device of [b, a, b, a]) await step(device, runAccountSync)
+            for (const device of [b, a]) await finish(device)
+            for (const device of [a, b, a]) await step(device, runAccountSync)
+            there(a, b, list, "demo:manga:t")
+        })
+
+        // The account and AniList can be out of reach at any time, so the entry of the removed title can still wait to go
+        // when the title is back, with or without another device having synced since.
+        it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+            "removed on A and added again there: it is no dropped title in the end, whoever syncs when (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const site = seed % 2 === 0 ? "demo" : "other"
+                const { a, b, list } = await known("demo:manga:t")
+                const answers = fetchMock.getMockImplementation()!
+                let accountDown = false
+                let aniListDown = random() < 0.5
+                fetchMock.mockImplementation(async (input, init) =>
+                    accountDown && String(input).includes("/api/sync")
+                        ? json({ error: "bad gateway" }, 502)
+                        : answers(input, init)
+                )
+                const act = (device: Device, run: () => Promise<unknown>) => () =>
+                    step(device, run, { aniListDown: aniListDown && device === a })
+                const changes = [act(a, () => removeHere("demo:manga:t")), act(a, () => addHere(site))]
+                const change = () => changes.shift()!()
+                const steps: Record<string, () => Promise<unknown>> = {
+                    "A removes it": change,
+                    "A adds it again": change,
+                    "the account goes down": async () => (accountDown = true),
+                    "the account is back": async () => (accountDown = false),
+                    "A cannot reach AniList": async () => (aniListDown = true),
+                    "A reaches AniList": async () => (aniListDown = false),
+                    "account sync of A": act(a, runAccountSync),
+                    "account sync of B": act(b, runAccountSync),
+                    "AniList sync of A": act(a, runAniListSync),
+                    "AniList sync of B": act(b, runAniListSync)
+                }
+                const order = shuffle([...Object.keys(steps), ...Object.keys(steps).slice(-4)], random)
+                for (const name of order) {
+                    vi.setSystemTime(Date.now() + 60_000 * (1 + Math.floor(random() * 90)))
+                    await steps[name]!()
+                }
+                accountDown = aniListDown = false
+                for (let round = 0; round < 2; round++) {
+                    for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                    for (const device of shuffle([a, b], random)) await finish(device)
+                }
+                for (const device of [a, b, a]) await step(device, runAccountSync)
+                there(a, b, list, `${site}:manga:t`)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        it("marked dropped, and set back to Reading on A: B does not drop it again", async () => {
+            const { a, b, list } = await known()
+            list.delete(7)
+            await finish(a)
+            await converge(a, b)
+            const dropped = [
+                ["one", undefined],
+                ["t", "dropped"]
+            ]
+            expect(statuses(a, b)).toEqual([dropped, dropped])
+
+            vi.setSystemTime(Date.now() + 3_600_000)
+            await on(a, () => titles.setReadingStatus("t", undefined))
+            await converge(a, b)
+            await finish(b)
+            await converge(a, b)
+            const back = [
+                ["one", undefined],
+                ["t", undefined]
+            ]
+            expect(statuses(a, b)).toEqual([back, back])
+            expect(list.has(7)).toBe(true)
+        })
+    })
 })
 
 // "Open in StoryHoard" pressed on both devices before either has synced, or on one that has not pulled the
@@ -3701,7 +5028,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         tick()
         await on(a, () => EDITS[field]!.clear(way.id))
         await converge(b, a)
-        expect(account.rows.get(way.id)?.[field] ?? null).toBeNull()
+        expect(account.rows.get(way.id)?.[field] || null).toBeNull()
         for (const device of [a, b]) expect(only(device)[field as keyof LibraryManga], device.name).toBeUndefined()
         await quiet(a, b)
     })
@@ -3773,9 +5100,10 @@ describe("a title added on a device that has not pulled it yet", () => {
             fetchMock.mockImplementation(online)
         }
     }
+    // The account holds a cleared note as an empty text.
     const everywhere = (field: string, id: string, ...devices: Device[]) => [
         ...devices.map(device => device.manga.find(m => m.id === id)?.[field as keyof LibraryManga]),
-        account.rows.get(id)?.[field] ?? undefined
+        (field === "notes" ? account.rows.get(id)?.[field] || null : account.rows.get(id)?.[field]) ?? undefined
     ]
 
     it("a rating set on a title whose first push failed survives another device adding the title", async () => {
@@ -4287,8 +5615,7 @@ describe("a title added on a device that has not pulled it yet", () => {
 
     it("a title A found a site for after B added it without one stays checked on A", () => staysChecked("A"))
 
-    // Open, and not about empty fields: the add with no site carries the flag, B keeps its own site but takes the flag.
-    it.fails("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
+    it("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
 
     // B's row reaches the account between A's pull and A's push.
     async function bArrivesDuringAPush(b: Partial<LibraryManga>, rateOnA: boolean) {
@@ -4540,6 +5867,40 @@ describe("a title added on a device that has not pulled it yet", () => {
         for (const device of [a, b]) expect(only(device), device.name).toMatchObject(expected)
         await quiet(a, b)
     })
+
+    // A page shows the tags it read a while ago and sends only the change, so what a sync brought since stays.
+    it.each(SHUFFLES)(
+        "tags added and taken away on pages read earlier all count, in any order (seed %i)",
+        async seed => {
+            const random = rng(seed)
+            const [a, b] = await startWith(title("t", { categories: ["old"] }))
+            const tags = ["old"]
+            for (let n = 0; n < 8; n++) {
+                const [device, other] = random() < 0.5 ? [a, b] : [b, a]
+                await sync(device)
+                const gone = random() < 0.3 ? tags[Math.floor(random() * tags.length)] : undefined
+                if (gone) tags.splice(tags.indexOf(gone), 1)
+                else tags.push(`tag ${n}`)
+                tick()
+                await on(device, () =>
+                    libraryHandlers["library:categories"]!(
+                        {
+                            type: "library:categories",
+                            mangaId: "t",
+                            ...(gone ? { remove: [gone] } : { add: [`tag ${n}`] })
+                        },
+                        ctx
+                    )
+                )
+                await sync(device)
+                if (random() < 0.4) await sync(other)
+            }
+            await converge(a, b)
+            const expected = tags.length > 0 ? tags : undefined
+            expect(everywhere("categories", "t", a, b)).toEqual([expected, expected, expected])
+            await quiet(a, b)
+        }
+    )
 })
 
 // Both devices look for covers by themselves, on visits and in the cover pass, and what each finds is synced. A cover
@@ -6532,6 +7893,24 @@ describe("one series on two sites, on a device with this version and one that st
             expect(manga.find(row => row.id === "here")!.title).toBe("Sword World Online")
         }
     })
+
+    it.each(["A", "B"])("nor when both devices had it from the page, given back on %s", async on_ => {
+        const [a, b] = await startWith(unnamed())
+        for (const device of [a, b]) await on(device, () => nameHere())
+        await converge(a, b)
+        await on(a, cutThere)
+        await converge(a, b)
+        for (const device of [a, b]) expect(names(device)).toEqual(["Sword World", "Sword World"])
+        await on(on_ === "A" ? a : b, () => {
+            tick()
+            const name = { title: "Sword World Online", normalizedTitle: "sword world online" }
+            return titles.setSeriesDetails("here", { name })
+        })
+        await converge(a, b)
+        for (const { manga } of [a, b]) {
+            expect(manga.find(row => row.id === "here")!.title).toBe("Sword World Online")
+        }
+    })
 })
 
 describe("Caught up on a title one device read past the newest listed chapter", () => {
@@ -6613,6 +7992,260 @@ describe("Caught up on a title one device read past the newest listed chapter", 
             expect(both(a, b).map(number => number ?? null)).toEqual([to, to, to])
             for (const device of [a, b]) {
                 expect(device.manga[0]!.readingStatus ?? null).toBeNull()
+                await settled(device)
+            }
+        }
+    )
+})
+
+describe("a site's list that ends below the chapter one device read", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const chapter = (n: number) => ({
+        id: `demo:chapter:m:${n}`,
+        mangaId: id,
+        sourceId: "demo",
+        title: `Ch.${n}`,
+        url: `${series}/chapter-${n}`,
+        sortKey: n
+    })
+    it.each([false, true].flatMap(isNew => SEEDS.map(seed => ({ isNew, seed }))))(
+        "leaves both at what was read, and announces only a chapter after it: $isNew (seed $seed)",
+        async ({ isNew, seed }) => {
+            const [a, b] = await startWith(
+                title(id, { sourceMangaId: "m", mangaUrl: series, lastReadChapterNumber: 10, lastReadAt: 1 })
+            )
+            for (const device of [a, b])
+                await on(device, async () => {
+                    await db.chapters.put(chapter(10))
+                    await db.manga.update(id, { lastReadChapterId: chapter(10).id })
+                })
+            let end = 3
+            const announced = new Map<Device, number[]>([
+                [a, []],
+                [b, []]
+            ])
+            const check = (device: Device) =>
+                on(device, async () => {
+                    tick()
+                    const result = await applyUpdateCheckResult({
+                        mangaId: id,
+                        chapters: [chapter(end)],
+                        latest: chapter(end),
+                        previousLatestChapterId: undefined,
+                        previousLatestChapterNumber: undefined,
+                        profileListed: true
+                    })
+                    if (result.advanced) announced.get(device)!.push(end)
+                    expect(result.stoppedShort).toBe(end === 3)
+                })
+            const read = () =>
+                on(a, () => {
+                    tick()
+                    const { url } = chapter(12)
+                    return trackExternalChapter({
+                        ...{ url, sourceId: "demo", number: 12, createIfMissing: false },
+                        mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                    })
+                })
+            const steps = [read, () => check(a), () => check(b), () => sync(a), () => sync(b), () => check(b)]
+            for (const step of shuffle(steps, rng(seed))) await step()
+            await converge(a, b)
+            if (isNew) {
+                end = 13
+                for (const step of shuffle([() => check(a), () => sync(a), () => check(b), () => sync(b)], rng(seed)))
+                    await step()
+                await converge(a, b)
+            }
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+                expect(row).toMatchObject({ lastReadChapterNumber: 12, latestChapterNumber: isNew ? 13 : 12 })
+                expect(row?.latestResetAt ?? undefined).toBeUndefined()
+                expect(row?.progressResetAt ?? undefined).toBeUndefined()
+            }
+            const told = [...announced.values()]
+            expect(told.every(ends => ends.length <= 1 && ends.every(n => n === 13))).toBe(true)
+            expect(told.flat().length > 0).toBe(isNew)
+            for (const device of [a, b]) await settled(device)
+        }
+    )
+})
+
+// The other device got the reading from the account and holds no row of the chapter, so its own check starts the title at
+// the end of the cut list.
+describe("a cut list that the device without the read chapter checks first", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const chapter = (n: number) => ({
+        ...{ id: `demo:chapter:m:${n}`, mangaId: id, sourceId: "demo" },
+        ...{ title: `Ch.${n}`, url: `${series}/chapter-${n}`, sortKey: n }
+    })
+    it.each(SEEDS)("leaves both at the chapter that was read (seed %s)", async seed => {
+        const [a, b] = await startWith(
+            title(id, { sourceMangaId: "m", mangaUrl: series, lastReadChapterNumber: 12, lastReadAt: 1 })
+        )
+        await on(a, async () => {
+            await db.chapters.put(chapter(12))
+            await db.manga.update(id, { lastReadChapterId: chapter(12).id })
+        })
+        const told: number[] = []
+        const check = (device: Device, end = 3) =>
+            on(device, async () => {
+                tick()
+                const { advanced } = await applyUpdateCheckResult({
+                    ...{ mangaId: id, chapters: [chapter(end)], latest: chapter(end), profileListed: true },
+                    ...{ previousLatestChapterId: undefined, previousLatestChapterNumber: undefined }
+                })
+                if (advanced) told.push(end)
+            })
+        await check(b)
+        await sync(b)
+        const steps = [() => sync(a), () => check(a), () => check(b), () => sync(b), () => sync(a)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await sync(a)
+        await check(a)
+        await converge(a, b)
+        const everywhere = () => [a.manga[0], b.manga[0], account.rows.get(id)]
+        for (const row of everywhere()) {
+            expect(row).toMatchObject({ latestChapterNumber: 12, lastReadChapterNumber: 12 })
+            expect(row?.latestResetAt ?? undefined).toBeUndefined()
+        }
+        for (const device of [a, b]) await check(device)
+        await converge(a, b)
+        for (const row of everywhere()) expect(row).toMatchObject({ latestChapterNumber: 12 })
+        expect(told).toEqual([])
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
+describe("a latest chapter the reader takes back to the site's number on one device", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const chapter = (n: number) => ({
+        ...{ id: `demo:chapter:m:${n}`, mangaId: id, sourceId: "demo" },
+        ...{ title: `Ch.${n}`, url: `${series}/chapter-${n}`, sortKey: n }
+    })
+    it.each(SEEDS)("is taken back on both, whatever they do meanwhile (seed %s)", async seed => {
+        const [a, b] = await startWith(
+            title(id, {
+                ...{ sourceMangaId: "m", mangaUrl: series, sourceUrl: chapter(110).url, latestChapterNumber: 110 },
+                ...{ lastReadChapterNumber: 11, lastReadAt: 1 }
+            })
+        )
+        for (const device of [a, b])
+            await on(device, async () => {
+                await db.chapters.bulkPut([11, 12, 110].map(chapter))
+                await db.manga.update(id, { lastReadChapterId: chapter(11).id, latestChapterId: chapter(110).id })
+            })
+        const told: number[] = []
+        const check = (device: Device, end = 12) =>
+            on(device, async () => {
+                tick()
+                const result = await applyUpdateCheckResult({
+                    ...{ mangaId: id, chapters: [chapter(11), chapter(12), chapter(end)], latest: chapter(end) },
+                    ...{ previousLatestChapterId: undefined, previousLatestChapterNumber: undefined },
+                    profileListed: true
+                })
+                if (result.advanced) told.push(end)
+            })
+        const read = (device: Device) =>
+            on(device, () => {
+                tick()
+                return trackExternalChapter({
+                    ...{ url: chapter(12).url, sourceId: "demo", number: 12, createIfMissing: false },
+                    mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                })
+            })
+        const steps = [
+            () => (tick(), on(a, () => useListedLatest(id, 12))),
+            ...[() => read(b), () => on(b, () => rateHere(id, 4)), () => check(a), () => check(b)],
+            ...[() => sync(a), () => sync(b), () => sync(a)]
+        ]
+        for (const step of shuffle<() => Promise<unknown>>(steps, rng(seed))) await step()
+        await converge(a, b)
+        const everywhere = () => [a.manga[0], b.manga[0], account.rows.get(id)]
+        for (const row of everywhere())
+            expect(row).toMatchObject({ latestChapterNumber: 12, lastReadChapterNumber: 12, rating: 4 })
+        expect(told).toEqual([])
+        for (const device of [a, b]) await check(device, 13)
+        await converge(a, b)
+        for (const row of everywhere())
+            expect(row).toMatchObject({ latestChapterNumber: 13, lastReadChapterNumber: 12 })
+        expect(told).toEqual([13, 13])
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
+describe("a chapter the site links as 10, 010 and 10.0, on two devices", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const chapter = (written: string) => ({
+        id: `demo:chapter:m:${written}`,
+        mangaId: id,
+        sourceId: "demo",
+        title: `Ch.${written}`,
+        url: `${series}/chapter-${written}`,
+        sortKey: Number(written)
+    })
+    it.each(["10", "010", "10.0"].flatMap(now => SEEDS.map(seed => ({ now, seed }))))(
+        "is one read chapter on both, listed as $now (seed $seed)",
+        async ({ now, seed }) => {
+            const [a, b] = await startWith(
+                title(id, {
+                    ...{ sourceMangaId: "m", mangaUrl: series, latestChapterNumber: 10 },
+                    ...{ lastReadChapterNumber: 9, lastReadAt: 1 }
+                })
+            )
+            // As an older release stored them, each read on one of the devices.
+            for (const [device, read] of [
+                [a, "010"],
+                [b, "10.0"]
+            ] as const)
+                await on(device, async () => {
+                    await db.chapters.bulkPut(["9", "10", "010", "10.0"].map(chapter))
+                    const mark = { mangaId: id, chapterId: chapter(read).id }
+                    await db.progress.put({ ...mark, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 5 })
+                    await db.historyEvents.add({ ...mark, type: "completed", occurredAt: 5 })
+                    await db.manga.update(id, { lastReadChapterId: mark.chapterId, latestChapterId: mark.chapterId })
+                })
+            const check = (device: Device) =>
+                on(device, async () => {
+                    tick()
+                    const result = await applyUpdateCheckResult({
+                        mangaId: id,
+                        chapters: ["9", now].map(chapter),
+                        latest: chapter(now),
+                        previousLatestChapterId: undefined,
+                        previousLatestChapterNumber: 10,
+                        profileListed: true
+                    })
+                    expect(result).toMatchObject({ advanced: false, stoppedShort: false })
+                })
+            const visit = (device: Device, written: string) =>
+                on(device, () => {
+                    tick()
+                    return trackExternalChapter({
+                        ...{ url: chapter(written).url, sourceId: "demo", number: 10, createIfMissing: false },
+                        mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                    })
+                })
+            const steps = [
+                ...[() => check(a), () => check(b), () => visit(a, "10.0"), () => visit(b, "010")],
+                ...[() => sync(a), () => sync(b), () => sync(a)]
+            ]
+            for (const step of shuffle(steps, rng(seed))) await step()
+            for (const device of [a, b]) await check(device)
+            await converge(a, b)
+            for (const row of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+                expect(row).toMatchObject({ lastReadChapterNumber: 10, latestChapterNumber: 10 })
+                expect(row?.latestResetAt ?? row?.progressResetAt ?? undefined).toBeUndefined()
+            }
+            for (const device of [a, b]) {
+                const { chapters, progress, historyEvents } = device.reading as Record<string, any[]>
+                expect(chapters!.map(row => row.sortKey).toSorted((x, y) => x - y)).toEqual([9, 10])
+                const ten = chapters!.find(row => row.sortKey === 10).id
+                expect(progress!.map(row => [row.chapterId, row.completed])).toEqual([[ten, true]])
+                expect(new Set(historyEvents!.map(event => event.chapterId))).toEqual(new Set([ten]))
+                expect(device.manga[0]!.lastReadChapterId).toBe(ten)
                 await settled(device)
             }
         }

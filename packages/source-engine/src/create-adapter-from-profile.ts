@@ -10,6 +10,7 @@ import {
     OPAQUE_ID_MIN,
     SourceError,
     UNNUMBERED_SORT_KEY,
+    chapterNumberKey,
     isPlainerAddress,
     createOriginAllowlist,
     halvesByEnding,
@@ -146,6 +147,12 @@ function firstCapture(pattern: string, html: string, named?: string): string | u
     if (named && m.groups?.[named] !== undefined) return m.groups[named]
     return m[1]
 }
+
+// Item patterns take either quote for the end of an address, so an apostrophe in one ("the-hero's-tale") is kept out of
+// their way under a character no address has.
+const APOSTROPHE = "\u0001"
+const hidingApostrophes = (html: string): string =>
+    html.replace(/\bhref\s*=\s*"[^"<>]*"/gi, link => link.replace(/'|&(?:#0*39|#x0*27|apos);/gi, APOSTROPHE))
 
 function* globalMatches(pattern: string, html: string): Generator<RegExpExecArray> {
     const re = new RegExp(pattern, new RegExp(pattern).flags.includes("g") ? undefined : "g")
@@ -364,19 +371,20 @@ export function createAdapterFromProfile(
         // ("Read first", "Latest") are skipped.
         const itemPattern = (textNumbered ? (list.itemTextPattern ?? list.itemPattern) : list.itemPattern).replaceAll(
             "{slug}",
-            () => slugPattern(slug)
+            () => slugPattern(slug).replaceAll("'", `['${APOSTROPHE}]`)
         )
         const chapters: SourceChapter[] = []
-        const items: RegExpExecArray[] = []
-        for (const m of globalMatches(itemPattern, html)) {
-            if (items.push(m) === MAX_ITEMS_PER_PAGE) break
+        const items: { m: RegExpExecArray; chapterUrl: string }[] = []
+        const page = hidingApostrophes(html)
+        for (const m of globalMatches(itemPattern, page)) {
+            const chapterUrl = m.groups?.chapterUrl?.replaceAll(APOSTROPHE, "'") ?? ""
+            if (items.push({ m, chapterUrl }) === MAX_ITEMS_PER_PAGE) break
         }
-        const halfOf = halvesByEnding(items.map(m => m.groups?.chapterUrl ?? ""))
+        const halfOf = halvesByEnding(items.map(({ chapterUrl }) => chapterUrl))
         // One address is one chapter: a picture or "Latest" can link to it too, and only another link name it a half.
         const halfAt = new Map<string, string>()
         const pageOf = (url: string) => url.replace(/\/$/, "")
-        const links = items.flatMap((m, i) => {
-            const chapterUrl = m.groups?.chapterUrl
+        const links = items.flatMap(({ m, chapterUrl }, i) => {
             const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
             if (!ownUrl) return []
             const read = textNumbered
@@ -385,8 +393,8 @@ export function createAdapterFromProfile(
             if (!read) return []
             if (!textNumbered) {
                 const start = m.index + m[0].length
-                const end = Math.min(items[i + 1]?.index ?? html.length, start + MAX_LINK_TEXT)
-                const words = LINK_TEXT.exec(html.slice(start, end))?.[1] ?? ""
+                const end = Math.min(items[i + 1]?.m.index ?? page.length, start + MAX_LINK_TEXT)
+                const words = LINK_TEXT.exec(page.slice(start, end))?.[1] ?? ""
                 const label = decodeHtmlEntities(words.replace(TAGS_AND_SPACES, " "))
                 const half = halfOf(ownUrl, Number(read)) ?? halfNamedBy?.(label, ownUrl, Number(read))
                 if (half !== undefined) halfAt.set(pageOf(ownUrl), String(half))
@@ -395,7 +403,7 @@ export function createAdapterFromProfile(
         })
         for (const { m, ownUrl, read } of links) {
             const numStr = halfAt.get(pageOf(ownUrl)) ?? read
-            const listed = seen.get(numStr)
+            const listed = seen.get(chapterNumberKey(numStr))
             const isOwnForm =
                 listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)
             if (listed && (textNumbered || !(isOwnForm || isPlainerAddress(ownUrl, listed.url, listed.sortKey))))
@@ -415,7 +423,7 @@ export function createAdapterFromProfile(
                 Object.assign(listed, chapter)
                 continue
             }
-            seen.set(numStr, chapter)
+            seen.set(chapterNumberKey(numStr), chapter)
             chapters.push(chapter)
         }
         return chapters
@@ -467,8 +475,8 @@ export function createAdapterFromProfile(
             const url = linkTarget(m[1], pageUrl)
             if (!url || !chapterPath?.test(url.pathname)) continue
             const numStr = chapterNumberFromText(m[2])
-            if (!numStr || seen.has(numStr)) continue
-            seen.add(numStr)
+            if (!numStr || seen.has(chapterNumberKey(numStr))) continue
+            seen.add(chapterNumberKey(numStr))
             chapters.push({
                 id: `${profile.id}:chapter:${scope.slug}:${numStr}`,
                 mangaId: scope.parentId,
@@ -634,7 +642,8 @@ export function createAdapterFromProfile(
                     if (pages && error instanceof SourceError && error.code === "request-limit") break
                     throw error
                 }
-                pages += html
+                // Closed, so a page that ends inside a link takes no words from the next one.
+                pages += `${html}</a>`
                 // Stop once a page yields no new chapters (end of pagination).
                 if (pagination && extractChaptersFromHtml(html, scope, seenNums).length === 0) break
             }

@@ -95,7 +95,18 @@ const MEDIA_FIELDS = `
 // search popover with them). It is abandoned after this long.
 export const ANILIST_TIMEOUT_MS = 10_000
 
-function query<T>(gql: string, variables: Record<string, unknown>): Promise<T | null> {
+// The error for a request AniList refused, with how long it asks to be left alone after too many (it says seconds).
+export function aniListRefusal(res: Response, why?: string): Error {
+    const error = new Error(`AniList API ${res.status}${why ? `: ${why}` : ""}`)
+    const seconds = Number(res.headers?.get("Retry-After"))
+    return seconds > 0 ? Object.assign(error, { retryAfterMs: seconds * 1000 }) : error
+}
+
+function query<T>(
+    gql: string,
+    variables: Record<string, unknown>,
+    onRefusal?: (error: Error) => void
+): Promise<T | null> {
     return rateLimited(async () => {
         const res = await fetch(ANILIST_GRAPHQL, {
             method: "POST",
@@ -104,7 +115,10 @@ function query<T>(gql: string, variables: Record<string, unknown>): Promise<T | 
             credentials: "omit",
             signal: AbortSignal.timeout(ANILIST_TIMEOUT_MS)
         })
-        if (!res.ok) return null
+        if (!res.ok) {
+            onRefusal?.(aniListRefusal(res))
+            return null
+        }
         const json = (await res.json()) as { data?: T }
         return json.data ?? null
     })
@@ -116,7 +130,7 @@ export function aniListQuery<T>(gql: string, variables: Record<string, unknown>)
 }
 
 // All the names a result goes by.
-function namesOf(media: AniListMedia): string[] {
+function namesOf(media: Pick<AniListMedia, "title" | "synonyms">): string[] {
     return [media.title?.english, media.title?.romaji, media.title?.native, ...(media.synonyms ?? [])].filter(
         (name): name is string => typeof name === "string" && name.trim().length > 0
     )
@@ -156,16 +170,20 @@ export async function findOtherNames(term: string): Promise<string[]> {
 const nameKey = (name: string): string =>
     normalizeTitle(name.normalize("NFKD").replace(/\p{M}/gu, "")).replace(/[^\p{L}\p{N}]+/gu, "")
 
+// Tells whether a title is one of the names of the series.
+export function namedLike(media: Pick<AniListMedia, "title" | "synonyms">): (title: string) => boolean {
+    const names = new Set(namesOf(media).map(nameKey).filter(Boolean))
+    return title => names.has(nameKey(title))
+}
+
 // The result that really is the title searched for, or undefined. AniList's search is fuzzy and answers a
 // title it does not hold with whichever series it ranks first, which put another series' cover, genres and
 // AniList id on the title. A result counts only when one of its names is the title: a parent series or a
 // spin-off sharing its first words is a different entry, and linking it would send progress to the wrong
 // AniList entry. Comics win over novels of the same name, then the most read. Pure, exported for tests.
 export function namedMatch(results: readonly AniListMedia[], term: string): AniListMedia | undefined {
-    const wanted = nameKey(term)
-    if (!wanted) return undefined
     return results
-        .filter(media => namesOf(media).some(name => nameKey(name) === wanted))
+        .filter(media => namedLike(media)(term))
         .sort(
             (a, b) =>
                 Number(a.format === "NOVEL") - Number(b.format === "NOVEL") || (b.popularity ?? 0) - (a.popularity ?? 0)
@@ -179,19 +197,21 @@ export function namedMatch(results: readonly AniListMedia[], term: string): AniL
 export const anilistProvider: MetadataProvider = {
     name: "anilist",
 
-    async resolve(q: MetadataQuery, onFailure?: () => void): Promise<MetadataResult | null> {
+    async resolve(q: MetadataQuery, onFailure?: (error?: unknown) => void): Promise<MetadataResult | null> {
         const title = q.title.trim()
         if (!title) return null
+        let failure: unknown = new Error("AniList: empty response")
         try {
             const data = await query<{ Page: { media: AniListMedia[] } | null }>(
                 `query ($search: String) { Page(perPage: 10) { media(search: $search, type: MANGA) { ${MEDIA_FIELDS} popularity } } }`,
-                { search: title }
+                { search: title },
+                error => (failure = error)
             )
-            if (!data?.Page) onFailure?.()
+            if (!data?.Page) onFailure?.(failure)
             const match = namedMatch(data?.Page?.media ?? [], title)
             return match ? mapAniListMedia(match) : null
-        } catch {
-            onFailure?.()
+        } catch (error) {
+            onFailure?.(error)
             return null
         }
     },

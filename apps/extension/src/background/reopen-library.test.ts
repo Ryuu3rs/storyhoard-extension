@@ -9,8 +9,9 @@ const LIBRARY = "all-mangas-reader"
 const PROTECTED = "storyhoard-protected"
 const nativeOpen = indexedDB.open.bind(indexedDB)
 let broken = false
+let brokenOnly: string | undefined
 const open = vi.spyOn(indexedDB, "open").mockImplementation((name, version) => {
-    if (!broken) return nativeOpen(name, version)
+    if (!broken && name !== brokenOnly) return nativeOpen(name, version)
     const error = new DOMException("Internal error opening backing store for indexedDB.open.", "UnknownError")
     const request = { onerror: (_event: unknown) => {}, error }
     const event = { target: request, preventDefault: () => {}, stopPropagation: () => {} }
@@ -45,6 +46,7 @@ const titles = () => worker.db.manga.toCollection().primaryKeys()
 
 beforeEach(async () => {
     broken = false
+    brokenOnly = undefined
     vi.stubGlobal("browser", { storage: { local: { get: async () => ({}), remove: async () => undefined } } })
     vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.spyOn(console, "error").mockImplementation(() => {})
@@ -118,6 +120,25 @@ describe("trying again after the library failed to open", () => {
         await worker.reopenLibrary()
         expect(worker.db.backendDB()).toBe(connection)
         expect(opens(LIBRARY)).toBe(1)
+    })
+
+    it("has the accounts back when only the library opened at the click, and asks the disk once for many reads", async () => {
+        await failFirstOpen()
+        brokenOnly = PROTECTED
+        broken = false
+        await worker.reopenLibrary()
+        expect(await titles()).toHaveLength(2)
+        await expect(worker.getProtected("account")).rejects.toThrow("backing store")
+
+        brokenOnly = undefined
+        vi.clearAllMocks()
+        const reads = ["account", "syncConfig", "account"] as const
+        expect(await Promise.all(reads.map(key => worker.getProtected(key)))).toEqual([
+            { token: "kept" },
+            undefined,
+            { token: "kept" }
+        ])
+        expect([opens(LIBRARY), opens(PROTECTED)]).toEqual([0, 1])
     })
 
     it("registers the added sites again before anything else is answered", async () => {

@@ -183,6 +183,17 @@ describe("source:add-from-tab", () => {
         expect(probeSourceMock.mock.calls[0]![2]).toEqual({ seriesUrl: "https://reader.example/manga/demo-title" })
     })
 
+    it("cuts the name of a site that calls itself a whole sentence", async () => {
+        const ogSiteName = `Example Reader - ${"read everything for free ".repeat(40)}`
+        captureTabSignalsMock.mockResolvedValue({ ...signals, ogSiteName })
+
+        const { name } = (await addSourceFromTab({ url: CHAPTER_URL, tabId: 7 })) as { name: string }
+
+        expect(name).toMatch(/^Example Reader - read everything/)
+        expect(name.length).toBeLessThanOrEqual(60)
+        expect(sourceRegistry.get(PROFILE_ID)?.manifest.name).toBe(name)
+    })
+
     it("forgets what the site answered about covers before", async () => {
         vi.stubGlobal("browser", { ...browser, storage: fakeBrowser.storage })
         await updateCoverLookups(({ answers, sources }) => {
@@ -519,6 +530,19 @@ describe("source:add-from-tab live check", () => {
         expect(permissions.remove).toHaveBeenCalled()
     })
 
+    it("says that the page of the title is missing, not that the site blocks anything", async () => {
+        probeSourceMock.mockResolvedValue({
+            ok: false,
+            stages: [{ stage: "series", ok: false, detail: "Request failed with status 404" }],
+            profile: {}
+        })
+
+        const result = await addSourceFromTab({ url: CHAPTER_URL, tabId: 7 })
+
+        expect(result).toMatchObject({ ok: false, reason: "unverified" })
+        expect((result as { message: string }).message).toContain("has no page for this title")
+    })
+
     it("says the title page could not be opened when neither route reads it", async () => {
         probeSourceMock.mockResolvedValue({
             ok: false,
@@ -651,6 +675,43 @@ describe("upgrading a tracking-only seeded stand-in", () => {
         expect(isTrackingOnlySource(SEED_ID)).toBe(false)
         expect(sourceRegistry.get(SEED_ID)).toBeDefined()
         expect(await db.archProfiles.count()).toBe(1)
+    })
+
+    // Two popups on the site: the first one's page cannot be read, the second gives the site its list meanwhile.
+    async function upgradeWhileAnotherFails(onceWorked: () => Promise<unknown>): Promise<boolean> {
+        const origins = ["https://seed.example/*"]
+        await installSeed()
+        await permissions.request({ origins })
+        probeSourceMock.mockImplementation(async (profile: SiteProfile) => ({
+            ok: true,
+            effectiveOrigin: profile.origin,
+            originCorrected: false,
+            profile,
+            stages: [{ stage: "chapters", ok: true, detail: "2 chapter(s)" }],
+            chapters: [1, 2].map(n => ({ url: `https://seed.example/manga/demo-title/chapter-${n}`, sortKey: n }))
+        }))
+        let unreadable!: () => void
+        captureTabSignalsMock.mockReturnValueOnce(new Promise(resolve => (unreadable = () => resolve(undefined))))
+        const failing = addSourceFromTab({ url: SEED_CHAPTER_URL, tabId: 7, grantedOrigins: origins })
+        await vi.waitFor(() => expect(captureTabSignalsMock).toHaveBeenCalled())
+        expect(await addSourceFromTab({ url: SEED_CHAPTER_URL, tabId: 7 })).toMatchObject({ ok: true, upgraded: true })
+        await onceWorked()
+        unreadable()
+        expect(await failing).toMatchObject({ ok: false, reason: "unreadable" })
+        return permissions.contains({ origins })
+    }
+
+    it("keeps its access when another popup, the one that was given it, fails afterwards", async () => {
+        expect(await upgradeWhileAnotherFails(async () => undefined)).toBe(true)
+    })
+
+    it("does not keep the access of a failed upgrade when the site was seen without its list again since", async () => {
+        const again = async () => {
+            await putArchProfile(SEED_ID, seedProfile(), "seed")
+            registerProfile(seedProfile())
+            expect(await detectSource({ url: SEED_CHAPTER_URL, tabId: 7 })).toMatchObject({ upgrade: true })
+        }
+        expect(await upgradeWhileAnotherFails(again)).toBe(false)
     })
 
     it("never replaces a user-added profile, even one without a chapter list", async () => {

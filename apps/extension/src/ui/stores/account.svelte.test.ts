@@ -114,7 +114,7 @@ describe("account store", () => {
     it("asks for the data permission before linking, then clears the pasted token", async () => {
         const store = await freshStore()
         store.linkToken = "  device-token  "
-        sendRuntimeMessage.mockResolvedValue(linked({ name: "Kai" }))
+        sendRuntimeMessage.mockResolvedValue(linked({ name: "Kai", lastSyncAt: 1 }))
 
         await store.link()
 
@@ -246,6 +246,30 @@ describe("account store", () => {
         expect(store.busy).toBe(false)
     })
 
+    it("names what the account refused, each once", async () => {
+        const store = await freshStore()
+        store.profile = linked()
+        expect(store.notTaken).toBe("")
+        const long = "x".repeat(301)
+        store.profile = linked({
+            notTaken: [
+                { title: "Harbor", field: "notes" },
+                { title: long, field: "title" },
+                { title: long, field: "normalizedTitle" }
+            ]
+        })
+        expect(store.notTaken).toBe(
+            `Only on this device, because your account finds it too long or not valid: the note of "Harbor", the name of "${"x".repeat(60)}...".`
+        )
+    })
+
+    it("cuts a refused name between characters and counts the values it does not name", async () => {
+        const store = await freshStore()
+        const title = `${"n".repeat(59)}\u{1F600} and more`
+        store.profile = linked({ notTaken: [{ title, field: "notes" }], notTakenMore: 5 })
+        expect(store.notTaken).toMatch(/: the note of "n{59}\u{1F600}\.\.\." and 5 more\.$/u)
+    })
+
     it("unlinks only when confirmed", async () => {
         const store = await freshStore()
         store.profile = linked()
@@ -258,6 +282,16 @@ describe("account store", () => {
         await store.unlink()
         expect(store.linked).toBe(false)
         expect(store.message).toBe("Unlinked.")
+    })
+
+    it("stays linked and says so when the unlink failed", async () => {
+        const store = await freshStore()
+        store.profile = linked()
+        sendRuntimeMessage.mockRejectedValue(new Error("QuotaExceededError: full"))
+        vi.spyOn(console, "warn").mockImplementation(() => {})
+        await store.unlink()
+        expect(store.linked).toBe(true)
+        expect(store.message).toBe("This device could not be unlinked. Try again in a moment.")
     })
 
     it("shows the wallet balance only while linked", async () => {

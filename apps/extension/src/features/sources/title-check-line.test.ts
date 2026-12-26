@@ -28,6 +28,9 @@ describe("titleCheckLine", () => {
         expect(line({ errors: [{ ...row, cause: "http-404" }] })).toBe("Last check failed: Page gone")
         expect(line({ errors: [row] })).toBe("Last check failed: Page gone")
         expect(line({ errors: [{ ...row, cause: "timeout" }] })).toBe("Last check failed: Site too slow")
+        const inTrouble = { ...row, message: "Request failed with status 503" }
+        for (const error of [inTrouble, { ...inTrouble, cause: "http-503" }])
+            expect(line({ errors: [error] })).toBe("Last check failed: Site had a problem")
         expect(line({ failedTitleIds: { "site-a": ["a"] } })).toBe("Last check failed")
     })
 

@@ -8,8 +8,6 @@
 
 import type { ChapterRecord } from "@amr/contracts"
 import {
-    ADDRESS_DECIMAL,
-    addressDecimalText,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
     halvesByEnding,
@@ -20,11 +18,18 @@ import {
     type SourceAdapter,
     type SourcePageMatch
 } from "@amr/source-sdk"
-import { db, trackTitles } from "../../core/db/database"
-import { dropRenumberedRows, foldVisitRows, partsFiledWhole, underTheirHalves } from "../../core/repositories/chapters"
-import { halfNamedBy } from "../../core/chapter-number"
-import { MAX_GAP, isVisitRow } from "../../core/chapter-urls"
-import { notifyNewChapters } from "../updates"
+import { db, trackTitles, type LibraryManga } from "../../core/db/database"
+import { compareListEnd, isTakenAway, lastListEnd, takeListEnd } from "../../core/repositories/titles"
+import {
+    CHAPTER_TABLES,
+    dropRenumberedRows,
+    foldVisitRows,
+    partsFiledWhole,
+    underTheirHalves
+} from "../../core/repositories/chapters"
+import { chapterNumberInAddress, halfNamedBy } from "../../core/chapter-number"
+import { MAX_GAP, chapterPage, isVisitRow } from "../../core/chapter-urls"
+import { tellOf } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
 
 export const MAX_OBSERVED_ITEMS = 2000
@@ -34,29 +39,6 @@ const MAX_TITLE_LENGTH = 120
 export const MIN_SUPPORTING_RUN = 3
 
 export type ObservedItem = { url: string; text: string }
-
-// "/chapter-12", "/ch/12.5", "/chapter-10-5", "/issue-9", "?chapter=7": a number the URL itself spells out.
-// It wins over the visible text, which the page can set to anything, and agrees with how a visit to the
-// same address is numbered. It reads what the detected matcher reads (the same keywords and the same decimal
-// rule), so a visit and a list give one chapter the same number.
-// The scan takes the LAST keyword match, because the chapter segment sits at the end of the address while a
-// slug ("catch-22") or an ancestor directory ("/ch-5/..") can carry an earlier keyword-plus-digit that is
-// not the chapter number. A detected page threads its own position-anchored reader instead (see numberOf).
-const URL_NUMBER = new RegExp(
-    String.raw`(?:chapter|chap|ch|episode|ep|issue)[-_./=]*(\d{1,6}${ADDRESS_DECIMAL})(?:[/?#&_.-]|$)`,
-    "gi"
-)
-
-function numberInUrl(url: URL): number | undefined {
-    const haystack = url.pathname + url.search
-    let last: string | undefined
-    URL_NUMBER.lastIndex = 0
-    for (let matched = URL_NUMBER.exec(haystack); matched !== null; matched = URL_NUMBER.exec(haystack)) {
-        last = matched[1]
-        if (matched.index === URL_NUMBER.lastIndex) URL_NUMBER.lastIndex += 1
-    }
-    return last === undefined ? undefined : Number(addressDecimalText(last))
-}
 
 function usableNumber(value: number | undefined): value is number {
     return value !== undefined && Number.isFinite(value) && value >= 0 && value < OPAQUE_ID_MIN
@@ -70,8 +52,8 @@ export type ObservedListTarget = {
     language?: string | undefined
     match: (url: URL) => SourcePageMatch
     ownerOf?: ((url: URL) => string | undefined) | undefined
-    // A position-anchored number reader, when the target has one (the source itself, or a detected page derived from
-    // the chapter URL shape). Preferred over the generic last-keyword scan, so the list agrees with the visit exactly.
+    // The number an address spells out as the source itself or the shape of the detected page reads it, else as a visit
+    // does. It wins over the visible text, which the page can set to anything.
     numberOf?: ((url: URL) => number | undefined) | undefined
     allowedOrigins: readonly string[]
 }
@@ -82,7 +64,7 @@ export function observedTargetOf(source: SourceAdapter, allowedOrigins: readonly
         language: source.manifest.languages[0],
         match: url => source.match(url),
         ownerOf: url => source.parseMangaUrl?.(url)?.sourceMangaId,
-        numberOf: url => source.chapterNumberOf?.(url) ?? numberInUrl(url),
+        numberOf: url => source.chapterNumberOf?.(url) ?? chapterNumberInAddress(url),
         allowedOrigins
     }
 }
@@ -108,34 +90,39 @@ export function chaptersFromObservedList(
     const seenUrls = new Set<string>()
     const items = input.items.slice(0, MAX_OBSERVED_ITEMS)
     const halfOf = halvesByEnding(items.map(item => item.url))
-    for (const item of items) {
-        let url: URL
-        try {
-            url = new URL(item.url)
-        } catch {
-            continue
-        }
-        if ((url.protocol !== "https:" && url.protocol !== "http:") || !isOwnOrigin(url.origin)) continue
-        if (input.match(url) !== "chapter") continue
+    // One page is one chapter: a picture or "Latest" can link to it too, and only another link name it a half.
+    const named = new Map<string | undefined, { half: string; name: string }>()
+    const links = items.flatMap(item => {
+        if (!URL.canParse(item.url)) return []
+        const url = new URL(item.url)
+        if ((url.protocol !== "https:" && url.protocol !== "http:") || !isOwnOrigin(url.origin)) return []
+        if (input.match(url) !== "chapter") return []
         const owner = input.ownerOf?.(url)
-        if (owner !== undefined && owner !== sourceMangaId) continue
+        if (owner !== undefined && owner !== sourceMangaId) return []
         const address = url.toString()
+        const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
+        const read = input.numberFromUrl ? (input.numberOf ?? chapterNumberInAddress)(url) : undefined
+        const page = chapterPage(address)
+        const half = usableNumber(read) ? halfNamedBy(label, address, read) : undefined
+        if (half !== undefined && !named.has(page)) named.set(page, { half: String(half), name: label })
+        return [{ address, label, read, page }]
+    })
+    for (const { address, label, read, page } of links) {
         if (seenUrls.has(address)) continue
         seenUrls.add(address)
-        const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
-        const read = input.numberFromUrl ? (input.numberOf ? input.numberOf(url) : numberInUrl(url)) : undefined
-        const half = usableNumber(read) ? (halfOf(address, read) ?? halfNamedBy(label, address, read)) : undefined
+        const { half: namedHalf, name = label } = named.get(page) ?? {}
+        const half = usableNumber(read) ? (halfOf(address, read) ?? namedHalf) : undefined
         const fromUrl = half === undefined ? read : Number(half)
         const number = usableNumber(fromUrl) ? fromUrl : parseChapterLabel(label).number
         if (!usableNumber(number)) continue
-        const numStr = String(half ?? number)
+        const numStr = half ?? String(number)
         const listed = byNumber.get(numStr)
         if (listed && !(number === fromUrl && isPlainerAddress(address, listed.url, number))) continue
         byNumber.set(numStr, {
             id: `${sourceId}:chapter:${sourceMangaId}:${numStr}`,
             mangaId,
             sourceId,
-            title: label || `Ch.${numStr}`,
+            title: name || `Ch.${numStr}`,
             url: address,
             sortKey: number,
             ...(language ? { language } : {})
@@ -187,11 +174,11 @@ export async function recordObservedChapters(input: {
 }): Promise<{ recorded: number; advanced: boolean }> {
     if (input.chapters.length === 0) return { recorded: 0, advanced: false }
     let result = { recorded: 0, advanced: false }
-    let announce: string | undefined
+    let news: LibraryManga | undefined
     await trackTitles(
         [input.mangaId],
         () =>
-            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () => {
+            db.transaction("rw", CHAPTER_TABLES, async () => {
                 const before = await db.manga.get(input.mangaId)
                 // The title may have been removed while the page was being read; never orphan chapter rows.
                 if (!before) return
@@ -220,24 +207,24 @@ export async function recordObservedChapters(input: {
                 const { lastReadChapterNumber } = before
                 await foldVisitRows({ ...manga, lastReadChapterNumber }, stored, chapters)
                 const latest = latestNumberedChapter(chapters)
-                const advanced = latest !== undefined && latest.sortKey > (manga.latestChapterNumber ?? -1)
+                // Its latest may have gone along with a row that moved to a listed one just now.
+                const title = (await db.manga.get(input.mangaId)) ?? manga
+                const { still, from } = compareListEnd(title, latest, stored)
+                const advanced = latest !== undefined && !still && latest.sortKey > from
                 if (advanced) {
-                    await db.manga.update(input.mangaId, {
-                        latestChapterId: latest.id,
-                        latestChapterNumber: latest.sortKey,
-                        latestChapterAt: Date.now(),
-                        sourceUrl: latest.url,
-                        updatedAt: Date.now()
-                    })
                     // A part already held under the whole number, and the parts before it, are no new chapters.
-                    const parts = partsFiledWhole(held, chapters)
-                    const knownTo = Math.max(manga.latestChapterNumber ?? -1, ...parts.map(part => part.sortKey))
-                    if (manga.latestChapterNumber !== undefined && latest.sortKey > knownTo) announce = manga.title
-                }
+                    const mayBeNew =
+                        lastListEnd(before, held) !== undefined &&
+                        partsFiledWhole(held, chapters).every(part => latest.sortKey > part.sortKey)
+                    const { isNew, patch } = takeListEnd(title, latest, stored, { mayBeNew, part: chapters })
+                    await db.manga.update(input.mangaId, patch)
+                    if (isNew) news = title
+                } else if (latest && isTakenAway(title, latest))
+                    await db.manga.update(input.mangaId, { latestWas: undefined })
                 result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }
             }),
         ["chapters"]
     )
-    if (announce !== undefined) void notifyNewChapters([announce])
+    if (news) tellOf(news)
     return result
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { SyncItem } from "./account"
-import { buildPatch, dirtyFields, joinNotes, laterCopyValues, mergePulled } from "./sync-merge"
+import { buildPatch, dirtyFields, joinNotes, laterCopyValues, mergePulled, movedCopyValues } from "./sync-merge"
 
 describe("laterCopyValues", () => {
     const here = { rating: 2, notes: "mine", nsfw: false, readingStatus: "reading" as const }
@@ -74,6 +74,11 @@ describe("joinNotes", () => {
         expect(joinNotes("a\n\nb", "b")).toBe("a\n\nb")
         expect(joinNotes("good book", "ok")).toBe("good book\n\nok")
         expect(joinNotes("Good art", "Good art\n\nSlow middle arc")).toBe("Good art\n\nSlow middle arc")
+    })
+
+    it("does not repeat a paragraph both notes hold", () => {
+        expect(joinNotes("a\n\nb", "b\n\nc")).toBe("a\n\nb\n\nc")
+        expect(joinNotes("a\n\nb", "c\n\nb")).toBe("a\n\nb\n\nc")
     })
 
     it("is stable when joined again, in both directions", () => {
@@ -310,21 +315,56 @@ describe("mergePulled", () => {
     })
 
     it("with no shadow, lets the newer row win", () => {
-        const older = mergePulled(
-            { ...base, notes: "mine" },
-            undefined,
-            { ...base, notes: "theirs", clientUpdatedAt: 1 },
-            6000
-        )
+        const older = mergePulled({ ...base, rating: 2 }, undefined, { ...base, rating: 5, clientUpdatedAt: 1 }, 6000)
         expect(older.changes).toEqual({})
-        expect(older.kept).toEqual(["notes"])
+        expect(older.kept).toEqual(["rating"])
         const newer = mergePulled(
-            { ...base, notes: "mine" },
+            { ...base, rating: 2 },
             undefined,
-            { ...base, notes: "theirs", clientUpdatedAt: 9000 },
+            { ...base, rating: 5, clientUpdatedAt: 9000 },
             6000
         )
-        expect(newer.changes).toEqual({ notes: "theirs" })
+        expect(newer.changes).toEqual({ rating: 5 })
+    })
+})
+
+describe("mergePulled of notes written on two devices", () => {
+    const pull = (mine: string | null, theirs: string | null, known?: Parameters<typeof mergePulled>[1]) =>
+        mergePulled({ ...base, notes: mine }, known, { ...base, notes: theirs }, 6000).changes.notes
+
+    it("joins them when neither device had seen a note, in one order whichever comes first", () => {
+        expect(pull("Slow start", "Good art")).toBe("Good art\n\nSlow start")
+        expect(pull("Good art", "Slow start")).toBe("Good art\n\nSlow start")
+        expect(pull("Slow start", "Good art", { ...base, notes: null })).toBe("Good art\n\nSlow start")
+    })
+
+    it("repeats no note the other already holds", () => {
+        expect(pull("Good art", "Good art\n\nSlow start")).toBe("Good art\n\nSlow start")
+        const { changes, kept } = mergePulled(
+            { ...base, notes: "Good art\n\nSlow start" },
+            undefined,
+            { ...base, notes: "Slow start" },
+            6000
+        )
+        expect(changes.notes).toBeUndefined()
+        expect(kept).toEqual(["notes"])
+    })
+
+    it("keeps the paragraphs of a note together", () => {
+        expect(pull("B one\n\nA two", "C")).toBe("B one\n\nA two\n\nC")
+    })
+
+    it("lets an edit stand alone once a note was shared, sent or not yet answered", () => {
+        expect(pull("Mine", "Theirs", { ...base, notes: "Shared" })).toBeUndefined()
+        expect(pull("Mine", "Theirs", { ...base, notes: null, sent: { notes: "Sent" } })).toBeUndefined()
+        expect(pull(null, "Theirs", { ...base, notes: null })).toBe("Theirs")
+        expect(pull("Mine", null, { ...base, notes: null })).toBeUndefined()
+    })
+
+    it("joins none longer than the account takes", () => {
+        const [mine, theirs] = ["a".repeat(2499), "b".repeat(2499)]
+        expect(pull(mine, theirs)).toHaveLength(5000)
+        expect(pull(`${mine}a`, theirs, { ...base, notes: null })).toBeUndefined()
     })
 })
 
@@ -362,6 +402,31 @@ describe("mergePulled when what the account holds is not known for sure", () => 
         expect(kept).toEqual(["notes"])
     })
 
+    it("still counts a change in a field a restore or import left alone as an edit here", () => {
+        const known = { ...base, outdated: "rewritten" as const, intact: ["rating" as const] }
+        const mine = { ...base, rating: 5, notes: "from the file" }
+        const { changes, kept } = mergePulled(mine, known, account({ clientUpdatedAt: 9000 }), 6000)
+        expect(kept).toEqual(["rating"])
+        expect(changes).toMatchObject({ notes: "note" })
+        const theirs = account({ rating: 4, clientUpdatedAt: 9000 })
+        expect(mergePulled(mine, known, theirs, 6000).kept).toEqual(["rating"])
+        // Made while signed out, it may be the older of the two.
+        expect(mergePulled(mine, { ...known, relinked: true }, theirs, 6000).changes.rating).toBe(4)
+    })
+
+    it("keeps a note or tags the account cannot take, however new its own are", () => {
+        const known = { ...base, outdated: "rewritten" as const }
+        const theirs = account({ notes: "theirs", categories: ["theirs"], status: null, clientUpdatedAt: 9000 })
+        const pull = (mine: Partial<SyncItem>, shown = known) =>
+            mergePulled({ ...base, status: null, ...mine }, shown, theirs, 6000).kept
+        const [note, tag, many] = ["n".repeat(5000), "g".repeat(100), Array.from({ length: 100 }, (_, i) => `tag ${i}`)]
+        expect(pull({ notes: note, categories: [tag] })).toEqual([])
+        expect(pull({ notes: note, categories: many })).toEqual([])
+        expect(pull({ notes: `${note}n`, categories: ["fits", `${tag}g`] })).toEqual(["notes", "categories"])
+        expect(pull({ notes: `${note}n`, categories: [...many, "tag"] })).toEqual(["notes", "categories"])
+        // One it showed before it did take.
+        expect(pull({ notes: `${note}n` }, { ...known, notes: `${note}n` })).toEqual([])
+    })
     it("lets the newer row decide between two values when nothing is known", () => {
         const other = { ...base, rating: 5 }
         expect(mergePulled(base, undefined, other, 6000).kept).toEqual(["rating"])
@@ -570,5 +635,87 @@ describe("the read chapter's link", () => {
                 expect([here.lastReadChapterNumber, here.lastReadChapterUrl]).toEqual([9, "https://b.test/9"])
             }
         })
+    })
+})
+
+describe("movedCopyValues", () => {
+    const known = { rating: 2, notes: "first", clientUpdatedAt: 1000 }
+    const moved = (values: object, at = 1000, seen: object | undefined = known) => ({
+        values,
+        known: seen,
+        updatedAt: at,
+        fromFile: false
+    })
+    const here = (values: object, shown: object | undefined = values, at = 5000) => ({
+        values,
+        shown: shown && { ...shown, clientUpdatedAt: at },
+        updatedAt: at
+    })
+    const fold = (from: ReturnType<typeof moved>, to: ReturnType<typeof here>, nowhere = false) =>
+        movedCopyValues(from, to, { nowhere })
+
+    it("lets go of what the account knew of the old copy already", () => {
+        const now = { rating: 5, notes: "changed since" }
+        expect(fold(moved({ rating: 2, notes: "first" }), here(now))).toMatchObject(now)
+    })
+
+    it("takes an edit of the old copy that the account has not seen and is later", () => {
+        const now = { rating: 5, notes: "first" }
+        const values = { rating: 3, notes: "first" }
+        expect(fold(moved(values, 9000), here(now))).toMatchObject({ rating: 3, notes: "first" })
+    })
+
+    it("keeps an edit of the title there that is on its way to the account", () => {
+        const values = { rating: 3, notes: "first" }
+        expect(fold(moved(values, 9000), here({ rating: 1, notes: "first" }, { rating: 5 }))).toMatchObject({
+            rating: 1
+        })
+    })
+
+    it("joins two notes the account never saw, whole and once, up to its limit", () => {
+        const notes = (one: string, other: string) =>
+            fold(moved({ notes: one }, 9000, undefined), here({ notes: other }, {})).notes
+        expect(notes("b", "a")).toBe("a\n\nb")
+        expect(notes("a", "b")).toBe("a\n\nb")
+        expect(notes("line one\n\nline two", "line two")).toBe("line one\n\nline two")
+        expect(notes("x".repeat(3000), "y".repeat(3000))).toBe("y".repeat(3000))
+    })
+
+    it("keeps both notes when each copy changed the one the account knew, but not the old one a file put back", () => {
+        expect(fold(moved({ notes: "b" }), here({ notes: "a" })).notes).toBe("a\n\nb")
+        expect(fold({ ...moved({ notes: "older" }, 500), fromFile: true }, here({ notes: "a" })).notes).toBe("a")
+    })
+
+    it("keeps the tags of both copies, but none that was taken off either since the account showed them", () => {
+        const tags = (mine: string[], theirs: string[] | undefined, seen: object | undefined) =>
+            fold(moved({ categories: mine }, 9000, seen), here(theirs ? { categories: theirs } : {})).categories
+        expect(tags(["weekly"], ["shelf"], undefined)).toEqual(["shelf", "weekly"])
+        expect(tags([], ["shelf"], undefined)).toEqual(["shelf"])
+        const seen = { categories: ["one", "two"], clientUpdatedAt: 1000 }
+        expect(tags(["one", "two"], ["two", "new"], seen)).toEqual(["two", "new"])
+        expect(tags(["one", "two", "mine"], ["two"], seen)).toEqual(["two", "mine"])
+        expect(tags(["one", "two"], undefined, seen)).toBeNull()
+        expect(tags(["one"], ["two"], seen)).toBeNull()
+    })
+
+    it("does not know which tags changed on a copy that a library file or restore point replaced", () => {
+        const seen = { categories: ["one"], outdated: "rewritten" as const, clientUpdatedAt: 1000 }
+        const tags = (at: number, known: object) =>
+            fold(moved({ categories: ["old"] }, at, known), here({ categories: ["one", "new"] })).categories
+        expect(tags(500, seen)).toEqual(["one", "new"])
+        expect(tags(9000, seen)).toEqual(["one", "new", "old"])
+        expect(tags(500, { ...seen, intact: ["categories"] })).toEqual(["new", "old"])
+    })
+
+    it("reads a value a stored title leaves out as one it does not have", () => {
+        const now = fold(moved({ rating: 2, onHold: true }, 1000, { ...known, onHold: true }), here({}))
+        expect(now).toMatchObject({ rating: null, onHold: null })
+    })
+
+    it("does not take manual tracking from a title without a site", () => {
+        const values = { manualTracking: true }
+        const there = here({ manualTracking: null })
+        expect(fold(moved(values, 9000, undefined), there, true).manualTracking).toBeNull()
+        expect(fold(moved(values, 9000, undefined), there).manualTracking).toBe(true)
     })
 })

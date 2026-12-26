@@ -202,7 +202,30 @@ async function computeNextInSeries(): Promise<Suggestion[]> {
     const fetchSequels = anilistProvider.getSequels?.bind(anilistProvider)
     if (!fetchSequels) return []
 
-    const library = await db.manga.toArray()
+    const cache = await getSequelCache()
+    const now = Date.now()
+    let library: LibraryManga[]
+    let readSeeds: LibraryManga[]
+    let cacheDirty = false
+    // Asking takes seconds, and a title read meanwhile has a next part too, so the library is read again until there
+    // is nothing left to ask for.
+    for (;;) {
+        library = await db.manga.toArray()
+        readSeeds = library
+            .filter(m => typeof m.anilistId === "number" && !neverRead(m))
+            .sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0))
+            .slice(0, MAX_SEQUEL_SEEDS)
+        const unknown = readSeeds.filter(({ anilistId }) => {
+            const entry = cache[anilistId as number]
+            return !entry || now - entry.fetchedAt >= SEQUEL_CACHE_TTL
+        })
+        if (unknown.length === 0) break
+        for (const { anilistId } of unknown) {
+            cache[anilistId as number] = { sequels: await fetchSequels(anilistId as number), fetchedAt: now }
+        }
+        cacheDirty = true
+    }
+
     const ownedAnilistIds = new Set<number>()
     const ownedTitles = new Set<string>()
     for (const manga of library) {
@@ -210,26 +233,10 @@ async function computeNextInSeries(): Promise<Suggestion[]> {
         ownedTitles.add(normalizeTitle(manga.title))
     }
 
-    const readSeeds = library
-        .filter(m => typeof m.anilistId === "number" && !neverRead(m))
-        .sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0))
-        .slice(0, MAX_SEQUEL_SEEDS)
-
-    const cache = await getSequelCache()
-    const now = Date.now()
-    let cacheDirty = false
     const out: Suggestion[] = []
     const emitted = new Set<number>()
-
     for (const seed of readSeeds) {
-        const anilistId = seed.anilistId as number
-        let entry = cache[anilistId]
-        if (!entry || now - entry.fetchedAt >= SEQUEL_CACHE_TTL) {
-            entry = { sequels: await fetchSequels(anilistId), fetchedAt: now }
-            cache[anilistId] = entry
-            cacheDirty = true
-        }
-        for (const sequel of entry.sequels) {
+        for (const sequel of cache[seed.anilistId as number]!.sequels) {
             if (ownedAnilistIds.has(sequel.anilistId)) continue
             if (ownsAnyName(ownedTitles, sequel)) continue
             if (emitted.has(sequel.anilistId)) continue

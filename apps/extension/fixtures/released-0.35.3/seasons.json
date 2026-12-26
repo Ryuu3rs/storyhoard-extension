@@ -1,0 +1,528 @@
+{
+"at": 1796138232146,
+"storage": {
+"analyticsPrunedAt": 1796112000064,
+"siteWideStubRepairDone1": true,
+"firstTitleEventSent": true,
+"updateProgress": {
+"running": false,
+"done": 0,
+"total": 0,
+"startedAt": 1796138224130
+},
+"updateLastChecked": {},
+"updateHostBackoff": {},
+"updateStatus": {
+"checked": 0,
+"updated": 0,
+"failed": 0,
+"checkedAt": 1796138224130,
+"errors": [],
+"skippedSources": {},
+"needsVerify": [],
+"causesBySource": {},
+"failuresBySource": {},
+"needsRelink": {},
+"relinkTitles": [],
+"listTitles": [],
+"failedTitleIds": {},
+"relinkTitleIds": {},
+"trackingOnly": {},
+"emptyLists": {},
+"shortLists": {},
+"relinkUnlisted": {}
+}
+},
+"databases": [
+{
+"name": "all-mangas-reader",
+"version": 150,
+"stores": [
+{
+"name": "analyticsEvents",
+"keyPath": "id",
+"autoIncrement": true,
+"indexes": [
+{"name":"event","keyPath":"event","unique":false,"multiEntry":false},
+{"name":"sourceId","keyPath":"sourceId","unique":false,"multiEntry":false},
+{"name":"ts","keyPath":"ts","unique":false,"multiEntry":false}
+],
+"rows": []
+},
+{
+"name": "archProfiles",
+"keyPath": "id",
+"autoIncrement": false,
+"indexes": [
+{"name":"importedAt","keyPath":"importedAt","unique":false,"multiEntry":false}
+],
+"rows": []
+},
+{
+"name": "backups",
+"keyPath": "id",
+"autoIncrement": true,
+"indexes": [
+{"name":"createdAt","keyPath":"createdAt","unique":false,"multiEntry":false},
+{"name":"reason","keyPath":"reason","unique":false,"multiEntry":false}
+],
+"rows": []
+},
+{
+"name": "chapters",
+"keyPath": "id",
+"autoIncrement": false,
+"indexes": [
+{"name":"mangaId","keyPath":"mangaId","unique":false,"multiEntry":false},
+{"name":"sortKey","keyPath":"sortKey","unique":false,"multiEntry":false},
+{"name":"sourceId","keyPath":"sourceId","unique":false,"multiEntry":false},
+{"name":"url","keyPath":"url","unique":false,"multiEntry":false}
+],
+"rows": [
+{"id":"detected:again.example:manga:volume-2:ext:ch-2","mangaId":"detected:again.example:manga:volume-2","sourceId":"detected:again.example","title":"Chapter 2","url":"https://again.example/manga/lantern-keeper/volume-2/2","sortKey":2},
+{"id":"detected:again.example:manga:volume-2:ext:ch-3","mangaId":"detected:again.example:manga:volume-2","sourceId":"detected:again.example","title":"Chapter 3","url":"https://again.example/manga/lantern-keeper/volume-2/3","sortKey":3},
+{"id":"detected:issue.example:manga:issue:ext:ch-2","mangaId":"detected:issue.example:manga:issue","sourceId":"detected:issue.example","title":"Chapter 2","url":"https://issue.example/manga/lantern-keeper/issue/2","sortKey":2},
+{"id":"detected:issue.example:manga:issue:ext:ch-3","mangaId":"detected:issue.example:manga:issue","sourceId":"detected:issue.example","title":"Chapter 3","url":"https://issue.example/manga/lantern-keeper/issue/3","sortKey":3},
+{"id":"detected:language.example:manga:en:ext:ch-2","mangaId":"detected:language.example:manga:en","sourceId":"detected:language.example","title":"Chapter 2","url":"https://language.example/manga/lantern-keeper/en/chapter-2","sortKey":2},
+{"id":"detected:language.example:manga:en:ext:ch-3","mangaId":"detected:language.example:manga:en","sourceId":"detected:language.example","title":"Chapter 3","url":"https://language.example/manga/lantern-keeper/en/chapter-3","sortKey":3},
+{"id":"detected:mixed.example:manga:en:ext:ch-2","mangaId":"detected:mixed.example:manga:en","sourceId":"detected:mixed.example","title":"Chapter 2","url":"https://mixed.example/manga/lantern-keeper/en/chapter-2","sortKey":2},
+{"id":"detected:mixed.example:manga:en:ext:ch-3","mangaId":"detected:mixed.example:manga:en","sourceId":"detected:mixed.example","title":"Chapter 3","url":"https://mixed.example/manga/lantern-keeper/en/chapter-3","sortKey":3},
+{"id":"detected:mixed.example:manga:en:ext:ch-9","mangaId":"detected:mixed.example:manga:en","sourceId":"detected:mixed.example","title":"Chapter 9","url":"https://mixed.example/manga/iron-harbor/en/chapter-9","sortKey":9},
+{"id":"detected:part.example:manga:part-2:ext:ch-2","mangaId":"detected:part.example:manga:part-2","sourceId":"detected:part.example","title":"Chapter 2","url":"https://part.example/manga/lantern-keeper/part-2/chapter-2","sortKey":2},
+{"id":"detected:part.example:manga:part-2:ext:ch-3","mangaId":"detected:part.example:manga:part-2","sourceId":"detected:part.example","title":"Chapter 3","url":"https://part.example/manga/lantern-keeper/part-2/chapter-3","sortKey":3},
+{"id":"detected:season.example:manga:season-2:ext:ch-2","mangaId":"detected:season.example:manga:season-2","sourceId":"detected:season.example","title":"Chapter 2","url":"https://season.example/manga/lantern-keeper/season-2/chapter-2","sortKey":2},
+{"id":"detected:season.example:manga:season-2:ext:ch-3","mangaId":"detected:season.example:manga:season-2","sourceId":"detected:season.example","title":"Chapter 3","url":"https://season.example/manga/lantern-keeper/season-2/chapter-3","sortKey":3},
+{"id":"detected:volume.example:manga:volume-1:ext:ch-2","mangaId":"detected:volume.example:manga:volume-1","sourceId":"detected:volume.example","title":"Chapter 2","url":"https://volume.example/manga/lantern-keeper/volume-1/2","sortKey":2},
+{"id":"detected:volume.example:manga:volume-1:ext:ch-3","mangaId":"detected:volume.example:manga:volume-1","sourceId":"detected:volume.example","title":"Chapter 3","url":"https://volume.example/manga/lantern-keeper/volume-1/3","sortKey":3}
+]
+},
+{
+"name": "covers",
+"keyPath": "mangaId",
+"autoIncrement": false,
+"indexes": [],
+"rows": []
+},
+{
+"name": "downloads",
+"keyPath": "chapterId",
+"autoIncrement": false,
+"indexes": [
+{"name":"downloadedAt","keyPath":"downloadedAt","unique":false,"multiEntry":false},
+{"name":"mangaId","keyPath":"mangaId","unique":false,"multiEntry":false}
+],
+"rows": []
+},
+{
+"name": "historyEvents",
+"keyPath": "id",
+"autoIncrement": true,
+"indexes": [
+{"name":"chapterId","keyPath":"chapterId","unique":false,"multiEntry":false},
+{"name":"mangaId","keyPath":"mangaId","unique":false,"multiEntry":false},
+{"name":"occurredAt","keyPath":"occurredAt","unique":false,"multiEntry":false},
+{"name":"type","keyPath":"type","unique":false,"multiEntry":false}
+],
+"rows": [
+{"mangaId":"detected:season.example:manga:season-2","chapterId":"detected:season.example:manga:season-2:ext:ch-2","type":"started","occurredAt":1796112308068,"id":1},
+{"mangaId":"detected:season.example:manga:season-2","chapterId":"detected:season.example:manga:season-2:ext:ch-2","type":"completed","occurredAt":1796112308068,"id":2},
+{"mangaId":"detected:season.example:manga:season-2","chapterId":"detected:season.example:manga:season-2:ext:ch-3","type":"started","occurredAt":1796112616075,"id":3},
+{"mangaId":"detected:season.example:manga:season-2","chapterId":"detected:season.example:manga:season-2:ext:ch-3","type":"completed","occurredAt":1796112616075,"id":4},
+{"mangaId":"detected:part.example:manga:part-2","chapterId":"detected:part.example:manga:part-2:ext:ch-2","type":"started","occurredAt":1796112924078,"id":5},
+{"mangaId":"detected:part.example:manga:part-2","chapterId":"detected:part.example:manga:part-2:ext:ch-2","type":"completed","occurredAt":1796112924078,"id":6},
+{"mangaId":"detected:part.example:manga:part-2","chapterId":"detected:part.example:manga:part-2:ext:ch-3","type":"started","occurredAt":1796113232082,"id":7},
+{"mangaId":"detected:part.example:manga:part-2","chapterId":"detected:part.example:manga:part-2:ext:ch-3","type":"completed","occurredAt":1796113232082,"id":8},
+{"mangaId":"detected:language.example:manga:en","chapterId":"detected:language.example:manga:en:ext:ch-2","type":"started","occurredAt":1796113540084,"id":9},
+{"mangaId":"detected:language.example:manga:en","chapterId":"detected:language.example:manga:en:ext:ch-2","type":"completed","occurredAt":1796113540084,"id":10},
+{"mangaId":"detected:language.example:manga:en","chapterId":"detected:language.example:manga:en:ext:ch-3","type":"started","occurredAt":1796113848089,"id":11},
+{"mangaId":"detected:language.example:manga:en","chapterId":"detected:language.example:manga:en:ext:ch-3","type":"completed","occurredAt":1796113848089,"id":12},
+{"mangaId":"detected:volume.example:manga:volume-1","chapterId":"detected:volume.example:manga:volume-1:ext:ch-2","type":"started","occurredAt":1796114156094,"id":13},
+{"mangaId":"detected:volume.example:manga:volume-1","chapterId":"detected:volume.example:manga:volume-1:ext:ch-2","type":"completed","occurredAt":1796114156094,"id":14},
+{"mangaId":"detected:volume.example:manga:volume-1","chapterId":"detected:volume.example:manga:volume-1:ext:ch-3","type":"started","occurredAt":1796114464098,"id":15},
+{"mangaId":"detected:volume.example:manga:volume-1","chapterId":"detected:volume.example:manga:volume-1:ext:ch-3","type":"completed","occurredAt":1796114464098,"id":16},
+{"mangaId":"detected:again.example:manga:volume-2","chapterId":"detected:again.example:manga:volume-2:ext:ch-2","type":"started","occurredAt":1796114772101,"id":17},
+{"mangaId":"detected:again.example:manga:volume-2","chapterId":"detected:again.example:manga:volume-2:ext:ch-2","type":"completed","occurredAt":1796114772101,"id":18},
+{"mangaId":"detected:again.example:manga:volume-2","chapterId":"detected:again.example:manga:volume-2:ext:ch-3","type":"started","occurredAt":1796115080105,"id":19},
+{"mangaId":"detected:again.example:manga:volume-2","chapterId":"detected:again.example:manga:volume-2:ext:ch-3","type":"completed","occurredAt":1796115080105,"id":20},
+{"mangaId":"detected:issue.example:manga:issue","chapterId":"detected:issue.example:manga:issue:ext:ch-2","type":"started","occurredAt":1796115388108,"id":21},
+{"mangaId":"detected:issue.example:manga:issue","chapterId":"detected:issue.example:manga:issue:ext:ch-2","type":"completed","occurredAt":1796115388108,"id":22},
+{"mangaId":"detected:issue.example:manga:issue","chapterId":"detected:issue.example:manga:issue:ext:ch-3","type":"started","occurredAt":1796115696113,"id":23},
+{"mangaId":"detected:issue.example:manga:issue","chapterId":"detected:issue.example:manga:issue:ext:ch-3","type":"completed","occurredAt":1796115696113,"id":24},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-2","type":"started","occurredAt":1796116004116,"id":25},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-2","type":"completed","occurredAt":1796116004116,"id":26},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-3","type":"started","occurredAt":1796116312122,"id":27},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-3","type":"completed","occurredAt":1796116312122,"id":28},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-9","type":"started","occurredAt":1796116620127,"id":29},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-9","type":"completed","occurredAt":1796116620127,"id":30}
+]
+},
+{
+"name": "logs",
+"keyPath": "id",
+"autoIncrement": true,
+"indexes": [
+{"name":"level","keyPath":"level","unique":false,"multiEntry":false},
+{"name":"ts","keyPath":"ts","unique":false,"multiEntry":false}
+],
+"rows": []
+},
+{
+"name": "manga",
+"keyPath": "id",
+"autoIncrement": false,
+"indexes": [
+{"name":"addedAt","keyPath":"addedAt","unique":false,"multiEntry":false},
+{"name":"normalizedTitle","keyPath":"normalizedTitle","unique":false,"multiEntry":false},
+{"name":"sourceId","keyPath":"sourceId","unique":false,"multiEntry":false},
+{"name":"updatedAt","keyPath":"updatedAt","unique":false,"multiEntry":false}
+],
+"rows": [
+{"id":"detected:again.example:manga:volume-2","title":"Volume 2","normalizedTitle":"volume 2","sourceId":"detected:again.example","sourceUrl":"https://again.example/manga/lantern-keeper/volume-2/2","mangaUrl":"https://again.example/manga/lantern-keeper/volume-2","sourceMangaId":"volume-2","authors":[],"status":"unknown","addedAt":1796114772101,"updatedAt":1796115080105,"autoAddedAt":1796114772101,"lastReadChapterId":"detected:again.example:manga:volume-2:ext:ch-3","lastReadChapterNumber":3,"lastReadChapterUrl":"https://again.example/manga/lantern-keeper/volume-2/3","lastReadAt":1796115080105},
+{"id":"detected:issue.example:manga:issue","title":"Issue","normalizedTitle":"issue","sourceId":"detected:issue.example","sourceUrl":"https://issue.example/manga/lantern-keeper/issue/2","mangaUrl":"https://issue.example/manga/lantern-keeper/issue","sourceMangaId":"issue","authors":[],"status":"unknown","addedAt":1796115388108,"updatedAt":1796115696113,"autoAddedAt":1796115388108,"lastReadChapterId":"detected:issue.example:manga:issue:ext:ch-3","lastReadChapterNumber":3,"lastReadChapterUrl":"https://issue.example/manga/lantern-keeper/issue/3","lastReadAt":1796115696113},
+{"id":"detected:language.example:manga:en","title":"Lantern Keeper","normalizedTitle":"lantern keeper","sourceId":"detected:language.example","sourceUrl":"https://language.example/manga/lantern-keeper/en/chapter-2","mangaUrl":"https://language.example/manga/lantern-keeper/en","sourceMangaId":"en","authors":[],"status":"unknown","addedAt":1796113540084,"updatedAt":1796113848089,"autoAddedAt":1796113540084,"lastReadChapterId":"detected:language.example:manga:en:ext:ch-3","lastReadChapterNumber":3,"lastReadChapterUrl":"https://language.example/manga/lantern-keeper/en/chapter-3","lastReadAt":1796113848089},
+{"id":"detected:mixed.example:manga:en","title":"Lantern Keeper","normalizedTitle":"lantern keeper","sourceId":"detected:mixed.example","sourceUrl":"https://mixed.example/manga/lantern-keeper/en/chapter-2","mangaUrl":"https://mixed.example/manga/lantern-keeper/en","sourceMangaId":"en","authors":[],"status":"unknown","addedAt":1796116004116,"updatedAt":1796116620127,"autoAddedAt":1796116004116,"lastReadChapterId":"detected:mixed.example:manga:en:ext:ch-9","lastReadChapterNumber":9,"lastReadChapterUrl":"https://mixed.example/manga/iron-harbor/en/chapter-9","lastReadAt":1796116620127},
+{"id":"detected:part.example:manga:part-2","title":"Part 2","normalizedTitle":"part 2","sourceId":"detected:part.example","sourceUrl":"https://part.example/manga/lantern-keeper/part-2/chapter-2","mangaUrl":"https://part.example/manga/lantern-keeper/part-2","sourceMangaId":"part-2","authors":[],"status":"unknown","addedAt":1796112924078,"updatedAt":1796113232082,"autoAddedAt":1796112924078,"lastReadChapterId":"detected:part.example:manga:part-2:ext:ch-3","lastReadChapterNumber":3,"lastReadChapterUrl":"https://part.example/manga/lantern-keeper/part-2/chapter-3","lastReadAt":1796113232082},
+{"id":"detected:season.example:manga:season-2","title":"Season 2","normalizedTitle":"season 2","sourceId":"detected:season.example","sourceUrl":"https://season.example/manga/lantern-keeper/season-2/chapter-2","mangaUrl":"https://season.example/manga/lantern-keeper/season-2","sourceMangaId":"season-2","authors":[],"status":"unknown","addedAt":1796112308068,"updatedAt":1796112616075,"autoAddedAt":1796112308068,"lastReadChapterId":"detected:season.example:manga:season-2:ext:ch-3","lastReadChapterNumber":3,"lastReadChapterUrl":"https://season.example/manga/lantern-keeper/season-2/chapter-3","lastReadAt":1796112616075},
+{"id":"detected:volume.example:manga:volume-1","title":"Volume 1","normalizedTitle":"volume 1","sourceId":"detected:volume.example","sourceUrl":"https://volume.example/manga/lantern-keeper/volume-1/2","mangaUrl":"https://volume.example/manga/lantern-keeper/volume-1","sourceMangaId":"volume-1","authors":[],"status":"unknown","addedAt":1796114156094,"updatedAt":1796114464098,"autoAddedAt":1796114156094,"lastReadChapterId":"detected:volume.example:manga:volume-1:ext:ch-3","lastReadChapterNumber":3,"lastReadChapterUrl":"https://volume.example/manga/lantern-keeper/volume-1/3","lastReadAt":1796114464098}
+]
+},
+{
+"name": "pageBookmarks",
+"keyPath": "id",
+"autoIncrement": false,
+"indexes": [
+{"name":"addedAt","keyPath":"addedAt","unique":false,"multiEntry":false},
+{"name":"chapterId","keyPath":"chapterId","unique":false,"multiEntry":false},
+{"name":"mangaId","keyPath":"mangaId","unique":false,"multiEntry":false}
+],
+"rows": []
+},
+{
+"name": "progress",
+"keyPath": "chapterId",
+"autoIncrement": false,
+"indexes": [
+{"name":"completed","keyPath":"completed","unique":false,"multiEntry":false},
+{"name":"mangaId","keyPath":"mangaId","unique":false,"multiEntry":false},
+{"name":"updatedAt","keyPath":"updatedAt","unique":false,"multiEntry":false}
+],
+"rows": [
+{"mangaId":"detected:again.example:manga:volume-2","chapterId":"detected:again.example:manga:volume-2:ext:ch-2","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796114772101},
+{"mangaId":"detected:again.example:manga:volume-2","chapterId":"detected:again.example:manga:volume-2:ext:ch-3","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796115080105},
+{"mangaId":"detected:issue.example:manga:issue","chapterId":"detected:issue.example:manga:issue:ext:ch-2","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796115388108},
+{"mangaId":"detected:issue.example:manga:issue","chapterId":"detected:issue.example:manga:issue:ext:ch-3","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796115696113},
+{"mangaId":"detected:language.example:manga:en","chapterId":"detected:language.example:manga:en:ext:ch-2","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796113540084},
+{"mangaId":"detected:language.example:manga:en","chapterId":"detected:language.example:manga:en:ext:ch-3","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796113848089},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-2","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796116004116},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-3","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796116312122},
+{"mangaId":"detected:mixed.example:manga:en","chapterId":"detected:mixed.example:manga:en:ext:ch-9","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796116620127},
+{"mangaId":"detected:part.example:manga:part-2","chapterId":"detected:part.example:manga:part-2:ext:ch-2","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796112924078},
+{"mangaId":"detected:part.example:manga:part-2","chapterId":"detected:part.example:manga:part-2:ext:ch-3","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796113232082},
+{"mangaId":"detected:season.example:manga:season-2","chapterId":"detected:season.example:manga:season-2:ext:ch-2","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796112308068},
+{"mangaId":"detected:season.example:manga:season-2","chapterId":"detected:season.example:manga:season-2:ext:ch-3","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796112616075},
+{"mangaId":"detected:volume.example:manga:volume-1","chapterId":"detected:volume.example:manga:volume-1:ext:ch-2","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796114156094},
+{"mangaId":"detected:volume.example:manga:volume-1","chapterId":"detected:volume.example:manga:volume-1:ext:ch-3","pageIndex":0,"pageCount":1,"completed":true,"updatedAt":1796114464098}
+]
+},
+{
+"name": "sourceLinks",
+"keyPath": "mangaId",
+"autoIncrement": false,
+"indexes": [
+{"name":"sourceId","keyPath":"sourceId","unique":false,"multiEntry":false},
+{"name":"sourceMangaId","keyPath":"sourceMangaId","unique":false,"multiEntry":false},
+{"name":"updatedAt","keyPath":"updatedAt","unique":false,"multiEntry":false}
+],
+"rows": [
+{"mangaId":"detected:again.example:manga:volume-2","sourceId":"detected:again.example","url":"https://again.example/manga/lantern-keeper/volume-2","sourceMangaId":"volume-2","title":"Lantern Keeper","addedAt":1796114772101,"updatedAt":1796114772101},
+{"mangaId":"detected:issue.example:manga:issue","sourceId":"detected:issue.example","url":"https://issue.example/manga/lantern-keeper/issue","sourceMangaId":"issue","title":"Lantern Keeper","addedAt":1796115388108,"updatedAt":1796115388108},
+{"mangaId":"detected:language.example:manga:en","sourceId":"detected:language.example","url":"https://language.example/manga/lantern-keeper/en","sourceMangaId":"en","title":"Lantern Keeper","addedAt":1796113540084,"updatedAt":1796113540084},
+{"mangaId":"detected:mixed.example:manga:en","sourceId":"detected:mixed.example","url":"https://mixed.example/manga/lantern-keeper/en","sourceMangaId":"en","title":"Lantern Keeper","addedAt":1796116004116,"updatedAt":1796116004116},
+{"mangaId":"detected:part.example:manga:part-2","sourceId":"detected:part.example","url":"https://part.example/manga/lantern-keeper/part-2","sourceMangaId":"part-2","title":"Lantern Keeper","addedAt":1796112924078,"updatedAt":1796112924078},
+{"mangaId":"detected:season.example:manga:season-2","sourceId":"detected:season.example","url":"https://season.example/manga/lantern-keeper/season-2","sourceMangaId":"season-2","title":"Lantern Keeper","addedAt":1796112308068,"updatedAt":1796112308068},
+{"mangaId":"detected:volume.example:manga:volume-1","sourceId":"detected:volume.example","url":"https://volume.example/manga/lantern-keeper/volume-1","sourceMangaId":"volume-1","title":"Lantern Keeper","addedAt":1796114156094,"updatedAt":1796114156094}
+]
+},
+{
+"name": "sourcePrefs",
+"keyPath": "sourceId",
+"autoIncrement": false,
+"indexes": [
+{"name":"position","keyPath":"position","unique":false,"multiEntry":false}
+],
+"rows": []
+},
+{
+"name": "syncShadow",
+"keyPath": "clientId",
+"autoIncrement": false,
+"indexes": [],
+"rows": [
+{"clientId":"detected:again.example:manga:volume-2","title":"Volume 2","normalizedTitle":"volume 2","anilistId":null,"coverUrl":null,"genres":null,"status":"unknown","readingStatus":null,"readingStatusUpdatedAt":null,"progressResetAt":null,"latestResetAt":null,"rating":null,"lastReadChapterNumber":3,"latestChapterNumber":null,"lastReadAt":1796115080105,"notes":null,"categories":null,"onHold":null,"manualTracking":null,"nsfw":null,"pageWidthPct":null,"readingDirection":null,"pageFit":null,"noGapContinuous":null,"continuousScroll":null,"readerTheme":null,"clientUpdatedAt":1796115080105,"lastReadChapterUrl":"https://again.example/manga/lantern-keeper/volume-2/3","sourceId":"detected:again.example","sourceMangaId":"volume-2","mangaUrl":"https://again.example/manga/lantern-keeper/volume-2","accountSourceId":"detected:again.example"},
+{"clientId":"detected:issue.example:manga:issue","title":"Issue","normalizedTitle":"issue","anilistId":null,"coverUrl":null,"genres":null,"status":"unknown","readingStatus":null,"readingStatusUpdatedAt":null,"progressResetAt":null,"latestResetAt":null,"rating":null,"lastReadChapterNumber":3,"latestChapterNumber":null,"lastReadAt":1796115696113,"notes":null,"categories":null,"onHold":null,"manualTracking":null,"nsfw":null,"pageWidthPct":null,"readingDirection":null,"pageFit":null,"noGapContinuous":null,"continuousScroll":null,"readerTheme":null,"clientUpdatedAt":1796115696113,"lastReadChapterUrl":"https://issue.example/manga/lantern-keeper/issue/3","sourceId":"detected:issue.example","sourceMangaId":"issue","mangaUrl":"https://issue.example/manga/lantern-keeper/issue","accountSourceId":"detected:issue.example"},
+{"clientId":"detected:language.example:manga:en","title":"Lantern Keeper","normalizedTitle":"lantern keeper","anilistId":null,"coverUrl":null,"genres":null,"status":"unknown","readingStatus":null,"readingStatusUpdatedAt":null,"progressResetAt":null,"latestResetAt":null,"rating":null,"lastReadChapterNumber":3,"latestChapterNumber":null,"lastReadAt":1796113848089,"notes":null,"categories":null,"onHold":null,"manualTracking":null,"nsfw":null,"pageWidthPct":null,"readingDirection":null,"pageFit":null,"noGapContinuous":null,"continuousScroll":null,"readerTheme":null,"clientUpdatedAt":1796113848089,"lastReadChapterUrl":"https://language.example/manga/lantern-keeper/en/chapter-3","sourceId":"detected:language.example","sourceMangaId":"en","mangaUrl":"https://language.example/manga/lantern-keeper/en","accountSourceId":"detected:language.example"},
+{"clientId":"detected:mixed.example:manga:en","title":"Lantern Keeper","normalizedTitle":"lantern keeper","anilistId":null,"coverUrl":null,"genres":null,"status":"unknown","readingStatus":null,"readingStatusUpdatedAt":null,"progressResetAt":null,"latestResetAt":null,"rating":null,"lastReadChapterNumber":9,"latestChapterNumber":null,"lastReadAt":1796116620127,"notes":null,"categories":null,"onHold":null,"manualTracking":null,"nsfw":null,"pageWidthPct":null,"readingDirection":null,"pageFit":null,"noGapContinuous":null,"continuousScroll":null,"readerTheme":null,"clientUpdatedAt":1796116620127,"lastReadChapterUrl":"https://mixed.example/manga/iron-harbor/en/chapter-9","sourceId":"detected:mixed.example","sourceMangaId":"en","mangaUrl":"https://mixed.example/manga/lantern-keeper/en","accountSourceId":"detected:mixed.example"},
+{"clientId":"detected:part.example:manga:part-2","title":"Part 2","normalizedTitle":"part 2","anilistId":null,"coverUrl":null,"genres":null,"status":"unknown","readingStatus":null,"readingStatusUpdatedAt":null,"progressResetAt":null,"latestResetAt":null,"rating":null,"lastReadChapterNumber":3,"latestChapterNumber":null,"lastReadAt":1796113232082,"notes":null,"categories":null,"onHold":null,"manualTracking":null,"nsfw":null,"pageWidthPct":null,"readingDirection":null,"pageFit":null,"noGapContinuous":null,"continuousScroll":null,"readerTheme":null,"clientUpdatedAt":1796113232082,"lastReadChapterUrl":"https://part.example/manga/lantern-keeper/part-2/chapter-3","sourceId":"detected:part.example","sourceMangaId":"part-2","mangaUrl":"https://part.example/manga/lantern-keeper/part-2","accountSourceId":"detected:part.example"},
+{"clientId":"detected:season.example:manga:season-2","title":"Season 2","normalizedTitle":"season 2","anilistId":null,"coverUrl":null,"genres":null,"status":"unknown","readingStatus":null,"readingStatusUpdatedAt":null,"progressResetAt":null,"latestResetAt":null,"rating":null,"lastReadChapterNumber":3,"latestChapterNumber":null,"lastReadAt":1796112616075,"notes":null,"categories":null,"onHold":null,"manualTracking":null,"nsfw":null,"pageWidthPct":null,"readingDirection":null,"pageFit":null,"noGapContinuous":null,"continuousScroll":null,"readerTheme":null,"clientUpdatedAt":1796112616075,"lastReadChapterUrl":"https://season.example/manga/lantern-keeper/season-2/chapter-3","sourceId":"detected:season.example","sourceMangaId":"season-2","mangaUrl":"https://season.example/manga/lantern-keeper/season-2","accountSourceId":"detected:season.example"},
+{"clientId":"detected:volume.example:manga:volume-1","title":"Volume 1","normalizedTitle":"volume 1","anilistId":null,"coverUrl":null,"genres":null,"status":"unknown","readingStatus":null,"readingStatusUpdatedAt":null,"progressResetAt":null,"latestResetAt":null,"rating":null,"lastReadChapterNumber":3,"latestChapterNumber":null,"lastReadAt":1796114464098,"notes":null,"categories":null,"onHold":null,"manualTracking":null,"nsfw":null,"pageWidthPct":null,"readingDirection":null,"pageFit":null,"noGapContinuous":null,"continuousScroll":null,"readerTheme":null,"clientUpdatedAt":1796114464098,"lastReadChapterUrl":"https://volume.example/manga/lantern-keeper/volume-1/3","sourceId":"detected:volume.example","sourceMangaId":"volume-1","mangaUrl":"https://volume.example/manga/lantern-keeper/volume-1","accountSourceId":"detected:volume.example"}
+]
+},
+{
+"name": "versions",
+"keyPath": "id",
+"autoIncrement": false,
+"indexes": [
+{"name":"lastSeenAt","keyPath":"lastSeenAt","unique":false,"multiEntry":false},
+{"name":"sourceId","keyPath":"sourceId","unique":false,"multiEntry":false},
+{"name":"workKey","keyPath":"workKey","unique":false,"multiEntry":false}
+],
+"rows": []
+},
+{
+"name": "workOverrides",
+"keyPath": "id",
+"autoIncrement": false,
+"indexes": [
+{"name":"updatedAt","keyPath":"updatedAt","unique":false,"multiEntry":false}
+],
+"rows": []
+}
+]
+},
+{
+"name": "storyhoard-protected",
+"version": 10,
+"stores": [
+{
+"name": "kv",
+"keyPath": "key",
+"autoIncrement": false,
+"indexes": [],
+"rows": [
+{"key":"account","value":{"lastPushAt":1796138228146,"lastSyncAt":1796138228145,"invalid":false,"autoSync":true,"token":"made-up-token-of-the-sample","userId":"u1","itemCount":0,"name":"Reader","pullCursor":"7","shadowReady":true}},
+{"key":"movedFromStorageLocal","value":1796112000066}
+]
+}
+]
+}
+],
+"account": [
+{
+"deleted": false,
+"title": "Volume 2",
+"normalizedTitle": "volume 2",
+"lastReadChapterNumber": 3,
+"lastReadChapterUrl": "https://again.example/manga/lantern-keeper/volume-2/3",
+"lastReadAt": 1796115080105,
+"latestChapterNumber": null,
+"readingStatus": null,
+"anilistId": null,
+"coverUrl": null,
+"genres": null,
+"rating": null,
+"notes": null,
+"categories": null,
+"onHold": null,
+"manualTracking": null,
+"nsfw": null,
+"pageWidthPct": null,
+"readingDirection": null,
+"pageFit": null,
+"noGapContinuous": null,
+"continuousScroll": null,
+"readerTheme": null,
+"sourceId": "detected:again.example",
+"sourceMangaId": "volume-2",
+"mangaUrl": "https://again.example/manga/lantern-keeper/volume-2",
+"clientId": "detected:again.example:manga:volume-2",
+"clientUpdatedAt": 1796115080105,
+"seq": 1
+},
+{
+"deleted": false,
+"title": "Issue",
+"normalizedTitle": "issue",
+"lastReadChapterNumber": 3,
+"lastReadChapterUrl": "https://issue.example/manga/lantern-keeper/issue/3",
+"lastReadAt": 1796115696113,
+"latestChapterNumber": null,
+"readingStatus": null,
+"anilistId": null,
+"coverUrl": null,
+"genres": null,
+"rating": null,
+"notes": null,
+"categories": null,
+"onHold": null,
+"manualTracking": null,
+"nsfw": null,
+"pageWidthPct": null,
+"readingDirection": null,
+"pageFit": null,
+"noGapContinuous": null,
+"continuousScroll": null,
+"readerTheme": null,
+"sourceId": "detected:issue.example",
+"sourceMangaId": "issue",
+"mangaUrl": "https://issue.example/manga/lantern-keeper/issue",
+"clientId": "detected:issue.example:manga:issue",
+"clientUpdatedAt": 1796115696113,
+"seq": 2
+},
+{
+"deleted": false,
+"title": "Lantern Keeper",
+"normalizedTitle": "lantern keeper",
+"lastReadChapterNumber": 3,
+"lastReadChapterUrl": "https://language.example/manga/lantern-keeper/en/chapter-3",
+"lastReadAt": 1796113848089,
+"latestChapterNumber": null,
+"readingStatus": null,
+"anilistId": null,
+"coverUrl": null,
+"genres": null,
+"rating": null,
+"notes": null,
+"categories": null,
+"onHold": null,
+"manualTracking": null,
+"nsfw": null,
+"pageWidthPct": null,
+"readingDirection": null,
+"pageFit": null,
+"noGapContinuous": null,
+"continuousScroll": null,
+"readerTheme": null,
+"sourceId": "detected:language.example",
+"sourceMangaId": "en",
+"mangaUrl": "https://language.example/manga/lantern-keeper/en",
+"clientId": "detected:language.example:manga:en",
+"clientUpdatedAt": 1796113848089,
+"seq": 3
+},
+{
+"deleted": false,
+"title": "Lantern Keeper",
+"normalizedTitle": "lantern keeper",
+"lastReadChapterNumber": 9,
+"lastReadChapterUrl": "https://mixed.example/manga/iron-harbor/en/chapter-9",
+"lastReadAt": 1796116620127,
+"latestChapterNumber": null,
+"readingStatus": null,
+"anilistId": null,
+"coverUrl": null,
+"genres": null,
+"rating": null,
+"notes": null,
+"categories": null,
+"onHold": null,
+"manualTracking": null,
+"nsfw": null,
+"pageWidthPct": null,
+"readingDirection": null,
+"pageFit": null,
+"noGapContinuous": null,
+"continuousScroll": null,
+"readerTheme": null,
+"sourceId": "detected:mixed.example",
+"sourceMangaId": "en",
+"mangaUrl": "https://mixed.example/manga/lantern-keeper/en",
+"clientId": "detected:mixed.example:manga:en",
+"clientUpdatedAt": 1796116620127,
+"seq": 4
+},
+{
+"deleted": false,
+"title": "Part 2",
+"normalizedTitle": "part 2",
+"lastReadChapterNumber": 3,
+"lastReadChapterUrl": "https://part.example/manga/lantern-keeper/part-2/chapter-3",
+"lastReadAt": 1796113232082,
+"latestChapterNumber": null,
+"readingStatus": null,
+"anilistId": null,
+"coverUrl": null,
+"genres": null,
+"rating": null,
+"notes": null,
+"categories": null,
+"onHold": null,
+"manualTracking": null,
+"nsfw": null,
+"pageWidthPct": null,
+"readingDirection": null,
+"pageFit": null,
+"noGapContinuous": null,
+"continuousScroll": null,
+"readerTheme": null,
+"sourceId": "detected:part.example",
+"sourceMangaId": "part-2",
+"mangaUrl": "https://part.example/manga/lantern-keeper/part-2",
+"clientId": "detected:part.example:manga:part-2",
+"clientUpdatedAt": 1796113232082,
+"seq": 5
+},
+{
+"deleted": false,
+"title": "Season 2",
+"normalizedTitle": "season 2",
+"lastReadChapterNumber": 3,
+"lastReadChapterUrl": "https://season.example/manga/lantern-keeper/season-2/chapter-3",
+"lastReadAt": 1796112616075,
+"latestChapterNumber": null,
+"readingStatus": null,
+"anilistId": null,
+"coverUrl": null,
+"genres": null,
+"rating": null,
+"notes": null,
+"categories": null,
+"onHold": null,
+"manualTracking": null,
+"nsfw": null,
+"pageWidthPct": null,
+"readingDirection": null,
+"pageFit": null,
+"noGapContinuous": null,
+"continuousScroll": null,
+"readerTheme": null,
+"sourceId": "detected:season.example",
+"sourceMangaId": "season-2",
+"mangaUrl": "https://season.example/manga/lantern-keeper/season-2",
+"clientId": "detected:season.example:manga:season-2",
+"clientUpdatedAt": 1796112616075,
+"seq": 6
+},
+{
+"deleted": false,
+"title": "Volume 1",
+"normalizedTitle": "volume 1",
+"lastReadChapterNumber": 3,
+"lastReadChapterUrl": "https://volume.example/manga/lantern-keeper/volume-1/3",
+"lastReadAt": 1796114464098,
+"latestChapterNumber": null,
+"readingStatus": null,
+"anilistId": null,
+"coverUrl": null,
+"genres": null,
+"rating": null,
+"notes": null,
+"categories": null,
+"onHold": null,
+"manualTracking": null,
+"nsfw": null,
+"pageWidthPct": null,
+"readingDirection": null,
+"pageFit": null,
+"noGapContinuous": null,
+"continuousScroll": null,
+"readerTheme": null,
+"sourceId": "detected:volume.example",
+"sourceMangaId": "volume-1",
+"mangaUrl": "https://volume.example/manga/lantern-keeper/volume-1",
+"clientId": "detected:volume.example:manga:volume-1",
+"clientUpdatedAt": 1796114464098,
+"seq": 7
+}
+]
+}

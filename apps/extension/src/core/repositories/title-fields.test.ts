@@ -22,7 +22,7 @@ vi.mock("../../features/sources/sources", async importOriginal => ({
     findSource: vi.fn(),
     listChaptersForSource: vi.fn()
 }))
-vi.mock("../../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn(), tellOf: vi.fn() }))
 
 vi.stubGlobal("browser", fakeBrowser)
 const fetchMock = vi.fn<typeof fetch>()
@@ -94,7 +94,10 @@ const A_VALUES: Values = {
     autoAddedAt: 200,
     placedAt: 220,
     restoredAt: 220,
+    imported: { point: 1, at: 220, as: "[]" },
+    fileNote: "Notes A",
     pageName: "Page Name A",
+    latestWas: { id: "was-a", number: 21, low: 21, at: 65 },
     chapterNumberingUnreliable: true,
     addedAt: 100,
     updatedAt: 1000
@@ -140,7 +143,10 @@ const B_VALUES: Values = {
     autoAddedAt: 210,
     placedAt: 230,
     restoredAt: 230,
+    imported: { point: 2, at: 230, as: "[]" },
+    fileNote: "Notes B",
     pageName: "Page Name B",
+    latestWas: { id: "was-b", number: 21, low: 21, at: 66 },
     chapterNumberingUnreliable: false,
     addedAt: 150,
     updatedAt: 1100
@@ -349,6 +355,11 @@ const INTENT_CASES: IntentCase[] = [
     { name: "setNsfw", write: id => intents.setNsfw(id, true), changes: ["nsfw", "updatedAt"] },
     { name: "setCategories", write: id => intents.setCategories(id, ["cat-b"]), changes: ["categories", "updatedAt"] },
     {
+        name: "changeCategories",
+        write: id => intents.changeCategories(id, { add: ["cat-b"] }),
+        changes: ["categories", "updatedAt"]
+    },
+    {
         name: "setReadingPrefs",
         write: id => intents.setReadingPrefs(id, { pageFit: "height", readerTheme: undefined }),
         changes: ["pageFit", "readerTheme", "updatedAt"]
@@ -464,7 +475,7 @@ describe("chapter capture (saveResolvedChapter)", () => {
         })
         const after = await db.manga.get(ID)
         const input: Row = { latestChapterNumber: 30, latestChapterId: visited.id }
-        expectNone([...keepProblems(after, before, []), ...groupProblems(after!, [before, input])])
+        expectNone([...keepProblems(after, before, ["latestWas"]), ...groupProblems(after!, [before, input])])
         expect(after).toMatchObject({ latestChapterNumber: 30, latestChapterId: visited.id })
     })
 })
@@ -735,10 +746,12 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
         const backup = full(ID, "demo", B_VALUES, "backup")
         expectNone(
             keepProblems(after, now, [
+                "latestWas",
                 "manualTracking",
                 "chapterNumberingUnreliable",
                 "sourceRestoredAt",
-                "lastReadChapterId"
+                "lastReadChapterId",
+                "imported"
             ])
         )
         // The read chapter's id belongs to the source being undone, so it may go while the number stays.
@@ -779,7 +792,12 @@ describe("visiting a chapter of a tracked title (trackExternalChapter)", () => {
             expect(after.lastReadChapterId).toContain(`ch-${n}`)
             expect(after.readingStatusUpdatedAt).toBe(at)
             expectNone([
-                ...keepProblems(after, before, [...READ_FIELDS, "readingStatus", "readingStatusUpdatedAt"]),
+                ...keepProblems(after, before, [
+                    ...READ_FIELDS,
+                    "latestWas",
+                    "readingStatus",
+                    "readingStatusUpdatedAt"
+                ]),
                 ...groupProblems(after, [before, read, latest, { readingStatusUpdatedAt: at }])
             ])
         })
@@ -845,7 +863,13 @@ describe("changing a title's source (library:switch)", () => {
             lastReadChapterId: "other:chapter:9"
         })
         expectNone([
-            ...keepProblems(after, before, ["lastReadChapterId", "manualTracking", "chapterNumberingUnreliable"]),
+            ...keepProblems(after, before, [
+                "lastReadChapterId",
+                "latestWas",
+                "manualTracking",
+                "chapterNumberingUnreliable",
+                "imported"
+            ]),
             ...groupProblems(after, [
                 before,
                 { ...pickRead(before), lastReadChapterId: "other:chapter:9" },
@@ -881,7 +905,7 @@ describe("an update check's new chapter list (applyUpdateCheckResult)", () => {
                 ...(after.latestChapterAt !== undefined ? { latestChapterAt: after.latestChapterAt } : {})
             }
             expectNone([
-                ...keepProblems(after, before, ["listBaselinePending", "latestResetAt"]),
+                ...keepProblems(after, before, ["listBaselinePending", "latestResetAt", "latestWas"]),
                 ...groupProblems(after, [before, input])
             ])
         })
@@ -1031,33 +1055,22 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
     const numbers = (latestChapterNumber: number | null) =>
         libraryHandlers["library:numbers"]!({ type: "library:numbers", mangaId: ID, latestChapterNumber } as never, ctx)
 
-    // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
-    // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails("a typed latest number takes its chapter id with it", async () => {
+    it("a typed latest number takes its chapter id with it", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await db.chapters.bulkPut([chapter(ID, "demo", 20), chapter(ID, "demo", 25)])
         await numbers(25)
         expect(await db.manga.get(ID)).toMatchObject({ latestChapterNumber: 25, latestChapterId: `${ID}:chapter:25` })
     })
 
-    // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
-    // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails(
-        "a typed latest number with no chapter of that number drops the old id and stamps a lowering",
-        async () => {
-            await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
-            await db.chapters.put(chapter(ID, "demo", 20))
-            await numbers(18)
-            const after = (await db.manga.get(ID))!
-            expect(after.latestChapterNumber).toBe(18)
-            expect(after.latestChapterId).toBeUndefined()
-            expect(after.latestResetAt).toBeTypeOf("number")
-        }
-    )
+    it("a typed latest number with no chapter of that number drops the old id and stamps a lowering", async () => {
+        await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
+        await db.chapters.put(chapter(ID, "demo", 20))
+        await numbers(18)
+        const after = (await db.manga.get(ID))!
+        expect(after.latestChapterNumber).toBe(18)
+        expect(after.latestChapterId).toBeUndefined()
+        expect(after.latestResetAt).toBeTypeOf("number")
+    })
 
     const checkAgain = async (listed: ChapterRecord[]) => {
         const typed = (await db.manga.get(ID))!
@@ -1108,11 +1121,7 @@ describe("typing a latest chapter number by hand (library:numbers)", () => {
         })
     })
 
-    // A typed latest writes the number alone, as on main: pairing it with its chapter id made the next update
-    // check announce chapters already listed. Doing both needs latest high-water + latest clock (follow-up PR).
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails("blanking the latest number drops its chapter id too", async () => {
+    it("blanking the latest number drops its chapter id too", async () => {
         await db.manga.put(plain(ID, { latestChapterNumber: 20, latestChapterId: `${ID}:chapter:20` }))
         await numbers(null)
         const after = (await db.manga.get(ID))!
@@ -1136,7 +1145,9 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         const problems = intentProblems(after, before, [
             "status",
             "latestChapterNumber",
+            "latestChapterId",
             "latestChapterAt",
+            "latestWas",
             "lastReadChapterNumber",
             "lastReadChapterUrl",
             "lastReadChapterId",
@@ -1146,8 +1157,7 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         ])
         expectNone(named(problems))
         expect(splits(problems)).toEqual([
-            "read group split: lastReadChapterNumber, lastReadChapterUrl, lastReadChapterId changed, lastReadAt kept",
-            "latest group split: latestChapterNumber, latestChapterAt changed, latestChapterId kept"
+            "read group split: lastReadChapterNumber, lastReadChapterUrl, lastReadChapterId changed, lastReadAt kept"
         ])
         expect(after).toMatchObject({
             status: "completed",
@@ -1297,7 +1307,6 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
             named(
                 intentProblems(after, before, [
                     "status",
-                    "latestChapterAt",
                     "lastReadChapterNumber",
                     "lastReadChapterUrl",
                     "lastReadChapterId"
@@ -1311,10 +1320,7 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         expect(await db.manga.count()).toBe(0)
     })
 
-    // The latest's id is a mark of the listed latest the update check compares against: pairing a raised number
-    // with a chapter id, or dropping the old one, lets the next check lower the latest back with a reset stamp
-    // that syncs. Same open question as a typed latest. WEEB-76/77 style, needs owner call.
-    it.fails("a raised latest drops the id of the lower chapter it replaced", async () => {
+    it("a raised latest drops the id of the lower chapter it replaced", async () => {
         await db.manga.put(full(ID, "src-a", A_VALUES, "a"))
         await intents.markCompletedFromAniList(ID, 30, AT)
         expect((await db.manga.get(ID))!.latestChapterId).toBeUndefined()
@@ -1329,9 +1335,7 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         expect((await db.manga.get(ID))!.lastReadAt).toBe(AT)
     })
 
-    // The completion has always stamped the latest's detection time, which shows as "updated" and sorts the
-    // title as recently updated even when no chapter was added. WEEB-76/77 style, needs owner call.
-    it.fails("a completion that leaves the latest as it is leaves its detection time too", async () => {
+    it("a completion that leaves the latest as it is leaves its detection time too", async () => {
         const before = full(ID, "src-a", A_VALUES, "a")
         await db.manga.put(before)
         await intents.markCompletedFromAniList(ID, 15, AT)
@@ -1795,24 +1799,33 @@ describe("what an update check announces (applyUpdateCheckResult)", () => {
         expect((await check(51, after!)).advanced).toBe(false)
     })
 
-    // A latest lowered on purpose leaves no record of the higher one the list had, so the list coming back to it is
-    // announced again, as on main: needs latest high-water + latest clock (follow-up PR).
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails("a chapter removed and then put back at the same id is not announced a second time", async () => {
-        const live = plain(ID, { latestChapterNumber: 49, latestChapterId: `${ID}:chapter:49`, latestResetAt: 10 })
-        await db.manga.put(live)
+    it("a chapter removed and then put back at the same id is not announced a second time", async () => {
+        const unread = plain(ID, { latestChapterNumber: 50, latestChapterId: `${ID}:chapter:50` })
+        await db.manga.put(unread)
         await db.chapters.bulkPut(upTo(50))
-        expect((await check(50, live)).advanced).toBe(false)
+        expect((await check(49, unread)).advanced).toBe(false)
+        expect((await check(50, (await db.manga.get(ID))!)).advanced).toBe(false)
+        expect((await check(51, (await db.manga.get(ID))!)).advanced).toBe(true)
     })
 
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails("a blanked latest is not announced again from the chapters already listed", async () => {
-        const live = plain(ID, { latestResetAt: 10 })
-        await db.manga.put(live)
+    it("a blanked latest is not announced again from the chapters already listed", async () => {
+        await db.manga.put(caughtUp())
         await db.chapters.bulkPut(upTo(50))
-        expect((await check(50, live)).advanced).toBe(false)
+        const blank = { type: "library:numbers", mangaId: ID, latestChapterNumber: null }
+        await libraryHandlers["library:numbers"]!(blank as never, ctx)
+        expect((await check(50, (await db.manga.get(ID))!)).advanced).toBe(false)
+        expect((await check(51, (await db.manga.get(ID))!)).advanced).toBe(true)
+    })
+
+    // 0.35.3 wrote these without a record of the chapter that was there. Better told twice than never.
+    it.each([
+        ["taken back to 49", { latestChapterNumber: 49, latestChapterId: `${ID}:chapter:49`, latestResetAt: 10 }],
+        ["emptied", { latestResetAt: 10 }]
+    ])("a latest of 0.35.3 %s is announced once more when the list still has chapter 50", async (_, latest) => {
+        await db.manga.put(plain(ID, latest))
+        await db.chapters.bulkPut(upTo(50))
+        expect((await check(50, plain(ID, latest))).advanced).toBe(true)
+        expect((await check(50, (await db.manga.get(ID))!)).advanced).toBe(false)
     })
 })
 
@@ -1892,6 +1905,10 @@ async function mainApplyUpdateCheckResult(input: {
     return { advanced, stoppedShort, superseded }
 }
 
+// But for `latestWas`, which main does not have, and for a latest that moved while the check ran: main compared the list
+// of an adapter with the latest from before, and so told again of a chapter that a visit or a page had moved it to. Its
+// code gets the latest as it is by now here, except for a list that still ends where it did before. A list that ends
+// below the chapter the latest was moved to meanwhile is an older one, and stores its chapters only.
 describe("an update check writes and announces exactly what main's did (applyUpdateCheckResult oracle)", () => {
     const ID = `demo:manga:${SLUG}`
     const at = (n: number, sortKey = n): ChapterRecord => ({ ...chapter(ID, "demo", n), sortKey })
@@ -1934,16 +1951,21 @@ describe("an update check writes and announces exactly what main's did (applyUpd
             (best, c) => (best === undefined || c.sortKey >= best.sortKey ? c : best),
             undefined
         )
+        const isMain = apply === mainApplyUpdateCheckResult
+        const { latestChapterId: id, latestChapterNumber: number = -1 } = stored
+        const isOlder = !profileListed && id && id !== snapshot.latestChapterId && latest && latest.sortKey < number
+        const before = !isMain || latest?.id === snapshot.latestChapterId
+        const previous = before ? snapshot : stored
         const result = await apply({
             mangaId: ID,
             chapters: listed,
-            latest,
-            previousLatestChapterId: snapshot.latestChapterId,
-            previousLatestChapterNumber: snapshot.latestChapterNumber,
+            latest: isMain && isOlder ? undefined : latest,
+            previousLatestChapterId: previous.latestChapterId,
+            previousLatestChapterNumber: previous.latestChapterNumber,
             ...(profileListed ? { profileListed: true } : {})
         })
         const chapters = (await db.chapters.toArray()).sort((a, b) => a.id.localeCompare(b.id))
-        return { result, manga: await db.manga.get(ID), chapters }
+        return { result, manga: without((await db.manga.get(ID))!, "latestWas"), chapters }
     }
 
     it("matches main for every stored latest, list, stored rows, list kind, baseline and stale snapshot", async () => {
@@ -2019,51 +2041,111 @@ describe("an update check against the run's snapshot and earlier writes", () => 
     const visit = (visited: ChapterRecord) =>
         chapters.saveResolvedChapter({ manga: capturedManga(ID), chapter: visited, sourceLink: sourceLink(ID, "demo") })
 
-    // The three below behave the same on main (the update check oracle above runs main's code): each needs latest
-    // high-water + latest clock (follow-up PR).
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails(
-        "a chapter a page-observed list already announced is not announced again by a run that started before it",
-        async () => {
-            const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
-            const snapshot = caughtUp()
-            await db.manga.put(snapshot)
-            await db.chapters.bulkPut(upTo(50))
-            expect((await recordObservedChapters({ mangaId: ID, chapters: upTo(51) })).advanced).toBe(true)
-            expect((await checkWithSnapshot(snapshot, upTo(51), at(51))).advanced).toBe(false)
-        }
-    )
+    it("a chapter a page-observed list already announced is not announced again by a run that started before it", async () => {
+        const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")
+        const snapshot = caughtUp()
+        await db.manga.put(snapshot)
+        await db.chapters.bulkPut(upTo(50))
+        expect((await recordObservedChapters({ mangaId: ID, chapters: upTo(51) })).advanced).toBe(true)
+        expect((await checkWithSnapshot(snapshot, upTo(51), at(51))).advanced).toBe(false)
+    })
 
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails(
-        "visiting an older chapter of a title with no numbered chapters does not make the next check announce the unchanged latest",
-        async () => {
-            const X = at(900, Number.POSITIVE_INFINITY)
-            const Y = { ...at(800, Number.POSITIVE_INFINITY), title: "Prologue" }
-            await db.manga.put(plain(ID, { latestChapterId: X.id }))
-            await db.chapters.bulkPut([X, Y])
-            await db.sourceLinks.put(sourceLink(ID, "demo"))
-            await visit(Y)
-            const afterVisit = (await db.manga.get(ID))!
-            expect(afterVisit.latestChapterId).toBe(Y.id)
-            expect((await checkWithSnapshot(afterVisit, [X, Y], X)).advanced).toBe(false)
-        }
-    )
+    it("visiting an older chapter of a title with no numbered chapters does not make the next check announce the unchanged latest", async () => {
+        const X = at(900, Number.POSITIVE_INFINITY)
+        const Y = { ...at(800, Number.POSITIVE_INFINITY), title: "Prologue" }
+        await db.manga.put(plain(ID, { latestChapterId: X.id }))
+        await db.chapters.bulkPut([X, Y])
+        await db.sourceLinks.put(sourceLink(ID, "demo"))
+        await visit(Y)
+        const afterVisit = (await db.manga.get(ID))!
+        expect(afterVisit.latestChapterId).toBe(Y.id)
+        expect((await checkWithSnapshot(afterVisit, [X, Y], X)).advanced).toBe(false)
+    })
 
-    // WEEB-76: row high-water mark attempt withdrawn 2026-12-10 after three review rounds;
-    // needs a written design first.
-    it.fails("a new chapter first reached by visiting it is stamped as new by the check", async () => {
+    it("a new chapter first reached by visiting it is stamped as new, and not announced by the check", async () => {
         await db.manga.put(caughtUp())
         await db.chapters.bulkPut(upTo(50))
         await db.sourceLinks.put(sourceLink(ID, "demo"))
         await visit(at(51))
         const afterVisit = (await db.manga.get(ID))!
         expect(afterVisit.latestChapterNumber).toBe(51)
-        await checkWithSnapshot(afterVisit, upTo(51), at(51))
+        expect((await checkWithSnapshot(afterVisit, upTo(51), at(51))).advanced).toBe(false)
         expect((await db.manga.get(ID))?.latestChapterAt).toBeDefined()
     })
+
+    // Each kind of read that finds a new chapter, on a title whose list is known and on one still waiting for its first.
+    const list = (to: number) => ({ counted: upTo(to), reading: { mangaId: ID, held: false, from: undefined } })
+    const seen = async (to: number) =>
+        (await import("../../features/on-page/observed-chapter-list")).recordObservedChapters({
+            mangaId: ID,
+            chapters: upTo(to)
+        })
+    it.each<[string, () => Promise<unknown>]>([
+        ["a visit to it", () => visit(at(51))],
+        ["a visit whose list has it", () => chapters.putChapters(upTo(51), list(51))],
+        ["a list a page showed", () => seen(51)],
+        ["a check", async () => checkWithSnapshot((await db.manga.get(ID))!, upTo(51), at(51))]
+    ])("a new chapter found by %s is stamped with the time, and no later read stamps it again", async (_, find) => {
+        await db.manga.put(caughtUp())
+        await db.chapters.bulkPut(upTo(50))
+        await db.sourceLinks.put(sourceLink(ID, "demo"))
+        await find()
+        const found = (await db.manga.get(ID))!
+        expect(found).toMatchObject({ latestChapterNumber: 51, latestChapterAt: expect.any(Number) })
+        await db.manga.update(ID, { latestChapterAt: 7 })
+        await visit(at(51))
+        await chapters.putChapters(upTo(51), list(51))
+        await seen(51)
+        expect((await checkWithSnapshot((await db.manga.get(ID))!, upTo(51), at(51))).advanced).toBe(false)
+        expect((await db.manga.get(ID))?.latestChapterAt).toBe(7)
+    })
+
+    it("a first list, and a visit before it, stamp nothing", async () => {
+        await db.manga.put({ ...caughtUp(), listBaselinePending: true })
+        await visit(at(51))
+        await chapters.putChapters(upTo(52), list(52))
+        const latest = (await db.manga.get(ID))!
+        expect(latest.latestChapterNumber).toBe(52)
+        expect(latest.latestChapterAt).toBeUndefined()
+    })
+
+    // What a check says of its list, against the latest known and the chapter the title was read to.
+    const KNOWN = [undefined, 10, 20]
+    const ENDS = [3, 11, 13, 30]
+    it.each(
+        KNOWN.flatMap(latest =>
+            [undefined, 5, 12, 25].flatMap(read =>
+                ENDS.flatMap(end => [true, false].map(profile => ({ latest, read, typed: undefined, end, profile })))
+            )
+        ).concat(
+            ENDS.map(end => ({ latest: 10, read: undefined, typed: 45, end, profile: true })) as never,
+            // Further than a visit may raise the latest: it can be a number the page was misread by.
+            ENDS.map(end => ({ latest: 10, read: 110, typed: undefined, end, profile: true })) as never
+        )
+    )(
+        "latest $latest, read $read, number typed $typed, a list to $end (of an added site: $profile)",
+        async ({ latest, read, typed, end, profile }) => {
+            if (read !== undefined) await db.chapters.put(at(read))
+            await db.manga.put(
+                plain(ID, {
+                    ...(latest === undefined ? {} : { latestChapterNumber: latest, latestChapterId: at(latest).id }),
+                    ...(typed === undefined ? {} : { lastReadChapterNumber: typed }),
+                    ...(read === undefined ? {} : { lastReadChapterNumber: read, lastReadChapterId: at(read).id })
+                })
+            )
+            const result = await checkWithSnapshot((await db.manga.get(ID))!, upTo(end), at(end), profile)
+            const known = Math.max(latest ?? 0, read ?? 0)
+            const isFirst = profile && latest === undefined
+            expect(result).toMatchObject({ advanced: !isFirst && end > known, stoppedShort: profile && end < known })
+            const now = (await db.manga.get(ID))!
+            const kept = latest !== undefined && known - latest > 50 ? latest : known
+            expect(now.latestChapterNumber).toBe(profile ? Math.max(kept, end) : end)
+            expect(now.lastReadChapterNumber).toBe(read ?? typed)
+            // The next chapter after both is news, whatever the list said before.
+            const next = Math.max(known, end) + 1
+            expect((await checkWithSnapshot(now, upTo(next), at(next), profile)).advanced).toBe(true)
+        }
+    )
 
     it("a profile-listed check reads the latest inside its transaction, so the observed path's announce is not repeated", async () => {
         const { recordObservedChapters } = await import("../../features/on-page/observed-chapter-list")

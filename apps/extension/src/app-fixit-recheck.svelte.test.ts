@@ -9,7 +9,9 @@ type Request = { type: string; sourceIds?: string[]; mangaIds?: string[] }
 
 let stored: Record<string, unknown>
 let ack: unknown
+let listedAnswer: boolean
 let onPing: () => void
+let answers: Record<string, () => unknown>
 type Listener = (tabId: number, info: { status?: string }) => void
 const updated = new Set<Listener>()
 const removed = new Set<Listener>()
@@ -29,7 +31,8 @@ vi.stubGlobal("browser", {
                 return { ok: true, data: ack }
             }
             if (request.type === "health:ping") onPing()
-            return { ok: true, data: { sites: [], names: [] } }
+            if (request.type === "updates:use-listed-number") return { ok: true, data: listedAnswer }
+            return { ok: true, data: (await answers[request.type]?.()) ?? { sites: [], names: [] } }
         }
     },
     tabs: {
@@ -72,6 +75,7 @@ async function openFixIt(
         siteSessions,
         onSetSiteSession: () => undefined,
         onOpenTitle: () => undefined,
+        onOpenSeries: () => undefined,
         onCopyLog: () => undefined,
         copyLabel: "Copy",
         titleOf: () => "Demo Title",
@@ -97,8 +101,16 @@ async function openFixIt(
             await settle()
         },
         waiting: () => target.querySelector("[data-site-gate-open]") === null,
+        click: async (name: string) => {
+            press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === name)!)
+            await settle()
+        },
         clickRetry: async () => {
             press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === "Retry now")!)
+            await settle()
+        },
+        clickButton: async (label: string) => {
+            press([...target.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!)
             await settle()
         },
         clickReread: async () => {
@@ -126,6 +138,7 @@ beforeEach(() => {
     stored = { updateProgress: ended }
     ack = { started: true }
     onPing = () => undefined
+    answers = {}
     sent.length = 0
     openedTabs.length = 0
     updated.clear()
@@ -138,6 +151,22 @@ it("titles that wait for their site stay on the page when the reader closed the 
     const page = await openFixIt({ ...stopsShort(1), notReachedIds: { [SITE]: ["t1"] }, pausedUntil: { [SITE]: 0 } })
     expect(page.button()).toBeNull()
     expect(page.text()).toContain("Not checked yet: the site asked for a pause.")
+    await page.close()
+})
+
+it("a title saved with a higher chapter than its site lists can take the site's number", async () => {
+    const row = { mangaId: "t1", sourceId: SITE, kind: "short" as const, listed: 12, saved: 110 }
+    const page = await openFixIt({ ...stopsShort(1), listTitles: [row] })
+    const text = () => page.text().replace(/\s+/g, " ")
+    expect(text()).toContain(
+        "Demo Title: the last check found chapters up to 12, but 110 is saved. If 110 is wrong: Use"
+    )
+    listedAnswer = false
+    await page.clickButton("Use the site's number")
+    expect(sent).toContainEqual({ type: "updates:use-listed-number", mangaId: "t1" })
+    expect(text()).toContain("You have read past the site's list, so nothing was changed.")
+    await page.store(ended, { ...stopsShort(1), listTitles: [{ ...row, saved: undefined }] } as never)
+    expect(text()).not.toContain("the last check found chapters")
     await page.close()
 })
 
@@ -173,8 +202,7 @@ describe("the re-check on a list that stops short", { timeout: 30_000 }, () => {
 
     it.each([
         ["an answer never comes", undefined, "StoryHoard did not answer. Try again."],
-        ["another check is running", { started: false, alreadyRunning: true }, "Another update check is running."],
-        ["an update waits to be installed", { started: false, updatePending: true }, "Restart the browser"]
+        ["another check is running", { started: false, alreadyRunning: true }, "Another update check is running."]
     ])("comes back when %s", async (_case, answer, note) => {
         ack = answer
         const page = await openFixIt()
@@ -248,6 +276,29 @@ it("says which titles wait for their site, and retries only those and the failed
     await page.close()
 }, 30_000)
 
+it("retries one title by itself, and says on its row how that ended", async () => {
+    const busy = (mangaId: string) => ({ mangaId, title: mangaId, message: "", sourceId: SITE, cause: "http-429" })
+    const status = { ...stopsShort(1), errors: [busy("f1"), busy("f2")], failedTitleIds: { [SITE]: ["f1", "f2"] } }
+    const page = await openFixIt(status)
+    await page.click("Retry")
+    expect(sent.filter(request => request.type === "updates:check")).toEqual([
+        { type: "updates:check", mangaIds: ["f1"] }
+    ])
+    expect(page.text().match(/Re-checking…/g)).toHaveLength(1)
+
+    await page.store({ running: false, done: 1, total: 1, startedAt: 2_000, checked: 1 }, { ...status, checkedAt: 2 })
+    expect(page.text()).not.toContain("Re-checking…")
+    expect(page.text().match(/Checked again at [^.]+, but this is not fixed yet\./g)).toHaveLength(1)
+
+    const [, other] = status.errors
+    await page.store(
+        { running: false, done: 1, total: 1, startedAt: 3_000, checked: 1 },
+        { ...status, errors: [other!] }
+    )
+    expect(page.text()).not.toContain("not fixed yet")
+    await page.close()
+}, 30_000)
+
 it("retries a waiting title that is also in the stored list of titles to relink", async () => {
     const page = await openFixIt({
         ...stopsShort(1),
@@ -273,6 +324,60 @@ it("says that a short list was not read again while its site is paused", async (
     expect(page.text()).not.toContain("Retry now")
     await page.close()
 }, 30_000)
+
+describe("work the background left before it was done", { timeout: 30_000 }, () => {
+    const gone = () => {
+        throw new Error("Could not establish connection. Receiving end does not exist.")
+    }
+
+    it("is not told as names the site would not give", async () => {
+        const names = [{ mangaId: "t1", title: "" }]
+        answers["fixit:overview"] = () => ({ sites: [], names })
+        answers["fixit:names"] = gone
+        const page = await openFixIt()
+        await page.click("Fix names")
+        expect(page.text()).toContain("1 title still has no name, and not all of them were tried. Try again.")
+
+        answers["fixit:names"] = () => ({ tried: 1, remaining: 1 })
+        await page.click("Fix names")
+        expect(page.text()).toContain("1 title still has no name the site would give.")
+        await page.close()
+    })
+
+    it("is not told as a search that found nothing", async () => {
+        const lost = [{ mangaId: "l1", title: "L1", sourceId: SITE, reason: "bad-link" as const }]
+        answers["fixit:find"] = gone
+        const page = await openFixIt({ ...stopsShort(1), relinkTitles: lost })
+        await page.click("Find them again")
+        expect(page.text()).toContain("StoryHoard did not answer before every title was looked for. Try again.")
+        expect(page.text()).not.toContain("No sure matches found.")
+        expect(page.text()).not.toContain("Pick a site")
+
+        answers["fixit:find"] = () => ({ results: [{ mangaId: "l1", outcome: "pick" }] })
+        await page.click("Find them again")
+        expect(page.text()).toContain("No sure matches found. Pick a site for it below.")
+        await page.close()
+    })
+
+    it("is not told as a search that found nothing when the reader stopped it half way", async () => {
+        const lost = Array.from({ length: 30 }, (_, n) => ({
+            mangaId: `l${n}`,
+            title: `L${n}`,
+            sourceId: SITE,
+            reason: "bad-link" as const
+        }))
+        let answer = (_: unknown) => {}
+        answers["fixit:find"] = () => new Promise(resolve => (answer = resolve))
+        const page = await openFixIt({ ...stopsShort(1), relinkTitles: lost })
+        await page.click("Find them again")
+        await page.click("Stop (0 of 30)")
+        answer({ results: [] })
+        await page.settle()
+        expect(page.text()).toContain("Stopped before every title was looked for.")
+        expect(page.text()).not.toContain("No sure matches found.")
+        await page.close()
+    })
+})
 
 describe("a site that asks every visitor for a browser check", { timeout: 30_000 }, () => {
     const ORIGIN = `https://${SITE}`

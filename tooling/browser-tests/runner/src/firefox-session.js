@@ -41,12 +41,25 @@ export async function grantOrigin(driver, origin) {
 
 // Runs `body` against a headless Firefox with the extension installed. The built folder is the default,
 // not a zip from .output, which keeps zips of every past release and could load one of those instead.
+// `profile` is a folder that outlives the session; with `install` false the extension is what that profile holds.
 export async function withFirefox(
-    { bidi = false, systemAccess = false, insecureCerts = false, preferences = {}, failureShot },
+    {
+        bidi = false,
+        systemAccess = false,
+        insecureCerts = false,
+        preferences = {},
+        profile,
+        install = true,
+        failureShot
+    },
     body
 ) {
     const options = new firefox.Options()
     options.addArguments("-headless")
+    if (profile) {
+        await mkdir(profile, { recursive: true })
+        options.addArguments("-profile", profile)
+    }
     if (bidi) options.enableBidi()
     if (insecureCerts) options.setAcceptInsecureCerts(true)
     options.setPreference("extensions.webextensions.uuids", JSON.stringify({ [extensionId]: extensionUuid }))
@@ -66,11 +79,8 @@ export async function withFirefox(
             .forBrowser("firefox")
             .setFirefoxOptions(options)
             .build()
-        const installedId = await driver.installAddon(
-            path.resolve(process.env.FIREFOX_EXTENSION_PATH ?? firefoxExtension),
-            true
-        )
-        await body(driver, installedId)
+        const build = path.resolve(process.env.FIREFOX_EXTENSION_PATH ?? firefoxExtension)
+        await body(driver, install ? await driver.installAddon(build, true) : extensionId)
     } catch (error) {
         if (driver) {
             await mkdir(artifactsDirectory, { recursive: true })

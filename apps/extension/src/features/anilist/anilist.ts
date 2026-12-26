@@ -4,11 +4,13 @@
 // sees only a token-free status view. Public metadata reads live separately in
 // metadata/anilist.ts and need no token.
 
-import type { MangaStatus } from "../metadata"
+import { aniListRefusal, namedLike, type MangaStatus } from "../metadata"
 import { isPlaceholderCoverUrl } from "../../core/cover-url"
-import { getProtected, setProtected } from "../../core/protected-store"
+import { getProtected, updateProtected } from "../../core/protected-store"
+import { aniListStatusOf, type AniListRound, type AniListStatus } from "./round"
 
 const GRAPHQL = "https://graphql.anilist.co"
+const ANSWER_TIMEOUT_MS = 60_000
 
 export type AniListConfig = {
     token?: string
@@ -24,12 +26,58 @@ export type AniListConfig = {
     // default - like syncMembership they mutate state beyond plain progress.
     statusPush?: boolean
     statusPull?: boolean
-    lastSyncAt?: number
+    // The account the token belongs to, once AniList has named it.
+    viewerName?: string | undefined
+    // When a sync last had gone through every title, and how many of them AniList did not take. A sync of which it took
+    // none leaves the time as it was.
+    lastSyncAt?: number | undefined
+    missed?: number | undefined
+    // When the last sync that went through every title began.
+    syncedFrom?: number | undefined
+    // The sync that still has titles to do.
+    round?: AniListRound | undefined
     // The anilistIds the user has actually had on their AniList list, carried across
     // syncs. Reconcile treats a title as a genuine removal ONLY when its id is in this
-    // set AND absent from the current remote list - so metadata enrichment stamping an
-    // anilistId on a title the user never tracked can never trigger an auto-drop.
-    knownMembership?: number[]
+    // set, or on the list read for the round, AND AniList has no entry for it at its turn -
+    // so metadata enrichment stamping an anilistId on a title the user never tracked can
+    // never trigger an auto-drop.
+    knownMembership?: number[] | undefined
+    // Ids that went off the list since the open round began: the reader took them off there, or removed the title here.
+    gone?: number[] | undefined
+    // Ids the reader took off their list. An unread title among them is not added again.
+    offList?: number[] | undefined
+    // Titles removed here whose entry still has to go from the list, by AniList id.
+    leaving?: Record<number, RemovedTitle> | undefined
+    // Which status each title had on AniList when a sync with statuses last looked, and since when.
+    statuses?: Record<number, StatusThere> | undefined
+}
+
+// The id a title had here, the address of its series, which it keeps when it is filed under another id, and its name.
+export type RemovedTitle = { id: string; mangaUrl?: string | undefined; normalizedTitle?: string | undefined }
+
+// `sent`: this device put it there, when, and over which other one, if that was older. `look`: the entry it was in.
+export type StatusThere = {
+    status: string
+    at: number
+    look?: EntryLook | undefined
+    sent?: { at: number; over?: string | undefined }
+}
+
+// When a list entry was changed last (in seconds), and a hash of all that is in it apart from its status.
+export type EntryLook = { at: number; rest: number }
+
+type ListEntry = { progress?: number | null; status?: string | null; updatedAt?: number | null }
+
+// All that can be changed in a list entry. A field left out here would make its change look like one of the status.
+const LIST_ENTRY = `progress status updatedAt score progressVolumes repeat priority private notes hiddenFromStatusLists
+    customLists advancedScores startedAt { year month day } completedAt { year month day }`
+
+function lookOf(entry: ListEntry): EntryLook {
+    let rest = 0
+    for (const char of JSON.stringify({ ...entry, status: null, updatedAt: null })) {
+        rest = (Math.imul(rest, 31) + char.codePointAt(0)!) | 0
+    }
+    return { at: entry.updatedAt ?? 0, rest }
 }
 
 const defaultConfig: AniListConfig = { autoSync: false, syncMembership: false }
@@ -38,10 +86,18 @@ export async function getAniListConfig(): Promise<AniListConfig> {
     return { ...defaultConfig, ...(await getProtected<Partial<AniListConfig>>("anilistConfig")) }
 }
 
-export async function setAniListConfig(patch: Partial<AniListConfig>): Promise<AniListConfig> {
-    const next = { ...(await getAniListConfig()), ...patch }
-    await setProtected("anilistConfig", next)
-    return next
+type ConfigPatch = Partial<AniListConfig>
+
+// `onlyFor` is the token a sync ran with: what it learned is dropped when that account is no longer the linked one.
+export async function setAniListConfig(
+    patch: ConfigPatch | ((held: AniListConfig) => ConfigPatch),
+    onlyFor?: string
+): Promise<AniListConfig> {
+    return await updateProtected<AniListConfig>("anilistConfig", held => {
+        const current = { ...defaultConfig, ...held }
+        if (onlyFor !== undefined && current.token !== onlyFor) return current
+        return { ...current, ...(typeof patch === "function" ? patch(current) : patch) }
+    })
 }
 
 // The set of anilistIds the user has actually had on their AniList list as of the last
@@ -51,28 +107,13 @@ export async function getKnownMembership(): Promise<number[]> {
     return c.knownMembership ?? []
 }
 
-export async function setKnownMembership(ids: number[]): Promise<void> {
-    await setAniListConfig({ knownMembership: ids })
+export async function setKnownMembership(ids: number[], onlyFor?: string): Promise<void> {
+    await setAniListConfig({ knownMembership: ids }, onlyFor)
 }
 
 // Token-free view for the UI - never ship the token back to the page.
-export async function getAniListStatus(): Promise<{
-    hasToken: boolean
-    autoSync: boolean
-    syncMembership: boolean
-    statusPush: boolean
-    statusPull: boolean
-    lastSyncAt?: number
-}> {
-    const c = await getAniListConfig()
-    return {
-        hasToken: Boolean(c.token),
-        autoSync: c.autoSync,
-        syncMembership: c.syncMembership,
-        statusPush: c.statusPush ?? false,
-        statusPull: c.statusPull ?? false,
-        ...(c.lastSyncAt ? { lastSyncAt: c.lastSyncAt } : {})
-    }
+export async function getAniListStatus(): Promise<AniListStatus> {
+    return aniListStatusOf(await getAniListConfig())
 }
 
 async function anilistFetch<T>(token: string, query: string, variables: Record<string, unknown>): Promise<T> {
@@ -84,9 +125,14 @@ async function anilistFetch<T>(token: string, query: string, variables: Record<s
             Accept: "application/json"
         },
         body: JSON.stringify({ query, variables }),
-        credentials: "omit"
+        credentials: "omit",
+        // A request that is never answered would keep a sync running, and an extension update waiting, for ever.
+        signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS)
     })
-    if (!res.ok) throw new Error(`AniList API ${res.status}`)
+    if (!res.ok) {
+        const answer = (await res.json().catch(() => undefined)) as { errors?: { message?: string }[] } | undefined
+        throw aniListRefusal(res, answer?.errors?.[0]?.message)
+    }
     const json = (await res.json()) as { data?: T; errors?: { message: string }[] }
     if (json.errors?.length) throw new Error(`AniList: ${json.errors[0]?.message ?? "error"}`)
     if (json.data === undefined || json.data === null) throw new Error("AniList: empty response")
@@ -96,12 +142,13 @@ async function anilistFetch<T>(token: string, query: string, variables: Record<s
 // The authed user's current progress for a media, or undefined when they have no
 // list entry for it yet. Used to avoid ever lowering remote progress.
 export async function getViewerProgress(token: string, mediaId: number): Promise<number | undefined> {
-    const data = await anilistFetch<{ Media: { mediaListEntry: { progress: number } | null } | null }>(
+    const data = await anilistFetch<{ Media: { mediaListEntry: { progress: number | null } | null } | null }>(
         token,
         `query ($mediaId: Int) { Media(id: $mediaId, type: MANGA) { mediaListEntry { progress } } }`,
         { mediaId }
     )
-    return data.Media?.mediaListEntry?.progress ?? undefined
+    const entry = data.Media?.mediaListEntry
+    return entry ? (entry.progress ?? 0) : undefined
 }
 
 // The user's full list entry for a media: progress, list status, and when the entry was
@@ -112,14 +159,21 @@ export async function getViewerListEntry(
     token: string,
     mediaId: number
 ): Promise<
-    | { progress: number; status?: string; updatedAt?: number; totalChapters?: number; seriesFinished?: boolean }
+    | {
+          progress: number
+          look: EntryLook
+          status?: string
+          updatedAt?: number
+          totalChapters?: number
+          seriesFinished?: boolean
+      }
     | undefined
 > {
     const data = await anilistFetch<{
         Media: {
             chapters?: number | null
             status?: string | null
-            mediaListEntry: { progress?: number | null; status?: string | null; updatedAt?: number | null } | null
+            mediaListEntry: ListEntry | null
         } | null
     }>(
         token,
@@ -127,7 +181,7 @@ export async function getViewerListEntry(
             Media(id: $mediaId, type: MANGA) {
                 chapters
                 status
-                mediaListEntry { progress status updatedAt }
+                mediaListEntry { ${LIST_ENTRY} }
             }
         }`,
         { mediaId }
@@ -144,6 +198,7 @@ export async function getViewerListEntry(
     const seriesFinished = pub === "completed" || pub === "cancelled"
     return {
         progress: typeof entry.progress === "number" && Number.isFinite(entry.progress) ? entry.progress : 0,
+        look: lookOf(entry),
         seriesFinished,
         ...(typeof entry.status === "string" && entry.status ? { status: entry.status } : {}),
         ...(typeof entry.updatedAt === "number" && Number.isFinite(entry.updatedAt)
@@ -212,6 +267,9 @@ export type StatusSyncDecision =
 // hold/drop - reading one chapter of a title the user PAUSED or DROPPED on AniList should adopt that hold locally (when pull is on), never silently
 // un-pause it by pushing CURRENT. This is the last-writer tiebreak's blind spot: reading
 // activity churns the local timestamp but is not a status-change intent.
+//
+// Taking a hold or a drop back here IS one, although it leaves no status behind, only its time (`local.clearedAt`):
+// later than the remote change, it wins over the hold or drop there.
 const DERIVED_PUSH_BLOCKED: Record<string, Set<string>> = {
     // A local re-read (derived "reading") leaves a remote hold/drop/finish alone.
     reading: new Set(["PAUSED", "DROPPED", "COMPLETED", "REPEATING"]),
@@ -222,7 +280,7 @@ const DERIVED_PUSH_BLOCKED: Record<string, Set<string>> = {
     planning: new Set(["CURRENT", "PAUSED", "DROPPED", "COMPLETED", "REPEATING"])
 }
 export function resolveStatusSync(input: {
-    local: { kind: SyncStatusKind; ts: number; explicit: boolean }
+    local: { kind: SyncStatusKind; ts: number; explicit: boolean; clearedAt?: number | undefined }
     remote: { status?: string; ts: number }
     push: boolean
     pull: boolean
@@ -230,16 +288,26 @@ export function resolveStatusSync(input: {
     const localAsAniList = localStatusToAniList(input.local.kind)
     if (localAsAniList === input.remote.status) return { action: "none" }
     const remote = input.remote.status
+    const takenBack =
+        (remote === "PAUSED" || remote === "DROPPED") && (input.local.clearedAt ?? -Infinity) > input.remote.ts
 
     // Guard: a derived local status may not push over a deliberate remote status it must
     // respect. Adopt the remote status locally when pull is enabled; otherwise leave both.
-    if (input.push && !input.local.explicit && remote && DERIVED_PUSH_BLOCKED[input.local.kind]?.has(remote)) {
+    if (
+        input.push &&
+        !input.local.explicit &&
+        !takenBack &&
+        remote &&
+        DERIVED_PUSH_BLOCKED[input.local.kind]?.has(remote)
+    ) {
         if (input.pull) return { action: "pullLocal", status: remote }
         return { action: "none" }
     }
 
+    // A status taken over from AniList carries AniList's own time here, so the same time on both sides is no change of
+    // the reader's here.
     let dir: "push" | "pull" | undefined
-    if (input.push && input.pull) dir = input.local.ts >= input.remote.ts ? "push" : "pull"
+    if (input.push && input.pull) dir = !remote || input.local.ts > input.remote.ts ? "push" : "pull"
     else if (input.push) dir = "push"
     else if (input.pull) dir = "pull"
     if (dir === "push") return { action: "push", status: localAsAniList }
@@ -252,16 +320,16 @@ export function resolveStatusSync(input: {
 }
 
 // Sets absolute chapter progress on the user's list entry (creating it if absent).
-// Returns the stored progress AniList echoes back.
-export async function saveViewerProgress(token: string, mediaId: number, progress: number): Promise<number> {
-    const data = await anilistFetch<{ SaveMediaListEntry: { progress: number } }>(
+// Returns the entry as it is then.
+export async function saveViewerProgress(token: string, mediaId: number, progress: number): Promise<EntryLook> {
+    const data = await anilistFetch<{ SaveMediaListEntry: ListEntry }>(
         token,
         `mutation ($mediaId: Int, $progress: Int) {
-            SaveMediaListEntry(mediaId: $mediaId, progress: $progress) { progress }
+            SaveMediaListEntry(mediaId: $mediaId, progress: $progress) { ${LIST_ENTRY} }
         }`,
         { mediaId, progress }
     )
-    return data.SaveMediaListEntry.progress
+    return lookOf(data.SaveMediaListEntry)
 }
 
 // Validates a pasted token by querying the viewer's name; throws on an invalid token.
@@ -281,16 +349,43 @@ export async function getMediaListEntryId(token: string, mediaId: number): Promi
     return data.Media?.mediaListEntry?.id ?? undefined
 }
 
-// Adds/ensures the title on the user's list with a status (e.g. PLANNING for an
-// unread library title). Does not touch progress.
-export async function saveMediaStatus(token: string, mediaId: number, status: string): Promise<void> {
-    await anilistFetch(
+// The same for an entry that may have to go, and what tells whether a title without an AniList id is that series: it
+// would be looked up by its name, and get this id.
+export async function getLeavingEntry(
+    token: string,
+    mediaId: number
+): Promise<{ id: number | undefined; isNamed: (title: string) => boolean }> {
+    const { Media } = await anilistFetch<{
+        Media: (Parameters<typeof namedLike>[0] & { mediaListEntry: { id: number } | null }) | null
+    }>(
         token,
-        `mutation ($mediaId: Int, $status: MediaListStatus) {
-            SaveMediaListEntry(mediaId: $mediaId, status: $status) { id }
+        `query ($mediaId: Int) {
+            Media(id: $mediaId, type: MANGA) { mediaListEntry { id } title { romaji english native } synonyms }
         }`,
-        { mediaId, status }
+        { mediaId }
     )
+    return { id: Media?.mediaListEntry?.id, isNamed: namedLike(Media ?? {}) }
+}
+
+// Adds/ensures the title on the user's list with a status (e.g. PLANNING for an
+// unread library title). Progress goes with it in the same change when it is given, and is not touched otherwise: sent
+// on its own first, it would stamp the entry as changed just now, newer than the status that belongs with it.
+// Returns the entry as it is then.
+export async function saveMediaStatus(
+    token: string,
+    mediaId: number,
+    status: string,
+    progress?: number
+): Promise<EntryLook> {
+    const [declared, given] = progress === undefined ? ["", ""] : [", $progress: Int", ", progress: $progress"]
+    const data = await anilistFetch<{ SaveMediaListEntry: ListEntry }>(
+        token,
+        `mutation ($mediaId: Int, $status: MediaListStatus${declared}) {
+            SaveMediaListEntry(mediaId: $mediaId, status: $status${given}) { ${LIST_ENTRY} }
+        }`,
+        { mediaId, status, progress }
+    )
+    return lookOf(data.SaveMediaListEntry)
 }
 
 // One title pulled from the user's AniList manga list, flattened to the fields the

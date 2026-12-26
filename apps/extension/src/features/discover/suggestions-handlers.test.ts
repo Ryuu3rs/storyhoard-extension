@@ -8,7 +8,7 @@ import type { Suggestion } from "./suggestions"
 vi.stubGlobal("browser", fakeBrowser)
 
 vi.mock("../metadata/anilist", () => ({
-    anilistProvider: { getRecommendations: vi.fn(), browseByGenre: vi.fn() }
+    anilistProvider: { getRecommendations: vi.fn(), browseByGenre: vi.fn(), getSequels: vi.fn() }
 }))
 
 vi.mock("../community/community", async () => {
@@ -357,5 +357,67 @@ describe("suggestions:get - titles already in the library", () => {
         })
 
         expect((await getSuggestions()).map(s => s.anilistId)).toEqual([998])
+    })
+})
+
+describe("suggestions:continue", () => {
+    const getSequels = vi.mocked(anilistProvider.getSequels!)
+    const read = (id: number) =>
+        db.manga.put(
+            ownedManga({ id: `m${id}`, title: `Title ${id}`, anilistId: id, lastReadAt: id, lastReadChapterNumber: 3 })
+        )
+    const nextParts = async () => {
+        const rail = await suggestionsHandlers["suggestions:continue"]!({ type: "suggestions:continue" }, ctx)
+        return (rail as Suggestion[]).map(({ anilistId }) => anilistId)
+    }
+    // Every question waits until it is let through, so a test decides what happens while it is out.
+    let asked: { id: number; answer: () => void }[]
+    beforeEach(() => {
+        asked = []
+        getSequels.mockReset()
+        getSequels.mockImplementation(
+            id =>
+                new Promise(resolve =>
+                    asked.push({ id, answer: () => resolve([{ anilistId: id + 1000, title: `Next ${id}` }]) })
+                )
+        )
+    })
+    const answerFor = async (id: number) => {
+        await vi.waitFor(() => expect(asked.some(question => question.id === id)).toBe(true))
+        asked.find(question => question.id === id)!.answer()
+    }
+
+    it("counts a title that was read while the others were asked for, now and on the next visit", async () => {
+        await read(1)
+        const first = nextParts()
+        await vi.waitFor(() => expect(asked).toHaveLength(1))
+        await read(2)
+        const second = nextParts()
+        await answerFor(1)
+        await answerFor(2)
+
+        expect(await second).toEqual([1002, 1001])
+        expect(await first).toEqual([1002, 1001])
+        expect(await nextParts()).toEqual([1002, 1001])
+        expect(asked.map(({ id }) => id)).toEqual([1, 2])
+    })
+
+    it("does not offer a next part that was added to the library meanwhile", async () => {
+        await read(1)
+        const rail = nextParts()
+        await vi.waitFor(() => expect(asked).toHaveLength(1))
+        await db.manga.put(ownedManga({ id: "m1001", title: "Next 1", anilistId: 1001 }))
+        await answerFor(1)
+        expect(await rail).toEqual([])
+    })
+
+    it("is not kept when a question fails, and is built at the next visit", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        await read(1)
+        getSequels.mockRejectedValueOnce(new Error("offline"))
+        expect(await nextParts()).toEqual([])
+        const again = nextParts()
+        await answerFor(1)
+        expect(await again).toEqual([1001])
     })
 })

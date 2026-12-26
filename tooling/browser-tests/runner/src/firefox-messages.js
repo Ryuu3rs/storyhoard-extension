@@ -335,11 +335,14 @@ async function backgroundDown(driver) {
     await driver.get(APP_URL)
     await driverExtensionDb(driver, { put: { manga: [row] } })
     await goTo(driver, "Library")
-    const state = await inBrowser(
+    // Firefox takes a stop back when the page asks for something in that moment, as one that just opened does.
+    await inBrowser(
         driver,
-        "await extension.terminateBackground({ disableResetIdleForTest: true }); return extension.backgroundState"
+        `await until("a stopped background", async () => {
+            await extension.terminateBackground({ disableResetIdleForTest: true })
+            return extension.backgroundState === "stopped"
+        })`
     )
-    assert.equal(state, "stopped")
     await driver.navigate().refresh()
     await goTo(driver, "Library")
     await visible(driver, By.xpath("//*[contains(text(), 'Lanternfall')]"))

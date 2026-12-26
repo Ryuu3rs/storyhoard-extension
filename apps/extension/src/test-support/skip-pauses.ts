@@ -1,7 +1,7 @@
 // Lets a test run through the pauses the code takes (between two requests, before a retry, while a page settles)
 // without sitting them out. The pauses still end in the order they fall due, each one only once the database work
 // under way has finished, and the clock moves on by what was left of it, so code that reads the time sees the pause
-// as taken.
+// as taken. An interval ticks once more each time the clock has moved past its next tick that way.
 
 const SHORTEST_PAUSE_MS = 50
 // fake-indexeddb runs every request and transaction step in a setImmediate, so turns of the event loop that start
@@ -11,12 +11,16 @@ const QUIET_TURNS = 5
 const real = {
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
+    setInterval: globalThis.setInterval,
+    clearInterval: globalThis.clearInterval,
     setImmediate: globalThis.setImmediate,
     now: Date.now.bind(Date)
 }
 
 type Pause = { due: number; run: () => void }
 const pauses = new Set<Pause>()
+type Interval = { due: number; every: number; run: () => void }
+const intervals = new Map<ReturnType<typeof setInterval>, Interval>()
 let skippedMs = 0
 let started = 0
 let longestPause: number | undefined
@@ -46,6 +50,11 @@ async function endPauses(): Promise<void> {
         if (!pause) break
         pauses.delete(pause)
         skippedMs += Math.max(0, pause.due - clock())
+        for (const interval of intervals.values()) {
+            if (interval.due > clock()) continue
+            interval.due = clock() + interval.every
+            queueMicrotask(interval.run)
+        }
         // Not called here: what it throws must surface as it would from a real timer.
         queueMicrotask(pause.run)
     }
@@ -68,6 +77,15 @@ export function skipPauses(longestMs: number): void {
     globalThis.clearTimeout = ((timer: unknown) => {
         if (!pauses.delete(timer as Pause)) real.clearTimeout(timer as Parameters<typeof clearTimeout>[0])
     }) as typeof clearTimeout
+    globalThis.setInterval = ((run: (...args: unknown[]) => void, every = 0, ...args: unknown[]) => {
+        const timer = real.setInterval(run, every, ...args)
+        intervals.set(timer, { due: clock() + every, every, run: () => run(...args) })
+        return timer
+    }) as unknown as typeof setInterval
+    globalThis.clearInterval = ((timer: ReturnType<typeof setInterval>) => {
+        intervals.delete(timer)
+        real.clearInterval(timer)
+    }) as typeof clearInterval
     globalThis.setImmediate = ((run: (...args: unknown[]) => void, ...args: unknown[]) => {
         started++
         return real.setImmediate(run, ...args)

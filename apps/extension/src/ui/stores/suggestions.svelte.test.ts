@@ -107,6 +107,17 @@ describe("suggestions store", () => {
         )
     })
 
+    it("keeps a long toast for as long as it takes to read", async () => {
+        const { suggestions } = await freshStore()
+        suggestions.showToast(
+            "StoryHoard was interrupted before it could answer, so this may or may not have gone through. Check before you try again."
+        )
+        vi.advanceTimersByTime(7_000)
+        expect(suggestions.toast).not.toBe("")
+        vi.advanceTimersByTime(3_000)
+        expect(suggestions.toast).toBe("")
+    })
+
     it("clears a toast after a few seconds, longer when it carries an action", async () => {
         const { suggestions } = await freshStore()
         suggestions.showToast("Saved")

@@ -196,6 +196,33 @@ describe("turning Detect on all sites off in Chromium", { timeout: 30_000 }, () 
         expect(page.text()).not.toContain("lost access")
     })
 
+    it("never says meanwhile that a site lost its access, however long the browser takes", async () => {
+        const page = await openPage()
+        const turns = async (count: number) => {
+            for (let i = 0; i < count; i++) await new Promise(resolve => setImmediate(resolve))
+        }
+        for (const name of ["contains", "getAll", "remove"] as const) {
+            const act = permissions.api[name].getMockImplementation() as (asked?: unknown) => Promise<unknown>
+            permissions.api[name].mockImplementation((async (asked?: unknown) => {
+                await turns(5)
+                return act(asked)
+            }) as never)
+        }
+        const said = new Set<string>()
+        let turning = true
+        const listening = (async () => {
+            for (; turning; await turns(1)) said.add(/\d+ sites? you follow lost access/.exec(page.text())?.[0] ?? "")
+        })()
+        await page.turn(false)
+        await page.settle()
+        turning = false
+        await listening
+
+        expect(page.isOn()).toBe(false)
+        expect(held()).toEqual([REQUIRED, ...SITES].sort())
+        expect([...said]).toEqual([""])
+    })
+
     it("has the followed sites back before the prompt is answered", async () => {
         const page = await openPage()
         permissions.state.answer = "never"

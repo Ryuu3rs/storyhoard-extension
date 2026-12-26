@@ -208,7 +208,7 @@ describe.each(FORMS.flatMap(form => KEPT.map(kept => [...form, ...kept] as const
                 history: [ten, eleven],
                 readTo: eleven
             })
-            expect(title).toMatchObject({ lastReadChapterNumber: b, latestChapterNumber: c, rating: 4 })
+            expect(title).toMatchObject({ lastReadChapterNumber: b, latestChapterNumber: third, rating: 4 })
             expect(title.latestResetAt ?? title.progressResetAt).toBeUndefined()
         })
 

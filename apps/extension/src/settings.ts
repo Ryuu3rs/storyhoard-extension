@@ -150,13 +150,22 @@ export function settingsFromStored(stored: unknown): AppSettings {
     }
 }
 
+// The settings with search turned on or off for these sites and left as it is for every other one.
+export function withSearch(settings: AppSettings, ids: readonly string[], on: boolean): AppSettings {
+    const named = new Set(ids)
+    const off = (settings.searchDisabledSourceIds ?? []).filter(id => !named.has(id))
+    return { ...settings, searchDisabledSourceIds: on ? off : [...off, ...named] }
+}
+
 // Locked read-modify-write. Reports the fields whose value changed once the write is stored, and nothing
-// when the patch changed nothing.
-export function updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+// when the change left them all as they were.
+export function updateSettings(
+    change: Partial<AppSettings> | ((now: AppSettings) => AppSettings)
+): Promise<AppSettings> {
     return holdSettings(() =>
         afterCommit(async record => {
             const before = await getSettings()
-            const settings = { ...before, ...patch }
+            const settings = typeof change === "function" ? change(before) : { ...before, ...change }
             await browser.storage.local.set({ [settingsKey]: settings })
             const fields = (Object.keys(settings) as (keyof AppSettings)[]).filter(
                 key => JSON.stringify(settings[key]) !== JSON.stringify(before[key])

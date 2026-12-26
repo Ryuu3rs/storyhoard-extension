@@ -27,6 +27,7 @@
     let activityTab = $state<"Updates" | "History">("Updates")
     let history = $state.raw<HistoryEntry[]>([])
     let historyLoaded = $state(false)
+    let historyFailed = $state(false)
     let expandedHistory = $state<Set<string>>(new Set())
     let updatesLimit = $state(UPDATES_INITIAL)
     let expandedUpdates = $state(new Set<string>())
@@ -160,8 +161,9 @@
     async function loadHistory() {
         try {
             history = await sendRuntimeMessage<HistoryEntry[]>({ type: "history:list" })
+            historyFailed = false
         } catch {
-            // What is on screen stays; with nothing loaded yet the list is empty.
+            historyFailed = true
         } finally {
             historyLoaded = true
         }
@@ -385,6 +387,8 @@
     </div>
     {#if !historyLoaded}
         <p class="muted">Loading…</p>
+    {:else if historyGroups.length === 0 && historyFailed}
+        <p role="alert">Your reading activity could not be read. It is still stored. Click Refresh to try again.</p>
     {:else if historyGroups.length === 0}
         <p class="muted">No reading activity yet. Open a chapter to start tracking.</p>
     {:else}

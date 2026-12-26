@@ -4,7 +4,8 @@ import { sourceRegistry } from "@amr/sources"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
 
-vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+const notifyNewChapters = vi.hoisted(() => vi.fn())
+vi.mock("../updates/notifications", () => ({ notifyNewChapters }))
 const settings = vi.hoisted(() => ({
     language: "en",
     autoAdd: true,
@@ -107,6 +108,7 @@ beforeEach(async () => {
     await Promise.all(db.tables.map(table => table.clear()))
     _resetRefreshCooldownForTests()
     store.clear()
+    notifyNewChapters.mockClear()
     clearSourceResponseCaches()
     settings.autoAdd = true
 })
@@ -220,6 +222,90 @@ describe("a titled half chapter on a site that is not added, which the page call
     })
 })
 
+describe("a half chapter that was first seen without its name, on a site that is not added", () => {
+    const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
+    const [HERE, PART, NEXT] = ["12-the-calm", "13-1-the-gate", "14-the-sea"].map(at) as [string, string, string]
+    const WHOLE = at("13-homecoming")
+    const NAMES = new Map([
+        [HERE, "Chapter 12 - The Calm"],
+        [PART, "Chapter 13.1 - The Gate"],
+        [WHOLE, "Chapter 13 - Homecoming"],
+        [NEXT, "Chapter 14 - The Sea"]
+    ])
+    const recordNames = (...paths: string[]) =>
+        recordPageList(
+            HERE,
+            paths,
+            paths.map(path => NAMES.get(path)!)
+        )
+    const read = async () => {
+        const marks = new Set((await db.progress.toArray()).flatMap(row => (row.completed ? [row.chapterId] : [])))
+        const found = (await db.chapters.toArray()).sort((a, b) => a.sortKey - b.sortKey)
+        return found.map(({ id, sortKey }) => [sortKey, marks.has(id)])
+    }
+    const title = async () => (await db.manga.toArray())[0]!
+    const WAYS = [PART, `${PART}/`, `${PART}?ref=latest`, `${PART}#comments`]
+
+    it.each(WAYS)("%s opened, then named by the list: one chapter, read", async opened => {
+        await visitUnaddedSite(HERE)
+        await visitUnaddedSite(opened)
+        await recordNames(HERE, PART, NEXT)
+        expect(await read()).toEqual([
+            [12, true],
+            [13.1, true],
+            [14, false]
+        ])
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 13.1, latestChapterNumber: 14 })
+    })
+
+    it.each(WAYS)("%s listed without its name and read, then named: one chapter, read, not announced", async first => {
+        await visitUnaddedSite(HERE)
+        await recordPageList(HERE, [HERE, first], ["Chapter 12 - The Calm", "Latest"])
+        await visitUnaddedSite(first)
+        expect(await read()).toEqual([
+            [12, true],
+            [13, true]
+        ])
+        await recordNames(HERE, PART)
+        expect(await read()).toEqual([
+            [12, true],
+            [13.1, true]
+        ])
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 13.1, latestChapterNumber: 13.1 })
+        expect((await db.historyEvents.toArray()).map(event => event.chapterId)).toContain(
+            (await title()).lastReadChapterId
+        )
+        expect(notifyNewChapters).not.toHaveBeenCalled()
+    })
+
+    it.each(WAYS)("%s leaves a chapter 13 at a page of its own alone", async first => {
+        await visitUnaddedSite(HERE)
+        await visitUnaddedSite(WHOLE)
+        await recordNames(HERE, WHOLE, PART)
+        await visitUnaddedSite(first)
+        expect(await read()).toEqual([
+            [12, true],
+            [13, true],
+            [13.1, true]
+        ])
+        expect((await db.chapters.toArray()).find(({ sortKey }) => sortKey === 13)!.url).toBe(ORIGIN + WHOLE)
+    })
+
+    it("read at one address stays apart from a half that only a word behind it tells from it", async () => {
+        const [one, two] = ["one", "two"].map(story => `${PART}?story=${story}`) as [string, string]
+        await visitUnaddedSite(HERE)
+        await visitUnaddedSite(one)
+        await recordPageList(HERE, [HERE, two, NEXT], ["Chapter 12", "Chapter 13.1 - The Gate", "Chapter 14"])
+        expect(await read()).toEqual([
+            [12, true],
+            [13, true],
+            [13.1, false],
+            [14, false]
+        ])
+        expect(await title()).toMatchObject({ lastReadChapterNumber: 13 })
+    })
+})
+
 describe("the latest chapter of a title on a site that is not added", () => {
     const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
     // Only the next chapter opened shows that the first was a part or a half, so that one moves on its visit.
@@ -258,16 +344,17 @@ describe("a flat site whose addresses all end in the same words", () => {
     })
 })
 
-describe("a plain chapter 12 beside a page that also reads as 12", () => {
+// A title can start with a 2, so only a 5 behind the number of another page's chapter is a half.
+describe.each([
+    ["12-2-the-title", 12, []],
+    ["12-5-the-title", 12.5, [[12.5, "/manga/demo-title/chapter-12-5-the-title"]]]
+])("a plain chapter 12 beside %s, which is %d", (other, number, half) => {
     const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
-    const plain = [
-        [11, at("11")],
-        [12, at("12")]
-    ]
+    const plain = [[11, at("11")], [12, at("12")], ...half]
 
     it.each([
-        ["first", ["12-5-the-title", "12", "11"]],
-        ["last", ["12", "12-5-the-title", "11"]]
+        ["first", [other, "12", "11"]],
+        ["last", ["12", other, "11"]]
     ])("keeps its own address when the other is listed %s", async (_, endings) => {
         addSiteFrom(at("1-the-start"))
         await visit(at("11"))
@@ -279,24 +366,24 @@ describe("a plain chapter 12 beside a page that also reads as 12", () => {
         addSiteFrom(at("1-the-start"))
         await visit(at("11"))
         await recordPageList(at("11"), [at("12"), at("11")])
-        await visit(at("12-5-the-title"))
-        await markRead(at("12-5-the-title"))
+        await visit(at(other))
+        await markRead(at(other))
         expect(await rows()).toEqual(plain)
-        expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(12)
+        expect((await db.manga.toArray())[0]!.lastReadChapterNumber).toBe(number)
     })
 
     it("takes its row back from the other page once it is listed", async () => {
         addSiteFrom(at("1-the-start"))
         await visit(at("11"))
-        await visit(at("12-5-the-title"))
-        await recordPageList(at("11"), [at("12-5-the-title"), at("12"), at("11")])
+        await visit(at(other))
+        await recordPageList(at("11"), [at(other), at("12"), at("11")])
         expect(await rows()).toEqual(plain)
     })
 
     it("keeps its own address on a site that is not added", async () => {
         await visitUnaddedSite(at("11"))
         await visitUnaddedSite(at("12"))
-        await visitUnaddedSite(at("12-5-the-title"))
+        await visitUnaddedSite(at(other))
         expect(await rows()).toEqual(plain)
     })
 })
@@ -315,6 +402,21 @@ describe("an address that does not use the word chapter", () => {
         await markRead(at("13-5"))
         expect(await numbers()).toEqual([13.5])
     })
+
+    const WORDS = ["chapter", "chap", "ch", "episode", "ep", "issue"]
+    it.each(WORDS.flatMap(word => ["", "-the-gate"].map(ending => [word, ending] as const)))(
+        "gives Mark read its number far past the known chapters: /%s-150%s",
+        async (word, ending) => {
+            const at = (number: number) => `/manga/demo-title/${word}-${number}${ending}`
+            addSiteFrom(at(12))
+            await visit(at(12))
+            await markRead(at(150))
+            expect(await rows()).toEqual([
+                [12, at(12)],
+                [150, at(150)]
+            ])
+        }
+    )
 
     it("finds the open chapter by that number when its address is not the listed one", async () => {
         addSiteFrom(at("12-the-start"))
@@ -335,7 +437,9 @@ describe("a post in a news or blog area", () => {
         ["/demo-title/chapter-12-the-gate", undefined, "/news/chapter-1100-release-date-and-spoilers"],
         ["/demo-title/demo-title-chapter-12-the-gate", undefined, "/news/demo-title-chapter-1100-release-date"],
         ["/demo-title/demo-title-chapter-12-the-gate", undefined, "/blog/other-title-chapter-30-delayed"],
-        ["/demo-title/chapter-12", STORED_BY_0_35_3, "/news/chapter-1100"]
+        ["/demo-title/chapter-12", STORED_BY_0_35_3, "/news/chapter-1100"],
+        ["/demo-title/chapter-12", undefined, "/forum/chapter-30"],
+        ["/demo-title/chapter-12-the-gate", undefined, "/help/chapter-3-will-not-load"]
     ])("site added from %s (stored pattern %s): %s records nothing", async (from, stored, post) => {
         addSiteFrom(from, stored)
         await visit(post)
@@ -353,7 +457,10 @@ describe("a post in a news or blog area", () => {
         ["/stories/demo-title/chapter-12", "/stories/help/chapter-3"],
         ["/komik/demo-title/chapter-12", "/komik/album/chapter-3"],
         ["/book/demo-title/chapter-12", "/book/lesson/chapter-3"],
-        ["/projects/demo-title/chapter-12", "/projects/watch/chapter-3"]
+        ["/projects/demo-title/chapter-12", "/projects/watch/chapter-3"],
+        ["/demo-title/chapter-12", "/help/chapter-3"],
+        ["/en/demo-title/chapter-12", "/en/album/chapter-3"],
+        ["/demo-title/volume-2/chapter-12", "/lesson/volume-1/chapter-3"]
     ])("site added from %s: the series at %s is recorded", async (from, path) => {
         addSiteFrom(from)
         await visit(path)

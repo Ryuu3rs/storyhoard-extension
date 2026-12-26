@@ -35,9 +35,18 @@ export function parseChapterNumber(raw: string | null | undefined): number | und
     return Number.isFinite(parsed) ? parsed : undefined
 }
 
+// One text for a chapter number however it is written: "010" and "10.0" are 10. Part 10 ("13.10") is not part 1, and a
+// site that has "00" beside "0" has two chapters there.
+export function chapterNumberKey(written: string): string {
+    return written.replace(/\.0+$/, "").replace(/^0+(?=[1-9]|0\.)/, "")
+}
+
 // A bare integer at or above this is an internal database id, never a chapter number: no real series
 // reaches 100_000 chapters. Mirrors the MangaHub internal-id floor used when tracking external chapters.
 export const OPAQUE_ID_MIN = 100_000
+
+// The words that stand in front of a chapter's number in an address, as regex source for a pattern that ignores case.
+export const CHAPTER_WORDS = "chapter|chap|ch|episode|ep|issue"
 
 // The words that can end a chapter address without being its title, as regex source for a pattern that ignores case.
 // A half chapter can carry a number of its own ("omake-2").
@@ -46,6 +55,7 @@ export const LANGUAGE_WORD =
     "english|bahasa|indo(?:nesian?)?|spanish|espa(?:n|%c3%b1)ol|castellano|latino|portugu(?:e|%c3%aa)se?|brazilian|french|fran(?:c|%c3%a7)ais|german|deutsch|italiano?|russian|polish|polski|turkish|turkce|arabic|thai|vietnamese|viet|japanese|korean|chinese|malay|melayu|filipino|tagalog|hindi|ukrainian|persian|es-la|pt-br|en|eng|id|es|esp|pt|por|fr|de|it|ru|pl|tr|ar|th|vi|vn|ja|jp|jpn|ko|kr|kor|zh|cn"
 export const RELEASE_WORD = String.raw`raws?|hq|lq|hd|uhd|v(?:er|ersion)?[-_]?\d\d?|version|uncensored|decensored|censored|(?:full-)?colou?r(?:ed)?|sub|subs|subbed|subtitles?|scans?|scanlation|translated|translation|official|unofficial|fix|fixed|revised|remaster(?:ed)?|updated|re-?upload(?:ed)?|digital|nsfw|sfw|end|final|fin`
 const FIRST_PAGE = "(?:pages?|pg|p)[-_.]?0*1"
+const PART_WORD = "part[-_][1-9]\\d?"
 const SEGMENT_END = `(?=$|[/.?#"'&]|[-_][12]\\d{3}[-_]\\d)`
 
 // What can follow the whole number of a chapter in an address, as regex source for a pattern that ignores case. A dot
@@ -53,11 +63,11 @@ const SEGMENT_END = `(?=$|[/.?#"'&]|[-_][12]\\d{3}[-_]\\d)`
 // words above, a date or a file extension after it ("chapter-12-5", "chapter-12-5-sub-indo", "chapter-12-5.html"); a
 // language code can carry the name of one group ("chapter-12-5-eng-li"). Before any other word the second number
 // starts the chapter's title ("chapter-14-2-years-later" is 14). A chapter published in parts counts them as decimals
-// ("chapter-5-part-2" is 5.2); "part 2 of the plan" is a title, and so is a fight of one against one
-// ("chapter-45-1-v-1").
+// ("chapter-5-part-2" is 5.2), a part of a half chapter is that half ("chapter-5-5-part-1" is 5.5); "part 2 of the
+// plan" is a title, and so is a fight of one against one ("chapter-45-1-v-1").
 const DUEL = "[-_]1[-_]v[-_]1(?!\\d)"
 const PART = `[-_]part[-_][1-9](?!\\d)(?![-_]of[-_]\\D)`
-export const ADDRESS_DECIMAL = `(?:\\.\\d+|${PART}|(?!${DUEL})[-_]\\d\\d?(?=(?:[-_](?:${HALF_CHAPTER_WORD}|${LANGUAGE_WORD}|${RELEASE_WORD}|${FIRST_PAGE}))*${SEGMENT_END}|[-_]eng?[-_][a-z\\d]+${SEGMENT_END}))?`
+export const ADDRESS_DECIMAL = `(?:\\.\\d+|${PART}|(?!${DUEL})[-_]\\d\\d?(?=(?:[-_](?:${HALF_CHAPTER_WORD}|${LANGUAGE_WORD}|${RELEASE_WORD}|${FIRST_PAGE}|${PART_WORD}))*${SEGMENT_END}|[-_]eng?[-_][a-z\\d]+${SEGMENT_END}))?`
 
 // The decimal text of a chapter number as an address writes it ("12-5", "12_5", "5-part-2").
 export function addressDecimalText(written: string): string {
@@ -85,45 +95,57 @@ export function isPlainerAddress(address: string, other: string, chapterNumber: 
 }
 
 const MAX_ADDRESS_LENGTH = 2000
+// More numbers than an address of a chapter ever has. Each of them would have to be looked at with all that is around it.
+const MAX_ADDRESS_NUMBERS = 20
 const NUMBER_HERE = new RegExp(`^\\d+${ADDRESS_DECIMAL}`, "i")
+const PAGE_BEHIND_CHAPTER = new RegExp(`/\\d{1,3}$(?<=(?<![a-z])(?:${CHAPTER_WORDS})[-_]?\\d[^/]*/\\d+)`, "i")
 
-// The path of an address without what follows the chapter in it: a slash, or the page it is open at
-// ("/chapter-12-vf/3"). Without the word in front of the number, "/2-5-demo/3" can be a series and its chapter. Each
-// expression looks for the end first and starts once in a row of slashes: a page can list thousands of long addresses.
+// A date in an address, whose month and day are no chapter and its half ("2024-03-05-chapter-3").
+export const ADDRESS_DATE = /(?<!\d)(?:19|20)\d\d([-_])\d\d\1\d\d(?!\d)/g
+
+// A path without what follows the chapter in it: a slash, or the page it is open at ("/chapter-12-vf/3"). Without the
+// word in front of the number, "/2-5-demo/3" can be a series and its chapter. Each expression looks for the end first
+// and starts once in a row of slashes: a page can list thousands of long addresses.
+export const pathToChapter = (path: string) => path.replace(/(?<!\/)\/+$/, "").replace(PAGE_BEHIND_CHAPTER, "")
+
 const chapterPathOf = (address: string) =>
-    address.length > MAX_ADDRESS_LENGTH
+    address.length > MAX_ADDRESS_LENGTH || (address.match(/\d+/g) ?? []).length > MAX_ADDRESS_NUMBERS
         ? ""
-        : address
-              .split(/[?#]/)[0]!
-              .replace(/(?<!\/)\/+$/, "")
-              .replace(/\/\d{1,3}$(?<=(?:chapter|episode)[-_]?\d[^/]*\/\d+)/i, "")
+        : pathToChapter(address.split(/[?#]/)[0]!.replace(ADDRESS_DATE, ""))
 
 // Reads the half chapters of a site that puts the same words after every number ("chapter-12-vf", "chapter-12-5-vf"),
 // given the addresses known of one title. Two whole chapters with the same words around the number show that those words
 // are the site's, so the number in front of them is a decimal and not the start of a title. So do two parts of one
 // chapter with the same words. Two addresses with one whole number and different second numbers are parts whatever their
 // words ("chapter-13-1-the-gate", "chapter-13-2-the-key"), as both cannot be chapter 13, and so is one with the words of
-// the whole chapter ("chapter-13-the-gate", "chapter-13-2-the-gate"). Returns the half or part an address read as the
-// whole number `read` names, if any, as text: part 10 is "13.10" and part 1 "13.1".
+// the whole chapter ("chapter-13-the-gate", "chapter-13-2-the-gate"). Beside the whole chapter under any title a 5 is the
+// half ("chapter-13-the-gate", "chapter-13-5-the-key"), as titles hardly ever start with it. Returns the half or part an
+// address read as the whole number `read` names, if any, as text: part 10 is "13.10" and part 1 "13.1".
 export function halvesByEnding(addresses: Iterable<string>): (address: string, read: number) => string | undefined {
     const around = (path: string, from: number, to: number) =>
         `${path.slice(path.lastIndexOf("/", from) + 1, from)}/${path.slice(to)}`
+    // The folders after it tell it from the same number in the series' name.
+    const placeOf = (whole: string, words: string) => {
+        const [before, ...after] = words.split("/")
+        return `${whole}/${after.length}/${before}`
+    }
     const halvesIn = (path: string) =>
         [...path.matchAll(/(?<![\d.])(\d{1,6})[-_](\d\d?)(?=[-_][^\d/])/g)].map(
             ({ 0: number, 1: first, 2: part, index }) => {
                 const [whole, words] = [String(Number(first)), around(path, index, index + number.length)]
-                const [before, ...after] = words.split("/")
-                // The folders after it tell it from the same number in the series' name.
-                return { index, whole, half: `${whole}.${part}`, words, chapter: `${whole}/${after.length}/${before}` }
+                return { index, whole, half: `${whole}.${part}`, words, chapter: placeOf(whole, words) }
             }
         )
     const numbers = new Map<string, Set<string>>()
-    const ofSite = new Set<string>()
+    const [ofSite, wholes] = [new Set<string>(), new Set<string>()]
     const add = (key: string, number: string) => numbers.set(key, (numbers.get(key) ?? new Set()).add(number)).get(key)!
     for (const address of addresses) {
         const path = chapterPathOf(address)
-        for (const { 0: number, index } of path.matchAll(/(?<![\d.])\d{1,6}(?=[-_][^\d/])/g)) {
+        for (const { 0: number, index } of path.matchAll(/(?<![\d.])\d{1,6}(?=[-_./][^\d/]|$)/g)) {
             const words = around(path, index, index + number.length)
+            // "11-demo/4" can be a series and its chapter.
+            if (words.lastIndexOf("/") === 0 || !words.startsWith("/"))
+                wholes.add(placeOf(String(Number(number)), words))
             if (add(words, String(Number(number))).size > 1) ofSite.add(words)
         }
         for (const { index, whole, half, words, chapter } of halvesIn(path)) {
@@ -135,7 +157,8 @@ export function halvesByEnding(addresses: Iterable<string>): (address: string, r
     return (address, read) => {
         if (!Number.isInteger(read)) return undefined
         const isPart = (half: string, chapter: string) =>
-            [...(numbers.get(chapter) ?? [])].some(other => other !== half)
+            [...(numbers.get(chapter) ?? [])].some(other => other !== half) ||
+            (half === `${read}.5` && wholes.has(chapter))
         return halvesIn(chapterPathOf(address)).find(
             ({ whole, half, words, chapter }) =>
                 whole === String(read) && (ofSite.has(words) || numbers.get(words)?.has(whole) || isPart(half, chapter))

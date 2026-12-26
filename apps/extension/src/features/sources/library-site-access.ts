@@ -5,6 +5,12 @@
 // Where the notice of lost site access is stored. Written after a site on it is registered again.
 export const SITE_ACCESS_NOTICE_KEY = "siteAccessNotice"
 
+// followed: the sites that lost their access when "Detect on all sites" was turned off.
+// requiredHidden: the reader closed the notice about the hosts the extension always needs.
+// going: all sites are being turned off since then. `followed` is what that may take, `earlier` the notice before it.
+type Notice = { followed: string[]; requiredHidden: boolean }
+export type SiteAccessNotice = Notice & { going?: { since: number; earlier: Notice } }
+
 export type SiteAccessState = { sourceId: string; canTurnOn: boolean; origins: readonly string[] }
 
 export type LibraryAccessGap = { sourceIds: string[]; origins: string[] }

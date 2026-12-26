@@ -355,8 +355,12 @@
             return
         }
         allSitesHeld = true
-        await sendRuntimeMessage({ type: "source:follow-all" }).catch(() => undefined)
-        message = "Done. Reader sites are now followed as you visit them."
+        const followed = await sendRuntimeMessage<{ done: boolean }>({ type: "source:follow-all" }).catch(
+            () => undefined
+        )
+        message = followed?.done
+            ? "Done. Reader sites are now followed as you visit them."
+            : 'Access is allowed, but following was not turned on. Turn on "Follow recognised sites automatically" in Settings.'
         // The buttons stay busy until the page and the access now held are read again.
         await detectCurrentPage()
         busy = false
@@ -408,8 +412,8 @@
         void browser.tabs.create({ url })
     }
 
-    function openApp() {
-        void browser.tabs.create({ url: browser.runtime.getURL("/app.html") })
+    function openLibrary() {
+        void browser.tabs.create({ url: `${browser.runtime.getURL("/app.html")}?section=library` })
     }
 
     // Open a title at its resume position in the reader (same logic as the full app): resolve the
@@ -418,7 +422,7 @@
     async function openTitle(m: LibraryManga) {
         if (opening) return
         if (m.manualTracking && m.sourceId.includes(".")) {
-            openApp()
+            openLibrary()
             return
         }
         opening = m.id
@@ -433,7 +437,7 @@
         }
         // On-site reading: open the chapter on the source itself, not the retired in-app reader.
         if (/^https?:\/\//i.test(target)) void browser.tabs.create({ url: target })
-        else openApp()
+        else openLibrary()
     }
 
     // The explicit add for the chapter on screen. The on-page panel may not add a title (the page can draw over
@@ -484,7 +488,7 @@
             <h1>StoryHoard</h1>
             <p>{unreadCount > 0 ? `${unreadCount} with new chapters` : "Your library"}</p>
         </div>
-        <button class="icon" type="button" onclick={openApp} title="Open the full library">Library</button>
+        <button class="icon" type="button" onclick={openLibrary} title="Open the full library">Library</button>
     </header>
 
     <BackgroundGate>
@@ -578,7 +582,7 @@
             <div class="empty">
                 <p>Your library is empty.</p>
                 <p class="muted">Open a chapter on a supported source, or browse Discover in the library.</p>
-                <button type="button" class="primary" onclick={openApp}>Open library</button>
+                <button type="button" class="primary" onclick={openLibrary}>Open library</button>
             </div>
         {:else}
             <ul class="titles">

@@ -34,6 +34,9 @@ export type SavedDevice = { at: number; databases: SavedDatabase[]; storage: Rec
 export type WebPage = { title: string; links: { href: string; text: string }[]; reader?: boolean }
 export type Web = {
     page: (url: string) => WebPage | undefined
+    // A page that never answers. Saved while the background waits for it, a device is as the browser leaves it when it
+    // stops the background there.
+    hangs?: (url: string) => boolean
     // The account server, asked for every address under /api/.
     api?: (url: URL, init: RequestInit | undefined) => unknown
 }
@@ -125,7 +128,13 @@ export async function quiet(): Promise<void> {
     await databaseQuiet()
 }
 
-export async function startWorker(load: () => Promise<unknown>, web: Web, device?: SavedDevice) {
+// `browserApis` are answers of the browser a test wants to give or watch itself, by path ("runtime.reload").
+export async function startWorker(
+    load: () => Promise<unknown>,
+    web: Web,
+    device?: SavedDevice,
+    browserApis: Record<string, unknown> = {}
+) {
     skipPauses(LONGEST_PAUSE_MS)
     moveClockTo(device ? device.at + 60 * MINUTE : FIRST_DAY)
     storageReturnsCopies()
@@ -146,11 +155,14 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
     fakeBrowser.reset()
     await fakeBrowser.storage.local.set(structuredClone(device?.storage ?? {}))
 
+    const notices: string[] = []
     let open: { id: number; url: string; status: string } | undefined
     let panel: { url: string; detected: boolean } | undefined
     const listeners = installBrowser({
         "storage.local": fakeBrowser.storage.local,
         "storage.session": fakeBrowser.storage.session,
+        "alarms.get": fakeBrowser.alarms.get,
+        "alarms.create": fakeBrowser.alarms.create,
         "permissions.contains": async () => true,
         "permissions.request": async () => true,
         "permissions.getAll": async () => ({ origins: ["https://*/*"] }),
@@ -159,12 +171,20 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
         "tabs.get": async () => open,
         "tabs.query": async () => (open ? [open] : []),
         "tabs.create": async () => Promise.reject(new Error("this browser opens no tabs")),
-        "scripting.executeScript": async ({ args }: { args?: unknown[] }) => {
+        "notifications.create": async (_id: string, { message }: { message: string }) => void notices.push(message),
+        "scripting.executeScript": async ({ args, world }: { args?: unknown[]; world?: string }) => {
+            // A new version takes the panel of the one before off an open page, and asks whether one stood there.
+            if (args?.[0] === "__amr-chapter-prompt__" && world !== "MAIN") {
+                const stood = panel !== undefined
+                panel = undefined
+                return [{ result: stood }]
+            }
             if (args && open && args[0] === open.url) panel = { url: open.url, detected: args[4] === "detected" }
             if (args || !open) return [{ result: undefined }]
             const page = web.page(open.url)
             return page ? [{ result: signalsOf(open.url, page) }] : []
-        }
+        },
+        ...browserApis
     })
     vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input))
@@ -175,6 +195,7 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
                 headers: { "content-type": "application/json" }
             })
         }
+        if (web.hangs?.(url.href)) return new Promise(() => {})
         const page = web.page(url.href)
         const response = page
             ? new Response(htmlOf(page), { status: 200, headers: { "content-type": "text/html" } })
@@ -207,12 +228,38 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
         await ask({ type: "chapter:siblings", url }, sender)
     }
 
+    // What is stored at this moment, whatever is still under way.
+    const copy = async (): Promise<SavedDevice> => ({
+        at: Date.now(),
+        storage: structuredClone(await fakeBrowser.storage.local.get()),
+        databases: await saveDatabases(factory)
+    })
+
     return {
         ask,
-        // The browser tells a new version that it replaced an older one.
-        async updated(): Promise<void> {
+        copy,
+        // What the browser showed the reader.
+        notices,
+        // Something the browser tells the worker, and all the work that starts.
+        async tell(event: string, ...args: unknown[]): Promise<void> {
+            emit(event, ...args)
+            await quiet()
+        },
+        // Firefox is about to stop the idle worker. It waits for what the listeners return; later work is lost.
+        async sleeps(): Promise<void> {
+            await Promise.all((listeners.get("runtime.onSuspend") ?? []).map(listener => listener()))
+        },
+        // The browser tells a new version that it replaced an older one. `left` is the page still open in the tab with
+        // the dead panel of the old version. Answers with the panel this version put in its place.
+        async updated(left?: { url: string; detected: boolean }): Promise<{ detected: boolean } | undefined> {
+            if (left) open = { id: TAB, url: left.url, status: "complete" }
+            panel = left
             emit("runtime.onInstalled", { reason: "update", previousVersion: "0.35.3" })
             await quiet()
+            if (!panel || panel === left) return undefined
+            await panelLoads(panel.url)
+            await quiet()
+            return panel
         },
         // The page is opened in the tab and its panel, if it got one, does what it does by itself.
         async visit(url: string, { withPanel = true } = {}): Promise<{ detected: boolean } | undefined> {
@@ -241,9 +288,11 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
             await quiet()
             return answer
         },
-        // A full check for new chapters, what it says of itself and the titles it announces.
-        async check(): Promise<{ status: Record<string, unknown>; announced: string[] }> {
+        // A full check for new chapters, what it says of itself, the titles it found one for and how many of them the
+        // browser told the reader of.
+        async check(): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
             announced = []
+            const before = notices.length
             moveClockTo(Date.now() + 360 * MINUTE)
             await ask({ type: "updates:check" })
             for (;;) {
@@ -252,16 +301,17 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
                     updateProgress?: { running: boolean }
                     updateStatus?: Record<string, unknown>
                 }
-                if (!stored.updateProgress?.running) return { status: stored.updateStatus ?? {}, announced }
+                if (stored.updateProgress?.running) continue
+                const told = notices.slice(before).map(notice => {
+                    const [names, more] = notice.split(/, and (?=\d+ more$)/)
+                    return names!.split(", ").length + Number.parseInt(more ?? "0")
+                })
+                return { status: stored.updateStatus ?? {}, announced, told: told.reduce((a, b) => a + b, 0) }
             }
         },
         async save(): Promise<SavedDevice> {
             await quiet()
-            return {
-                at: Date.now(),
-                databases: await saveDatabases(factory),
-                storage: structuredClone(await fakeBrowser.storage.local.get())
-            }
+            return copy()
         }
     }
 }

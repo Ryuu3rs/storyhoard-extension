@@ -21,7 +21,7 @@ export const PROTECTED_KEYS = [
 ] as const
 
 // The keys added here never were in storage.local, so a value found there under their name is not moved.
-export type ProtectedKey = (typeof PROTECTED_KEYS)[number] | "seenSiteAccess"
+export type ProtectedKey = (typeof PROTECTED_KEYS)[number] | "seenSiteAccess" | "anilistRound"
 
 const MOVED_FLAG = "movedFromStorageLocal"
 
@@ -57,17 +57,22 @@ async function moveFromStorageLocal(): Promise<void> {
     if (left.length > 0) await browser.storage.local.remove(left)
 }
 
+// Dexie keeps a failed open and answers every later read with it until the worker ends, so the next read opens the
+// store anew. It has one version: no update of it can stop half way, as one of the library can (see reopenLibrary).
 export function protectedStoreReady(): Promise<void> {
-    ready ??= moveFromStorageLocal().catch(error => {
-        ready = undefined
+    const failed = store.hasFailed()
+    if (ready && !failed) return ready
+    const run = openAndMove(failed).catch(error => {
+        if (ready === run) ready = undefined
         throw error
     })
-    return ready
+    ready = run
+    return run
 }
 
-// See reopenLibrary: both databases share one folder on disk, so they tend to fail together.
-export function reopenProtectedStore(): void {
-    if (store.hasFailed()) store.open().catch(() => undefined)
+async function openAndMove(failed: boolean): Promise<void> {
+    if (failed) await store.open()
+    await moveFromStorageLocal()
 }
 
 export async function getProtected<T>(key: ProtectedKey): Promise<T | undefined> {
@@ -78,6 +83,16 @@ export async function getProtected<T>(key: ProtectedKey): Promise<T | undefined>
 export async function setProtected(key: ProtectedKey, value: unknown): Promise<void> {
     await protectedStoreReady()
     await store.kv.put({ key, value })
+}
+
+// Decides the new value from the stored one in one step, so two writers never undo each other.
+export async function updateProtected<T>(key: ProtectedKey, change: (held: T | undefined) => T): Promise<T> {
+    await protectedStoreReady()
+    return await store.transaction("rw", store.kv, async () => {
+        const value = change((await store.kv.get(key))?.value as T | undefined)
+        await store.kv.put({ key, value })
+        return value
+    })
 }
 
 export async function removeProtected(key: ProtectedKey): Promise<void> {

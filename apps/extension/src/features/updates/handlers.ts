@@ -3,8 +3,9 @@ import { sourceRegistry } from "@amr/sources"
 import { isNumberedChapter, latestNumberedChapter, SourceChallengeError, SourceRequestError } from "@amr/source-sdk"
 import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
-import { applyUpdateCheckResult } from "../../core/repositories/library"
-import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
+import { seriesMatchers } from "../../core/chapter-urls"
+import { applyUpdateCheckResult, useListedLatest } from "../../core/repositories/library"
+import { isTakenBack, recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
@@ -17,6 +18,7 @@ import {
     detectedTitleLinks,
     followMovedSeries,
     getMangaChapters,
+    hiddenTabOpen,
     inSlowLane,
     isDetectedSourceId,
     isProfileSource,
@@ -37,9 +39,11 @@ import {
     resolveGenresFor,
     rollBackHealedRecipe,
     searchManga,
+    type ListRow,
     type ProfileRunObservation
 } from "../sources"
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
+import { abortAniListSync } from "../anilist"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
@@ -59,9 +63,11 @@ import {
 import {
     AMO_ADDON_API_URL,
     amoListingUrl,
+    installNow,
     isNewerVersion,
     parseAmoAddon,
     selfUpdateAllowed,
+    whileBusy,
     type FirefoxStoreUpdate
 } from "../self-update"
 import {
@@ -95,7 +101,7 @@ import { KeyedView, ViewSummary, titleKeys } from "../../core/views/keyed-view"
 import { titleRows } from "../../core/views/title-rows"
 import { changeBus } from "../../core/events"
 import { UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
-import { notifyNewChapters } from "./notifications"
+import { keepNotice, notifyNewChapters } from "./notifications"
 
 // Failed titles kept in the stored status, enough for the fix-it page to list each one.
 const ERROR_ROWS_CAP = 200
@@ -114,43 +120,17 @@ let updateCheckAborted = false
 let genreBackfillRunning = false
 let genreBackfillAborted = false
 
-// Persistent "an extension update is waiting to be applied" latch. Set from
-// background.ts's onUpdateAvailable and read by the long background loops below.
-// abortLongRunningTasks() only stops a task that is CURRENTLY running; if the update
-// arrives while the worker is idle, the next alarm-driven checkUpdates/backfill would
-// otherwise start a fresh multi-minute loop and keep the worker busy, re-deferring the
-// update indefinitely. This latch makes both loops early-return so the worker idles and
-// the browser applies the pending update. Persisted (storage.local, not a module
-// boolean) so it survives a service-worker restart between onUpdateAvailable and the
-// update landing; cleared on the next onStartup/onInstalled once the new version runs.
-const UPDATE_PENDING_KEY = "extensionUpdatePending"
-
-export async function markUpdatePending(): Promise<void> {
-    await browser.storage.local.set({ [UPDATE_PENDING_KEY]: true })
-}
-
-export async function clearUpdatePending(): Promise<void> {
-    await browser.storage.local.remove(UPDATE_PENDING_KEY)
-}
-
-async function isUpdatePending(): Promise<boolean> {
-    return Boolean((await browser.storage.local.get(UPDATE_PENDING_KEY))[UPDATE_PENDING_KEY])
-}
-
 // How long to wait before the metadata pass re-tries a title it already checked, so a
 // permanent no-match (or a source with no genres) isn't re-queried every startup.
 const META_RETRY_MS = 7 * 24 * 60 * 60 * 1000
 
 // Signal any running long, rate-limited background loop to stop at its next
-// between-items boundary. Used when an extension update is waiting to be applied: a
-// multi-minute loop keeps the service worker busy, which defers the update (the case
-// that wedged installs). Both the update check AND the genre backfill are per-item
-// loops with a ~350ms delay each, so both must yield. Aborting lets the worker go idle
-// so the browser applies the pending update on its own - we intentionally do NOT force
-// runtime.reload() (see the onUpdateAvailable listener in background.ts for why).
-export function abortLongRunningTasks(): void {
+// between-items boundary. Both the update check AND the genre backfill are per-item
+// loops with a ~350ms delay each, so both must yield. Answers whether one still runs.
+export function abortLongRunningTasks(): boolean {
     if (updateCheckRunning) updateCheckAborted = true
     if (genreBackfillRunning) genreBackfillAborted = true
+    return updateCheckRunning || genreBackfillRunning
 }
 
 // A crashed check (service worker killed mid-loop - browser closed, SW
@@ -183,6 +163,9 @@ type UpdateProgress = {
 // updates:check handler. Leaves done/total/startedAt intact for display.
 export async function clearStaleUpdateProgress(): Promise<void> {
     const stored = (await browser.storage.local.get("updateProgress"))["updateProgress"] as UpdateProgress | undefined
+    // What the check found before it was stopped is told now, as at the end of every check.
+    // An update that waits must not go in between the note that it was told and the telling.
+    await whileBusy(announceFound).catch(() => {})
     // Re-check the in-memory guard AFTER the async get: a start fires this unawaited
     // while an overdue alarm can start a real check in the same fresh worker moments
     // later. If that check is now running, its progress record is live - clearing it
@@ -220,55 +203,6 @@ async function listRenderedChapters(item: LibraryManga, link: SourceLinkRecord) 
     return listChaptersViaRenderedTab(item, source, sourceMangaId, link.url)
 }
 
-// A site that briefly lists one chapter short (10, then 9, then 10 again) re-points the title at the
-// lower chapter, which is how a merge-inflated number heals, so the stored latest really does drop.
-// Without a memory of the higher number, chapter 10 then reads as new a second time and is announced
-// again. The number the title stood at before such a drop is kept here per title, and a chapter at or
-// below it is not counted as new. It lapses after a week, so a drop that was a real correction does
-// not hide genuinely new chapters for long.
-const CHAPTER_HIGH_WATER_KEY = "chapterHighWater"
-const CHAPTER_HIGH_WATER_TTL_MS = 7 * 24 * 60 * 60 * 1000
-
-type ChapterHighWater = { marks: Record<string, { n: number; at: number }> }
-
-async function readChapterHighWater(): Promise<ChapterHighWater> {
-    const marks: ChapterHighWater["marks"] = {}
-    try {
-        const stored = (await browser.storage.local.get(CHAPTER_HIGH_WATER_KEY))[CHAPTER_HIGH_WATER_KEY]
-        if (stored !== null && typeof stored === "object") {
-            const now = Date.now()
-            for (const [mangaId, mark] of Object.entries(stored as ChapterHighWater["marks"])) {
-                if (Number.isFinite(mark?.n) && now - mark.at < CHAPTER_HIGH_WATER_TTL_MS) marks[mangaId] = mark
-            }
-        }
-    } catch {
-        // without the marks a short list can only cause one repeated announcement
-    }
-    return { marks }
-}
-
-async function noteChapterHighWater(
-    highWater: ChapterHighWater,
-    item: LibraryManga,
-    latest: { sortKey: number } | undefined
-): Promise<void> {
-    if (!latest || !Number.isFinite(latest.sortKey)) return
-    const previous = item.latestChapterNumber
-    const mark = highWater.marks[item.id]
-    let changed = false
-    if (previous !== undefined && latest.sortKey < previous) {
-        if (!mark || mark.n < previous) {
-            highWater.marks[item.id] = { n: previous, at: Date.now() }
-            changed = true
-        }
-    } else if (mark && latest.sortKey >= mark.n) {
-        delete highWater.marks[item.id]
-        changed = true
-    }
-    if (!changed) return
-    await browser.storage.local.set({ [CHAPTER_HIGH_WATER_KEY]: highWater.marks }).catch(() => {})
-}
-
 const LAST_CHECKED_KEY = "updateLastChecked"
 const HOST_BACKOFF_KEY = "updateHostBackoff"
 const REFUSED_KEY = "updateRefused"
@@ -296,6 +230,29 @@ async function readSchedule(): Promise<Schedule> {
         return (value !== null && typeof value === "object" ? { ...value } : {}) as T
     }
     return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refused: read(REFUSED_KEY) }
+}
+
+// The titles a check found a new chapter of and the reader was not told about yet, with the new-chapter time and the
+// read number each had before. Kept from just before the chapter is stored, because the browser can stop the background
+// at any time.
+const TO_ANNOUNCE_KEY = "updateToAnnounce"
+type FoundTitles = Record<string, { at: number; read?: number | undefined }>
+
+const titlesToAnnounce = async () =>
+    ((await browser.storage.local.get(TO_ANNOUNCE_KEY))[TO_ANNOUNCE_KEY] as FoundTitles | undefined) ?? {}
+
+// Tells the reader once, and not of a chapter that was read by then or never stored. A read number that was past the
+// chapter before it came out follows another count, so it does not say that the chapter was read. A check that is under
+// way does this at its end.
+async function announceFound(): Promise<void> {
+    const found = await titlesToAnnounce()
+    const titles = await db.manga.bulkGet(Object.keys(found))
+    if (updateCheckRunning || titles.length === 0) return
+    await browser.storage.local.set({ [TO_ANNOUNCE_KEY]: {} })
+    const isNews = ({ id, latestChapterAt = 0, latestChapterNumber = Infinity, lastReadChapterNumber }: LibraryManga) =>
+        latestChapterAt !== found[id]!.at &&
+        (lastReadChapterNumber === found[id]!.read || latestChapterNumber > (lastReadChapterNumber ?? -1))
+    await notifyNewChapters(titles.flatMap(title => (title && isNews(title) ? [title.title] : [])))
 }
 
 async function writeSchedule({ lastChecked, backoff, refused }: Schedule): Promise<void> {
@@ -451,6 +408,10 @@ async function checkedLibrary(moved: ReadonlySet<string> = new Set()): Promise<C
             }
             return perSite.get(sourceId) ?? 0
         },
+        loweredTo: id => {
+            const { latestResetAt, latestChapterNumber = 0, lastReadChapterNumber = 0 } = titles.get(id) ?? {}
+            return latestResetAt === undefined ? undefined : Math.max(latestChapterNumber, lastReadChapterNumber)
+        },
         sampleOf: (id, origin) => {
             const title = titles.get(id)
             const link = detected.get(id) ?? links.get(id)
@@ -465,7 +426,7 @@ const verifySample = (title: LibraryManga, link: SourceLinkRecord, origin: strin
     return { openUrl: /^https?:\/\//i.test(url) ? url : origin, sampleTitle: title.title }
 }
 
-const SETTLING_FIELDS = ["sourceId", "sourceMangaId", "manualTracking", "onHold"]
+const SETTLING_FIELDS = ["sourceId", "sourceMangaId", "manualTracking", "onHold", "latestResetAt"]
 const SETTLE_DELAY_MS = 250
 
 // Keeps the stored problems to titles that are still checked, while the app is open on them.
@@ -543,19 +504,27 @@ async function pauseEnds(
 // Manual "Check now" and the per-site re-checks: every eligible title, on the given sites or all of them. "Retry now"
 // names the titles instead.
 export function checkUpdates(sourceIds?: readonly string[], mangaIds?: readonly string[]) {
-    return runUpdateCheck(
-        !mangaIds && sourceIds && sourceIds.length > 0 ? [...new Set(sourceIds)] : undefined,
-        false,
-        mangaIds && new Set(mangaIds)
+    return whileBusy(goesOn =>
+        runUpdateCheck(
+            goesOn,
+            !mangaIds && sourceIds && sourceIds.length > 0 ? [...new Set(sourceIds)] : undefined,
+            false,
+            mangaIds && new Set(mangaIds)
+        )
     )
 }
 
 // The alarm: only titles that are due on the user's schedule, within a budget that ends before the next run.
 export function checkScheduledUpdates() {
-    return runUpdateCheck(undefined, true)
+    return whileBusy(goesOn => runUpdateCheck(goesOn, undefined, true))
 }
 
-async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolean, retryIds?: ReadonlySet<string>) {
+async function runUpdateCheck(
+    goesOn: () => void,
+    sourceIds: string[] | undefined,
+    scheduled: boolean,
+    retryIds?: ReadonlySet<string>
+) {
     const sourceId = sourceIds?.length === 1 ? sourceIds[0] : undefined
     // Claimed before the first await: two alarms firing together, or an alarm and "Check now", would
     // otherwise both pass the test and run the whole loop twice.
@@ -618,9 +587,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
     try {
         // An alarm can cold-start the worker; bucket library rows only once added sources are registered.
         await userSourcesReady()
-        // An extension update is waiting to be applied - idle so the browser can apply it
-        // instead of starting a multi-minute loop that keeps the worker busy (Bug 22).
-        if (await isUpdatePending()) return
         let manga: LibraryManga[]
         let language: string
         try {
@@ -796,7 +762,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         // already has (a list that only shows its first page, say). New chapters past that point cannot be
         // seen from it, so it is surfaced too, and the title keeps the latest chapter it knew.
         const shortListCounts = new Map<string, number>()
-        const listTitles: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }> = []
+        const listTitles: ListRow[] = []
         // Per profile source: titles whose list was read this run, and how many came back empty or short.
         const profileRuns = new Map<string, ProfileRunObservation>()
         const noteProfileRun = (sourceId: string, outcome: "ok" | "empty" | "short") => {
@@ -840,7 +806,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         const challengedSources = new Map<string, SourceChallengeError>()
         // The same for a source refusing with 403/502/503: one refusal stands for the rest of the run.
         const botBlockedSources = new Map<string, unknown>()
-        const highWater = await readChapterHighWater()
         // sourceId -> cause -> titles, covering every title that did not get a usable chapter list, so
         // the exported log answers "what failed and why" past the 20 sampled error rows.
         const causes = new Map<string, Map<string, number>>()
@@ -851,6 +816,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         }
 
         const writeProgress = async (currentTitle?: string) => {
+            goesOn()
             const progress: UpdateProgress = {
                 running: true,
                 done,
@@ -886,8 +852,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
             }
             const listed = pulled.item
             let item = listed
-            // Between-titles abort point: an extension update is waiting and needs the
-            // worker idle. Stop cleanly here (never mid-transaction) and let the finally
+            // Between-titles abort point: the reader installs a waiting extension update, which
+            // ends the worker. Stop cleanly here (never mid-transaction) and let the finally
             // below mark progress not-running so the UI doesn't show a wedged check.
             if (updateCheckAborted) break
             checkedIds.add(item.id)
@@ -1078,21 +1044,38 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     // inflated the "N updated" status and pushed phantom entries onto
                     // the Updates page. Chapters without a finite sortKey can't be
                     // compared, so they keep the old id-change-means-updated behavior.
-                    const mark = profileListed ? undefined : highWater.marks[item.id]
                     const listedFrom = isDetected ? storedLink : link
+                    const source = sourceRegistry.get(link.sourceId)
+                    // Not in a check of one site: the reader who asked for it is looking at it.
+                    // The id its latest had can be the new chapter's, once that one is known by its own number.
+                    const known =
+                        latest?.id === item.latestChapterId ? latest && (await db.chapters.get(latest.id)) : undefined
+                    const mayBeNews = !sourceIds && latest?.url !== known?.url
+                    const told = mayBeNews ? await titlesToAnnounce() : undefined
+                    const note = (titles: FoundTitles) =>
+                        browser.storage.local.set({ [TO_ANNOUNCE_KEY]: titles }).catch(() => {})
+                    if (told)
+                        await note({
+                            ...told,
+                            [item.id]: told[item.id] ?? {
+                                at: item.latestChapterAt ?? 0,
+                                read: item.lastReadChapterNumber
+                            }
+                        })
                     const { advanced, stoppedShort, superseded } = await applyUpdateCheckResult({
                         mangaId: item.id,
                         ...(listedFrom ? { listedFrom } : {}),
+                        ...(source ? { matchers: seriesMatchers(source) } : {}),
                         chapters,
                         latest,
                         previousLatestChapterId: item.latestChapterId,
-                        previousLatestChapterNumber:
-                            mark && mark.n > (item.latestChapterNumber ?? -1) ? mark.n : item.latestChapterNumber,
+                        previousLatestChapterNumber: item.latestChapterNumber,
                         ...(profileListed ? { profileListed } : {}),
                         ...(link.sourceId === "mangahub"
                             ? { purgeStaleMangahub: (ids: Set<string>) => purgeStaleMangahubChapterRows(item.id, ids) }
                             : {})
                     })
+                    if (told && !advanced) await note(told)
                     if (superseded) {
                         // The title moved to another source while its old one was being read. Nothing from
                         // the old list was kept, so the title is due again and will be read from the new one.
@@ -1101,11 +1084,19 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                         done += 1
                         continue
                     }
-                    if (!profileListed) await noteChapterHighWater(highWater, item, latest)
-                    else noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
+                    if (profileListed) noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
                     if (stoppedShort) {
                         shortListCounts.set(item.sourceId, (shortListCounts.get(item.sourceId) ?? 0) + 1)
-                        listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "short" })
+                        const listed = latest!.sortKey
+                        const { latestChapterNumber: saved = 0, lastReadChapterNumber: read = 0 } =
+                            (await db.manga.get(item.id)) ?? item
+                        listTitles.push({
+                            mangaId: item.id,
+                            sourceId: item.sourceId,
+                            kind: "short",
+                            listed,
+                            ...(saved > listed && read <= listed ? { saved } : {})
+                        })
                         diag.warn("update-check", `chapter list stops short for ${item.sourceId}`, {
                             mangaId: item.id
                         })
@@ -1113,6 +1104,7 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                     if (advanced) {
                         updated += 1
                         updatedTitles.push(item.title)
+
                         diag.info("update-check", `new chapter: ${item.title}`, {
                             sourceId: item.sourceId,
                             prev: item.latestChapterNumber ?? null,
@@ -1203,7 +1195,8 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         }
 
         await writeSchedule(schedule).catch(() => {})
-        if (scheduled && !updateCheckAborted && (capped || (budgetStopped && queue.size > 0))) {
+        // A run stopped for an update goes on soon too, should that update not go in after all.
+        if (updateCheckAborted || (scheduled && (capped || (budgetStopped && queue.size > 0)))) {
             await scheduleUpdateContinuation().catch(() => {})
         }
 
@@ -1215,8 +1208,10 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
         await recordChallengedSites(verifyRows)
 
         const notReached = new Map<string, string[]>()
+        const stopped = [skippedTitleIds, ...verifyRows.map(row => row.titleIds)]
+        const stoppedIds = new Set(stopped.flatMap(ids => Object.values(ids).flat()))
         for (const item of wanted) {
-            if (checkedIds.has(item.id)) continue
+            if (checkedIds.has(item.id) || stoppedIds.has(item.id)) continue
             if (leftOut.has(item.id) || paused.has(hostFor(item)) || paused.has(sourceKey(sourceOf(item))))
                 noteTitle(notReached, item.sourceId, item.id)
         }
@@ -1340,10 +1335,6 @@ async function runUpdateCheck(sourceIds: string[] | undefined, scheduled: boolea
                 shortLists: Object.fromEntries(shortListCounts)
             }
         )
-        // Notify only on a full, non-aborted check (same gate as the library-wide status)
-        // or a retry of what one left out, so a single-source refresh doesn't fire, and only when
-        // something actually advanced. Best-effort - never blocks or throws into the caller.
-        if (!sourceIds && !updateCheckAborted) void notifyNewChapters(updatedTitles)
         return status
     } catch (error) {
         // A throw escaped the per-title try/catch - e.g. db.sourceLinks.get(item.id) or
@@ -1583,11 +1574,12 @@ function downloadFileName(name: string | undefined, url: string): string {
     return base(name) || base(new URL(url).pathname) || "storyhoard.zip"
 }
 
-export async function backfillMangaGenres(): Promise<void> {
+export function backfillMangaGenres(): Promise<void> {
+    return whileBusy(fillMissingMetadata)
+}
+
+async function fillMissingMetadata(goesOn: () => void): Promise<void> {
     if (genreBackfillRunning) return
-    // Same pending-update latch as checkUpdates: idle so the browser can apply a waiting
-    // extension update rather than starting a long rate-limited loop (Bug 22).
-    if (await isUpdatePending()) return
     genreBackfillRunning = true
     genreBackfillAborted = false
     try {
@@ -1622,6 +1614,7 @@ export async function backfillMangaGenres(): Promise<void> {
         for (const manga of toFetch) {
             // Yield to a pending extension update - same between-items abort as checkUpdates.
             if (genreBackfillAborted) break
+            goesOn()
             const source = {
                 sourceId: manga.sourceId,
                 ...(manga.sourceMangaId ? { sourceMangaId: manga.sourceMangaId } : {}),
@@ -1755,7 +1748,11 @@ async function newChaptersFor(mangaId: string) {
     // language as "new". chaptersForLanguage keeps untagged chapters and falls back to the
     // full list when nothing matches, so single-language sources are unaffected.
     const { language } = await getSettings()
-    const all = chaptersForLanguage(await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey"), language)
+    const stored = await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey")
+    const all = chaptersForLanguage(
+        stored.filter(row => !isTakenBack(manga, row)),
+        language
+    )
     const sinceKey = manga.lastReadChapterNumber ?? -1
     // isNumberedChapter first - Infinity > sinceKey is always true, so an unguarded
     // filter reports every unnumbered chapter as "new" on every single check, forever.
@@ -1882,8 +1879,6 @@ export const updatesSourcesHandlers: HandlerMap = {
                 updateProgress: { ...storedProgress, running: false } satisfies UpdateProgress
             })
         }
-        // The run would end at once and leave nothing behind for the page to see.
-        if (await isUpdatePending()) return { started: false, updatePending: true }
         // Another run may have claimed the guard while the stored state was read.
         if (updateCheckRunning) return { started: false, alreadyRunning: true }
         const sourceIds = request.sourceIds ?? (request.sourceId ? [request.sourceId] : undefined)
@@ -1897,6 +1892,13 @@ export const updatesSourcesHandlers: HandlerMap = {
     "updates:repair-chapter-numbers": async () => await repairMangahubChapterNumbers(),
     "updates:new-chapters": async request => {
         return await newChaptersFor(request.mangaId)
+    },
+    // The reader takes the number the site's list ended at in the last check over a higher one the title is saved with.
+    "updates:use-listed-number": async ({ mangaId }) => {
+        const row = (await statusWithSiteOffTitles())?.listTitles?.find(title => title.mangaId === mangaId)
+        const isUsed = typeof row?.["listed"] === "number" && (await useListedLatest(mangaId, row["listed"]))
+        if (isUsed) await statusWithSiteOffTitles()
+        return isUsed
     },
     // When a title was last checked, or null for one that never was or that no site reads any more.
     "updates:last-checked": async request => {
@@ -1920,6 +1922,11 @@ export const updatesSourcesHandlers: HandlerMap = {
                 | undefined) ?? null
         )
     },
+    "extension-update:install": async () =>
+        await installNow(
+            () => [abortLongRunningTasks(), abortAniListSync(), hiddenTabOpen()].some(Boolean),
+            keepNotice
+        ),
     "extension-update:download": async () => {
         // Download the release zip (resolved during the update check) into the user's Downloads
         // folder. This is the closest MV3 gets to a self-update: an extension cannot install a

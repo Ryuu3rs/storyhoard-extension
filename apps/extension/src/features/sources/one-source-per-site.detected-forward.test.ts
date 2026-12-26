@@ -83,8 +83,8 @@ function userProfile(match: { manga: string; chapter: string }): SiteProfile {
 
 const MATCH = { manga: "^/manga/([^/]+)/?$", chapter: "^/manga/([^/]+)/chapter-([0-9.]+)/?$" }
 
-async function addUserSite(): Promise<void> {
-    await putArchProfile(HOST, userProfile(MATCH), "user")
+async function addUserSite(match = MATCH): Promise<void> {
+    await putArchProfile(HOST, userProfile(match), "user")
     await resyncStoredArchProfiles()
     expect(sourceRegistry.get(HOST)).toBeDefined()
 }
@@ -173,6 +173,45 @@ describe("Mark read on a detected panel left on a twin page", () => {
             fromPage(twin)
         )) as { supported?: boolean; tracked?: boolean; mangaId?: string }
         expect(r).toMatchObject({ supported: true, tracked: true, mangaId: `${HOST}:manga:demo-title` })
+    })
+})
+
+describe("a twin page whose address does not number the chapter for the detected panel", () => {
+    const TITLE = `${HOST}:manga:demo-title`
+    const report = (url: string, extra: { label?: string; markRead?: boolean } = {}) =>
+        readerHandlers["work:track-detected"]!({ type: "work:track-detected", url, ...extra }, fromPage(url))
+    const recorded = async () => (await db.chapters.toArray()).map(row => [row.mangaId, row.url, row.sortKey])
+
+    describe("but does for the site", () => {
+        const PATH = `${HOST}/title/demo-title/12/0f8fad5b-d9cb-469f-a165-70867728950e`
+        beforeEach(() =>
+            addUserSite({ manga: "^/title/([^/]+)/?$", chapter: "^/title/([^/]+)/([0-9.]+)/[0-9a-f-]+/?$" })
+        )
+
+        it("is recorded under the site at the panel's first report", async () => {
+            const answer = await report(`https://www.${PATH}`)
+            expect(answer).toMatchObject({ tracked: true, retry: false, mangaId: TITLE, chapterNumber: 12 })
+            expect(await recorded()).toEqual([[TITLE, `https://${PATH}`, 12]])
+            expect(await db.manga.get(TITLE)).toMatchObject({ lastReadChapterNumber: 12 })
+        })
+
+        it("is marked read by a Mark read, and by nothing else with mark read on visit off", async () => {
+            settings.markReadOnVisit = false
+            await report(`https://www.${PATH}`)
+            expect(await recorded()).toEqual([[TITLE, `https://${PATH}`, 12]])
+            expect(await progressOf(`https://${PATH}`)).toEqual([])
+            expect(await report(`https://www.${PATH}`, { markRead: true })).toMatchObject({ tracked: true })
+            expect(await progressOf(`https://${PATH}`)).toMatchObject([{ completed: true }])
+        })
+    })
+
+    it("waits for the number the page shows when the site reads none either", async () => {
+        await addUserSite({ manga: "^/title/([^/]+)/?$", chapter: "^/title/([^/]+)/chapter/([0-9]+)/?$" })
+        const path = `${HOST}/title/demo-title/chapter/9475194`
+        expect(await report(`https://www.${path}`)).toMatchObject({ tracked: false, retry: true })
+        expect(await recorded()).toEqual([])
+        expect(await report(`https://www.${path}`, { label: "Ch. 86" })).toMatchObject({ chapterNumber: 86 })
+        expect(await recorded()).toEqual([[TITLE, `https://${path}`, 86]])
     })
 })
 

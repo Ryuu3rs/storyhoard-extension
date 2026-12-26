@@ -147,6 +147,84 @@ describe("mergeMangaRecords", () => {
     })
 })
 
+describe("merging a copy on no site with one that has a site", () => {
+    const onSite = (extra: Partial<LibraryManga> = {}) =>
+        title("s", { sourceMangaId: "night-walker", mangaUrl: `${HOST}/series/night-walker`, ...extra })
+    const nowhere = (sourceId: string, extra: Partial<LibraryManga> = {}) =>
+        title("c", { sourceId, sourceUrl: `https://${sourceId}/1`, manualTracking: true, ...extra })
+    const { sourceId, sourceUrl, sourceMangaId, mangaUrl } = onSite()
+    const site = { sourceId, sourceUrl, sourceMangaId, mangaUrl }
+
+    it.each(["anilist.co", "import", "weeb.ltd"])("from %s keeps the site and is still checked, either way", from => {
+        for (const [primary, other] of [
+            [nowhere(from), onSite()],
+            [onSite(), nowhere(from)]
+        ] as const) {
+            const merged = mergeTitleRows(primary, other, { sameSource: false })
+            expect(merged).toMatchObject({ ...site, id: primary.id })
+            expect(merged.manualTracking).toBeUndefined()
+        }
+    })
+
+    it("keeps manual tracking the reader set on the copy with the site", () => {
+        const merged = mergeTitleRows(nowhere("import"), onSite({ manualTracking: true }), { sameSource: false })
+        expect(merged.manualTracking).toBe(true)
+    })
+
+    it.each([
+        [9, 3],
+        [3, 9]
+    ])("keeps the further of chapters %i and %i", (mine, theirs) => {
+        const merged = mergeTitleRows(
+            onSite({ lastReadChapterNumber: mine }),
+            nowhere("import", { lastReadChapterNumber: theirs }),
+            { sameSource: false }
+        )
+        expect(merged.lastReadChapterNumber).toBe(9)
+    })
+
+    it("leaves two copies on different sites as they were", () => {
+        const other = title("o", { sourceId: "other", manualTracking: true, lastReadChapterNumber: 9 })
+        const merged = mergeTitleRows(onSite({ lastReadChapterNumber: 3 }), other, { sameSource: false })
+        expect(merged).toMatchObject({ ...site, manualTracking: true, lastReadChapterNumber: 3 })
+    })
+
+    it("moves the chapters, the reading and the source link along, also past a copy on another site", async () => {
+        await db.manga.bulkPut([
+            nowhere("anilist.co", { lastReadChapterNumber: 1 }),
+            onSite({ lastReadChapterNumber: 2 }),
+            title("o", { sourceId: "other", lastReadChapterNumber: 50, latestChapterNumber: 60 })
+        ])
+        await db.sourceLinks.put(link("s"))
+        await db.chapters.bulkPut([chapter("s", 1), chapter("s", 2)])
+        await db.progress.put({
+            chapterId: "s:chapter:2",
+            mangaId: "s",
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: 5
+        })
+        await mergeMangaRecords("c", ["s", "o"])
+        expect(await db.manga.toArray()).toMatchObject([{ id: "c", ...site, lastReadChapterNumber: 2 }])
+        expect(await db.sourceLinks.toArray()).toEqual([{ ...link("s"), mangaId: "c" }])
+        expect((await db.chapters.toArray()).map(row => [row.id, row.mangaId])).toEqual([
+            ["s:chapter:1", "c"],
+            ["s:chapter:2", "c"]
+        ])
+        expect(await db.progress.toArray()).toMatchObject([{ chapterId: "s:chapter:2", mangaId: "c" }])
+    })
+
+    it("lets a library file bring a title its site back", async () => {
+        const file = await backups.exportDatabase()
+        await db.manga.put(nowhere("anilist.co", { rating: 4 }))
+        await backups.importDatabase({ ...file, data: { ...file.data, manga: [{ ...onSite(), id: "c" }] } })
+        const merged = (await db.manga.get("c"))!
+        expect(merged).toMatchObject({ ...site, rating: 4 })
+        expect(merged.manualTracking).toBeUndefined()
+    })
+})
+
 describe("mergeTitleRows: the status group", () => {
     it("keeps a later clear on the primary over an older status on the other copy", () => {
         const merged = mergeTitleRows(
@@ -735,6 +813,33 @@ describe("the reader's own title edits", () => {
         expect(await row()).not.toHaveProperty("categories")
     })
 
+    it("changeCategories builds on the stored tags, and leaves the clock alone when none of them change", async () => {
+        await stored({ categories: ["old"] })
+        await intents.changeCategories("t", { remove: ["other"] })
+        await intents.changeCategories("t", { add: ["old"] })
+        expect((await row()).updatedAt).toBe(100)
+        await Promise.all([
+            intents.changeCategories("t", { add: ["one"] }),
+            intents.changeCategories("t", { add: ["two"] }),
+            intents.changeCategories("t", { remove: ["old"] })
+        ])
+        expect(await row()).toMatchObject({ categories: ["one", "two"], updatedAt: AT })
+        await intents.changeCategories("t", { remove: ["one", "two"] })
+        expect(await row()).not.toHaveProperty("categories")
+    })
+
+    it("changeCategories refuses more tags than an account takes, and still takes tags away", async () => {
+        const many = Array.from({ length: 105 }, (_, i) => `tag ${i}`)
+        await stored({ categories: many.slice(0, 100) })
+        await expect(intents.changeCategories("t", { add: ["one more"] })).rejects.toThrow(
+            "A title can have up to 100 tags."
+        )
+        expect((await row()).categories).toHaveLength(100)
+        await stored({ categories: many })
+        await intents.changeCategories("t", { remove: ["tag 0"] })
+        expect((await row()).categories).toHaveLength(104)
+    })
+
     it("setReadingPrefs changes only the preferences named, and naming none writes nothing", async () => {
         await stored({ pageFit: "width", readerTheme: "dark" })
         await intents.setReadingPrefs("t", {})
@@ -952,13 +1057,19 @@ describe("what AniList gives a title", () => {
 
     it("dropRemovedFromAniList drops the title with the status's own stamp and keeps the row clock", async () => {
         await db.manga.put(title("t", { readingStatus: "paused", readingStatusUpdatedAt: 10 }))
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(true)
         expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
     })
 
     it("dropRemovedFromAniList on a title that is gone creates nothing", async () => {
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(false)
         expect(await db.manga.count()).toBe(0)
+    })
+
+    it("markCompletedFromAniList with AniList's older time does not move the latest's own time back", async () => {
+        await db.manga.put(title("t", { latestChapterNumber: 12, latestChapterAt: 6000 }))
+        await intents.markCompletedFromAniList("t", 50, 5000)
+        expect(await row()).toMatchObject({ latestChapterNumber: 50, latestChapterAt: 6000 })
     })
 
     it.each([
@@ -978,10 +1089,29 @@ describe("what AniList gives a title", () => {
         expect((await row()).lastReadChapterNumber).toBe(read)
     })
 
+    // AniList says "completed" on every sync, also long after the reader set the title back here.
+    it.each([
+        ["after the entry was completed", 4000, 10],
+        ["before the entry was completed", 2999, 50]
+    ] as const)("weighs a reset %s against the entry, not against the sync", async (_name, resetAt, read) => {
+        await db.manga.put(title("t", { lastReadChapterNumber: 10, latestChapterNumber: 50, progressResetAt: resetAt }))
+        await intents.markCompletedFromAniList("t", 50, 5000, 3000)
+        expect((await row()).lastReadChapterNumber).toBe(read)
+    })
+
+    it("markCompletedFromAniList does not write a title that already is what AniList says", async () => {
+        const finished = title("t", { status: "completed", lastReadChapterNumber: 50, latestChapterNumber: 50 })
+        for (const stored of [finished, { ...finished, lastReadChapterNumber: 10, progressResetAt: 4000 }]) {
+            await db.manga.put(stored)
+            await intents.markCompletedFromAniList("t", 50, 5000, 3000)
+            expect(await row()).toEqual(stored)
+        }
+    })
+
     it("dropRemovedFromAniList leaves a status set after its time as it is", async () => {
         const stored = title("t", { readingStatus: "paused", readingStatusUpdatedAt: 5010 })
         await db.manga.put(stored)
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(false)
         expect(await row()).toEqual(stored)
     })
 })

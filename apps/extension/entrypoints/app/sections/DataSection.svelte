@@ -77,9 +77,12 @@
     // --- Backups list + restore (Data section) ---
     type BackupSummary = { id: number; createdAt: number; reason: string }
     let backupsList = $state<BackupSummary[]>([])
+    let backupsFailed = $state(false)
     let backupRestoreConfirm = $state<number | null>(null)
     let backupRestoring = $state(false)
     let backupMessage = $state("")
+    // What the last undone import left in the library.
+    let restoreStayed = ""
 
     // --- Data page: safety band, service cards, one open settings panel ---
     let dataOpen = $state<"weeb" | "anilist" | "gist" | null>(null)
@@ -126,7 +129,6 @@
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { tick, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import type { AppSettings } from "../../../src/settings"
     import { SITE_BASE } from "../../../src/core/config"
     import { LabSampleRow } from "../../../src/lab-ui"
     import { readableError, readableReadError, sendRuntimeMessage } from "../../../src/runtime"
@@ -134,11 +136,12 @@
     import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
-    import { dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
+    import { aniListSyncText, dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
     import { account, type AniListStatus, type SyncStatus } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"
+    import { updateSetting } from "../../../src/ui/save-setting"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import ImportReconcile from "../ImportReconcile.svelte"
 
@@ -174,13 +177,6 @@
     const sourceName = sources.name
 
     const settings = $derived(settingsStore.value)
-    async function updateSetting(patch: Partial<AppSettings>) {
-        try {
-            await settingsStore.update(patch)
-        } catch {
-            // the store has already put the old value back
-        }
-    }
     $effect(() => {
         if (backupsVersion === backupsSeenVersion) return
         backupsSeenVersion = backupsVersion
@@ -257,17 +253,25 @@
     async function loadBackups() {
         try {
             backupsList = await sendRuntimeMessage<BackupSummary[]>({ type: "data:backup:list" })
+            backupsFailed = false
         } catch {
-            // best-effort
+            backupsFailed = true
         }
     }
 
     async function restoreBackupById(id: number): Promise<boolean> {
         backupRestoring = true
         try {
-            const result = await sendRuntimeMessage<{ skipped?: unknown[] }>({ type: "data:backup:restore", id })
+            const result = await sendRuntimeMessage<{ skipped?: unknown[]; stayed?: number }>({
+                type: "data:backup:restore",
+                id
+            })
             const skipped = result?.skipped?.length ?? 0
-            backupMessage = skipped > 0 ? `Backup restored. ${skipped} skipped (invalid records).` : "Backup restored."
+            const stayed = result?.stayed ?? 0
+            restoreStayed = stayed
+                ? ` Kept ${stayed} ${stayed === 1 ? "title" : "titles"} added or changed since. The ones you already had are back as they were then.`
+                : ""
+            backupMessage = `Backup restored.${skipped ? ` ${skipped} skipped (invalid records).` : ""}${restoreStayed}`
             backupRestoreConfirm = null
             await load()
             await loadBackups()
@@ -367,9 +371,9 @@
                     lastPushedAt: account.syncStatus?.lastPushedAt
                 },
                 anilist: {
+                    ...account.anilistStatus,
                     hasToken: Boolean(account.anilistStatus?.hasToken),
-                    autoSync: Boolean(account.anilistStatus?.autoSync),
-                    lastSyncAt: account.anilistStatus?.lastSyncAt
+                    autoSync: Boolean(account.anilistStatus?.autoSync)
                 },
                 syncBlocked: account.showSyncDataPrompt
             },
@@ -424,11 +428,15 @@
     }
 
     async function disconnectAniList() {
-        account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
-            type: "anilist:config",
-            config: { token: "" }
-        })
-        anilistMessage = "Disconnected."
+        try {
+            account.anilistStatus = await sendRuntimeMessage<AniListStatus>({
+                type: "anilist:config",
+                config: { token: "" }
+            })
+            anilistMessage = "Disconnected."
+        } catch (cause) {
+            anilistMessage = readableError(cause, "AniList could not be disconnected. Try again in a moment.")
+        }
     }
 
     // On a failed config write, reassign account.anilistStatus (unchanged values) so Svelte
@@ -479,7 +487,9 @@
         anilistMessage = ""
         try {
             await sendRuntimeMessage<{ started: boolean }>({ type: "anilist:sync" })
-            anilistMessage = "Sync started - chapter progress is pushed in the background."
+            anilistMessage = "Syncing in the background. You can close this page."
+            // By then the sync has counted its titles, so the card says how far it is.
+            setTimeout(() => void account.loadAniList(), 2000)
         } catch (cause) {
             anilistMessage = readableError(cause, "Sync failed.")
         } finally {
@@ -798,7 +808,7 @@
         if (readerImportUndoId === null) return
         if (await restoreBackupById(readerImportUndoId)) {
             readerImportUndoId = null
-            readerImportMessage = "Import undone. Your library is back to how it was before."
+            readerImportMessage = `Import undone.${restoreStayed || " Your library is back to how it was before."}`
         }
     }
 
@@ -1075,9 +1085,7 @@
                         : "off"}
                 </dd>
                 <dt>Last sync</dt>
-                <dd>
-                    {account.anilistStatus.lastSyncAt ? whenText(account.anilistStatus.lastSyncAt, dataNow) : "Not yet"}
-                </dd>
+                <dd>{aniListSyncText(account.anilistStatus, dataNow)}</dd>
             </dl>
             <div class="acts">
                 <button type="button" class="btn-sm" onclick={() => void syncAniListNow()} disabled={anilistSyncing}>
@@ -1194,6 +1202,7 @@
                     ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${account.profile.itemCount ?? 0} titles on the account.`
                     : "Not synced yet."}
             </p>
+            {#if account.notTaken}<p class="muted">{account.notTaken}</p>{/if}
         {:else}
             <div class="dc-trow">
                 <div>
@@ -1374,10 +1383,9 @@
                 <div>
                     <p class="row-label">Sync now</p>
                     <p class="muted">
-                        Pushes each title's chapter progress (whole numbers). Never lowers your AniList progress.
-                        {account.anilistStatus?.lastSyncAt
-                            ? `Last synced ${new Date(account.anilistStatus.lastSyncAt).toLocaleString()}.`
-                            : ""}
+                        Pushes each title's chapter progress (whole numbers). Never lowers your AniList progress. A big
+                        library is done in parts.
+                        {account.anilistStatus ? `Last sync: ${aniListSyncText(account.anilistStatus, dataNow)}` : ""}
                     </p>
                 </div>
                 <button type="button" onclick={() => void syncAniListNow()} disabled={anilistSyncing}>
@@ -1655,7 +1663,11 @@
             </p>
             {#if snapshotsOpen}
                 {#if backupsList.length === 0}
-                    <p class="muted" style="margin-top:8px">No backups yet.</p>
+                    <p class="muted" style="margin-top:8px">
+                        {backupsFailed
+                            ? "Your backups could not be read. Open this page again in a moment."
+                            : "No backups yet."}
+                    </p>
                 {:else}
                     <div class="conflict-list" style="width:100%;max-height:none;margin-top:10px">
                         {#each backupsList as backup (backup.id)}
