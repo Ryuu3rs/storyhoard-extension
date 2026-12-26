@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import { db, trackTitles, type LibraryManga } from "../db/database"
+import { db, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
@@ -13,6 +13,7 @@ import {
     type FieldGroup,
     type TitleField
 } from "./title-fields"
+import { MAX_GAP } from "../chapter-urls"
 
 type Fields = Record<string, unknown>
 
@@ -89,8 +90,12 @@ export type CaptureInput = {
 // A chapter page of a title was visited. What the site says about the series is taken; every field the
 // reader owns, the read position, the status with its stamp, the reset stamps, the account's display
 // overrides and the row's own bookkeeping stay as stored. The newest chapter only rises within one source:
-// revisiting an earlier chapter never lowers it.
-export function captureTitle(existing: LibraryManga | undefined, input: CaptureInput): LibraryManga {
+// revisiting an earlier chapter never lowers it. `held` is what the title had stored before.
+export function captureTitle(
+    existing: LibraryManga | undefined,
+    input: CaptureInput,
+    held: readonly Row[] = []
+): LibraryManga {
     const { manga, chapter, sourceLink } = input
     const numbered = Number.isFinite(chapter.sortKey)
     const row: Fields = {
@@ -113,15 +118,17 @@ export function captureTitle(existing: LibraryManga | undefined, input: CaptureI
     row["addedAt"] = firstAdded([existing], manga.addedAt)
 
     const stored = existing.latestChapterNumber
-    const rises =
-        existing.sourceId !== chapter.sourceId || stored === undefined || (numbered && chapter.sortKey >= stored)
+    const isSameSource = existing.sourceId === chapter.sourceId
+    const rises = !isSameSource || stored === undefined || (numbered && chapter.sortKey >= stored)
+    const opened = rises ? undefined : openedUnder(existing, chapter, held)
     if (rises) {
         setGroup(row, ["latestChapterId", "latestChapterNumber"], {
             latestChapterId: chapter.id,
             ...(numbered ? { latestChapterNumber: chapter.sortKey } : {})
         })
-    }
-    if (existing.sourceId === chapter.sourceId && numbered && isNewRelease(existing, chapter.sortKey))
+        setValue(row, "latestWas", isSameSource ? wasAfter(existing, chapter, held, Date.now()) : undefined)
+    } else if (opened) setValue(row, "latestWas", opened)
+    if (isSameSource && numbered && (rises || opened) && isNewRelease(existing, chapter, held))
         row["latestChapterAt"] = manga.updatedAt
 
     // A chapter page can leak a "<Series> Chapter N" title past the adapter: a clean stored name stays,
@@ -217,6 +224,7 @@ function mergeReset(
     sameSource: boolean
 ): void {
     const stamp = RESET_OF[group.name]
+    if (group === LATEST_GROUP) setValue(row, "latestWas", winner.latestWas)
     setValue(row, stamp, sameSource ? laterOf(primary[stamp], other[stamp]) : winner[stamp])
 }
 
@@ -324,10 +332,186 @@ export function applyLatest(
     } as Partial<LibraryManga>
 }
 
+type Row = Pick<ChapterRecord, "id" | "url" | "sortKey">
+type ListEnd = Pick<LatestWas, "id" | "number" | "low" | "left" | "at">
+
+const finite = (number: number | undefined) => (Number.isFinite(number) ? number : undefined)
+
+// The chapter a list ends with. `low` is as far down as single steps go in what is held: what is stored far below a
+// wrong chapter was never the latest.
+export function endAt(id: string | undefined, number: number | undefined, held: readonly Row[]): ListEnd {
+    if (number === undefined) return { id }
+    const below = held.map(row => row.sortKey).filter(n => n < number)
+    return { id, number, low: below.sort((a, b) => b - a).reduce((low, n) => (low - n <= 1 ? n : low), number) }
+}
+
+// The chapter the site's list ends with while the title shows a number that is no chapter of that list (see LatestWas).
+// A title of 0.35.3 kept that chapter's id beside such a number. `held` is what the title has stored.
+function listedUnder(title: LibraryManga, held: readonly Row[]): LatestWas | undefined {
+    const { latestWas: was, latestChapterId: id, latestChapterNumber: left = -1 } = title
+    if (was && was.at === undefined && was.left === left) return was
+    const number = finite(held.find(row => row.id === id)?.sortKey)
+    return number === undefined || number === left ? undefined : { ...endAt(id, number, held), left }
+}
+
+// A number that came from the account has no id of its chapter.
+function listEndOf(title: LibraryManga, held: readonly Row[]): ListEnd {
+    const { latestChapterId: id, latestChapterNumber: number } = title
+    return listedUnder(title, held) ?? endAt(id ?? held.find(row => row.sortKey === number)?.id, number, held)
+}
+
+const KNOWN_MS = 7 * 24 * 60 * 60 * 1000
+
+// The chapter the latest went below less than a week ago. A time ahead of the clock counts as over.
+const wentBelow = ({ latestWas: was }: LibraryManga, now: number): LatestWas | undefined =>
+    was?.at !== undefined && now >= was.at && now - was.at < KNOWN_MS ? was : undefined
+
+// Where the list ended at its highest: last time, or right above that some days ago.
+function highestEndOf(title: LibraryManga, held: readonly Row[], now: number): ListEnd {
+    const end = listEndOf(title, held)
+    const was = wentBelow(title, now)
+    return was && was.low! - end.number! <= 1 && was.number! >= end.number!
+        ? { ...was, low: Math.min(was.low!, end.low!) }
+        : end
+}
+
+// Whether a chapter is one the title had as its latest: the very same one, at the same address as far as it is stored.
+function isKnownAgain(title: LibraryManga, { id, url, sortKey }: Row, held: readonly Row[], now: number): boolean {
+    const was = listedUnder(title, held) ?? wentBelow(title, now)
+    const row = held.find(row => row.id === id)
+    if (!was || !row) return id === was?.id
+    return row.url === url && (id === was.id || (sortKey >= was.low! && sortKey <= was.number!))
+}
+
+// What is kept of the latest a title had when it moves to another chapter, or to a lower number from the account.
+function wasAfter(
+    title: LibraryManga,
+    to: { id?: string; sortKey: number | undefined },
+    held: readonly Row[],
+    now: number
+): LatestWas | undefined {
+    const { id, number, low, left, at = now } = highestEndOf(title, held, now)
+    const went = finite(to.sortKey) ?? -1
+    if (id !== undefined && (number === undefined ? id !== to.id : went < number)) return { id, number, low, left, at }
+    const was = wentBelow(title, now)
+    return was && !(went >= was.number!) ? was : undefined
+}
+
+// The latest becomes a chapter that was opened. `held` is what the title had stored before.
+export const moveLatest = (
+    title: LibraryManga,
+    to: Pick<Row, "id" | "sortKey">,
+    held: readonly Row[],
+    at: number,
+    isNew: boolean
+): Partial<LibraryManga> => ({
+    ...applyLatest(title.latestChapterNumber, { chapterId: to.id, number: finite(to.sortKey) }, at, { isNew }),
+    latestWas: wasAfter(title, to, held, at)
+})
+
+// The reader, here or on another device, put the number below a chapter, and now a list goes as far as that number and
+// not to the chapter: it was none. What comes out there next is news.
+export const isTakenAway = ({ latestWas: was }: Partial<LibraryManga>, { sortKey }: Pick<Row, "sortKey">): boolean =>
+    was !== undefined && was.left! <= sortKey && sortKey < was.number!
+
+// The latest becomes the chapter a list ends with. One that is new and yet below the latest before it says as well that
+// the latest was none.
+export function moveToListEnd(...move: Parameters<typeof moveLatest>): Partial<LibraryManga> {
+    const patch = moveLatest(...move)
+    return move[4] || isTakenAway(patch, move[1]) ? { ...patch, latestWas: undefined } : patch
+}
+
+// The reader opened a chapter above the one the list ended with, and the title shows a higher number still: the list
+// ends with the opened one now, which is no news.
+export function openedUnder(
+    title: LibraryManga,
+    { id, sortKey }: Pick<Row, "id" | "sortKey">,
+    held: readonly Row[]
+): LatestWas | undefined {
+    const under = listedUnder(title, held)
+    const isAbove = under && sortKey > under.number! && sortKey - under.number! <= MAX_GAP
+    return isAbove ? { ...under, ...endAt(id, sortKey, held) } : undefined
+}
+
+// The latest becomes a number alone: typed, emptied (undefined) or AniList's total. The stored chapter of that number
+// goes with it, and where the site's list ends is kept beside it.
+export function applyNumber(
+    title: LibraryManga,
+    number: number | undefined,
+    held: readonly Row[],
+    at: number
+): TitlePatch {
+    const stored = title.latestChapterNumber
+    if (number === stored) return {}
+    const isLower = (number ?? -1) < (stored ?? -1)
+    const { id, number: listed, low } = isLower ? highestEndOf(title, held, at) : listEndOf(title, held)
+    const isBack = number === listed
+    const chapterId = (isBack && id) || held.find(row => row.sortKey === number)?.id
+    return {
+        ...applyLatest(stored, { chapterId, number }, at, { isNew: false }),
+        latestChapterNumber: number,
+        ...(number === undefined ? { latestResetAt: at } : {}),
+        latestWas: isBack || (id ?? listed) === undefined ? undefined : { id, number: listed, low, left: number ?? -1 }
+    }
+}
+
+// How the chapter a list ends with compares with where that list ended before. A number the title shows but its site
+// does not list never holds a listed chapter back, so only one above `from` can be new. `still`: the list ends there
+// yet, or has come to the number that the account, or 0.35.3, showed without its chapter. It says what to write then,
+// as the chapter can have another id and address by now.
+export function compareListEnd(title: LibraryManga, end: Row | undefined, held: readonly Row[]) {
+    const { latestChapterNumber: shown = -1, latestWas } = title
+    const under = listedUnder(title, held)
+    const isReached = end?.sortKey === shown
+    const isSame =
+        under !== undefined &&
+        end !== undefined &&
+        (end.id === under.id ||
+            (end.sortKey === under.number && end.sortKey <= shown) ||
+            (isReached && (under.given === true || under !== latestWas)))
+    const still: Partial<LibraryManga> | undefined = !isSame
+        ? undefined
+        : isReached
+          ? { latestChapterId: end.id, latestWas: undefined, sourceUrl: end.url }
+          : end.id === under.id
+            ? {}
+            : { latestWas: { ...under, id: end.id }, sourceUrl: end.url }
+    return { under, still, from: Math.min(shown, under?.number ?? Infinity) }
+}
+
+// A list ends with another chapter than before. One that can be a part of the whole (`part`) never lowers the number
+// shown: only the list's own end moves.
+export function takeListEnd(
+    title: LibraryManga,
+    end: Row,
+    held: readonly Row[],
+    { mayBeNew, part }: { mayBeNew: boolean; part: readonly Row[] | undefined }
+): { isNew: boolean; patch: Partial<LibraryManga> } {
+    const { latestChapterId, latestChapterNumber: left = -1 } = title
+    const now = Date.now()
+    const isNew = mayBeNew && end.id !== latestChapterId && !isKnownAgain(title, end, held, now)
+    const patch =
+        part && end.sortKey < left
+            ? ({
+                  latestChapterId: held.find(row => row.sortKey === left)?.id,
+                  latestWas: { ...endAt(end.id, end.sortKey, [...held, ...part]), left },
+                  ...(isNew ? { latestChapterAt: now } : {})
+              } as Partial<LibraryManga>)
+            : moveToListEnd(title, end, held, now, isNew)
+    return { isNew, patch: { ...patch, sourceUrl: end.url, updatedAt: now } }
+}
+
 // Whether a chapter is a release the library learns of now, whatever read found it. What a title's first list holds was
 // there before.
-export const isNewRelease = (title: LibraryManga, number: number): boolean =>
-    title.latestChapterNumber !== undefined && number > title.latestChapterNumber && !title.listBaselinePending
+export function isNewRelease(title: LibraryManga, chapter: Row, held: readonly Row[]): boolean {
+    const end = listedUnder(title, held)?.number ?? title.latestChapterNumber
+    return (
+        end !== undefined &&
+        chapter.sortKey > end &&
+        !title.listBaselinePending &&
+        !isKnownAgain(title, chapter, held, Date.now())
+    )
+}
 
 // Whether a row is above a latest chapter that was lowered on purpose, and above what was read: a number the site got
 // wrong. The device that lowered it dropped the row, another one that learns of it by sync still has it.
@@ -436,6 +620,23 @@ export function keepIdsWithTheirNumbers(
         if (id === undefined || number === local[numberField]) continue
         if (number === undefined || number === null || numberOf(id) !== number) patch[idField] = undefined
     }
+}
+
+// What a latest number from the account leaves of the one this device had, where its own list ended.
+export function keepListEnd(
+    local: LibraryManga,
+    number: number | undefined,
+    held: readonly Row[]
+): Pick<LibraryManga, "latestChapterId" | "latestWas"> {
+    const now = Date.now()
+    const { id, number: listed } = highestEndOf(local, held, now)
+    if (number! < listed! || (id === undefined && !local.latestWas)) {
+        const was = wasAfter(local, { sortKey: number }, held, now)
+        return { latestWas: was && { ...was, left: number } }
+    }
+    const { latestWas } = applyNumber(local, number, held, now)
+    if (latestWas) return { latestWas: { ...latestWas, given: true } }
+    return { latestWas, ...(id !== undefined ? { latestChapterId: id } : {}) }
 }
 
 // A field given as undefined is cleared.
@@ -562,10 +763,9 @@ export async function setChapterNumbers(
                 await db.manga.update(mangaId, edited(resumed, now) as Partial<LibraryManga>)
                 return "status"
             }
-            if (typed.latestChapterNumber !== undefined) {
-                patch["latestChapterNumber"] = typed.latestChapterNumber ?? undefined
-                if (lowers(typed.latestChapterNumber, before?.latestChapterNumber)) patch["latestResetAt"] = now
-            }
+            const held = await db.chapters.where("mangaId").equals(mangaId).toArray()
+            if (before && typed.latestChapterNumber !== undefined)
+                Object.assign(patch, applyNumber(before, typed.latestChapterNumber ?? undefined, held, now))
             if (typed.lastReadChapterNumber !== undefined) {
                 patch["lastReadChapterNumber"] = typed.lastReadChapterNumber ?? undefined
                 if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
@@ -576,13 +776,7 @@ export async function setChapterNumbers(
                 // A number typed by hand moves the read chapter with it: left on the old row, opening the title
                 // would keep resuming at the chapter the user just moved past.
                 const wanted = typed.lastReadChapterNumber
-                const match =
-                    wanted === null
-                        ? undefined
-                        : (await db.chapters.where("mangaId").equals(mangaId).toArray()).find(
-                              chapter => chapter.sortKey === wanted
-                          )
-                patch["lastReadChapterId"] = match?.id
+                patch["lastReadChapterId"] = held.find(chapter => chapter.sortKey === wanted)?.id
             }
             // Advancing the read position (e.g. bulk "Mark caught up") behaves like reading: the read time moves, so
             // the inactivity auto-pause clock resets, and a paused or dropped status clears, as saveProgress does.
@@ -654,9 +848,8 @@ export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): 
 // read only ever rise, each to the total: a site is often ahead of AniList's count. A read already at or past the
 // total, or lowered on purpose after `entryAt`, keeps its whole group: AniList says the same on every pass, so a reset
 // is weighed against when it was said there. A read that rises takes the id of the stored chapter at its new number,
-// or none, and leaves its old link, so Resume never opens a chapter other than the one the number says. The latest's
-// id and the read time stay as they are (see the pinned cases in title-fields.test.ts). A title that already is all
-// this is not written.
+// or none, and leaves its old link, so Resume never opens a chapter other than the one the number says. The read time
+// stays as it is (see the pinned case in title-fields.test.ts). A title that already is all this is not written.
 export async function markCompletedFromAniList(
     mangaId: string,
     total: number,
@@ -669,17 +862,21 @@ export async function markCompletedFromAniList(
             if (!current) return
             const read = current.lastReadChapterNumber
             const rises = (current.progressResetAt ?? -Infinity) <= entryAt && (read === undefined || read < total)
-            const latestKnown = (current.latestChapterNumber ?? 0) >= total
-            if (current.status === "completed" && latestKnown && !current.readingStatus && !rises) return
+            const latestRises = total > (current.latestChapterNumber ?? 0)
+            if (current.status === "completed" && !latestRises && !current.readingStatus && !rises) return
+            const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
             const patch: TitlePatch = {
                 status: "completed",
-                latestChapterNumber: Math.max(current.latestChapterNumber ?? 0, total),
-                latestChapterAt: laterOf(current.latestChapterAt, at),
+                ...(latestRises
+                    ? {
+                          ...applyNumber(current, total, stored, at),
+                          latestChapterAt: laterOf(current.latestChapterAt, at)
+                      }
+                    : {}),
                 ...(statusSetAfter(current, at) ? {} : setStatus(undefined, at)),
                 updatedAt: laterOf(current.updatedAt, at)
             }
             if (rises) {
-                const stored = await db.chapters.where("mangaId").equals(mangaId).toArray()
                 patch.lastReadChapterNumber = total
                 patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === total)?.id
                 patch.lastReadChapterUrl = undefined

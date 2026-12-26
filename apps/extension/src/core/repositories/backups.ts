@@ -312,7 +312,8 @@ const STRIPPABLE_MANGA_FIELDS = new Set([
     "autoAddedAt",
     "placedAt",
     "restoredAt",
-    "pageName"
+    "pageName",
+    "latestWas"
 ])
 
 // sourceUrl is opened and fetched, so anything other than a web URL or the app's own amr:
@@ -576,7 +577,7 @@ function parseImportData(value: unknown): {
 function mergeManga(existing: LibraryManga, imported: LibraryManga): LibraryManga {
     const filled: Record<string, unknown> = { ...imported, ...existing }
     for (const group of FIELD_GROUPS) for (const field of group.fields) delete filled[field]
-    for (const stamp of RESET_STAMPS) delete filled[stamp]
+    for (const field of [...RESET_STAMPS, "latestWas"]) delete filled[field]
     return {
         ...(filled as LibraryManga),
         ...mergeTitleRows(existing, imported, { sameSource: existing.sourceId === imported.sourceId }),
@@ -1059,6 +1060,7 @@ const SOURCE_FIELDS = [
     "latestChapterId",
     "latestChapterNumber",
     "latestChapterAt",
+    "latestWas",
     "manualTracking",
     "chapterNumberingUnreliable"
 ] as const satisfies ReadonlyArray<keyof LibraryManga>

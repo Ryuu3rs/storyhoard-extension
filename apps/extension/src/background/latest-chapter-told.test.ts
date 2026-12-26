@@ -1,0 +1,442 @@
+import { readFileSync } from "node:fs"
+import { beforeAll, describe, expect, it } from "vitest"
+import type { ListChaptersInput } from "@amr/source-sdk"
+import { FORMS, siteOf, webOf, type ReaderSite } from "../test-support/chapter-sites"
+import { accountAnswer, FakeAccount } from "../test-support/fake-account"
+import { keptOf, page, SITES as RELEASED } from "../test-support/released-library"
+import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
+
+// The real background, and what the reader hears of: a chapter that comes out is told once, whatever number the title
+// shows for its latest chapter by then and wherever that number came from.
+
+const ENTRY = () => import("../../entrypoints/background")
+const LINK = { type: "account:link", token: "made-up-token" }
+const SYNC = { type: "account:sync" }
+type Title = {
+    id: string
+    title: string
+    sourceMangaId?: string
+    latestChapterNumber?: number | undefined
+    latestChapterId?: string | undefined
+    latestChapterAt?: number
+    latestResetAt?: number
+    latestWas?: unknown
+}
+const titlesOf = async (worker: WholeWorker) => rowsOf<Title>(await worker.save(), "manga")
+
+const NAME = "Quiet Garden"
+const chapter = (n: number) => `https://reader.example/manga/quiet-garden/chapter-${n}`
+// The numbers one site lists now, on the page of the series or on its chapter pages too, and the account server beside
+// it.
+type Site = { listed: number[]; onChapters?: boolean }
+const webOf10 = (site: Site, account?: FakeAccount, at = chapter): Web => ({
+    page: url => {
+        if (!url.startsWith(at(0).replace(/\/[^/]+$/, ""))) return undefined
+        const links = site.listed.map(n => ({ href: at(n), text: `Chapter ${n}` })).reverse()
+        const [, n] = /-(\d+)$/.exec(url) ?? []
+        if (n === undefined) return { title: NAME, links }
+        return { title: `${NAME} Chapter ${n}`, links: site.onChapters ? links : [], reader: true }
+    },
+    ...(account ? { api: (url: URL, init: RequestInit | undefined) => accountAnswer(account, url, init) } : {})
+})
+const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1)
+const titleOf = async (worker: WholeWorker) => (await titlesOf(worker))[0]!
+const type = async (worker: WholeWorker, latestChapterNumber: number | null) =>
+    worker.ask({ type: "library:numbers", mangaId: (await titleOf(worker)).id, latestChapterNumber })
+const follow = async (web: Web) => {
+    const worker = await startWorker(ENTRY, web)
+    await worker.visit(chapter(7))
+    expect(await worker.add(chapter(7))).toMatchObject({ ok: true })
+    await worker.check()
+    return worker
+}
+
+describe("a number typed over a list that ends at 10", () => {
+    it.each([60, 8, null])(
+        "%s: the same list tells nothing, chapter 11 reaches the reader once",
+        async typed => {
+            const site = { listed: upTo(10) }
+            const worker = await follow(webOf10(site))
+            await type(worker, typed)
+            await worker.check()
+            expect(worker.notices).toEqual([])
+            site.listed = upTo(11)
+            const { status } = await worker.check()
+            const { latestChapterNumber } = await titleOf(worker)
+            expect({ updated: status["updated"], notices: worker.notices, latestChapterNumber }).toEqual({
+                updated: 1,
+                notices: [expect.stringMatching(/garden/i)],
+                latestChapterNumber: typed === 60 ? 60 : 11
+            })
+            await worker.check()
+            expect(worker.notices).toHaveLength(1)
+        },
+        60_000
+    )
+
+    it("8, then chapter 9 is opened: the same list tells nothing", async () => {
+        const worker = await follow(webOf10({ listed: upTo(10) }))
+        await type(worker, 8)
+        await worker.visit(chapter(9))
+        await worker.check()
+        expect({ notices: worker.notices, at: (await titleOf(worker)).latestChapterAt }).toEqual({
+            notices: [],
+            at: undefined
+        })
+    }, 60_000)
+})
+
+// A site with an adapter of its own reads as the page of the series lists.
+const drawn = (n: number) => `https://demo.example/manga/quiet-garden/ch-${n}`
+const withAdapter = async () => {
+    const { fakeSiteAdapter } = await import("../fake-sites")
+    const { sourceRegistry } = await import("@amr/sources")
+    const listChapters = async ({ manga: { sourceMangaId: slug, manga } }: ListChaptersInput) => {
+        const html = await (await fetch(`https://demo.example/manga/${slug}`)).text()
+        return [...html.matchAll(/"([^"]+\/ch-(\d+))"/g)].map(([, url, n]) => ({
+            ...{
+                id: `demo:chapter:${slug}:${n}`,
+                mangaId: manga.id,
+                sourceId: "demo",
+                sourceChapterId: `${slug}:${n}`
+            },
+            ...{ title: `Chapter ${n}`, url: url!, sortKey: Number(n), language: "en" }
+        }))
+    }
+    sourceRegistry.register({ ...fakeSiteAdapter("demo"), listChapters })
+    return ENTRY()
+}
+
+describe.each([
+    ["a site the reader added", chapter],
+    ["a site with an adapter", drawn]
+])("on %s", (_, at) => {
+    const start = async (site: Site) => {
+        const web = webOf10(site, undefined, at)
+        if (at === chapter) return follow(web)
+        const worker = await startWorker(withAdapter, web)
+        await worker.visit(at(7))
+        await worker.check()
+        return worker
+    }
+    const total = async (worker: WholeWorker) =>
+        (await import("../core/repositories/titles")).markCompletedFromAniList(
+            (await titleOf(worker)).id,
+            60,
+            Date.now()
+        )
+    const readsAgain = async (worker: WholeWorker) =>
+        worker.ask({ type: "chapter:adjacent", mangaId: (await titleOf(worker)).id })
+
+    it("a title a visit has just added says nothing of what its list holds", async () => {
+        const worker = await start({ listed: upTo(10) })
+        expect([worker.notices, (await titleOf(worker)).latestChapterNumber]).toEqual([[], 10])
+    }, 60_000)
+
+    it.each<[string, (worker: WholeWorker) => Promise<unknown>]>([
+        ["as listed", async () => {}],
+        ["typed above the list", worker => type(worker, 60)],
+        ["typed above the list and checked", worker => type(worker, 60).then(() => worker.check())],
+        ["emptied", worker => type(worker, null)],
+        ["AniList's total", total]
+    ])(
+        "a latest %s: the new chapter the reader opens himself is no news, the one after it is",
+        async (_, change) => {
+            for (const onChapters of [true, false]) {
+                const site = { listed: upTo(10), onChapters }
+                const worker = await start(site)
+                await change(worker)
+                site.listed = upTo(11)
+                await worker.visit(at(11))
+                await worker.check()
+                expect(worker.notices).toEqual([])
+                site.listed = upTo(12)
+                await worker.check()
+                expect(worker.notices).toHaveLength(1)
+            }
+        },
+        60_000
+    )
+
+    it.each<[string, (worker: WholeWorker) => Promise<unknown>]>([
+        ["an old chapter is opened", worker => worker.visit(at(6))],
+        ["the app asks for the next chapter just as a check begins", readsAgain],
+        ["the app asks for the next chapter before a check", worker => readsAgain(worker).then(() => worker.save())],
+        ["an old chapter is opened while a check runs", worker => Promise.all([worker.check(), worker.visit(at(6))])]
+    ])(
+        "chapter 11 comes out and %s: it is told, once",
+        async (_, reads) => {
+            const site = { listed: upTo(10) }
+            const worker = await start(site)
+            await worker.check()
+            site.listed = upTo(11)
+            await reads(worker)
+            for (let checks = 0; checks < 2; checks++) {
+                await worker.check()
+                const { latestChapterNumber, latestChapterAt } = await titleOf(worker)
+                expect([worker.notices.length, latestChapterNumber, latestChapterAt! > 0]).toEqual([1, 11, true])
+            }
+        },
+        60_000
+    )
+
+    it("a title on hold is not told of when an old chapter is opened", async () => {
+        const site = { listed: upTo(10) }
+        const worker = await start(site)
+        await worker.ask({ type: "library:hold", mangaId: (await titleOf(worker)).id, onHold: true })
+        site.listed = upTo(11)
+        await worker.visit(at(6))
+        expect([worker.notices, (await titleOf(worker)).latestChapterNumber]).toEqual([[], 11])
+    }, 60_000)
+
+    it("a wrong chapter is typed away and taken down: the real one at its address is told", async () => {
+        const site = { listed: upTo(10) }
+        const worker = await start(site)
+        site.listed = upTo(12)
+        await worker.check()
+        await type(worker, 11)
+        await worker.check()
+        site.listed = upTo(11)
+        await worker.check()
+        expect(worker.notices).toHaveLength(1)
+        site.listed = upTo(12)
+        await worker.check()
+        await worker.check()
+        expect(worker.notices).toHaveLength(2)
+    }, 60_000)
+})
+
+describe("on sites of every address form", () => {
+    // A site whose chapter addresses end in a query is not followed.
+    const sites = Object.keys(FORMS)
+        .filter(form => form !== "query")
+        .map(form => siteOf(form, "latest"))
+    const names = sites.map(site => site.title).toSorted()
+    let moreIsOut = false
+    const web = { page: webOf(sites, site => (moreIsOut ? [...site.before, ...site.after] : site.before)) }
+    let added: SavedDevice
+
+    beforeAll(async () => {
+        moreIsOut = false
+        const worker = await startWorker(ENTRY, web)
+        for (const site of sites) {
+            const opened = site.at(site.before[0]![0])
+            await worker.visit(opened)
+            expect(await worker.add(opened), site.name).toMatchObject({ ok: true })
+        }
+        await worker.check()
+        added = await worker.save()
+    }, 120_000)
+
+    it.each([
+        ["as listed", undefined],
+        ["typed above the list", 45],
+        ["typed below the end of the list", 10],
+        ["emptied", null]
+    ])(
+        "a latest %s: the same list tells nothing, and what comes out next is told once",
+        async (_, typed) => {
+            moreIsOut = false
+            const worker = await startWorker(ENTRY, web, added)
+            for (const { id } of typed === undefined ? [] : await titlesOf(worker))
+                await worker.ask({ type: "library:numbers", mangaId: id, latestChapterNumber: typed })
+            const same = await worker.check()
+            moreIsOut = true
+            const next = await worker.check()
+            const again = await worker.check()
+            expect([same.announced, next.announced.toSorted(), again.announced]).toEqual([[], names, []])
+            expect([same.told, next.told, again.told]).toEqual([0, names.length, 0])
+        },
+        120_000
+    )
+})
+
+describe("a library of 0.35.3", () => {
+    const fixture = new URL("../../fixtures/released-0.35.3/library.json", import.meta.url)
+    const released: SavedDevice = JSON.parse(readFileSync(fixture, "utf8"))
+    // It misread the addresses of some forms, and this version finds chapters there that were never told.
+    const isWellRead = (site: ReaderSite) => keptOf(released, site).latest === site.before.at(-1)![1]
+    const followed = RELEASED.filter(site => keptOf(released, site).checked && isWellRead(site))
+    let moreIsOut = false
+    const web = { page: page((site: ReaderSite) => (moreIsOut ? [...site.before, ...site.after] : site.before)) }
+
+    // 0.35.3 wrote the typed number and left the id of the chapter that was there.
+    it.each<[string, (latest: number) => number | undefined]>([
+        ["as it was", latest => latest],
+        ["typed above the list", latest => latest + 30],
+        ["typed below the end of the list", latest => latest - 2],
+        ["emptied", () => undefined]
+    ])(
+        "with a latest %s: the same list tells nothing, and what comes out next is told once",
+        async (_, typed) => {
+            const device = structuredClone(released)
+            const names: string[] = []
+            for (const title of rowsOf<Title>(device, "manga")) {
+                if (!followed.some(site => site.name === title.sourceMangaId)) continue
+                const latest = typed(title.latestChapterNumber!)
+                if (latest === undefined || latest < title.latestChapterNumber!) title.latestResetAt = device.at
+                if (latest === undefined) delete title.latestChapterNumber
+                else title.latestChapterNumber = latest
+                names.push(title.title)
+            }
+            moreIsOut = false
+            const worker = await startWorker(ENTRY, web, device)
+            await worker.updated()
+            const same = await worker.check()
+            moreIsOut = true
+            const next = await worker.check()
+            const again = await worker.check()
+            const said = [same, next, again].map(check =>
+                check.announced.filter(title => names.includes(title)).toSorted()
+            )
+            expect(names.length).toBeGreaterThan(5)
+            expect(said).toEqual([[], names.toSorted(), []])
+        },
+        120_000
+    )
+})
+
+describe("a wrong chapter at the end of the list", () => {
+    it("is taken back, and the chapters after it are told, each once", async () => {
+        const site = { listed: upTo(10) }
+        const worker = await follow(webOf10(site))
+        const said: number[] = []
+        for (const listed of [[...upTo(10), 1000], upTo(10), upTo(11), upTo(12), upTo(12)]) {
+            site.listed = listed
+            await worker.check()
+            const { latestChapterNumber, id } = await titleOf(worker)
+            // The list of a site the reader added never lowers the number by itself: the Library offers it.
+            if (latestChapterNumber === 1000 && listed.length === 10)
+                await worker.ask({ type: "library:numbers", mangaId: id, latestChapterNumber: 10 })
+            said.push(worker.notices.length)
+        }
+        expect(said).toEqual([1, 1, 2, 3, 3])
+    }, 60_000)
+})
+
+describe("two devices of one account", () => {
+    const start = async (site: { listed: number[] }) => {
+        const web = webOf10(site, new FakeAccount())
+        const first = await follow(web)
+        await first.ask(LINK)
+        await first.ask(SYNC)
+        return { web, both: await first.save() }
+    }
+    const on = async (web: Web, device: SavedDevice, act: (worker: WholeWorker) => Promise<unknown>) => {
+        const worker = await startWorker(ENTRY, web, structuredClone(device))
+        await worker.ask(SYNC)
+        await act(worker)
+        await worker.ask(SYNC)
+        const { latestChapterNumber: number } = await titleOf(worker)
+        return { device: await worker.save(), number, told: worker.notices.length }
+    }
+
+    it("a number typed past the list on one: the other keeps it, and each tells of the next chapter", async () => {
+        const site = { listed: upTo(10) }
+        const { web, both } = await start(site)
+        let a = await on(web, both, worker => type(worker, 60))
+        let b = await on(web, both, worker => worker.check())
+        expect([b.number, b.told]).toEqual([60, 0])
+        site.listed = upTo(11)
+        b = await on(web, b.device, worker => worker.check())
+        a = await on(web, a.device, worker => worker.check())
+        expect([a.number, a.told, b.number, b.told]).toEqual([60, 1, 60, 1])
+        b = await on(web, b.device, worker => worker.check())
+        a = await on(web, a.device, worker => worker.check())
+        expect([a.told, b.told]).toEqual([0, 0])
+    }, 60_000)
+
+    it("a chapter one device found and sent: the other says nothing of it, and tells of the next", async () => {
+        const site = { listed: upTo(10) }
+        const { web, both } = await start(site)
+        site.listed = upTo(11)
+        expect((await on(web, both, worker => worker.check())).told).toBe(1)
+        const other = await on(web, both, worker => worker.check())
+        expect(other.told).toBe(0)
+        site.listed = upTo(12)
+        expect((await on(web, other.device, worker => worker.check())).told).toBe(1)
+    }, 60_000)
+
+    const ACTS: Record<string, (worker: WholeWorker) => Promise<unknown>> = {
+        "types 60": worker => type(worker, 60),
+        "types 8": worker => type(worker, 8),
+        "empties it": worker => type(worker, null),
+        "opens chapter 9": worker => worker.visit(chapter(9)),
+        checks: worker => worker.check()
+    }
+    const names = Object.keys(ACTS)
+    const orders = Array.from({ length: 12 }, (_, seed) => {
+        const pick = (k: number) => Math.floor(((seed * 7 + k * 5 + 3) * 2654435761) / 65536) % 997
+        const steps = Array.from({ length: 3 }, (_, k) => [pick(k) % 2, names[pick(k + 9) % names.length]!] as const)
+        return [steps.map(([who, act]) => `${"ab"[who]} ${act}`).join(", "), steps, seed] as const
+    })
+    // What each device does, and the number it had from the account by then.
+    const twoOf = async (site: { listed: number[] }, afterAct: (who: number, act: string, title: Title) => void) => {
+        const { web, both } = await start(site)
+        const devices = [both, both]
+        return async (who: number, act: string) => {
+            let had: number | undefined
+            const { device, ...said } = await on(web, devices[who]!, async worker => {
+                had = (await titleOf(worker)).latestChapterNumber
+                await ACTS[act]!(worker)
+            })
+            afterAct(who, act, rowsOf<Title>(device, "manga")[0]!)
+            devices[who] = device
+            return { ...said, had }
+        }
+    }
+
+    it.each(orders)(
+        "%s: chapter 11 is told once on a device, and both end the same",
+        async (_, steps, seed) => {
+            const site = { listed: upTo(10) }
+            const go = await twoOf(site, () => {})
+            for (const [who, act] of steps) expect((await go(who, act)).told).toBe(0)
+            site.listed = upTo(11)
+            const looks = [seed % 2, 1 - (seed % 2)]
+            for (const who of looks) {
+                const { told, had } = await go(who, "checks")
+                expect(told).toBe(had === 11 ? 0 : 1)
+            }
+            const ends = []
+            for (const who of [...looks, ...looks]) ends.push(await go(who, "checks"))
+            expect(ends.map(end => end.told)).toEqual([0, 0, 0, 0])
+            expect(ends[3]!.number).toBe(ends[2]!.number)
+        },
+        60_000
+    )
+
+    // 0.35.3 keeps no record of where the list ended and leaves the id of the chapter beside a number typed over it.
+    it.each(orders)(
+        "%s, b still on 0.35.3: a and the updated b are each told once",
+        async (_, steps, seed) => {
+            const site = { listed: upTo(10) }
+            let isOld = true
+            const go = await twoOf(site, (who, act, title) => {
+                if (who === 0 || !isOld) return
+                delete title.latestWas
+                if (/types|empties/.test(act)) title.latestChapterId = title.id.replace(":manga:", ":chapter:") + ":10"
+            })
+            for (const [who, act] of steps) {
+                const { told } = await go(who, act)
+                if (who === 0) expect(told).toBe(0)
+            }
+            site.listed = upTo(11)
+            for (const who of [seed % 2, 1 - (seed % 2), 0]) {
+                const { told, had } = await go(who, "checks")
+                if (who === 0) expect(told).toBeLessThanOrEqual(had === 11 ? 0 : 1)
+            }
+            isOld = false
+            await go(1, "checks")
+            for (const listed of [12, 13]) {
+                site.listed = upTo(listed)
+                for (const who of [1, 0]) {
+                    const { told, had } = await go(who, "checks")
+                    expect(told).toBe(had === listed ? 0 : 1)
+                }
+                for (const who of [1, 0]) expect((await go(who, "checks")).told).toBe(0)
+            }
+        },
+        60_000
+    )
+})

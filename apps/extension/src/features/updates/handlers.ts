@@ -203,55 +203,6 @@ async function listRenderedChapters(item: LibraryManga, link: SourceLinkRecord) 
     return listChaptersViaRenderedTab(item, source, sourceMangaId, link.url)
 }
 
-// A site that briefly lists one chapter short (10, then 9, then 10 again) re-points the title at the
-// lower chapter, which is how a merge-inflated number heals, so the stored latest really does drop.
-// Without a memory of the higher number, chapter 10 then reads as new a second time and is announced
-// again. The number the title stood at before such a drop is kept here per title, and a chapter at or
-// below it is not counted as new. It lapses after a week, so a drop that was a real correction does
-// not hide genuinely new chapters for long.
-const CHAPTER_HIGH_WATER_KEY = "chapterHighWater"
-const CHAPTER_HIGH_WATER_TTL_MS = 7 * 24 * 60 * 60 * 1000
-
-type ChapterHighWater = { marks: Record<string, { n: number; at: number }> }
-
-async function readChapterHighWater(): Promise<ChapterHighWater> {
-    const marks: ChapterHighWater["marks"] = {}
-    try {
-        const stored = (await browser.storage.local.get(CHAPTER_HIGH_WATER_KEY))[CHAPTER_HIGH_WATER_KEY]
-        if (stored !== null && typeof stored === "object") {
-            const now = Date.now()
-            for (const [mangaId, mark] of Object.entries(stored as ChapterHighWater["marks"])) {
-                if (Number.isFinite(mark?.n) && now - mark.at < CHAPTER_HIGH_WATER_TTL_MS) marks[mangaId] = mark
-            }
-        }
-    } catch {
-        // without the marks a short list can only cause one repeated announcement
-    }
-    return { marks }
-}
-
-async function noteChapterHighWater(
-    highWater: ChapterHighWater,
-    item: LibraryManga,
-    latest: { sortKey: number } | undefined
-): Promise<void> {
-    if (!latest || !Number.isFinite(latest.sortKey)) return
-    const previous = item.latestChapterNumber
-    const mark = highWater.marks[item.id]
-    let changed = false
-    if (previous !== undefined && latest.sortKey < previous) {
-        if (!mark || mark.n < previous) {
-            highWater.marks[item.id] = { n: previous, at: Date.now() }
-            changed = true
-        }
-    } else if (mark && latest.sortKey >= mark.n) {
-        delete highWater.marks[item.id]
-        changed = true
-    }
-    if (!changed) return
-    await browser.storage.local.set({ [CHAPTER_HIGH_WATER_KEY]: highWater.marks }).catch(() => {})
-}
-
 const LAST_CHECKED_KEY = "updateLastChecked"
 const HOST_BACKOFF_KEY = "updateHostBackoff"
 const REFUSED_KEY = "updateRefused"
@@ -281,11 +232,11 @@ async function readSchedule(): Promise<Schedule> {
     return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refused: read(REFUSED_KEY) }
 }
 
-// The titles a check found a new chapter of and the reader was not told about yet, with the latest chapter and the read
-// number each had before. Kept from just before the chapter is stored, because the browser can stop the background at
-// any time.
+// The titles a check found a new chapter of and the reader was not told about yet, with the new-chapter time and the
+// read number each had before. Kept from just before the chapter is stored, because the browser can stop the background
+// at any time.
 const TO_ANNOUNCE_KEY = "updateToAnnounce"
-type FoundTitles = Record<string, { latest?: string | undefined; read?: number | undefined }>
+type FoundTitles = Record<string, { at: number; read?: number | undefined }>
 
 const titlesToAnnounce = async () =>
     ((await browser.storage.local.get(TO_ANNOUNCE_KEY))[TO_ANNOUNCE_KEY] as FoundTitles | undefined) ?? {}
@@ -298,8 +249,8 @@ async function announceFound(): Promise<void> {
     const titles = await db.manga.bulkGet(Object.keys(found))
     if (updateCheckRunning || titles.length === 0) return
     await browser.storage.local.set({ [TO_ANNOUNCE_KEY]: {} })
-    const isNews = ({ id, latestChapterId, latestChapterNumber = Infinity, lastReadChapterNumber }: LibraryManga) =>
-        latestChapterId !== found[id]!.latest &&
+    const isNews = ({ id, latestChapterAt = 0, latestChapterNumber = Infinity, lastReadChapterNumber }: LibraryManga) =>
+        latestChapterAt !== found[id]!.at &&
         (lastReadChapterNumber === found[id]!.read || latestChapterNumber > (lastReadChapterNumber ?? -1))
     await notifyNewChapters(titles.flatMap(title => (title && isNews(title) ? [title.title] : [])))
 }
@@ -855,7 +806,6 @@ async function runUpdateCheck(
         const challengedSources = new Map<string, SourceChallengeError>()
         // The same for a source refusing with 403/502/503: one refusal stands for the rest of the run.
         const botBlockedSources = new Map<string, unknown>()
-        const highWater = await readChapterHighWater()
         // sourceId -> cause -> titles, covering every title that did not get a usable chapter list, so
         // the exported log answers "what failed and why" past the 20 sampled error rows.
         const causes = new Map<string, Map<string, number>>()
@@ -1094,7 +1044,6 @@ async function runUpdateCheck(
                     // inflated the "N updated" status and pushed phantom entries onto
                     // the Updates page. Chapters without a finite sortKey can't be
                     // compared, so they keep the old id-change-means-updated behavior.
-                    const mark = profileListed ? undefined : highWater.marks[item.id]
                     const listedFrom = isDetected ? storedLink : link
                     const source = sourceRegistry.get(link.sourceId)
                     // Not in a check of one site: the reader who asked for it is looking at it.
@@ -1106,7 +1055,7 @@ async function runUpdateCheck(
                         await note({
                             ...told,
                             [item.id]: told[item.id] ?? {
-                                latest: item.latestChapterId,
+                                at: item.latestChapterAt ?? 0,
                                 read: item.lastReadChapterNumber
                             }
                         })
@@ -1117,8 +1066,7 @@ async function runUpdateCheck(
                         chapters,
                         latest,
                         previousLatestChapterId: item.latestChapterId,
-                        previousLatestChapterNumber:
-                            mark && mark.n > (item.latestChapterNumber ?? -1) ? mark.n : item.latestChapterNumber,
+                        previousLatestChapterNumber: item.latestChapterNumber,
                         ...(profileListed ? { profileListed } : {}),
                         ...(link.sourceId === "mangahub"
                             ? { purgeStaleMangahub: (ids: Set<string>) => purgeStaleMangahubChapterRows(item.id, ids) }
@@ -1133,8 +1081,7 @@ async function runUpdateCheck(
                         done += 1
                         continue
                     }
-                    if (!profileListed) await noteChapterHighWater(highWater, item, latest)
-                    else noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
+                    if (profileListed) noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
                     if (stoppedShort) {
                         shortListCounts.set(item.sourceId, (shortListCounts.get(item.sourceId) ?? 0) + 1)
                         const listed = latest!.sortKey

@@ -1,6 +1,6 @@
 import { type LibraryManga, trackTitles, db } from "../db/database"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
-import { keepIdsWithTheirNumbers } from "./titles"
+import { keepIdsWithTheirNumbers, keepListEnd } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"
 
 // What the account last showed for one row. Sync treats a field that differs from it as a local edit.
@@ -103,6 +103,11 @@ async function keepSyncedIdsWithTheirNumbers(local: LibraryManga, patch: Record<
     const rows = await db.chapters.bulkGet(ids)
     const numbers = new Map(rows.flatMap(row => (row ? [[row.id, row.sortKey] as const] : [])))
     keepIdsWithTheirNumbers(local, patch, id => numbers.get(id))
+    const latest =
+        "latestChapterNumber" in patch ? (patch["latestChapterNumber"] ?? undefined) : local.latestChapterNumber
+    if (latest === local.latestChapterNumber) return
+    const held = await db.chapters.where("mangaId").equals(local.id).toArray()
+    Object.assign(patch, keepListEnd(local, latest as number | undefined, held))
 }
 
 // A push answer for one row: the row and what the account last showed for it are read inside one transaction,
