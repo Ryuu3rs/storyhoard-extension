@@ -1,4 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
+import { withoutIssue } from "@amr/source-engine"
 import { chapterAddressKey } from "../../core/chapter-urls"
 import { db, type LibraryManga } from "../../core/db/database"
 import { addImportedManga } from "../../core/repositories/library"
@@ -176,7 +177,7 @@ const warnOfRemoval = (error: unknown) => console.warn("[StoryHoard] AniList rem
 // can have named it otherwise before, and its name. An entry that AniList refuses to look up or delete counts as done: it
 // would refuse again.
 async function deleteEntry(anilistId: number, removed: RemovedTitle, token: string): Promise<void> {
-    const seriesAt = ({ mangaUrl = "" }: RemovedTitle) => chapterAddressKey(mangaUrl)
+    const seriesAt = ({ mangaUrl = "" }: RemovedTitle) => chapterAddressKey(withoutIssue(mangaUrl.split("/")).join("/"))
     const address = seriesAt(removed)
     const isBack = (m: LibraryManga) => m.id === removed.id || (address !== undefined && seriesAt(m) === address)
     let isHere = false

@@ -1,10 +1,12 @@
 import {
     createSiteAdapter,
     endsInVolume,
+    folderBehind,
     foldersOfSite,
     isBehindSeries,
     isNamedLikeAFolder,
     isPieceOfSeries,
+    withoutIssue,
     withOwnVolumes,
     type SiteAdapter,
     type SiteProfile
@@ -29,12 +31,13 @@ export function siteAdapterOf(site: SiteProfile, others: readonly string[] = [])
 const segmentsOf = (address: string | undefined): string[] =>
     address && URL.canParse(address) ? new URL(address).pathname.split("/").filter(Boolean) : []
 
-// Whether a title is filed under the language or volume its chapters are in. A series can be named "It".
+// Whether a title is filed under the language or volume its chapters are in, or the word for them. A series can be named
+// "It".
 export function isNamedByFolder({ id, title, mangaUrl }: { id: string; title: string; mangaUrl?: string }): boolean {
     const name = id.slice(id.indexOf(":manga:") + ":manga:".length)
-    if (isBehindSeries(name)) return isPieceOfSeries(name) || title.toLowerCase() !== name
     const folders = segmentsOf(mangaUrl)
-    return folders.at(-1) === name && endsInVolume(folders)
+    if (folders.at(-1) === name && (endsInVolume(folders) || withoutIssue(folders) !== folders)) return true
+    return isBehindSeries(name) && (isPieceOfSeries(name) || title.toLowerCase() !== name)
 }
 
 // Told from the library before the site is read: every title it has on such a site is named by a folder of that kind, or
@@ -48,7 +51,7 @@ export async function noteFoldersOfSite(site: SiteProfile): Promise<void> {
     const folderOf = (title: (typeof titles)[number]): string | undefined => {
         if (isNamedByFolder(title)) return title.id.split(":manga:")[1]
         const [last = "", ...front] = segmentsOf(title.mangaUrl).reverse()
-        if (front.length + 1 === folders.length) return "volume-1"
+        if (front.length + 1 === folders.length) return folderBehind(site)
         const isBehind = isBehindSeries(last) && [front[0], `${front[0]}-${last}`].includes(title.sourceMangaId)
         return isBehind && front.length === folders.length ? last : undefined
     }

@@ -47,6 +47,11 @@ export const SHAPES = {
         chapter: ({ name }, n) => `/${name}/volume-1-chapter-${n}`,
         oldId: "volume-1",
         id: inVolume
+    },
+    issue: {
+        pages: ({ name }) => [`/comics/${name}`, `/comics/${name}/issue`],
+        chapter: ({ name }, n) => `/comics/${name}/issue/${n}`,
+        oldId: "issue"
     }
 } satisfies Record<string, Shape> as Record<string, Shape>
 

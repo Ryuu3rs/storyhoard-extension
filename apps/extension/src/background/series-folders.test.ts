@@ -54,7 +54,7 @@ const read = async (worker: WholeWorker, site: Site, series: typeof LANTERN, ...
 }
 const rowsOn = (device: SavedDevice, { host }: Site) =>
     rowsOf<Record<string, any>>(device, "chapters").filter(({ url }) => new URL(url).host === host)
-const FOLDED = ["language", "volume", "volume-in-word"]
+const FOLDED = ["language", "volume", "volume-in-word", "issue"]
 
 describe.each(FOLDED)("a series with a %s behind its name", shape => {
     const seen = siteOf(shape, "seen")

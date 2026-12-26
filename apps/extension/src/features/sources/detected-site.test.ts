@@ -339,7 +339,23 @@ describe("the title a chapter behind a folder of its series is filed under", () 
         ["/manga/lantern/volume-2-chapter-3", "lantern", "/manga/lantern"],
         ["/reader/lantern/volume-2/c3", "lantern", "/reader/lantern"],
         ["/read/lantern/en/chapter-3", "lantern", "/read/lantern/en"],
-        ["/manga/volume-2/chapter-3", "volume-2", "/manga/volume-2"]
+        ["/comics/lantern/issue/3", "lantern", "/comics/lantern/issue"],
+        ["/comics/lantern/Issue/3", "lantern", "/comics/lantern/Issue"],
+        ["/comics/lantern/ISSUE/3", "lantern", "/comics/lantern/ISSUE"],
+        ["/comics/drama/lantern/issue/3", "lantern", "/comics/drama/lantern/issue"],
+        ["/comics/horror/issue/3", "horror", "/comics/horror/issue"],
+        ["/series/123/lantern/issue/3", "lantern", "/series/123/lantern/issue"],
+        ["/read/lantern/en/issue/3", "lantern", "/read/lantern/en/issue"],
+        ["/comics/lantern/volume-2/issue/3", "lantern-volume-2", "/comics/lantern/volume-2/issue"],
+        ["/comics/lantern/season-2/issue/3", "lantern-season-2", "/comics/lantern/season-2/issue"],
+        ["/comics/lantern/issue/chapter-3", "lantern", "/comics/lantern/issue"],
+        ["/comics/lantern/episode/3", "lantern", "/comics/lantern"],
+        ["/lantern/issue/3", "lantern", "/lantern"],
+        ["/manga/volume-2/chapter-3", "volume-2", "/manga/volume-2"],
+        // A series of that name.
+        ["/comics/issue/3", "issue", "/comics/issue"],
+        ["/comics/issue/issue/3", "issue", "/comics/issue/issue"],
+        ["/manga/en/issue/3", "issue", "/manga/en/issue"]
     ])("%s is of %s", (path, sourceMangaId, mangaUrl) => {
         const { ownerOf, ...found } = page(`https://reader.example${path}`)
         expect(found).toMatchObject({ sourceMangaId, mangaUrl: `https://reader.example${mangaUrl}` })

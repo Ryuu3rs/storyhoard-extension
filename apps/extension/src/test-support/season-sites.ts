@@ -2,7 +2,7 @@ import { read, seriesWeb, upTo, type WebSeries } from "./series-web"
 import type { Web, WholeWorker } from "./whole-worker"
 
 // Made-up sites where releases up to 0.35.3 named a title after the folder its chapters are in, which every series there
-// can have: its season, part, language or volume. By site, that folder and how a chapter is written.
+// can have: its season, part, language or volume, or the word "issue". By site, that folder and how a chapter is written.
 const FORMS = {
     "season.example": ["season-2", "chapter-"],
     "part.example": ["part-2", "chapter-"],
@@ -10,6 +10,7 @@ const FORMS = {
     "volume.example": ["volume-1", ""],
     // The chapters count from 1 again in every volume.
     "again.example": ["volume-2", ""],
+    "issue.example": ["issue", ""],
     // The chapter read furthest is of another series than the one the title was made for.
     "mixed.example": ["en", "chapter-"]
 } as const
@@ -19,7 +20,8 @@ export const folderOf = (host: Host): string => FORMS[host][0]
 
 export function seriesOn(host: Host, title = "Lantern Keeper", folder = folderOf(host)): WebSeries {
     const page = `/manga/${title.toLowerCase().replace(" ", "-")}/${folder}`
-    return { title, page, chapter: n => `${page}/${FORMS[host][1]}${n}`, out: upTo(40) }
+    const also = folder === "issue" ? [page.slice(0, -"/issue".length)] : []
+    return { title, page, also, chapter: n => `${page}/${FORMS[host][1]}${n}`, out: upTo(40) }
 }
 export const HARBOR = seriesOn("mixed.example", "Iron Harbor")
 export const FIRST_VOLUME = seriesOn("again.example", undefined, "volume-1")
