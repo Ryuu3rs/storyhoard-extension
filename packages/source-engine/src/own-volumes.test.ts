@@ -1,7 +1,7 @@
 import { SourceError, type ListChaptersInput, type SourceContext } from "@amr/source-sdk"
 import { describe, expect, it } from "vitest"
 import { cpuMs } from "./cpu-time.test-support"
-import { draftProfileFromChapterPage, type CaptureSignals } from "./draft"
+import { draftProfileFromChapterPage, nameOfPiece, type CaptureSignals } from "./draft"
 import { volumeFolderIn, withOwnVolumes } from "./own-volumes"
 import type { SiteProfile } from "./profile-schema"
 import { createSiteAdapter } from "./series-folders"
@@ -122,6 +122,24 @@ describe("whether a volume is a title of its own", () => {
     })
 })
 
+it.each([
+    ["Lantern", "/manga/lantern/volume-2", "Lantern Volume 2"],
+    ["Lantern", "/manga/lantern/vol-02/", "Lantern Vol 02"],
+    ["Lantern", "/read/lantern/en/0", "Lantern Volume 0"],
+    ["Lantern", "/manga/lantern/season-2", "Lantern Season 2"],
+    ["Lantern", "/manga/lantern/part-3", "Lantern Part 3"],
+    // The page says which one it is, in its own words.
+    ["Lantern: Vol. 02", "/manga/lantern/volume-2", "Lantern: Vol. 02"],
+    ["Lantern, Tome 2", "/manga/lantern/volume-2", "Lantern, Tome 2"],
+    ["Lantern 12", "/manga/lantern/volume-2", "Lantern 12 Volume 2"],
+    ["Lantern", "/manga/lantern", "Lantern"],
+    ["Lantern", "/read/lantern/en", "Lantern"],
+    ["Lantern", "/manga/lantern/side-story", "Lantern"],
+    ["Lantern", "/manga/lantern-volume-2", "Lantern"],
+    ["Eighty-Six", "/manga/86", "Eighty-Six"]
+])("%s at %s is named %s", (name, path, named) => {
+    expect(nameOfPiece(name, ORIGIN + path)).toBe(named)
+})
 it.each([
     ["/manga/lantern/volume-2/3", "volume-2"],
     ["/manga/lantern/Vol.2", "vol.2"],

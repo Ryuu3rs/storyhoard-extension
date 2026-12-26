@@ -59,6 +59,9 @@ export const SITES = Object.keys(SHAPES).flatMap(shape =>
 )
 
 export const idOf = (shape: string, series: Series): string => SHAPES[shape]!.id?.(series) ?? series.name
+// The pages name the series alone.
+export const nameOf = (shape: string, series: Series): string =>
+    SHAPES[shape]!.id === inVolume ? `${series.title} Volume 1` : series.title
 export const chapterOf = ({ shape, host }: Site, series: Series, number: number) =>
     `https://${host}${SHAPES[shape]!.chapter(series, number)}`
 export const pageOf = ({ shape, host }: Site, series: Series) => `https://${host}${SHAPES[shape]!.pages(series)[0]}`

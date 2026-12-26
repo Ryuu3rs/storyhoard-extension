@@ -66,6 +66,7 @@ describe.each(Object.entries(FORMS))(
                 )
             }
         }
+        const nameOf = (name: Name) => TITLES[name] + (behind ? " Volume 1" : "")
         const names = Object.keys(TITLES) as Name[]
         const web = {
             page: seriesWeb(HOST, () => names.flatMap(name => LANGUAGES.map(language => seriesOf(name, language))))
@@ -92,8 +93,8 @@ describe.each(Object.entries(FORMS))(
             expect(status).toMatchObject({ failed: 0, emptyLists: {} })
             out.fr = 6
             const { announced } = await worker.check()
-            expect(announced).toEqual(expect.arrayContaining(["Iron Harbor", "Quiet Orchard"]))
-            expect(announced).not.toContain("Lantern Keeper")
+            expect(announced).toEqual(expect.arrayContaining([nameOf("iron-harbor"), nameOf("quiet-orchard")]))
+            expect(announced).not.toContain(nameOf("lantern-keeper"))
 
             const device = await worker.save()
             const french = seriesOf("iron-harbor", "fr")
@@ -103,7 +104,7 @@ describe.each(Object.entries(FORMS))(
                     .sort()
             )
             const [harbor] = rowsOf<Record<string, unknown>>(device, "manga").filter(
-                ({ title }) => title === "Iron Harbor"
+                ({ title }) => title === nameOf("iron-harbor")
             )
             const address = behind ? "/read/iron-harbor/fr/volume-1" : french.page
             expect(harbor!["mangaUrl"]).toBe(`https://${HOST}${address}`)

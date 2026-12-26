@@ -48,6 +48,19 @@ describe.each(["season-2", "part-2", "side-story"])("%s of a series", folder => 
     })
 })
 
+// The library puts titles of one name together, and only the card of the one read last would show its place.
+it.each([
+    ["season-2", "Lantern Keeper Season 2"],
+    ["part-2", "Lantern Keeper Part 2"]
+])("%s keeps its number in its name when its pages show the name of the series alone", async (folder, name) => {
+    const own = under(`${LANTERN.page}/${folder}`, "Lantern Keeper")
+    const worker = await start([LANTERN, own])
+    await read(worker, HOST, LANTERN, 7)
+    await read(worker, HOST, own, 2)
+    const titles = rowsOf<{ title: string }>(await worker.save(), "manga").map(({ title }) => title)
+    expect(titles.sort()).toEqual(["Lantern Keeper", name])
+})
+
 it("a season two series have is a title for each", async () => {
     const seasons = [LANTERN, HARBOR].map(({ page, title }) => under(`${page}/season-2`, `${title} Season 2`))
     const worker = await start(seasons)

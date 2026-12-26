@@ -1,5 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { isBehindSeries, stripSlugHash } from "@amr/source-engine"
+import { isBehindSeries, nameOfPiece, stripSlugHash } from "@amr/source-engine"
 import {
     SourceChallengeError,
     SourceRequestError,
@@ -737,7 +737,7 @@ export async function nameTitleFromPage(input: {
     if (!signals) return { outcome: "unread" }
     const shown = seriesNameFromPage(signals, { slug: input.sourceMangaId, host: pageUrl.hostname })
     if (!shown) return { outcome: "unread" }
-    const name = (await storedCutName(shown, input)) ?? shown
+    const name = nameOfPiece((await storedCutName(shown, input)) ?? shown, stored.mangaUrl)
     const sameName = (a: string, b: string): boolean =>
         a.toLocaleLowerCase("en").replace(/\s+/g, " ") === b.toLocaleLowerCase("en").replace(/\s+/g, " ")
     const renamed = await db.transaction("rw", db.manga, async () => {

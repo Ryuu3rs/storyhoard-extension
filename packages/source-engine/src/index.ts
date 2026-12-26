@@ -55,6 +55,7 @@ export {
     isNamedLikeAFolder,
     isNonReaderSeries,
     isPieceOfSeries,
+    nameOfPiece,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     scoreReaderPage,

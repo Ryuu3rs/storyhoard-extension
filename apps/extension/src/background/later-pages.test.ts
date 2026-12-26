@@ -266,10 +266,10 @@ describe("a volume without a word behind a language", () => {
         await worker.visit(at(4, "lantern-keeper", "/7"))
         await worker.visit(at(3, "iron-harbor"))
         expect(titlesOf(await worker.save())).toEqual([
-            [`${HOST}:manga:iron-harbor-volume-0`, "Iron Harbor", 2],
-            [`${HOST}:manga:iron-harbor-volume-1`, "Iron Harbor", 3],
-            [`${HOST}:manga:lantern-keeper-volume-0`, "Lantern Keeper", 2],
-            [`${HOST}:manga:lantern-keeper-volume-1`, "Lantern Keeper", 4]
+            [`${HOST}:manga:iron-harbor-volume-0`, "Iron Harbor Volume 0", 2],
+            [`${HOST}:manga:iron-harbor-volume-1`, "Iron Harbor Volume 1", 3],
+            [`${HOST}:manga:lantern-keeper-volume-0`, "Lantern Keeper Volume 0", 2],
+            [`${HOST}:manga:lantern-keeper-volume-1`, "Lantern Keeper Volume 1", 4]
         ])
         const { status } = await worker.check()
         expect(status).toMatchObject({ failed: 0, emptyLists: {} })

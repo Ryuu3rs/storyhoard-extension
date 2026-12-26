@@ -1,9 +1,16 @@
-import { SourceError, type ListChaptersInput, type SourceChapter, type SourceContext } from "@amr/source-sdk"
+import {
+    SourceError,
+    type ListChaptersInput,
+    type SourceChapter,
+    type SourceContext,
+    type SourceManga
+} from "@amr/source-sdk"
 import {
     CHAPTER_LEAD,
     deriveChapterShape,
     endsInVolume,
     isNameOfSeries,
+    nameOfPiece,
     NUMBERED_VOLUME,
     OPTIONAL_VOLUME,
     volumeTitleOf
@@ -117,12 +124,14 @@ export function withOwnVolumes(site: SiteAdapter, profile: SiteProfile, others: 
         chapters
             .filter(({ url }) => isIn(new URL(url).pathname, part.volume))
             .map(chapter => named(chapter, part, manga.sourceMangaId))
-    const titled = <T extends { manga: { id: string }; sourceId: string }>(manga: T, { title }: Part) => ({
-        ...manga,
-        manga: { ...manga.manga, id: `${manga.sourceId}:manga:${title.sourceMangaId}` },
-        sourceMangaId: title.sourceMangaId,
-        url: title.mangaUrl
-    })
+    // Under the id and the name of the volume, where it is one.
+    const titled = (manga: SourceManga, part: Part | undefined): SourceManga => {
+        const { sourceMangaId, mangaUrl } = part?.title ?? { sourceMangaId: manga.sourceMangaId, mangaUrl: manga.url }
+        const title = nameOfPiece(manga.manga.title, mangaUrl)
+        const id = `${manga.sourceId}:manga:${sourceMangaId}`
+        const named = { ...manga.manga, id, title, normalizedTitle: title.toLocaleLowerCase("en") }
+        return { ...manga, manga: named, sourceMangaId, url: mangaUrl }
+    }
     const seriesOf = <T extends { url?: URL }>(input: T, part: Part): T => ({
         ...input,
         url: new URL(part.series.mangaUrl)
@@ -138,7 +147,7 @@ export function withOwnVolumes(site: SiteAdapter, profile: SiteProfile, others: 
         parseMangaUrl: url => partAt(url)?.title ?? seriesAt(url),
         resolveManga: async (input, context) => {
             const part = input.url && partAt(input.url)
-            if (!part) return site.resolveManga(input, context)
+            if (!part) return titled(await site.resolveManga(input, context), part)
             const asked = seriesOf(input, part)
             return titled(await readPageOf(part, context, at => site.resolveManga(asked, at)), part)
         },
@@ -156,8 +165,8 @@ export function withOwnVolumes(site: SiteAdapter, profile: SiteProfile, others: 
         resolveChapter: async (input, context) => {
             const resolved = await site.resolveChapter(input, context)
             const part = input.url && partAt(input.url)
-            if (!part) return resolved
             const manga = titled(resolved.manga, part)
+            if (!part) return { ...resolved, manga }
             const chapter = named(resolved.chapter, part, part.title.sourceMangaId)
             return { ...resolved, manga, chapter: { ...chapter, mangaId: manga.manga.id } }
         },

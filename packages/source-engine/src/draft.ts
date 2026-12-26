@@ -16,7 +16,7 @@ import {
 } from "@amr/source-sdk"
 import { OG_IMAGE_COVER_PATTERN } from "./page-cover"
 import { MAX_REGEX_LENGTH } from "./profile-schema"
-import { slugPattern } from "./slug"
+import { seriesNameFromSlug, slugPattern } from "./slug"
 
 export type CaptureSignals = {
     url: string
@@ -532,6 +532,17 @@ export const endsInVolume = (folders: readonly string[]): boolean => isVolumeAt(
 // A volume that is a title of its own has its series in its name, as every series can have one of that number.
 export const volumeTitleOf = (series: string, volume: string): string =>
     `${series}-${/^\d/.test(volume) ? "volume-" : ""}${volume.toLowerCase()}`
+
+// The name a page shows, with the volume, season or part that the title at this address is. Many sites show that of the
+// series alone, and the library puts titles of one name together.
+export function nameOfPiece(name: string, mangaUrl = ""): string {
+    const folders = URL.canParse(mangaUrl) ? new URL(mangaUrl).pathname.split("/").filter(Boolean) : []
+    const piece = folders.at(-1) ?? ""
+    const number = /\d+$/.exec(piece)?.[0]
+    if (!number || !(isPieceOfSeries(piece) || endsInVolume(folders))) return name
+    if (new RegExp(`(?<!\\d)0*${Number(number)}(?!\\d)`).test(name)) return name
+    return `${name} ${seriesNameFromSlug(piece === number ? `volume-${piece}` : piece)}`
+}
 
 // What a folder in front of the series is when each series can have its own there: the number or code of the series, or
 // a word behind the site's own directory ("/comics/drama/"). Undefined for a folder that is the same for the whole site.

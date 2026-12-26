@@ -75,7 +75,7 @@ describe("volumes that count from 1 again", () => {
         worker = await startWorker(ENTRY, { page }, await worker.save())
         const { status, announced } = await worker.check()
         expect(status).toMatchObject({ failed: 0, emptyLists: {} })
-        expect(announced).toEqual(["Lantern Keeper"])
+        expect(announced).toEqual(["Lantern Keeper Volume 3"])
         expect(titlesOf(await worker.save(), host)).toEqual({
             [`${series}volume-1`]: "8 of 8, 8",
             [`${series}volume-2`]: "4 of 8, 8",
@@ -415,12 +415,20 @@ describe.each(Object.keys(FORMS) as (keyof typeof FORMS)[])("volumes that count 
             .sort((a, b) => (String(a[1]) < String(b[1]) ? -1 : 1))
     }
     const place = (volume: number, ...numbers: number[]) => [numbers.at(-1), numbers.map(n => at(volume, n))]
+    // The library puts titles of one name together, and every page here says "Lantern Keeper" alone.
+    const nameOf = (volume: number) => `Lantern Keeper ${pageOf(1).endsWith("vol-1") ? "Vol" : "Volume"} ${volume}`
+    const namesOn = (device: SavedDevice) =>
+        rowsOf<Title>(device, "manga")
+            .map(({ title }) => title)
+            .sort()
 
     it("keep the place in each while the site is not added", async () => {
         const worker = await start("both")
         await open(worker, 1, 2, 3)
         await open(worker, 2, 5)
-        expect(placesOn(await worker.save())).toEqual([place(1, 2, 3), place(2, 5)])
+        const device = await worker.save()
+        expect(placesOn(device)).toEqual([place(1, 2, 3), place(2, 5)])
+        expect(namesOn(device)).toEqual([nameOf(1), nameOf(2)])
     })
 
     it.each(PAGES)("are followed each by itself on an added site with a page for %s", async pages => {
@@ -439,9 +447,10 @@ describe.each(Object.keys(FORMS) as (keyof typeof FORMS)[])("volumes that count 
         worker = await start(pages, await worker.save())
         const { status, announced } = await worker.check()
         expect(status).toMatchObject({ failed: 0, emptyLists: {} })
-        expect(announced).toEqual(["Lantern Keeper", "Lantern Keeper"])
+        expect(announced.sort()).toEqual([nameOf(1), nameOf(2)])
         const device = await worker.save()
         expect(placesOn(device)).toEqual([place(1, 2, 3, 4, 5, 6, 7, 8), place(2, 1, 2, 3)])
+        expect(namesOn(device)).toEqual([nameOf(1), nameOf(2)])
         expect(rowsOf<Title>(device, "manga").map(({ latestChapterNumber }) => latestChapterNumber)).toEqual([9, 9])
         expect(rowsOf(device, "historyEvents")).toHaveLength(20)
     })

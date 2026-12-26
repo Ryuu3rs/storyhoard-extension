@@ -7,6 +7,7 @@ import {
     HARBOR,
     idOf,
     LANTERN,
+    nameOf,
     SHAPES,
     SITES,
     titlesOn,
@@ -89,8 +90,8 @@ describe.each(FOLDED)("a series with a %s behind its name", shape => {
             latest
         ])
         expect(names).toEqual([
-            [`${added.host}:manga:${idOf(shape, HARBOR)}`, "Iron Harbor", 3, 8],
-            [`${added.host}:manga:${idOf(shape, LANTERN)}`, "Lantern Keeper", 2, 8]
+            [`${added.host}:manga:${idOf(shape, HARBOR)}`, nameOf(shape, HARBOR), 3, 8],
+            [`${added.host}:manga:${idOf(shape, LANTERN)}`, nameOf(shape, LANTERN), 2, 8]
         ])
     })
 
@@ -180,7 +181,7 @@ describe.each(FOLDED)("a site 0.35.3 added from a chapter with a %s behind the s
         expect(titles).toContainEqual(
             expect.objectContaining({
                 id: `${added.host}:manga:${idOf(shape, HARBOR)}`,
-                title: "Iron Harbor",
+                title: nameOf(shape, HARBOR),
                 read: 3,
                 latest: 8
             })
@@ -211,7 +212,7 @@ describe.each(FOLDED)("a site 0.35.3 added from a chapter with a %s behind the s
                 if (last === 8) expect(announced.join()).toContain("Iron Harbor")
                 device = await worker.save()
                 expect(titlesOn(device, added)).toMatchObject([
-                    { id: harbor, title: "Iron Harbor", read: number, latest: last }
+                    { id: harbor, title: nameOf(shape, HARBOR), read: number, latest: last }
                 ])
             }
             const worker = await startWorker(ENTRY, web, device)
@@ -246,8 +247,9 @@ describe.each(Object.keys(SHAPES))("a site 0.35.3 added, removed after the updat
         const device = await worker.save()
         const titles = titlesOn(device, added)
         expect(titles.map(({ title, read, latest }) => [title, read, latest]).sort()).toEqual([
-            ["Iron Harbor", 4, 8],
-            ["Lantern Keeper", number, 8]
+            [nameOf(shape, HARBOR), 4, 8],
+            // A name 0.35.3 read from the page of the volume stays.
+            [shape === "volume" ? LANTERN.title : nameOf(shape, LANTERN), number, 8]
         ])
         const rows = rowsOn(device, added)
         expect(rows).toHaveLength(16)
