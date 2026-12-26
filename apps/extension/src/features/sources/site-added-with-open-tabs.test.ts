@@ -1466,15 +1466,19 @@ describe("tabs the browser restored when it started", () => {
         expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ lastReadChapterNumber: 9 })
     })
 
-    it("are not read again when the site they were read on is turned off and on", async () => {
+    it.each([
+        ["the chapter", SECOND_URL],
+        ["its third page", `${SECOND_URL}/3`]
+    ])("are not read again when the site they were read on is turned off and on, at %s", async (_page, url) => {
         const { setReadingStatus } = await import("../../core/repositories/titles")
         await addFromFirstTab()
-        await openIn(SECOND_TAB, SECOND_URL)
+        await openIn(SECOND_TAB, url)
         await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
         await setReadingStatus(SECOND_TITLE, "dropped")
         await switchOff()
         await restartBrowser()
-        openTabs.set(THIRD_TAB, { url: SECOND_URL, status: "complete" })
+        openTabs.set(THIRD_TAB, { url, status: "complete" })
         await turnOnFromFirstTab()
         await settle()
         expect(await db.manga.get(SECOND_TITLE)).toMatchObject({ readingStatus: "dropped" })

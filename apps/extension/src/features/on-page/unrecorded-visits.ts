@@ -101,16 +101,17 @@ function pageOf(url: string): string {
     return page.origin + page.pathname + (chapter && `?${digestOf(chapter)}`)
 }
 
-// The chapter a page is in, by its address. `isSure` is false for one that can also be a chapter of a series with a number
-// as its name (see chapterOfPage).
-function chapterOf(page: string): { chapter: string; isSure: boolean } {
+// The chapter a page is in, by its address, and the addresses of its first page when it can be a later one. `isSure` is
+// false for one that can also be a chapter of a series with a number as its name (see chapterOfPage).
+function chapterOf(page: string): { chapter: string; first: string[]; isSure: boolean } {
     const { origin, pathname, search } = new URL(page)
     const path = pathname.replace(/\/+$/, "")
-    const around = firstPagesOf(path)[1] ?? ""
-    const series = deriveChapterShape(around)?.slug
+    const pages = firstPagesOf(path)
+    const series = deriveChapterShape(pages[1] ?? "")?.slug
     const isSure = !series || !chapterOfPage(path)
     const isPage = series && (!isSure || [undefined, series].includes(deriveChapterShape(path)?.slug))
-    return { chapter: origin + (isPage ? around : path) + search, isSure }
+    const first = isPage ? pages.map(at => origin + at) : []
+    return { chapter: (first[1] ?? origin + path) + search, first, isSure }
 }
 
 // The visit to the page a tab shows after `from`.
@@ -367,10 +368,13 @@ const chapterTabs = (tabs: readonly Tab[]): { id: number; url: string }[] =>
         id !== undefined && url && !incognito && isChapterPage(url) ? [{ id, url }] : []
     )
 
-// The stored chapters a page shows. An address that says less, or more, than the page's can still be the same chapter.
+// The stored chapters a page shows; a later page is stored as its chapter. An address that says less, or more, than the
+// page's can still be the same chapter.
 async function chaptersAt(page: string) {
     const [path, chapter] = page.split("?") as [string, string?]
-    const rows = await db.chapters.where("url").equals(path).or("url").startsWith(`${path}?`).toArray()
+    const paths = [path, ...chapterOf(page).first]
+    const withQuery = paths.map(at => `${at}?`)
+    const rows = await db.chapters.where("url").anyOf(paths).or("url").startsWithAnyOf(withQuery).toArray()
     return rows.filter(row => {
         const other = pageOf(row.url).split("?")[1]
         return !chapter || !other || other === chapter
