@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { db } from "../db/database"
 import { promoteDetectedManga } from "./library"
+import { setChapterNumbers } from "./titles"
 import type { LibraryManga } from "../db/database"
 
 const DETECTED = "detected:reader.example"
@@ -246,6 +247,52 @@ describe("a title of the source itself that gets another id", () => {
             { id: `${ids[2]}:4`, chapterId: ids[2], mangaId: TO_ID }
         ])
         expect(await db.downloads.toArray()).toMatchObject([{ chapterId: ids[2], mangaId: TO_ID }])
+    })
+
+    // The number shown can be another one than the last of the list: typed, or the total of the series.
+    it("takes along where its list ends below the number it shows", async () => {
+        const end = { number: 3, low: 1, left: 10 }
+        await db.manga.put(
+            manga(OLD_ID, FOLLOWED, {
+                sourceMangaId: "en",
+                latestChapterNumber: 10,
+                latestWas: { ...end, id: listed("en", 3) }
+            })
+        )
+        for (const n of [1, 2, 3]) await chapter(OLD_ID, FOLLOWED, listed("en", n), n)
+        await promoteDetectedManga(FOLLOWED, FOLLOWED, identify, undefined, { only })
+        expect((await db.manga.get(TO_ID))?.latestWas).toEqual({ ...end, id: listed(SLUG, 3) })
+        await setChapterNumbers(TO_ID, { latestChapterNumber: 3 })
+        const { latestChapterId } = (await db.manga.get(TO_ID))!
+        expect(await db.chapters.get(latestChapterId!)).toMatchObject({ sortKey: 3, mangaId: TO_ID })
+    })
+
+    // Releases up to 0.35.3 could file several series in one title, named after the folder of their chapters.
+    it("keeps to the chapters of its series in a title that holds another one too", async () => {
+        const inFolder = `${DETECTED}:manga:en`
+        const at = (series: string, n: number) => `https://reader.example/manga/${series}/en/chapter-${n}`
+        const rowId = (mangaId: string, series: string, n: number) => `${mangaId}:ext:${series}-${n}`
+        const put = async (mangaId: string, series: string, n: number) => {
+            await chapter(mangaId, DETECTED, rowId(mangaId, series, n), n)
+            await db.chapters.update(rowId(mangaId, series, n), { url: at(series, n) })
+        }
+        for (const n of [6, 7]) for (const series of ["another-one", SLUG]) await put(inFolder, series, n)
+        for (const n of [6, 7]) await put(FROM_ID, SLUG, n)
+        await db.manga.put(manga(inFolder, DETECTED, { sourceMangaId: "en", lastReadChapterNumber: 1 }))
+        const last = rowId(FROM_ID, SLUG, 7)
+        const ends = { latestChapterNumber: 7, latestChapterId: last }
+        await db.manga.put(manga(FROM_ID, DETECTED, { ...ends, lastReadChapterNumber: 7, lastReadChapterId: last }))
+        await read(FROM_ID, last)
+
+        const holds = (url: string) => url.includes(`/${SLUG}/`)
+        const older = () => ({ sourceMangaId: "en", mangaUrl: `https://reader.example/manga/${SLUG}/en`, holds })
+        await promoteDetectedManga(DETECTED, DETECTED, older, undefined, { only: ({ id }) => id === FROM_ID })
+
+        const same = rowId(inFolder, SLUG, 7)
+        expect(await db.manga.toArray()).toMatchObject([
+            { id: inFolder, lastReadChapterId: same, latestChapterNumber: 7, latestChapterId: same }
+        ])
+        expect((await db.progress.toArray()).map(({ chapterId }) => chapterId)).toEqual([same])
     })
 
     it("stays as it is when the source gives it the id it has", async () => {

@@ -627,13 +627,14 @@ async function renameListedChapters(
         }
     }
     const next: LibraryManga = { ...row, sourceMangaId, ...(mangaUrl !== undefined ? { mangaUrl } : {}) }
-    for (const key of ["lastReadChapterId", "latestChapterId"] as const) {
-        const id = next[key]
-        if (id && !taken.has(id)) next[key] = renamed(id)
-    }
+    const nameNow = (id: string) => (taken.has(id) ? id : renamed(id))
+    for (const key of ["lastReadChapterId", "latestChapterId"] as const) if (next[key]) next[key] = nameNow(next[key])
+    if (next.latestWas?.id) next.latestWas = { ...next.latestWas, id: nameNow(next.latestWas.id) }
     await db.manga.put(next)
     return next
 }
+
+const ofAnySeries = (_chapterUrl: string): boolean => true
 
 // The writes of promoteOne once the moved title's new id is known, inside promoteOne's transaction.
 async function promoteRow(
@@ -643,7 +644,7 @@ async function promoteRow(
     sourceMangaId: string,
     mangaUrl: string | undefined,
     { fromSync = false, removedHere = {} }: PromoteOptions,
-    holds: (chapterUrl: string) => boolean = () => true
+    holds = ofAnySeries
 ): Promise<string> {
     const isRenamed = copy.sourceId === toSourceId
     const row = isRenamed ? await renameListedChapters(copy, sourceMangaId, mangaUrl) : copy
@@ -668,7 +669,7 @@ async function promoteRow(
             if (canonicalOf(chapter)) continue
             await db.chapters.update(chapter.id, { mangaId: nextId, sourceId: toSourceId })
         }
-        await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed })
+        await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
         await db.manga.update(nextId, { ...(later as Partial<LibraryManga>), listBaselinePending: true })
         return nextId
     }
@@ -729,8 +730,13 @@ async function promoteRow(
 // `sameSite` says the losers are the same physical site as the primary under another source id (a detected
 // site that has since been followed): their numbering is identical, so positions are maxed as for a
 // same-source duplicate instead of being treated as foreign. `takesAddress` says the loser has the address its site gives
-// the series now.
-type MergeOptions = { sameSite?: boolean; placedAt?: number; takesAddress?: boolean }
+// the series now. `holds` picks the chapters of the losers' series from a primary that has those of another one too.
+type MergeOptions = {
+    sameSite?: boolean
+    placedAt?: number
+    takesAddress?: boolean
+    holds?: (chapterUrl: string) => boolean
+}
 export async function mergeMangaRecords(
     primaryId: string,
     loserIds: string[],
@@ -773,6 +779,7 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
             if (!primary) throw new Error(`Cannot merge duplicates: primary manga "${primaryId}" does not exist`)
 
             let merged: LibraryManga = primary
+            const { holds = ofAnySeries } = options
 
             // A stale/already-removed id (e.g. two merge calls racing on the same group)
             // shouldn't abort the whole merge - just skip it via the filter below.
@@ -797,7 +804,8 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
                 // within one, the further position wins; across sources the primary's stays and a loser's only
                 // fills a title with none (mergeTitleRows).
                 const sameSource = options.sameSite === true || loser.sourceId === merged.sourceId
-                const primaryChapters = await db.chapters.where("mangaId").equals(primaryId).toArray()
+                const held = await db.chapters.where("mangaId").equals(primaryId).toArray()
+                const primaryChapters = held.filter(({ url }) => holds(url))
                 const canonicalOf = canonicalChapterIn(primaryChapters)
                 const copy = sameSource ? await withLatestOn(primaryChapters, canonicalOf, loser) : loser
                 merged = mergeTitleRows(merged, copy, { sameSource })
@@ -882,8 +890,8 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
                     >((max, c) => (!max || c.sortKey > max.sortKey ? c : max), undefined)
                 const repoint = (id: string, number: number | undefined): string => {
                     if (survivingIds.has(id)) return id
-                    const byNumber =
-                        number !== undefined ? survivingChapters.find(c => c.sortKey === number) : undefined
+                    const numbered = number !== undefined ? survivingChapters.filter(c => c.sortKey === number) : []
+                    const byNumber = numbered.find(c => holds(c.url)) ?? numbered[0]
                     return (byNumber ?? highestNumbered)?.id ?? id
                 }
                 merged = {
