@@ -198,6 +198,10 @@ async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
     const mayAdd = await takeVisit(tabId, rawUrl)
     // On the chapter's own address: the wait between page turns began when nothing read the site.
     if (mayAdd) void captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd.visit)
+    await showSitePanel(tabId, rawUrl)
+}
+
+async function showSitePanel(tabId: number, rawUrl: string): Promise<void> {
     if (await injectPanelForTab(tabId, rawUrl)) return
     void recordOnceLinked(tabId, rawUrl, [0, ...RECHECK_DELAYS_MS]).catch(() => {})
 }
@@ -263,7 +267,7 @@ export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; ur
             forgetTab(id)
             await clearAddAvailableBadge(id).catch(() => {})
             captureInTurn(id, url)
-            await injectPanelForTab(id, url).catch(() => {})
+            await showSitePanel(id, url).catch(() => {})
         })
     )
 }

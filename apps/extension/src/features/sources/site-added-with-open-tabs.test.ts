@@ -1497,6 +1497,24 @@ describe("tabs the browser restored when it started", () => {
     })
 })
 
+// Only the page can tell that the folder in front of its series is one of the site, by a link to the series.
+it("records a chapter of a series in another folder of the site, open when that is added", async () => {
+    const chapter = (series: string, n: number) => `https://${HOST}/comics/${series}/chapter-${n}`
+    permissions.contains.mockResolvedValue(false)
+    pageSignals.mockImplementation(async (id: number) => {
+        const { url } = openTabs.get(id)!
+        return { ...signalsOf(url), links: [{ href: new URL(url).pathname.replace(/\/[^/]*$/, ""), text: "Series" }] }
+    })
+    openTabs.set(FIRST_TAB, { url: chapter("drama/demo-title", 2), status: "complete" })
+    await openIn(SECOND_TAB, chapter("action/other-title", 9))
+    permissions.contains.mockResolvedValue(true)
+    const request = { type: "source:add-from-tab" as const, url: chapter("drama/demo-title", 2), tabId: FIRST_TAB }
+    expect(await addSourceHandlers["source:add-from-tab"]!(request, fromPopup)).toMatchObject({ ok: true })
+    await settle()
+    expect(await siteTitles()).toEqual([SECOND_TITLE])
+    expect(panelOn(SECOND_TAB)).toBe("followed")
+})
+
 it("records a chapter open on its second page when the site is added within a minute", async () => {
     const chapter = (slug: string, id: string) => `https://${HOST}/manga/${slug}/chapter/${id}`
     const asking = chapter("demo-title", "7c9e6679-7425-40de-944b-e07fc1f90ae7")
