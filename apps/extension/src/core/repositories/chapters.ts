@@ -464,7 +464,8 @@ export async function saveLinkedChapters(
 // who follows it in their own language: the stored chapters in that language stand in, which also brings back down
 // a count other languages already raised. A title never seen in the language keeps the fallback, so one followed
 // only in another language still updates. A site the reader set up lists one language, so chapters left from another
-// source say nothing about its list.
+// source say nothing about its list. Neither do the few that Change source leaves, all of them read (see replaceList):
+// chapters of another source only stand in where they are a whole list, that of a title this one was merged with.
 export async function chaptersForUpdateCheck(
     mangaId: string,
     chapters: ChapterRecord[],
@@ -474,12 +475,16 @@ export async function chaptersForUpdateCheck(
     if (!language) return chapters
     const matched = chapters.filter(c => !c.language || c.language === language)
     if (matched.length > 0) return matched
-    const stored = await db.chapters
-        .where("mangaId")
-        .equals(mangaId)
-        .filter(c => c.language === language && (!oneLanguageSite || c.sourceId === chapters[0]?.sourceId))
-        .toArray()
-    return stored.length > 0 ? stored : chapters
+    const stored = (await chaptersOf(mangaId)).filter(c => c.language === language)
+    const own = stored.filter(c => c.sourceId === chapters[0]?.sourceId)
+    const isWholeList = async () => {
+        const { latestChapterId, lastReadChapterNumber = -1 } = (await db.manga.get(mangaId)) ?? {}
+        if (stored.some(c => c.id === latestChapterId)) return true
+        const ahead = stored.filter(c => c.sortKey > lastReadChapterNumber)
+        return (await db.progress.bulkGet(ahead.map(c => c.id))).includes(undefined)
+    }
+    const standIn = !oneLanguageSite && own.length < stored.length && (await isWholeList()) ? stored : own
+    return standIn.length > 0 ? standIn : chapters
 }
 
 // The list of a site as the rows of a title that is on it. Some sources file a chapter under their own id of the series,
