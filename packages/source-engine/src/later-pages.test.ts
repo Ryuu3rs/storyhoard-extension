@@ -127,6 +127,20 @@ describe("a volume without a word", () => {
         }
         expect(best).toBeLessThan(100)
     })
+
+    // Another address each time: a pattern built once before is quick.
+    it.each(["/en/0", "/vol-1", "/vol-1/en", "/vol-1/issue", "/en/issue"])(
+        "costs little when the address is a new one, with many of %s",
+        folders => {
+            let best = Infinity
+            for (let run = 0; run < 3; run++) {
+                const started = cpuMs()
+                deriveChapterShape(`/read/lantern${folders.repeat(150 + run)}/chapter-14`)
+                best = Math.min(best, cpuMs() - started)
+            }
+            expect(best).toBeLessThan(100)
+        }
+    )
 })
 
 describe("a chapter page drafted from a later page", () => {

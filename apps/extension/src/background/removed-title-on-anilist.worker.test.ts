@@ -3,9 +3,16 @@ import type { LibraryManga } from "../core/db/database"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { FakeAniList, refused, type AniListRequest, type Entry } from "../test-support/fake-anilist"
 import { HOSTS, seasonWeb, seriesOn, folderOf } from "../test-support/season-sites"
-import { read } from "../test-support/series-web"
+import { listOf, read, seriesWeb, upTo, type WebSeries } from "../test-support/series-web"
 import { moveClockTo } from "../test-support/skip-pauses"
-import { quiet, rowsOf, startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
+import {
+    quiet,
+    rowsOf,
+    startWorker,
+    type SavedDevice,
+    type WebPage,
+    type WholeWorker
+} from "../test-support/whole-worker"
 
 // With "Sync library membership" on, removing a title here also deletes its entry on AniList. The reader's other
 // devices take an entry that is gone for one the reader took off there, and mark the title dropped, so the entry may
@@ -25,8 +32,20 @@ let list: Map<number, Entry>
 // Which removals the account heard of and which entries went from AniList, in the order it happened.
 let happened: string[]
 
+// A made-up site whose addresses do not say which folder names the series: every series has the id "1" there.
+const NUMBER_SITE = "number.example"
+const seriesIn = (genre: string, title: string): WebSeries => {
+    const page = `/comics/${genre}/${title.toLowerCase().replace(" ", "-")}`
+    return { title, page, chapter: n => `${page}/1/${n}`, out: upTo(9) }
+}
+const numberWeb = (url: string): WebPage | undefined => {
+    const all = ["Lantern Keeper", "Iron Harbor"].flatMap(title => ["action", "drama"].map(at => seriesIn(at, title)))
+    const series = all.find(({ page }) => new URL(url).pathname.startsWith(page))
+    const page = series && seriesWeb(NUMBER_SITE, () => [series])(url)
+    return page && { ...page, links: [...page.links, ...listOf(series)] }
+}
 const web = {
-    page: seasonWeb,
+    page: (url: string) => seasonWeb(url) ?? numberWeb(url),
     api: (url: URL, init: RequestInit | undefined) =>
         accountIs === "up" ? accountAnswer(account, url, init) : undefined
 }
@@ -381,6 +400,29 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
         })
     })
 
+    // The one added again has no AniList id of its own before a sync looks it up.
+    it.each([
+        ["the same site", "demo", "Title 1"],
+        ["another site", "other", "Title 1"],
+        ["another site, which has another of its names", "other", "Der Erste Titel!"]
+    ])("goes when it is added again from %s and removed once more", async (_what, site, name) => {
+        const worker = await start(await linked(2))
+        aniList.otherNames.set(1, "Der erste Titel")
+        accountIs = "down"
+        await remove(worker, 1)
+        await quiet()
+        await add(worker, 1, site, name)
+        accountIs = "up"
+        await accountAlarm(worker)
+        await quiet()
+        expect([...list.keys()]).toEqual([1, 2])
+        await worker.ask({ type: "library:remove", mangaId: `${site}:manga:t1` })
+        await quiet()
+        await accountAlarm(worker)
+        await quiet()
+        expect([...list.keys()]).toEqual([2])
+    })
+
     // Releases up to 0.35.3 named a title after the folder of its chapters, which every series of a site can have. Read
     // again it is named after its series, and AniList may know that by another name than the site.
     describe.each(HOSTS)("under the name 0.35.3 gave it on %s", host => {
@@ -438,6 +480,56 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
         })
     })
 
+    describe("on a site where every series has the same id", () => {
+        const id = `detected:${NUMBER_SITE}:manga:1`
+        const titles = async (worker: WholeWorker) =>
+            rowsOf<LibraryManga>(await worker.copy(), "manga").filter(title => title.id === id)
+        // Iron Harbor, which AniList can know by another name than the site: the reader chose its entry then.
+        async function removed(isKnown: boolean): Promise<WholeWorker> {
+            const worker = await start(await linked(2))
+            aniList.otherNames.set(3, "Lantern Keeper")
+            if (isKnown) aniList.otherNames.set(4, "Iron Harbor")
+            await read(worker, NUMBER_SITE, seriesIn("drama", "Iron Harbor"), 1, 2, 3)
+            const { setAnilistId } = await import("../core/repositories/titles")
+            if (!isKnown) await setAnilistId(id, 4)
+            await aniListByHand(worker)
+            expect(list.get(4)).toMatchObject({ progress: 3 })
+            accountIs = "down"
+            await worker.ask({ type: "library:remove", mangaId: id })
+            await quiet()
+            return worker
+        }
+        async function goOn(worker: WholeWorker): Promise<void> {
+            accountIs = "up"
+            await accountAlarm(worker)
+            await quiet()
+            await aniListByHand(worker)
+        }
+
+        it("goes when only another series is read, which gets an entry of its own", async () => {
+            const worker = await removed(true)
+            const lantern = seriesIn("action", "Lantern Keeper")
+            await read(worker, NUMBER_SITE, lantern, 1)
+            expect(await titles(worker)).toMatchObject([{ title: "Lantern Keeper" }])
+            await goOn(worker)
+            await read(worker, NUMBER_SITE, lantern, 2, 3, 4)
+            await aniListByHand(worker)
+            expect(await titles(worker)).toMatchObject([{ anilistId: 3 }])
+            expect([...list].map(([media, { progress }]) => [media, progress])).toEqual([
+                [1, 10],
+                [2, 10],
+                [3, 4]
+            ])
+        })
+
+        it("stays when it is read again under another genre, whatever AniList calls it", async () => {
+            const worker = await removed(false)
+            await read(worker, NUMBER_SITE, seriesIn("action", "Iron Harbor"), 4)
+            await goOn(worker)
+            expect(await titles(worker)).toMatchObject([{ anilistId: 4 }])
+            expect([...list.keys()]).toEqual([1, 2, 4])
+        })
+    })
     it("goes when only titles of another name or another AniList id are added before it does", async () => {
         const worker = await start(await linked(2))
         accountIs = "down"

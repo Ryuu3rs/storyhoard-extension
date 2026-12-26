@@ -398,3 +398,53 @@ describe("a series with a number as its name, in a folder of its site", () => {
         expect(titlesOf(await worker.save())).toEqual([[id, expect.any(String), 3]])
     })
 })
+
+// A site added from a series under its own genre reads the first of two bare numbers as the chapter in every genre.
+describe("a series under another genre, with two bare numbers behind its name", () => {
+    const TITLES: Record<string, string> = {
+        "action/lantern-keeper": "Lantern Keeper",
+        "tower-climb/blue-orchid": "Blue Orchid"
+    }
+    const other = "tower-climb/blue-orchid"
+    const chapter = (n: number, series = other) => `https://${HOST}/comics/${series}/${n}/1`
+    const webOf = (label: (n: number) => string, isLinked = true) => ({
+        page: (url: string): WebPage | undefined => {
+            const [, , genre, name, n] = new URL(url).pathname.split("/")
+            const series = `${genre}/${name}`
+            const title = TITLES[series]
+            if (!title) return undefined
+            const links = [23, 22, 21].map(n => ({ href: chapter(n, series), text: `Chapter ${n}` }))
+            if (!n) return { title, links }
+            return {
+                title: series === other ? label(Number(n)) : `${title} Chapter ${n}`,
+                links: isLinked || series !== other ? [{ href: `/comics/${series}`, text: title }] : [],
+                reader: true
+            }
+        }
+    })
+    const own = [`${HOST}:manga:lantern-keeper`, "Lantern Keeper", 21]
+
+    it.each([
+        ["says nothing of its number", () => "Blue Orchid"],
+        ["names its chapter", (n: number) => `Blue Orchid Chapter ${n}`]
+    ])("is recorded, and again after it was removed, when its page links to it and %s", async (_what, label) => {
+        const worker = await startWorker(ENTRY, webOf(label))
+        await added(worker, chapter(21, "action/lantern-keeper"))
+        const id = `${HOST}:manga:blue-orchid`
+        for (const n of [21, 22]) {
+            await worker.visit(chapter(n))
+            expect(titlesOf(await worker.copy())).toEqual([[id, "Blue Orchid", n], own])
+            await worker.ask({ type: "library:remove", mangaId: id })
+        }
+    })
+
+    it.each([
+        ["names the second number as its chapter", webOf(() => "Blue Orchid Chapter 1")],
+        ["links to no series", webOf(() => "Blue Orchid", false)]
+    ])("is not when its page %s", async (_what, web) => {
+        const worker = await startWorker(ENTRY, web)
+        await added(worker, chapter(21, "action/lantern-keeper"))
+        await worker.visit(chapter(21))
+        expect(titlesOf(await worker.copy())).toEqual([own])
+    })
+})

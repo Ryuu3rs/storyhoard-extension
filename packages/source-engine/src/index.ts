@@ -30,7 +30,14 @@ export { interpolate, InterpolationError, type InterpolationScope } from "./inte
 export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { samplePathOf } from "./sample-path"
 export { withEveryChapterForm } from "./every-chapter-form"
-export { createSiteAdapter, draftedForSite, foldersOfSite, inFoldersOfSite, type SiteAdapter } from "./series-folders"
+export {
+    createSiteAdapter,
+    draftedForSite,
+    folderBehind,
+    foldersOfSite,
+    inFoldersOfSite,
+    type SiteAdapter
+} from "./series-folders"
 export { withOwnVolumes } from "./own-volumes"
 export { hintedSeriesTitle, isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
@@ -60,6 +67,7 @@ export {
     looksLikeReaderPage,
     scoreReaderPage,
     volumeTitleOf,
+    withoutIssue,
     BADGE_THRESHOLD,
     type CaptureSignals,
     type ChapterDraft,

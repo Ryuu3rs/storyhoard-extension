@@ -1006,7 +1006,7 @@ describe("shadows after a removal", () => {
         // Expected: the caller is told it worked and the AniList mirror runs, as for any removal that went.
         expect({ outcome, anilist: vi.mocked(removeFromAniList).mock.calls }).toEqual({
             outcome: "ok",
-            anilist: [[4242, id, mangaUrl]]
+            anilist: [[4242, id, mangaUrl, "al"]]
         })
     })
     it("a note cleared after library:cleanup:apply folded its title in does not come back", async () => {

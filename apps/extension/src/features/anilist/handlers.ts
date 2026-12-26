@@ -1,4 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
+import { withoutIssue } from "@amr/source-engine"
 import { chapterAddressKey } from "../../core/chapter-urls"
 import { db, type LibraryManga } from "../../core/db/database"
 import { addImportedManga } from "../../core/repositories/library"
@@ -172,19 +173,26 @@ const forgetStatus = ({ statuses }: AniListConfig, id: number): Pick<AniListConf
 const warnOfRemoval = (error: unknown) => console.warn("[StoryHoard] AniList remove failed", error)
 
 // Deletes the list entry of a title that was removed here, unless another copy of the series is still there or the
-// title is back by now. One just added has no AniList id yet, so it goes by its id here, the address of its series, which
-// can have named it otherwise before, and its name. An entry that AniList refuses to look up or delete counts as done: it
-// would refuse again.
+// title is back by now. One just added has no AniList id yet, so it goes by the address of its series, which can have
+// named it otherwise before, and its name. Its id here does not tell where many series of a site have the same one. It is
+// given the AniList id then: without one, a second removal before the next sync would leave the entry there. An entry that
+// AniList refuses to look up or delete counts as done: it would refuse again.
 async function deleteEntry(anilistId: number, removed: RemovedTitle, token: string): Promise<void> {
-    const seriesAt = ({ mangaUrl = "" }: RemovedTitle) => chapterAddressKey(mangaUrl)
+    const seriesAt = ({ mangaUrl = "" }: RemovedTitle) => chapterAddressKey(withoutIssue(mangaUrl.split("/")).join("/"))
     const address = seriesAt(removed)
-    const isBack = (m: LibraryManga) => m.id === removed.id || (address !== undefined && seriesAt(m) === address)
+    const isBack = (m: LibraryManga) => {
+        const at = seriesAt(m)
+        if (at !== undefined && at === address) return true
+        return m.id === removed.id && (!at || !address || m.normalizedTitle === removed.normalizedTitle)
+    }
     let isHere = false
     try {
         const { id, isNamed } = await getLeavingEntry(token, anilistId)
-        isHere = (await db.manga.toArray()).some(m =>
+        const here = (await db.manga.toArray()).filter(m =>
             m.anilistId === undefined ? isBack(m) || isNamed(m.title) : m.anilistId === anilistId
         )
+        isHere = here.length > 0
+        for (const m of here) if (m.anilistId === undefined) await setAnilistId(m.id, anilistId)
         if (id !== undefined && !isHere) await deleteMediaListEntry(token, id)
     } catch (error) {
         if (problemOf(error)) throw error
@@ -272,13 +280,15 @@ export async function sendRemovals(): Promise<void> {
 export async function removeFromAniList(
     anilistId: number | undefined,
     id: string,
-    mangaUrl?: string | undefined
+    mangaUrl?: string | undefined,
+    normalizedTitle?: string | undefined
 ): Promise<void> {
     if (!anilistId) return
     try {
         const { token, syncMembership } = await getAniListConfig()
         if (!token || !syncMembership) return
-        await setAniListConfig(({ leaving }) => ({ leaving: { ...leaving, [anilistId]: { id, mangaUrl } } }), token)
+        const removed = { id, mangaUrl, normalizedTitle }
+        await setAniListConfig(({ leaving }) => ({ leaving: { ...leaving, [anilistId]: removed } }), token)
         // The first can be a sync that already runs, and sent the removals before this one was there.
         tells = 2
         await sendRemovals()

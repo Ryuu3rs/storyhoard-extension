@@ -54,7 +54,10 @@ export async function linksToItsSeries(source: SourceAdapter, url: URL, tabId: n
     if (!title || (source as SiteAdapter).elsewhere?.(url) !== "unsure") return false
     const page = await captureTabSignals(tabId)
     if (!page || pathOf(sourceAddressFor(page.url)) !== pathOf(url.toString())) return false
-    if (chapterOfPage(url.pathname) && showsLaterPage(page) !== false) return false
+    // Of two numbers the first is the chapter, as this site reads it, unless the page says otherwise. Read as the name of
+    // the series it needs the page to say so.
+    const later = showsLaterPage(page)
+    if (pathOf(title) === chapterOfPage(url.pathname)?.chapter ? later !== false : later === false) return false
     // A volume can be a title of its own without a page.
     const links = linksTo(page, title) || linksTo(page, (source as SiteAdapter).seriesAt?.(url)?.mangaUrl ?? title)
     if (links) linkedSeries.add(title)

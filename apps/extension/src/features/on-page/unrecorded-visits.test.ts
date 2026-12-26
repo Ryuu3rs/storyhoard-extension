@@ -774,10 +774,31 @@ describe("a removed title and a page opened before", () => {
         expect((await takeVisit(1, page))?.()).toBe(mayAdd)
     })
 
+    // The same for the word "issue" in front of the number.
+    const issues = (series: string) => address(`/manga/${series}/issue`)
+    it.each([
+        ["by its series", { id: "reader.example:manga:demo-title" }, false],
+        ["by its series on the site, added since", { id: "x:manga:7", mangaUrl: address("/manga/demo-title") }, false],
+        ["by that word", { id: "reader.example:manga:issue", mangaUrl: issues("demo-title") }, false],
+        ["by that word, its address unknown", { id: "reader.example:manga:issue" }, false],
+        ["by that word, of another series", { id: "reader.example:manga:issue", mangaUrl: issues("other") }, true],
+        ["for another series", { id: "reader.example:manga:other", mangaUrl: issues("other") }, true]
+    ])(
+        "decide for a chapter behind the word for it by its series, the title named %s",
+        async (_what, title, mayAdd) => {
+            const page = `${issues("demo-title")}/2`
+            const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+            await noteVisit(1, page, false)
+            await noteTitlesRemoved([title])
+            expect((await takeVisit(1, page))?.()).toBe(mayAdd)
+        }
+    )
+
     it.each([
         ["its season", "season-2", true],
         ["its part", "part-2", true],
-        ["it, read in one language", "en", false]
+        ["it, read in one language", "en", false],
+        ["it, read behind the word for its chapters", "issue", false]
     ])("keep a page of a series apart from %s", async (_what, folder, mayAdd) => {
         const page = address("/manga/demo-title/chapter-2")
         const mangaUrl = address(`/manga/demo-title/${folder}`)

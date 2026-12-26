@@ -59,7 +59,7 @@ export function withOwnVolumes(site: SiteAdapter, profile: SiteProfile, others: 
         const isBare = (segment = "") => /^\d+$/.test(segment)
         if (endsInVolume(segments) && (isNumbered || !isBare(segments.at(-1)))) return `/${segments.join("/")}`
         const shape = deriveChapterShape(pathname)
-        return shape?.volume && (isNumbered || !isBare(shape.volume)) ? shape.writtenSeries : undefined
+        return shape?.volume && (isNumbered || !isBare(shape.volume)) ? shape.volumePath : undefined
     }
     const partAt = (url: URL): Part | undefined => {
         const path = volumeFolderIn(`${url.pathname}/`, isNumbered) && volumePathOf(url)

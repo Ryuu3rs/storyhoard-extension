@@ -16,6 +16,7 @@ import {
     readChapterAddress,
     showsLaterPage,
     volumeTitleOf,
+    withoutIssue,
     type CaptureSignals,
     type ChapterShape
 } from "@amr/source-engine"
@@ -120,7 +121,8 @@ const pathOf = (address: string): string => new URL(address).pathname.replace(/\
 
 // The id of a volume, season or part that is a title of its own, with its series in it ("lantern-keeper-season-2"), as
 // every series can have one of that number. Undefined for the folders of anything else.
-function pieceNameOf(folders: readonly string[]): string | undefined {
+function pieceNameOf(address: readonly string[]): string | undefined {
+    const folders = withoutIssue(address)
     const piece = folders.at(-1) ?? ""
     const isVolume = endsInVolume(folders)
     if (!isVolume && (!isPieceOfSeries(piece) || isLanguageFolder(piece))) return undefined
@@ -205,7 +207,7 @@ function isReadElsewhere({ mangaUrl, lastReadChapterUrl }: ReadTitle): boolean {
 }
 
 // Whether a title of a site that is not added is named by its series and not, as releases up to 0.35.3 did, by the last
-// folder of its address: the volume, season, part or language behind the series.
+// folder of its address: the volume, season, part or language behind the series, or the word "issue".
 export function isNamedAnew({ sourceId, sourceMangaId = "", mangaUrl = "" }: LibraryManga): boolean {
     if (!isDetectedSourceId(sourceId) || !URL.canParse(mangaUrl)) return false
     const folders = segmentsOf(mangaUrl)
@@ -265,7 +267,8 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
     // The address of a title can be the folder of others: of a season of it, or of other series.
     const series = seriesOf(page.mangaUrl)
     // The volume of a title at the end of its address, or a chapter that was once taken for one.
-    const volumeOf = (address: string) => /\/((?:v|vol|volume)?[-_.]?\d+)$/i.exec(pathOf(address))?.[1]?.toLowerCase()
+    const volumeOf = (address: string) =>
+        /^(?:v|vol|volume)?[-_.]?\d+$/i.exec(withoutIssue(segmentsOf(address)).at(-1) ?? "")?.[0].toLowerCase()
     const volume = volumeOf(page.mangaUrl)
     const same = titles
         .filter(({ mangaUrl }) => seriesOf(mangaUrl) === series && volumeOf(mangaUrl) === volume)

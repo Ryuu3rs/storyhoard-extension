@@ -463,9 +463,12 @@ const PLACE_FOLDER = new RegExp(
 const GENRE_FOLDER =
     /^(?:action|adult|adventure|bl|comedy|cooking|drama|ecchi|fantasy|gl|harem|historical|horror|isekai|josei|martial[-_]arts|mature|mystery|psychological|romance|school[-_]life|sci[-_]?fi|seinen|sh?ou?jo|sh?ou?nen|slice[-_]of[-_]life|sports|supernatural|thriller|tragedy|yaoi|yuri)$/i
 const NUMBER_FOLDER = /^\d{1,12}$/
-// Folders that stand between a series and its chapters: a volume, or the language the chapters are in.
+// The word for a chapter that releases up to 0.35.3 knew only with its number in it. In "/lantern/issue/5" they took the
+// folder for the series.
+const ISSUE_FOLDER = /^issue$/i
+// Folders that stand between a series and its chapters: a volume, the language the chapters are in, or that word.
 export function isBehindSeries(folder: string): boolean {
-    return VOLUME_SEGMENT.test(folder) || isLanguageFolder(folder)
+    return VOLUME_SEGMENT.test(folder) || isLanguageFolder(folder) || ISSUE_FOLDER.test(folder)
 }
 
 // The areas of a site whose posts are about series, so a chapter there is a post whatever its address looks like.
@@ -488,20 +491,40 @@ export function isNonReaderSeries(slug: string, pathname: string): boolean {
     const chapter = pathname
         .split("/")
         .slice(at + 2)
-        .find(folder => !isBehindSeries(folder))
+        .find(folder => !isBehindSeries(folder) || ISSUE_FOLDER.test(folder))
     return POST_AREA.test(slug) || !PLAIN_CHAPTER_SEGMENT.test(chapter ?? "")
 }
 
+// No site has more folders between a series and its chapter. Each is an open piece of the pattern that reads the chapters
+// of the site, and a hundred of them take seconds to read one address.
+const MAX_BEHIND_SERIES = 8
+
 // The one rule for which folder names the series of the chapter at `chapterAt`: the last one in front of it that is no
-// volume and no language, unless the folder in front of that one cannot be a series. Then it is all there is to name one
-// ("/manga/volume-3/chapter-1", "/comics/drama/it/chapter-3"). A season is a title of its own.
+// volume, no language and not the word "issue", unless the folder in front of that one cannot be a series. Then it is all
+// there is to name one ("/manga/volume-3/chapter-1", "/comics/drama/it/chapter-3"). A season is a title of its own.
 function seriesAt(segs: readonly string[], chapterAt: number): number {
     let at = chapterAt - 1
-    for (; at >= 1 && (isBehindSeries(segs[at]!) || isVolumeAt(segs, at)); at--) {
+    const first = Math.max(1, at - MAX_BEHIND_SERIES)
+    for (; at >= first && (isBehindSeries(segs[at]!) || isVolumeAt(segs, at)); at--) {
+        if (isIssueBehind(segs, at)) continue
         if (isVolumeAt(segs, at) ? READER_DIR_SEGMENT.test(segs[at - 1]!) : !isLanguageBehind(segs, at)) break
     }
     return at
 }
+
+// Whether a folder is the word "issue" behind a series, and not a series of that name in a folder of the site.
+export function isIssueBehind(segs: readonly string[], at: number): boolean {
+    const before = segs[at - 1]
+    if (before === undefined || !ISSUE_FOLDER.test(segs[at]!)) return false
+    if (isLanguageFolder(before) && !LANGUAGE_OR_NAME.test(before)) return at > 1 && isLanguageBehind(segs, at - 1)
+    return !READER_DIR_SEGMENT.test(before) && !PLACE_FOLDER.test(before)
+}
+// The folders of a series address without that word at the end, as releases up to 0.35.3 wrote it.
+export const withoutIssue = (folders: readonly string[]): readonly string[] =>
+    isIssueBehind(folders, folders.length - 1) ? folders.slice(0, -1) : folders
+
+const isChapterWordAt = (segs: readonly string[], at: number): boolean =>
+    CHAPTER_KEYWORD_SEGMENT.test(segs[at]!) && (!ISSUE_FOLDER.test(segs[at]!) || isIssueBehind(segs, at))
 
 // Where the language behind the name of a series is in an address, or -1.
 export const languageBehindSeries = (segs: readonly string[]): number =>
@@ -537,7 +560,7 @@ export const volumeTitleOf = (series: string, volume: string): string =>
 // The name a page shows, with the volume, season or part that the title at this address is. Many sites show that of the
 // series alone, and the library puts titles of one name together.
 export function nameOfPiece(name: string, mangaUrl = ""): string {
-    const folders = URL.canParse(mangaUrl) ? new URL(mangaUrl).pathname.split("/").filter(Boolean) : []
+    const folders = withoutIssue(URL.canParse(mangaUrl) ? new URL(mangaUrl).pathname.split("/").filter(Boolean) : [])
     const piece = folders.at(-1) ?? ""
     const number = /\d+$/.exec(piece)?.[0]
     if (!number || !(isPieceOfSeries(piece) || endsInVolume(folders))) return name
@@ -593,12 +616,14 @@ const isBehindNumbered = (folder: string): boolean => VOLUME_SEGMENT.test(folder
 export type ChapterShape = {
     // The folders in front of the series.
     folders: string[]
-    // The series address as releases up to 0.35.3 write it, with the volume or language they took for the series. They
-    // know a title they share with this one by that address.
+    // The series address as releases up to 0.35.3 write it, with the volume, language or word for a chapter they took for
+    // the series. They know a title they share with this one by that address.
     writtenSeries: string
-    // The folder that address ends in when it is a volume behind the series. Each volume is a title of its own there, as in
-    // those releases: its chapters can count from 1 again, and nothing in the address tells whether they do.
+    // The folder that address ends in when it is a volume behind the series, and the address up to it. Each volume is a
+    // title of its own there, as in those releases: its chapters can count from 1 again, and nothing in the address tells
+    // whether they do.
     volume?: string
+    volumePath?: string
     // Path regexes: for `chapterMatch`, group 1 is the series slug and group 2 the chapter number.
     chapterMatch: string
     mangaMatch: string
@@ -641,7 +666,7 @@ export function chapterOfPage(pathname: string): { series: string; folder: strin
     if (at < 2 || !/^\d{1,3}$/.test(segs[at + 1]!) || !NUMERIC_SEGMENT.test(segs[at]!)) return undefined
     if (Number.parseFloat(segs[at]!) >= 1000 || isBehindNumbered(segs[at - 1]!) || isVolumeAt(segs, at - 1))
         return undefined
-    if (segs.some(seg => CHAPTER_KEYWORD_SEGMENT.test(seg) || CHAPTER_SEGMENT.test(seg))) return undefined
+    if (segs.some((seg, i) => isChapterWordAt(segs, i) || CHAPTER_SEGMENT.test(seg))) return undefined
     const nameAt = seriesAt(segs, at)
     const name = segs[nameAt]!
     if (!segs.slice(0, nameAt).some(seg => READER_DIR_SEGMENT.test(seg))) return undefined
@@ -801,12 +826,15 @@ function draftShape(
     }
     if (slugIdx < 0) {
         for (let k = segs.length - 2; k >= 1 && slugIdx < 0; k--) {
-            if (!CHAPTER_KEYWORD_SEGMENT.test(segs[k]!)) continue
+            if (!isChapterWordAt(segs, k)) continue
             const idSegment = segs[k + 1]!
             const longId = LONG_ID_SEGMENT.test(idSegment)
             const tokenId = tokenIdPattern(idSegment)
             if (!longId && !tokenId && !NUMERIC_SEGMENT.test(idSegment)) continue
-            written = segs.slice(0, k)
+            const isWritten =
+                ISSUE_FOLDER.test(segs[k]!) && !longId && segs.slice(0, k).some(seg => READER_DIR_SEGMENT.test(seg))
+            if (isWritten && asWritten) continue
+            written = segs.slice(0, isWritten ? k + 1 : k)
             slugIdx = nameAt(k)
             opaqueId = longId || !!tokenId || Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
             const idPattern = tokenId ?? (opaqueId ? OPAQUE_ID : NUMBER)
@@ -908,13 +936,16 @@ function draftShape(
         .replace("(?<chapterNumber>", "(?:")
     const chapterMatch = `^/${chapterPath}/?$`
     if (!new RegExp(chapterMatch).test(pathname)) return undefined
+    const named = withoutIssue(written)
     const languages = written.slice(slugIdx + 1).filter(isLanguageFolder)
     const edition =
         languages.length === 1 && segs[slugIdx + 1] === languages[0] ? `(?:/${escapeRegex(languages[0]!)})?` : ""
     const shape = {
         folders: prefix,
         writtenSeries: `/${written.join("/")}`,
-        ...(written.length > slugIdx + 1 && endsInVolume(written) ? { volume: written.at(-1)! } : {}),
+        ...(named.length > slugIdx + 1 && endsInVolume(named)
+            ? { volume: named.at(-1)!, volumePath: `/${named.join("/")}` }
+            : {}),
         chapterMatch,
         mangaMatch: `^/${[...prefixRegex, "([^/]+)"].join("/")}${edition}/?$`,
         seriesTemplate: `/${[...prefix, "{slug}"].join("/")}`,
@@ -1072,8 +1103,7 @@ export function draftProfileFromChapterPage(
     // Function replacers: a slug taken from the URL path can contain "$&" / "$'" (legal in a path),
     // which a string replacement would expand instead of inserting literally.
     const series = shape.seriesTemplate.replace("{slug}", () => shape.slug)
-    const pageOf = (path: string): string =>
-        new URL(shape.volume === undefined ? path : shape.writtenSeries, url.origin).toString()
+    const pageOf = (path: string): string => new URL(shape.volumePath ?? path, url.origin).toString()
     const seriesUrl = pageOf(series)
     const corroborate = new RegExp(shape.itemPattern.replace("{slug}", () => slugPattern(shape.slug)))
     const matchOk =
