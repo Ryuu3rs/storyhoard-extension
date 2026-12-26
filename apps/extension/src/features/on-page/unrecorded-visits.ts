@@ -1,4 +1,4 @@
-import { seriesSlugKey } from "@amr/source-engine"
+import { chapterOfPage, seriesSlugKey } from "@amr/source-engine"
 import { chapterBehindPath, chapterUrlWithoutPage, isVisitRow } from "../../core/chapter-urls"
 import { db, type LibraryManga } from "../../core/db/database"
 import { userSourcesReady } from "../../background/user-sources-ready"
@@ -276,7 +276,7 @@ export async function noteTitlesRemoved(
 
 // The chapter pages open in tabs, asked of the browser once. What tabs do after that is taken from `lastChange`, which
 // has it as soon as the browser tells, also while a worker that starts slowly has not handled it yet.
-type PageSeries = { slug: string; storedOn: string[] }
+type PageSeries = { slugs: string[]; storedOn: string[] }
 type TabListing = {
     tabs?: Promise<{ order: number; pages: Map<number, string> } | undefined> | undefined
     series: Map<string, PageSeries>
@@ -327,14 +327,22 @@ async function isRecorded(page: string): Promise<boolean> {
     return ids.some(isVisitRow) || (await db.progress.bulkGet(ids)).some(progress => progress?.completed)
 }
 
-// The series a page's address names, and the titles that hold the page as a chapter: some sites name only the chapter.
+// The series a page can be of, by each of their names, and the titles that hold the page as a chapter: some sites name
+// only the chapter.
 async function seriesOn(page: string, { series }: TabListing): Promise<PageSeries> {
     let found = series.get(page)
     if (!found) {
         const url = new URL(page)
-        const slug = detectedPageFor(page)?.sourceMangaId ?? findSource(url)?.parseMangaUrl?.(url)?.sourceMangaId
+        const detected = detectedPageFor(page)
+        const names = [
+            detected?.sourceMangaId,
+            // As releases up to 0.35.3 named it.
+            detected?.mangaUrl.split("/").at(-1),
+            chapterOfPage(url.pathname)?.series.split("/").at(-1),
+            findSource(url)?.parseMangaUrl?.(url)?.sourceMangaId
+        ]
         found = {
-            slug: slug ? seriesSlugKey(slug) : "",
+            slugs: [...new Set(names.flatMap(name => (name ? [seriesSlugKey(name)] : [])))],
             storedOn: (await chaptersAt(page)).map(row => row.mangaId)
         }
         series.set(page, found)
@@ -346,9 +354,9 @@ function matcherFor(titles: readonly RemovedTitle[]): (page: string, listing: Ta
     const ids = new Set(titles.map(title => title.id))
     const bySlug = titlesBySlug(titles)
     return async (page, listing) => {
-        const { slug, storedOn } = await seriesOn(page, listing)
+        const { slugs, storedOn } = await seriesOn(page, listing)
         if (storedOn.some(id => ids.has(id))) return true
-        for (const title of (slug && bySlug.get(slug)) || []) {
+        for (const title of slugs.flatMap(slug => bySlug.get(slug) ?? [])) {
             if (await isOnSite(title, new URL(page).hostname)) return true
         }
         return false

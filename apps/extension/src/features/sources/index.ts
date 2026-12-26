@@ -1,4 +1,10 @@
-export { addSourceFromTab, deriveSeedListOnVisit, knownSourceFor } from "./add-source-handlers"
+export {
+    addSourceFromTab,
+    deriveSeedListOnVisit,
+    joinOlderNames,
+    knownSourceFor,
+    moveTitlesUnder
+} from "./add-source-handlers"
 export {
     captureTabSignals,
     chapterListForUrl,
@@ -17,7 +23,15 @@ export {
     sourceAddressFor
 } from "./arch-sources"
 export { forgetOpened } from "./every-chapter-form"
-export { DETECTED_SOURCE_PREFIX, detectedPageFor, isDetectedSourceId } from "./detected-site"
+export {
+    chapterShownAt,
+    DETECTED_SOURCE_PREFIX,
+    detectedPageFor,
+    detectedPageIn,
+    isDetectedSourceId,
+    isJoinedOnAccount,
+    isNamedAnew
+} from "./detected-site"
 export { isHostnameTitle, type ListRow } from "./fix-it-groups"
 export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"
 export {
@@ -32,7 +46,7 @@ export { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObserv
 export { runSourceMigrationSeed } from "./seed-register"
 export { onSiteApprovalsChanged } from "./site-approvals"
 export { recordChallengedSites } from "./site-session"
-export { isPostOutsideSeries, isReadSource, visitTo } from "./site-visit"
+export { chapterBesideSeries, isPostOutsideSeries, isReadSource, linksToItsSeries, visitTo } from "./site-visit"
 export { detectedTitleLinks, titleAt } from "./title-on-site"
 export { getRankedSourceOrder, labelForSource, listSourceLabels, listSourcePingTargets } from "./source-prefs"
 export { isAddableUrl, onSourceDomain, registrableDomain } from "./source-scope"
@@ -45,7 +59,6 @@ export {
     getMangaChapters,
     getPagesCapableSourceIds,
     getSourceById,
-    identifyUnder,
     listChaptersBySource,
     listChaptersForSource,
     listChaptersFromSourceHtml,

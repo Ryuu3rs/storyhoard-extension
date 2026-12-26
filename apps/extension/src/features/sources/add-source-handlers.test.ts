@@ -183,6 +183,17 @@ describe("source:add-from-tab", () => {
         expect(probeSourceMock.mock.calls[0]![2]).toEqual({ seriesUrl: "https://reader.example/manga/demo-title" })
     })
 
+    it("cuts the name of a site that calls itself a whole sentence", async () => {
+        const ogSiteName = `Example Reader - ${"read everything for free ".repeat(40)}`
+        captureTabSignalsMock.mockResolvedValue({ ...signals, ogSiteName })
+
+        const { name } = (await addSourceFromTab({ url: CHAPTER_URL, tabId: 7 })) as { name: string }
+
+        expect(name).toMatch(/^Example Reader - read everything/)
+        expect(name.length).toBeLessThanOrEqual(60)
+        expect(sourceRegistry.get(PROFILE_ID)?.manifest.name).toBe(name)
+    })
+
     it("forgets what the site answered about covers before", async () => {
         vi.stubGlobal("browser", { ...browser, storage: fakeBrowser.storage })
         await updateCoverLookups(({ answers, sources }) => {
@@ -517,6 +528,19 @@ describe("source:add-from-tab live check", () => {
         expect((result as { message: string }).message).toContain("blocks background reading")
         expect(sourceRegistry.get(PROFILE_ID)).toBeUndefined()
         expect(permissions.remove).toHaveBeenCalled()
+    })
+
+    it("says that the page of the title is missing, not that the site blocks anything", async () => {
+        probeSourceMock.mockResolvedValue({
+            ok: false,
+            stages: [{ stage: "series", ok: false, detail: "Request failed with status 404" }],
+            profile: {}
+        })
+
+        const result = await addSourceFromTab({ url: CHAPTER_URL, tabId: 7 })
+
+        expect(result).toMatchObject({ ok: false, reason: "unverified" })
+        expect((result as { message: string }).message).toContain("has no page for this title")
     })
 
     it("says the title page could not be opened when neither route reads it", async () => {
