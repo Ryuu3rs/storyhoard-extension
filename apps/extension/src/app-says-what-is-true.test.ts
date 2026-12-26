@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { access, openApp, openPopup, titleRow, wait } from "./test-support/mounted-app"
 import { press } from "./test-support/mounted-page"
 import Dexie from "dexie"
@@ -259,5 +259,51 @@ describe("following every reader site from the popup", () => {
         const text = await turnOn(true)
         expect(text).not.toContain(DONE)
         expect(text).toContain("following was not turned on")
+    })
+})
+
+describe("the Data page in Firefox, with AniList connected", () => {
+    const WAITS = ["Nothing is sent to AniList until you allow it", "Waiting for Firefox to allow sending"]
+    let allowed = false
+    // Firefox tells every page of a change, whoever made it.
+    let told: (() => void)[] = []
+    const change = async (to: boolean) => {
+        allowed = to
+        for (const tell of told) tell()
+    }
+    beforeEach(() => {
+        allowed = false
+        told = []
+        vi.stubEnv("BROWSER", "firefox")
+        vi.stubEnv("FIREFOX", "true")
+        vi.spyOn(browser.permissions, "contains").mockImplementation(async () => allowed)
+        vi.spyOn(browser.permissions, "request").mockImplementation(async () => (allowed = true))
+        vi.spyOn(browser.permissions.onAdded, "addListener").mockImplementation(tell => void told.push(tell as never))
+    })
+    afterEach(() => {
+        vi.unstubAllEnvs()
+        vi.restoreAllMocks()
+    })
+
+    it.each([
+        ["with its button", (page: Awaited<ReturnType<typeof openApp>>) => page.click("Allow sending")],
+        ["in Firefox's own settings", () => change(true)]
+    ])("no longer says that sending waits once it is allowed %s", async (_where, allow) => {
+        const page = await openApp({ rows: [titleRow("a", { lastReadChapterNumber: 1 })] })
+        const { sendRuntimeMessage } = await import("./runtime")
+        await sendRuntimeMessage({ type: "anilist:config", config: { token: "made-up", autoSync: true } })
+        const { account } = await import("./ui/stores/account.svelte")
+        await account.loadAniList()
+        await page.goTo("Data")
+        const said = () => WAITS.filter(text => page.text().includes(text))
+        expect(said()).toEqual(WAITS)
+
+        await allow(page)
+        await wait(1_000)
+        expect(said()).toEqual([])
+
+        await change(false)
+        await wait(1_000)
+        expect(said()).toEqual(WAITS)
     })
 })

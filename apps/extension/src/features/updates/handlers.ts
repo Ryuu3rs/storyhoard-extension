@@ -43,7 +43,7 @@ import {
     type ProfileRunObservation
 } from "../sources"
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
-import { abortAniListSync } from "../anilist"
+import { abortAniListSync, answerStatus } from "../anilist"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
@@ -1671,12 +1671,16 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
             ) {
                 const lookedUpAt = Date.now()
                 const found: MetadataFound = {}
+                let refused = false
                 try {
-                    const meta = await resolveMetadata({
-                        title: fresh.title,
-                        sourceId: fresh.sourceId,
-                        ...(fresh.sourceMangaId ? { sourceMangaId: fresh.sourceMangaId } : {})
-                    })
+                    const meta = await resolveMetadata(
+                        {
+                            title: fresh.title,
+                            sourceId: fresh.sourceId,
+                            ...(fresh.sourceMangaId ? { sourceMangaId: fresh.sourceMangaId } : {})
+                        },
+                        error => (refused ||= answerStatus(error) === 429)
+                    )
                     if (meta) {
                         // resolveMetadata is a FUZZY AniList search that always returns a
                         // best guess for any string, with no title verification. Before it
@@ -1721,7 +1725,9 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
                     // Provider unavailable - keep the stamped metadataUpdatedAt so the
                     // title retries after the window instead of every run.
                 }
-                await recordMetadataLookup(manga.id, found, lookedUpAt)
+                // Too many requests, for instance because an AniList sync runs too, says nothing about the title: the
+                // next start asks again.
+                if (!refused) await recordMetadataLookup(manga.id, found, lookedUpAt)
                 if (found.coverUrl) {
                     try {
                         await saveCoverImage(manga.id, found.coverUrl)

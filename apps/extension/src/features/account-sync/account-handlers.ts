@@ -90,6 +90,7 @@ import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
 import { sendRemovals } from "../anilist"
+import { whileBusy } from "../self-update"
 import { syncDataAllowed } from "./sync-data-permission"
 import {
     buildPatch,
@@ -956,7 +957,8 @@ async function refreshAccountStatus(run: AccountRun, token: string): Promise<voi
 // then parked removals. A revoked token flips `invalid` and stops future runs until the user re-links.
 export async function runAccountSync(): Promise<AccountProfile> {
     if (running) return getAccountProfile()
-    const profile = await (running = syncUntilCurrent())
+    // Counted here, because whoever began it may stop waiting for it.
+    const profile = await (running = whileBusy(() => syncUntilCurrent()))
     // Titles leave AniList only once the account heard that they were removed.
     void sendRemovals()
     return profile

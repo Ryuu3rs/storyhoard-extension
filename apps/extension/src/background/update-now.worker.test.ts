@@ -158,6 +158,42 @@ describe("Update now", { timeout: 60_000 }, () => {
         expect(reload).toHaveBeenCalledTimes(1)
     })
 
+    it("waits for an account sync the AniList sync began, also when that went on without it", async () => {
+        // On the clock of the pauses, which are skipped.
+        const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+            const control = new AbortController()
+            const step = (left: number) => void setTimeout(() => (left > 0 ? step(left - 1000) : control.abort()), 1000)
+            step(ms)
+            return control.signal
+        })
+        const worker = await start()
+        await worker.visit(url)
+        await worker.add(url)
+        await worker.ask({ type: "account:link", token: "made-up-token" })
+        const { updateAccountProfile } = await import("../features/account-sync/account")
+        await updateAccountProfile({ autoSync: true })
+        const { getAniListConfig, setAniListConfig } = await import("../features/anilist/anilist")
+        await setAniListConfig({ token: "made-up", autoSync: true, viewerName: "made-up" })
+        await worker.tell(...arrive)
+
+        const others = globalThis.fetch
+        let release = () => {}
+        const answered = new Promise<void>(resolve => (release = resolve))
+        vi.stubGlobal("fetch", async (...request: Parameters<typeof fetch>) => {
+            if (String(request[0]).includes("/api/sync/")) await answered
+            return others(...request)
+        })
+        await worker.tell("alarms.onAlarm", { name: "anilist-sync" })
+        for (let looks = 0; looks < 8; looks++) await quiet()
+        expect((await getAniListConfig()).syncedFrom, "the AniList sync went on and is done").toBeDefined()
+        expect(await worker.ask(INSTALL)).toEqual({ started: false })
+        expect(reload).not.toHaveBeenCalled()
+
+        release()
+        expect(await worker.ask(INSTALL)).toEqual({ started: true })
+        timeout.mockRestore()
+    })
+
     it("goes on with the check it stopped when it gives up, and every new chapter is announced", async () => {
         const sites = ["a", "b", "c", "d"].map(name => siteOf("plain", `resumed-${name}`))
         let listed = site.before

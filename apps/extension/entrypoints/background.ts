@@ -397,9 +397,12 @@ export default defineBackground(() => {
             // Every alarm dispatch is a fire-and-forget async call in the service worker: a
             // rejection (e.g. a transient IndexedDB/storage read failing before the routine's own
             // try) would otherwise surface as an unhandled promise rejection. Wrap each uniformly
-            // so one flaky read is logged, not thrown into the SW's global handler.
+            // so one flaky read is logged, not thrown into the SW's global handler. `whileBusy` hands on an argument,
+            // which the work of an alarm must not take for one of its own.
             const guard = (name: string, run: () => Promise<unknown>) =>
-                void whileBusy(run).catch(error => console.error(`[StoryHoard] Scheduled ${name} crashed`, error))
+                void whileBusy(() => run()).catch(error =>
+                    console.error(`[StoryHoard] Scheduled ${name} crashed`, error)
+                )
             if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
                 guard("update check", checkScheduledUpdates)
             if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)

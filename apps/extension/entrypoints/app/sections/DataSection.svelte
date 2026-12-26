@@ -340,7 +340,8 @@
 
     let dataStatusEl = $state<HTMLElement | undefined>()
     // The band judges freshness against the clock, so the state it reads is reloaded on every visit
-    // and every minute while Data is open: background alarms sync, snapshot and fail on their own.
+    // and every minute while Data is open: background alarms sync, snapshot and fail on their own. Also when Firefox
+    // allows sending or no longer does, which is part of what the background says of AniList.
     function refreshDataState(): void {
         dataNow = Date.now()
         void loadBackups()
@@ -349,6 +350,7 @@
         void account.loadAccount()
     }
     $effect(() => {
+        void account.syncDataGranted
         untrack(refreshDataState)
         const timer = setInterval(refreshDataState, 60_000)
         return () => clearInterval(timer)
