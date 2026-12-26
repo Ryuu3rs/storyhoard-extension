@@ -28,8 +28,9 @@ const siteInId = (chapterId: string): string | undefined => /^(?:detected:)?[^:]
 // What was read before a change of source can name a chapter with no row left, while another device holds it under a
 // chapter of the new site. So a reading without a row is one with another of its moment on the other side, preferably
 // one with a row. Up to version 0.35.3 a library took it from there a second time: where one side has more readings of a
-// moment than the other, two of them from different sites are one too. Of the library's readings the ones to drop are in
-// `gone`, and `sameAs` gives the chapter to use for one without a row.
+// moment than the other, two of them from different sites are one too, also when both have a row, if it is of the same
+// number: that version could hold the lists of two sites. Of the library's readings the ones to drop are in `gone`, and
+// `sameAs` gives the chapter to use for one that is another.
 export function matchReadings(
     inFile: readonly Reading[],
     stored: readonly HistoryEvent[],
@@ -86,8 +87,28 @@ export function matchReadings(
                 ...(onlyHere.has(reading) ? [] : [`file|${site}`])
             ]
         }
+        type Kept = { reading: Reading; sides: Set<string> }
+        const join = (same: Kept, { reading, sides }: { reading: Reading; sides: Iterable<string> }) => {
+            for (const side of sides) same.sides.add(side)
+            if (same.reading === reading) return
+            if (!onlyInFile.has(reading)) gone.push(reading)
+            const id = idOf(same.reading.chapterId)
+            if (id !== reading.chapterId && !others.has(reading.chapterId)) others.set(reading.chapterId, id)
+        }
         const listed = readings.filter(reading => heldRowOf(reading.chapterId))
-        const kept = listed.map(reading => ({ reading, sides: new Set(sidesOf(reading)) }))
+        const withRow = listed.map((reading): Kept => ({ reading, sides: new Set(sidesOf(reading)) }))
+        const byNumber = new Map<number, Kept>()
+        const joined = new Set<Kept>()
+        for (const one of isOneTwice ? withRow.toSorted((a, b) => b.sides.size - a.sides.size) : []) {
+            const number = heldRowOf(one.reading.chapterId)!.sortKey
+            const same = byNumber.get(number)
+            if (!same) byNumber.set(number, one)
+            else if (isNumberedChapter(number) && ![...one.sides].some(side => same.sides.has(side))) {
+                join(same, one)
+                joined.add(one)
+            }
+        }
+        const kept = withRow.filter(one => !joined.has(one))
         const from = new Map<string, number>()
         // One that both sides have stands for itself, so it comes after those that need another.
         const unlisted = readings
@@ -99,14 +120,8 @@ export function matchReadings(
             while (sides.some(side => kept[at]?.sides.has(side))) at += 1
             const same = kept[at] ?? { reading, sides: new Set<string>() }
             kept[at] = same
-            for (const side of sides) {
-                same.sides.add(side)
-                from.set(side, at + 1)
-            }
-            if (same.reading === reading) continue
-            if (!onlyInFile.has(reading)) gone.push(reading)
-            const id = idOf(same.reading.chapterId)
-            if (id !== reading.chapterId && !others.has(reading.chapterId)) others.set(reading.chapterId, id)
+            for (const side of sides) from.set(side, at + 1)
+            join(same, { reading, sides })
         }
         for (const { reading } of kept) if (onlyInFile.has(reading)) added.push(reading)
     }

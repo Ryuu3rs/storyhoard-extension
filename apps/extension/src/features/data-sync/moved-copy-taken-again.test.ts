@@ -233,7 +233,7 @@ describe.each([
 // That version knew a reading by its chapter alone, so everything read before the move came in a second time.
 describe("what version 0.35.3 took twice from the copy of a moved title is counted once again", () => {
     const twice = [...READ, ...READ].sort()
-    const doubled: Record<string, (moved: unknown) => Promise<unknown>> = {
+    const doubled: Record<string, (moved: unknown, former: unknown) => Promise<unknown>> = {
         "it took the copy": moved => importAs0353(moved),
         "it took the copy and moved the title too": async moved => {
             await importAs0353(moved)
@@ -247,15 +247,20 @@ describe("what version 0.35.3 took twice from the copy of a moved title is count
             await importAs0353(moved)
             await changeSourceAsBefore()
             await importAs0353(moved)
+        },
+        "it had moved the title too and took a copy from before the move first": async (moved, former) => {
+            await changeSourceAsBefore()
+            await importAs0353(former)
+            await importAs0353(moved)
         }
     }
     const libraries = async (way: string) => {
         await onOldSite()
-        const before = await library()
+        const [before, former] = [await library(), await copy()]
         await changeSource()
         const [here, moved] = [await library(), await copy()]
         await open(before)
-        await doubled[way]!(moved)
+        await doubled[way]!(moved, former)
         expect(await db.historyEvents.count()).toBe(twice.length)
         return { here, moved }
     }
@@ -298,6 +303,133 @@ describe("what version 0.35.3 took twice from the copy of a moved title is count
         await db.historyEvents.add({ mangaId: ID, chapterId: upload.id, type: "completed", occurredAt: 2001 })
         await changeSource()
         expect((await seen()).events).toEqual(["completed 1", ...READ])
+    })
+})
+
+// That version left the chapters of such a source under the source's own id of the series, also in the files it wrote.
+describe("what was read on a source that files under its own id, in a library or a file of version 0.35.3", () => {
+    const READ_THERE = [4, 5, 6]
+    const readOn = async (site: Site, numbers: number[]) => {
+        const mark = { mangaId: ID, pageIndex: 0, pageCount: 1, completed: true }
+        for (const n of numbers) await saveProgress({ ...mark, chapterId: `${site}:${n}`, updatedAt: 4000 + n })
+    }
+    const change = async (site: Site) => {
+        const page = { mangaId: ID, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) }
+        const moved = titleSourcesHandlers["title:source-change"]!({ type: "title:source-change", ...page }, ctx)
+        return ((await moved) as { backupId: number }).backupId
+    }
+    const under = async (site: Site) => db.chapters.where("mangaId").equals(ownId(site)).toArray()
+    const movedAsBefore: Move = async (site = "new") => {
+        const left = await under("new")
+        await changeSourceAsBefore(site)
+        await db.chapters
+            .where("mangaId")
+            .equals(ID)
+            .modify({ mangaId: ownId(site) })
+        await db.chapters.bulkPut(left)
+    }
+    const allOf = (site: Site, numbers: number[]) => ({
+        events: numbers.flatMap(n => [`completed ${n}`, `started ${n}`]).sort(),
+        progress: numbers.map(n => `${site}:${n} 0 true`),
+        stats: { completedChapters: numbers.length }
+    })
+    const listed = async () => {
+        const rows = await db.chapters.where("mangaId").equals(ID).toArray()
+        return { sites: [...new Set(rows.map(row => row.sourceId))], last: Math.max(...rows.map(row => row.sortKey)) }
+    }
+
+    beforeEach(async () => {
+        isUnderOwnId = true
+        await onOldSite()
+        await clearHistory()
+        await movedAsBefore()
+        await readOn("new", READ_THERE)
+        expect(await under("new")).toHaveLength(12)
+    })
+
+    it.each(["third", "old"] as const)("counts once when its file is taken after a move on to %s", async site => {
+        const file = await copy()
+        await change(site)
+        for (const _ of ["first", "second"]) {
+            await take(file)
+            expect(await seen()).toMatchObject(allOf(site, READ_THERE))
+            expect(await listed()).toEqual({ sites: [site], last: 12 })
+        }
+    })
+
+    it.each(["third", "old"] as const)(
+        "keeps its number when it was read there after the title was moved on to %s here",
+        async site => {
+            const [first, there] = [await copy(), await library()]
+            await onOldSite()
+            await clearHistory()
+            await take(first)
+            expect(await seen()).toMatchObject(allOf("new", READ_THERE))
+            await change(site)
+            const here = await library()
+            await open(there)
+            await readOn("new", [7, 8])
+            const second = await copy()
+            await open(here)
+            for (const _ of ["first", "second"]) {
+                await take(second)
+                expect(await seen()).toMatchObject(allOf(site, [...READ_THERE, 7, 8]))
+                expect(await listed()).toEqual({ sites: [site], last: 12 })
+            }
+        }
+    )
+
+    it.each(["on an empty device", "from a restore point"])("comes with the chapters of that site, %s", async way => {
+        const [id, file] = [await createBackup("auto"), await copy()]
+        await clearHistory()
+        if (way === "from a restore point") {
+            await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id }, ctx)
+        } else {
+            await clear()
+            await take(file)
+        }
+        expect(await seen()).toMatchObject(allOf("new", READ_THERE))
+        expect(await listed()).toEqual({ sites: ["new"], last: 12 })
+    })
+
+    it("keeps its number on an empty device when that version had moved the title on", async () => {
+        await movedAsBefore("third")
+        const file = await copy()
+        await clear()
+        await take(file)
+        expect(await seen()).toMatchObject(allOf("third", READ_THERE))
+        expect(await listed()).toEqual({ sites: ["third"], last: 12 })
+    })
+
+    it("counts once when the copy of a device that moved the title on is taken before the first update check", async () => {
+        const there = await library()
+        await change("third")
+        const moved = await copy()
+        await open(there)
+        for (const _ of ["first", "second"]) {
+            await take(moved)
+            expect(await seen()).toMatchObject(allOf("third", READ_THERE))
+            expect(await listed()).toEqual({ sites: ["third"], last: 12 })
+        }
+    })
+
+    it("is joined by what that version took from a copy of the former site", async () => {
+        const there = await library()
+        await onOldSite()
+        await clearHistory()
+        await readOn("old", [1, 2])
+        const former = await copy()
+        await open(there)
+        await importAs0353(former)
+        await restoreSourceLink(ID)
+        expect(await seen()).toMatchObject(allOf("new", [1, 2, ...READ_THERE]))
+    })
+
+    it("is back with the chapters of that site after Undo of the next move", async () => {
+        const backupId = await change("third")
+        await titleSourcesHandlers["title:source-undo"]!({ type: "title:source-undo", mangaId: ID, backupId }, ctx)
+        expect(await seen()).toMatchObject(allOf("new", READ_THERE))
+        expect(await listed()).toEqual({ sites: ["new"], last: 12 })
     })
 })
 

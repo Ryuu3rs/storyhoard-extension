@@ -496,9 +496,12 @@ export async function filedUnder(mangaId: string, listed: readonly ChapterRecord
     return listed.map(chapter => ({ ...chapter, mangaId }))
 }
 
+// The id a source files the chapters of the series under that a title is on.
+export const ownSeriesId = (title: LibraryManga): string => `${title.sourceId}:manga:${title.sourceMangaId}`
+
 // The rows of a title, also those that up to version 0.35.3 stayed under the source's own id of the series.
 export async function rowsOfTitle(title: LibraryManga): Promise<ChapterRecord[]> {
-    const own = `${title.sourceId}:manga:${title.sourceMangaId}`
+    const own = ownSeriesId(title)
     const rows = await chaptersOf(title.id)
     return own === title.id || (await db.manga.get(own)) ? rows : [...rows, ...(await chaptersOf(own))]
 }
@@ -509,6 +512,13 @@ async function otherTitles(mangaId: string, read: readonly { mangaId: string }[]
     const ids = new Set(read.map(row => row.mangaId))
     ids.delete(mangaId)
     return new Set((await db.manga.bulkGet([...ids])).flatMap(title => title?.id ?? []))
+}
+
+// Which of these chapters are in the library as rows of another title: this one leaves them there.
+async function rowsOfOthers(mangaId: string, ids: readonly string[]): Promise<Set<string>> {
+    const rows = (await db.chapters.bulkGet([...ids])).flatMap(row => row ?? [])
+    const others = await otherTitles(mangaId, rows)
+    return new Set(rows.filter(row => others.has(row.mangaId)).map(row => row.id))
 }
 
 // MangaHub stale-chapter repair - like applyUpdateCheckResult but gated on the
@@ -731,17 +741,22 @@ export async function foldRowsOnto(
     const read = new Set(progress.flatMap(row => row?.chapterId ?? []))
     const events = await db.historyEvents.where("mangaId").equals(title.id).toArray()
     for (const event of events) read.add(event.chapterId)
-    const stays = (row: ChapterRecord) => read.has(row.id) || isRead(row)
+    const theirs = await rowsOfOthers(
+        title.id,
+        unlisted.map(row => row.id)
+    )
+    const [stay, go] = [[], []] as [ChapterRecord[], ChapterRecord[]]
+    for (const row of unlisted) if (!theirs.has(row.id)) (read.has(row.id) || isRead(row) ? stay : go).push(row)
     await trackTitles(
         [title.id],
         async () => {
-            await db.chapters.bulkDelete(unlisted.filter(row => !stays(row)).map(row => row.id))
+            await db.chapters.bulkDelete(go.map(row => row.id))
             await db.historyEvents.bulkDelete(readingsHeldTwice(events, moves, [...old, ...listed]))
             await moveChapterRows(title, moves)
         },
         ["chapters", "progress", "historyEvents"]
     )
-    return unlisted.filter(stays)
+    return stay
 }
 
 // The readings to drop when rows move onto others (`moves`). Up to version 0.35.3 a reading was known by its chapter
@@ -989,10 +1004,18 @@ async function moveChapterRows(
         new Map((await db.progress.bulkGet(ids)).flatMap(row => (row ? [[row.chapterId, row]] : [])))
     const carried = await progressOf(fromIds)
     const events = await db.historyEvents.where("chapterId").anyOf(fromIds).toArray()
-    const others = await otherTitles(manga.id, [...carried.values(), ...events])
+    const read = [...carried.values(), ...events]
+    const others = await otherTitles(manga.id, read)
     for (const [id, mark] of carried) if (others.has(mark.mangaId)) carried.delete(id)
     await db.progress.bulkDelete([...carried.keys()])
-    await db.chapters.bulkDelete(fromIds.filter(id => !targets.has(id)))
+    const kept = await rowsOfOthers(manga.id, fromIds)
+    // A chapter that another title has read goes to that one.
+    for (const { chapterId: id, mangaId } of read) {
+        if (!others.has(mangaId) || kept.has(id)) continue
+        await trackKeys("chapters", [id], () => db.chapters.update(id, { mangaId }))
+        kept.add(id)
+    }
+    await db.chapters.bulkDelete(fromIds.filter(id => !targets.has(id) && !kept.has(id)))
     const landed = await progressOf(carried.size > 0 ? [...targets] : [])
     const patch: { lastReadChapterId?: string; latestChapterId?: string } = {}
     for (const [fromId, toId] of moves) {

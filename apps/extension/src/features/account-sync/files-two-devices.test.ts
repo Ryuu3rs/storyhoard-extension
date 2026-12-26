@@ -344,13 +344,14 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
     // that had no row any more, as in every other order here, and a copy taken there brought it in a second time, as on
     // the second device in the later orders. Both are updated in the end. In the last orders both are updated from the
     // start, and the third site, where they go too, lists only its newest chapters. From the 97th on every site files its
-    // chapters under its own id of the series.
-    it.each(Array.from({ length: 128 }, (_, i) => i + 1))(
+    // chapters under its own id of the series, and from the 129th on the second device leaves them there until the end.
+    it.each(Array.from({ length: 160 }, (_, i) => i + 1))(
         "what was read counts once and keeps its number, however often they move it and take copies (%i)",
         async seed => {
-            const isShort = seed > 64
+            const isShort = seed > 64 && seed <= 128
             isUnderOwnId = seed > 96
-            const isAsBefore = !isShort && seed % 2 === 0
+            const isLeftThere = seed > 128
+            const isAsBefore = !isShort && !isLeftThere && seed % 2 === 0
             const isOneOlder = !isShort && seed > 32
             const [a, b] = await twoDevices()
             const readAt = new Map<number, number>()
@@ -358,7 +359,8 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
             const read = (number: number) => async () => {
                 const { sourceId } = (await db.manga.get(ID))!
                 // The account sends no chapters, so the visit is the first to store this one here.
-                await db.chapters.put(chapters(sourceId, number).at(-1)!)
+                const row = chapters(sourceId, number).at(-1)!
+                if (!(await db.chapters.get(row.id))) await db.chapters.put(row)
                 const updatedAt = Date.now()
                 readAt.set(updatedAt, number)
                 const page = { pageIndex: 0, pageCount: 1, completed: true }
@@ -383,6 +385,9 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                 await db.progress.clear()
                 await db.progress.bulkPut(progress)
                 await db.historyEvents.bulkPut(events)
+                if (isLeftThere) {
+                    await db.chapters.where({ mangaId: ID, sourceId: "new" }).modify({ mangaId: "new:manga:moon" })
+                }
             }
             const moveBack = () => moveTo("old", 10)
             const moveToShort = () => moveTo("third", 12, 5)
@@ -403,8 +408,9 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
             }
             const move = isAsBefore ? moveAsBefore : steps.move
             const everyone = [share, share, take, take, take]
-            const onA = [read(1), read(2), read(3), move, ...(seed % 3 ? [] : [moveBack]), ...everyone]
-            const movesToo = seed % 4 < 2
+            const isBack = isLeftThere || seed % 3 === 0
+            const onA = [read(1), read(2), read(3), move, ...(isBack ? [moveBack] : []), ...everyone]
+            const movesToo = isLeftThere || seed % 4 < 2
             const onB = isOneOlder
                 ? [share, share, takeAsBefore, takeAsBefore, takeAsBefore, ...(movesToo ? [moveAsBefore] : [])]
                 : [tryAnother, ...(movesToo ? [move] : []), ...everyone]

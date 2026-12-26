@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 type Site = "old" | "new" | "third"
 const MOVED = "old:manga:moon"
 const OWN = "new:manga:moon"
+const ALSO_MOVED = "third:manga:moon"
 const at = (site: Site, page = "") => `https://${site}.example/moon${page}`
 const list = (site: Site, mangaId: string): ChapterRecord[] =>
     Array.from({ length: 10 }, (_, i) => ({
@@ -61,8 +62,8 @@ const read = async (mangaId: string, site: Site, numbers: number[], since: numbe
     const page = { mangaId, pageIndex: 0, pageCount: 1, completed: true }
     for (const n of numbers) await saveProgress({ ...page, chapterId: `${site}:${n}`, updatedAt: since + n })
 }
-const change = async (site: Site) => {
-    const page = { mangaId: MOVED, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) }
+const change = async (site: Site, mangaId = MOVED) => {
+    const page = { mangaId, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) }
     const moved = titleSourcesHandlers["title:source-change"]!({ type: "title:source-change", ...page }, ctx)
     return ((await moved) as { backupId: number }).backupId
 }
@@ -148,6 +149,57 @@ describe.each([
             expect(await numbersRead(MOVED)).toEqual([1, 2, 3, 4, 5])
             expect((await readOf(MOVED)).marks).toHaveLength(5)
             expect((await db.manga.get(MOVED))?.sourceId).toBe("new")
+        }
+    })
+
+    it("on another device that had only that one, when the title has gone on here: the other keeps its list", async () => {
+        const both = await Promise.all(db.tables.map(async table => [table, await table.toArray()] as const))
+        await removeManga(OWN)
+        await change("new")
+        await read(MOVED, "new", [7], 5000)
+        const copy = await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
+        for (const [table, rows] of both) {
+            await table.clear()
+            await table.bulkPut(rows)
+        }
+        await change("third")
+        const own = await readOf(OWN)
+        for (const _ of ["first", "second"]) {
+            await dataSyncSettingsHandlers["data:import"]!(
+                { type: "data:import", envelope: structuredClone(copy) } as never,
+                ctx
+            )
+            expect(await readOf(OWN)).toEqual(own)
+            expect(await numbersRead(OWN)).toEqual([1, 2, 3, 6])
+            expect(await db.chapters.where("mangaId").equals(OWN).count()).toBe(10)
+            expect(await numbersRead(MOVED)).toEqual([1, 2, 3, 4, 5, 7])
+            expect((await db.manga.get(MOVED))?.sourceId).toBe("third")
+        }
+    })
+
+    it.each(["old", "third"] as const)("where a second one was moved too, and the first goes on to %s", async site => {
+        await removeManga(OWN)
+        await add(ALSO_MOVED, "third")
+        await change("new", ALSO_MOVED)
+        await read(ALSO_MOVED, "new", [1, 2, 8], 4000)
+        await change("new")
+        await read(MOVED, "new", [6], 5000)
+        const copy = await dataSyncSettingsHandlers["data:export"]!({ type: "data:export" }, ctx)
+        const other = await readOf(ALSO_MOVED)
+        await change(site)
+        const bothKept = async () => {
+            expect(await readOf(ALSO_MOVED)).toEqual(other)
+            expect(await numbersRead(ALSO_MOVED)).toEqual([1, 2, 8])
+            expect(await numbersRead(MOVED)).toEqual([1, 2, 3, 4, 5, 6])
+        }
+        await bothKept()
+        for (const _ of ["first", "second"]) {
+            await dataSyncSettingsHandlers["data:import"]!(
+                { type: "data:import", envelope: structuredClone(copy) } as never,
+                ctx
+            )
+            await bothKept()
+            expect((await db.manga.get(MOVED))?.sourceId).toBe(site)
         }
     })
 

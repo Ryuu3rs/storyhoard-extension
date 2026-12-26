@@ -43,7 +43,7 @@ import {
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS } from "./title-fields"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
-import { foldRowsOnto, replaceList, rowsOfTitle } from "./chapters"
+import { foldRowsOnto, replaceList, rowsOfTitle, ownSeriesId } from "./chapters"
 import { matchReadings } from "./history"
 import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
@@ -570,15 +570,21 @@ function fresherProgress(held: ReadingProgress | undefined, p: ReadingProgress):
     return base === held && completed === held.completed ? held : { ...base, completed }
 }
 
-// The chapter list of each title.
-function listsOf(chapters: readonly ChapterRecord[]): Map<string, ChapterRecord[]> {
-    const lists = new Map<string, ChapterRecord[]>()
-    for (const chapter of chapters) {
-        const list = lists.get(chapter.mangaId)
-        if (list) list.push(chapter)
-        else lists.set(chapter.mangaId, [chapter])
+// The chapter list of each title in a file, and the chapters it read that are in no list of its own (`elsewhere`): two
+// titles can be on one series, and a title can have left one. Up to version 0.35.3 the chapters of some sources stayed
+// under the source's own id of the series, which need not be a title (see filedUnder). They go to the one that is there.
+async function chaptersByTitle({ manga, chapters, progress, historyEvents }: ReturnType<typeof parseImportData>) {
+    const titles = new Set([...manga.map(title => title.id), ...(await db.manga.toCollection().primaryKeys())])
+    const onSeries = new Map(manga.map(title => [ownSeriesId(title), title.id]))
+    for (const row of chapters) if (!titles.has(row.mangaId)) row.mangaId = onSeries.get(row.mangaId) ?? row.mangaId
+    const rows = byId(chapters)
+    const read = new Map<string, ChapterRecord>()
+    for (const { mangaId, chapterId } of [...progress, ...historyEvents]) {
+        const row = rows.get(chapterId)
+        if (row && row.mangaId !== mangaId) read.set(`${mangaId} ${chapterId}`, { ...row, mangaId })
     }
-    return lists
+    const ofTitle = (row: ChapterRecord) => row.mangaId
+    return { rows, lists: Map.groupBy(chapters, ofTitle), elsewhere: Map.groupBy(read.values(), ofTitle) }
 }
 
 const isOnOtherPage = (a: LibraryManga, b: LibraryManga): boolean =>
@@ -723,6 +729,7 @@ export async function importDatabase(
     { before, account = NO_ACCOUNT }: { before?: LibraryBefore; account?: AccountSide } = {}
 ): Promise<ImportResult> {
     const data = parseImportData(value)
+    const { rows: rowsInFile, lists: listsInFile, elsewhere } = await chaptersByTitle(data)
     const placed: string[] = []
 
     const skippedIds = new Set<string>()
@@ -750,7 +757,6 @@ export async function importDatabase(
         }
         const existing = await db.manga.bulkGet(ids)
         const links = await db.sourceLinks.bulkGet(ids)
-        const listsInFile = listsOf(data.chapters)
         const isFollowedElsewhere = await followedElsewhere(account, held, inFile, undone)
         const now = Date.now()
         // An older add time from the file must not hide when the title was last put here. One added again by hand that
@@ -772,6 +778,7 @@ export async function importDatabase(
             // table below is merged separately by updatedAt recency, since it isn't covered by
             // mergeManga.
             const resolution = ex ? (resolutions[im.id] ?? "merge") : "overwrite"
+            const read = elsewhere.get(im.id) ?? []
             if (resolution === "skip") {
                 skippedIds.add(im.id)
             } else if (resolution === "merge" && ex) {
@@ -781,6 +788,7 @@ export async function importDatabase(
                 const link = settled?.link ?? linksInFile.get(im.id) ?? impliedSourceLink(copy)
                 if (link) linksInFile.set(im.id, link)
                 const [listed, others] = splitBy(rows, row => !settled || !isOnAnotherSite(copy, row))
+                others.push(...read.filter(row => isOnAnotherSite(copy, row)))
                 let site: Parameters<typeof mergeManga>[2]
                 if (!isOnOtherPage(ex, copy)) {
                     if (links[i]?.sourceId === ex.sourceId || (link && isOnAnotherSite(copy, link))) {
@@ -793,12 +801,16 @@ export async function importDatabase(
                     site = { of: copy, list: listed }
                 } else {
                     listedHere.add(im.id)
-                    unlisted.set(im.id, rows)
-                    site = { of: ex, list: await db.chapters.where("mangaId").equals(im.id).toArray() }
+                    unlisted.set(im.id, [...rows, ...read])
+                    site = { of: ex, list: await rowsOfTitle(ex) }
                 }
                 mangaToWrite.push(keepPlacement(mergeManga(ex, copy, site), ex))
             } else {
                 if (ex && isOnOtherPage(ex, im)) movedByFile.add(im.id)
+                unlisted.set(
+                    im.id,
+                    read.filter(row => isOnAnotherSite(im, row))
+                )
                 const was = held.get(im.id)
                 if (was) mangaToWrite.push(keepPlacement(im, was))
                 else if (isFollowedElsewhere(im)) mangaToWrite.push(im)
@@ -885,7 +897,6 @@ export async function importDatabase(
                     const stored = historyToWrite.length > 0 ? await db.historyEvents.toArray() : []
                     const readIds = new Set([...stored, ...historyToWrite].map(reading => reading.chapterId))
                     const rowsHere = byId(await db.chapters.bulkGet([...readIds]))
-                    const rowsInFile = byId(data.chapters)
                     const { added, gone, sameAs } = matchReadings(
                         historyToWrite,
                         stored,
@@ -929,7 +940,7 @@ export async function importDatabase(
                         const others = unlisted.get(title.id) ?? []
                         const isMoved = movedByFile.has(title.id)
                         if (others.length === 0 && !isMoved) continue
-                        const rows = await db.chapters.where("mangaId").equals(title.id).toArray()
+                        const rows = await rowsOfTitle(held.get(title.id) ?? title)
                         const known = new Set(rows.map(row => row.id))
                         const [listed, left] = splitBy(rows, row => !isMoved || fromFile.has(row.id))
                         const old = [...left, ...others.filter(row => !known.has(row.id))]
@@ -1168,7 +1179,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
     const manga = data.manga.find(m => m.id === mangaId)
     if (!manga) throw new Error("That title was not in the restore point")
     const link = data.sourceLinks.find(l => l.mangaId === mangaId)
-    const chapters = data.chapters.filter(c => c.mangaId === mangaId)
+    const chapters = (await chaptersByTitle(data)).lists.get(mangaId) ?? []
     const tables = [db.manga, db.sourceLinks, db.chapters, db.progress, db.historyEvents, db.versions]
     await trackTitles(
         [mangaId],

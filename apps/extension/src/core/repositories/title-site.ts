@@ -2,7 +2,7 @@ import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import { latestNumberedChapter } from "@amr/source-sdk"
 import { type LibraryManga, db, trackTitles } from "../db/database"
 import { hasNoSite } from "../work-identity"
-import { foldRowsOnto } from "./chapters"
+import { foldRowsOnto, rowsOfTitle } from "./chapters"
 import { isOnAnotherSite } from "./titles"
 
 type Site = Pick<SourceLinkRecord, "sourceId" | "sourceMangaId">
@@ -165,7 +165,7 @@ export function settledCopy(
 // run inside a transaction over manga, sourceLinks, chapters, progress and historyEvents.
 export async function settleSite(title: LibraryManga, link: SourceLinkRecord): Promise<SourceLinkRecord> {
     if (link.sourceId === title.sourceId) return link
-    const rows = await db.chapters.where("mangaId").equals(title.id).toArray()
+    const rows = await rowsOfTitle(title)
     const settled = settledCopy(title, link, rows)
     if (!settled) return link
     const now = Date.now()
