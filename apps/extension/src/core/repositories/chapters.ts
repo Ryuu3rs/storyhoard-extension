@@ -482,6 +482,30 @@ export async function chaptersForUpdateCheck(
     return stored.length > 0 ? stored : chapters
 }
 
+// The list of a site as the rows of a title that is on it. Some sources file a chapter under their own id of the series,
+// which is not that of a title that was moved there. When the library has the title with that id too, the chapters stay
+// with it: a chapter is one row, and a visit there is read under that title.
+export async function filedUnder(mangaId: string, listed: readonly ChapterRecord[]): Promise<ChapterRecord[]> {
+    const own = listed[0]?.mangaId
+    if (own !== undefined && own !== mangaId && (await db.manga.get(own))) return [...listed]
+    return listed.map(chapter => ({ ...chapter, mangaId }))
+}
+
+// The rows of a title, also those that up to version 0.35.3 stayed under the source's own id of the series.
+export async function rowsOfTitle(title: LibraryManga): Promise<ChapterRecord[]> {
+    const own = `${title.sourceId}:manga:${title.sourceMangaId}`
+    const rows = await chaptersOf(title.id)
+    return own === title.id || (await db.manga.get(own)) ? rows : [...rows, ...(await chaptersOf(own))]
+}
+
+// Of the titles these marks and readings are of, the ones in the library besides this one. Two titles can be on one
+// series and so on one row for each chapter; what the other one read there stays its own.
+async function otherTitles(mangaId: string, read: readonly { mangaId: string }[]): Promise<Set<string>> {
+    const ids = new Set(read.map(row => row.mangaId))
+    ids.delete(mangaId)
+    return new Set((await db.manga.bulkGet([...ids])).flatMap(title => title?.id ?? []))
+}
+
 // MangaHub stale-chapter repair - like applyUpdateCheckResult but gated on the
 // manga still existing (a concurrent remove/merge during the network fetch must
 // stick). Returns false when the manga was gone and nothing was written. purgeStaleMangahub is injected for the same circular-import reason.
@@ -675,6 +699,7 @@ export async function foldVisitRows(
 
 // Rows of a title that do not belong to its list (`listed`): each moves onto the listed row of the same number, in its
 // language if the site has it in several, with its progress and history, and one the list lacks goes unless it was read.
+// A listed row that another title of the library has read is not one to move onto: a chapter holds one title's progress.
 // `isRead` says which count as read without progress or history of their own. Returns the rows that stay. Must run
 // inside a transaction over chapters, manga, progress and historyEvents.
 export async function foldRowsOnto(
@@ -684,7 +709,10 @@ export async function foldRowsOnto(
     isRead: (row: ChapterRecord) => boolean = () => false
 ): Promise<ChapterRecord[]> {
     if (old.length === 0) return []
-    const numbered = listed.filter(c => isNumberedChapter(c.sortKey))
+    const marks = (await db.progress.bulkGet(listed.map(c => c.id))).flatMap(mark => mark ?? [])
+    const others = await otherTitles(title.id, marks)
+    const taken = new Set(marks.filter(mark => others.has(mark.mangaId)).map(mark => mark.chapterId))
+    const numbered = listed.filter(c => isNumberedChapter(c.sortKey) && !taken.has(c.id))
     const listedByNumber = new Map(numbered.map(c => [c.sortKey, c.id]))
     const inLanguage = new Map(numbered.map(c => [`${c.sortKey} ${c.language}`, c.id]))
     const moves = new Map<string, string>()
@@ -741,13 +769,18 @@ export async function replaceList(
     old: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const ids = new Set(listed.map(row => row.id))
+    const rows = await filedUnder(title.id, listed)
+    const ids = new Set(rows.map(row => row.id))
     const gone = old.filter(row => !ids.has(row.id))
     await trackTitles(
         [title.id],
         async () => {
-            await db.chapters.bulkPut(listed)
-            await foldRowsOnto(title, gone, listed)
+            await db.chapters.bulkPut(rows)
+            await foldRowsOnto(
+                title,
+                gone,
+                rows.filter(row => row.mangaId === title.id)
+            )
         },
         ["chapters"]
     )
@@ -950,7 +983,10 @@ async function moveChapterRows(
     const progressOf = async (ids: string[]) =>
         new Map((await db.progress.bulkGet(ids)).flatMap(row => (row ? [[row.chapterId, row]] : [])))
     const carried = await progressOf(fromIds)
-    await db.progress.bulkDelete(fromIds)
+    const events = await db.historyEvents.where("chapterId").anyOf(fromIds).toArray()
+    const others = await otherTitles(manga.id, [...carried.values(), ...events])
+    for (const [id, mark] of carried) if (others.has(mark.mangaId)) carried.delete(id)
+    await db.progress.bulkDelete([...carried.keys()])
     await db.chapters.bulkDelete(fromIds.filter(id => !targets.has(id)))
     const landed = await progressOf(carried.size > 0 ? [...targets] : [])
     const patch: { lastReadChapterId?: string; latestChapterId?: string } = {}
@@ -974,10 +1010,11 @@ async function moveChapterRows(
         if (manga.latestChapterId === fromId) patch.latestChapterId = toId
     }
     await db.progress.bulkPut([...landed.values()])
-    await db.historyEvents
-        .where("chapterId")
-        .anyOf(fromIds)
-        .modify(event => void (event.chapterId = moves.get(event.chapterId)!))
+    await db.historyEvents.bulkPut(
+        events
+            .filter(event => !others.has(event.mangaId))
+            .map(event => ({ ...event, chapterId: moves.get(event.chapterId)! }))
+    )
     if (Object.keys(patch).length > 0) await db.manga.update(manga.id, patch)
 }
 

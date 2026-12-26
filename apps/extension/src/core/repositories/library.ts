@@ -22,9 +22,11 @@ import {
     foldVisitRows,
     underTheirHalves,
     dropRenumberedRows,
+    filedUnder,
     partsFiledWhole,
     isStillListedFrom,
     replaceList,
+    rowsOfTitle,
     type ListedFrom
 } from "./chapters"
 import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
@@ -1208,11 +1210,7 @@ export async function switchMangaSource(input: {
                 const current = await db.manga.get(input.mangaId)
                 if (current === undefined) return
                 if (input.onlyIf && (!input.onlyIf(current) || (await seriesHasTitle(input.sourceLink)))) return
-                const old = await db.chapters
-                    .where("mangaId")
-                    .equals(input.mangaId)
-                    .and(c => c.sourceId !== input.sourceId)
-                    .toArray()
+                const old = (await rowsOfTitle(current)).filter(c => c.sourceId !== input.sourceId)
                 await replaceList(current, old, input.chapters)
                 await db.manga.update(input.mangaId, input.mangaPatch)
                 await db.manga.update(input.mangaId, {
@@ -1281,7 +1279,7 @@ export async function applyUpdateCheckResult(input: {
                 const stored = input.profileListed
                     ? await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                     : []
-                const chapters = underTheirHalves(input.chapters, stored)
+                const chapters = underTheirHalves(await filedUnder(input.mangaId, input.chapters), stored)
                 const parts = partsFiledWhole(stored, chapters)
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
                 if (input.profileListed) await foldMisreadList(current, stored, chapters)

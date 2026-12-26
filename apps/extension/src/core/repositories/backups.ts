@@ -43,7 +43,7 @@ import {
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS } from "./title-fields"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
-import { foldRowsOnto, replaceList } from "./chapters"
+import { foldRowsOnto, replaceList, rowsOfTitle } from "./chapters"
 import { matchReadings } from "./history"
 import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
@@ -904,11 +904,17 @@ export async function importDatabase(
                         const held = (await db.progress.bulkGet([...new Set(ids)])).flatMap(p => p ?? [])
                         const heldIds = new Map(held.map(p => [p.chapterId, p]))
                         const merged = new Map<string, ReadingProgress>()
-                        for (const p of [...held, ...candidateProgress]) {
-                            const id = sameAs.get(p.chapterId) ?? p.chapterId
-                            merged.set(id, fresherProgress(merged.get(id), p))
+                        // What another title of the library read of a chapter stays: see foldRowsOnto.
+                        const isTaken = (id: string, p: ReadingProgress) => {
+                            const owner = heldIds.get(id)?.mangaId ?? p.mangaId
+                            return owner !== p.mangaId && validMangaIds.has(owner)
                         }
-                        await db.progress.bulkDelete([...sameAs.keys()])
+                        for (const p of [...held, ...candidateProgress]) {
+                            const same = sameAs.get(p.chapterId) ?? p.chapterId
+                            const id = isTaken(same, p) ? p.chapterId : same
+                            if (!isTaken(id, p)) merged.set(id, fresherProgress(merged.get(id), p))
+                        }
+                        await db.progress.bulkDelete([...sameAs.keys()].filter(id => !merged.has(id)))
                         await db.progress.bulkPut(
                             [...merged].flatMap(([chapterId, p]) =>
                                 p === heldIds.get(chapterId) ? [] : { ...p, chapterId }
@@ -1189,8 +1195,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                         db.versions.put({ ...back, observedVia: "own-source" })
                     )
                 }
-                const old = await db.chapters.where("mangaId").equals(mangaId).toArray()
-                await replaceList(current ?? manga, old, chapters)
+                await replaceList(current ?? manga, await rowsOfTitle(current ?? manga), chapters)
                 await returnToReadChapters(chapters, data)
                 await db.sourceLinks.delete(mangaId)
                 if (link) await db.sourceLinks.put({ ...link, updatedAt: now })

@@ -109,6 +109,12 @@ const chapters = (site: string, last: number): ChapterRecord[] =>
         url: at(site, `/${i + 1}`),
         sortKey: i + 1
     }))
+// Some sources file their chapters under their own id of the series, whatever title was moved there.
+let isUnderOwnId = false
+const listing = (site: string, last: number, first = 1) => {
+    const rows = chapters(site, last).slice(first - 1)
+    return isUnderOwnId ? rows.map(row => ({ ...row, mangaId: `${site}:manga:moon` })) : rows
+}
 
 // Another reader's file with the title from two sites, the note and the tag on the copy read less far.
 const readerFile = btoa(
@@ -123,7 +129,7 @@ const readerFile = btoa(
 let backup: unknown
 
 const moveTo = async (site: string, last: number, first = 1) => {
-    vi.mocked(listChaptersForSource).mockResolvedValue(chapters(site, last).slice(first - 1) as never)
+    vi.mocked(listChaptersForSource).mockResolvedValue(listing(site, last, first) as never)
     const page = { mangaId: ID, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) }
     await libraryHandlers["library:switch"]!({ type: "library:switch", ...page }, ctx)
 }
@@ -164,6 +170,7 @@ beforeEach(async () => {
     await _resetProtectedStoreForTests()
     fakeBrowser.reset()
     account = new FakeAccount()
+    isUnderOwnId = false
 })
 afterEach(() => {
     vi.useRealTimers()
@@ -200,7 +207,8 @@ async function twoDevices(): Promise<[Device, Device]> {
 }
 
 describe("files, moves and adds on two devices of one account", { timeout: 30_000 }, () => {
-    it.each(Array.from({ length: 12 }, (_, i) => i + 1))("lose nothing in shuffled order %i", async seed => {
+    it.each(Array.from({ length: 24 }, (_, i) => i + 1))("lose nothing in shuffled order %i", async seed => {
+        isUnderOwnId = seed > 12
         const [a, b] = await twoDevices()
         const work = [a, b].flatMap(device => [
             ...Object.values(steps).map(step => () => on(device, async () => void (await step()))),
@@ -335,11 +343,13 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
     // What was read goes by the chapters of the site a title is on. Up to version 0.35.3 a move left it with chapters
     // that had no row any more, as in every other order here, and a copy taken there brought it in a second time, as on
     // the second device in the later orders. Both are updated in the end. In the last orders both are updated from the
-    // start, and the third site, where they go too, lists only its newest chapters.
-    it.each(Array.from({ length: 96 }, (_, i) => i + 1))(
+    // start, and the third site, where they go too, lists only its newest chapters. From the 97th on every site files its
+    // chapters under its own id of the series.
+    it.each(Array.from({ length: 128 }, (_, i) => i + 1))(
         "what was read counts once and keeps its number, however often they move it and take copies (%i)",
         async seed => {
             const isShort = seed > 64
+            isUnderOwnId = seed > 96
             const isAsBefore = !isShort && seed % 2 === 0
             const isOneOlder = !isShort && seed > 32
             const [a, b] = await twoDevices()
@@ -377,8 +387,8 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
             const moveBack = () => moveTo("old", 10)
             const moveToShort = () => moveTo("third", 12, 5)
             const tryAnother = async () => {
-                const listed = isShort ? chapters("third", 12).slice(4) : chapters("third", 9)
-                vi.mocked(listChaptersForSource).mockResolvedValue(listed as never)
+                const rows = isShort ? listing("third", 12, 5) : listing("third", 9)
+                vi.mocked(listChaptersForSource).mockResolvedValue(rows as never)
                 const page = { mangaId: ID, sourceId: "third", sourceMangaId: "moon", mangaUrl: at("third") }
                 const changed = await titleSourcesHandlers["title:source-change"]!(
                     { type: "title:source-change", ...page },

@@ -10,10 +10,8 @@ import { importAs0353 } from "../../test-support/import-as-0353"
 
 vi.mock("../sources/sources", async importOriginal => ({
     ...(await importOriginal<typeof import("../sources/sources")>()),
-    listChaptersForSource: async (_title: unknown, site: Site) => [
-        ...list(site, 12).slice(from(site)),
-        ...alsoListed(site)
-    ]
+    listChaptersForSource: async (_title: unknown, site: Site) =>
+        [...list(site, 12).slice(from(site)), ...alsoListed(site)].map(row => filed(site, row))
 }))
 vi.stubGlobal("browser", fakeBrowser)
 vi.stubGlobal(
@@ -22,6 +20,7 @@ vi.stubGlobal(
 )
 
 const { db } = await import("../../core/db/database")
+const { createBackup } = await import("../../core/repositories/backups")
 const { clearHistory } = await import("../../core/repositories/history")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { restoreSourceLink } = await import("../../core/repositories/shadows")
@@ -46,6 +45,10 @@ const list = (site: Site, last: number): ChapterRecord[] =>
 let alsoListed: (site: Site) => ChapterRecord[] = () => []
 // The third site lists only its newest chapters.
 const from = (site: Site) => (site === "third" ? 2 : 0)
+// Some sources file their chapters under their own id of the series, whatever title was moved there.
+let isUnderOwnId = false
+const ownId = (site: Site) => `${site}:manga:moon`
+const filed = (site: Site, row: ChapterRecord) => (isUnderOwnId ? { ...row, mangaId: ownId(site) } : row)
 const clear = () => Promise.all(db.tables.map(table => table.clear()))
 const library = async () => new Map(await Promise.all(db.tables.map(async t => [t.name, await t.toArray()] as const)))
 const open = async (tables: Awaited<ReturnType<typeof library>>) => {
@@ -61,12 +64,18 @@ const changeSource: Move = async (site = "new") =>
         { type: "library:switch", mangaId: ID, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) } as never,
         ctx
     )
-const changeSourceAsBefore: Move = async site => {
+const asBefore = async <T>(move: () => Promise<T>): Promise<T> => {
     const [progress, events] = [await db.progress.toArray(), await db.historyEvents.toArray()]
-    await changeSource(site)
+    const moved = await move()
     await db.progress.clear()
     await db.progress.bulkPut(progress)
     await db.historyEvents.bulkPut(events)
+    return moved
+}
+const changeSourceAsBefore: Move = site => asBefore(() => changeSource(site))
+const changeSourceToOwnIds: Move = site => {
+    isUnderOwnId = true
+    return changeSource(site)
 }
 
 // Three chapters read on the old site, one of them only begun.
@@ -115,11 +124,13 @@ const allOn = (site: Site) => ({
 beforeEach(async () => {
     fakeBrowser.reset()
     alsoListed = () => []
+    isUnderOwnId = false
     await clear()
 })
 
 describe.each([
     ["in this version", changeSource],
+    ["to a source that files its chapters under its own id", changeSourceToOwnIds],
     ["in version 0.35.3", changeSourceAsBefore]
 ])("what was read before a title was moved %s is counted once", (_version, changeSource) => {
     it("when a device takes the same copy of the one that moved it again", async () => {
@@ -290,7 +301,13 @@ describe("what version 0.35.3 took twice from the copy of a moved title is count
     })
 })
 
-describe("what was read keeps its chapter when the title goes back to its former site", () => {
+describe.each([
+    ["the title's id", false],
+    ["its own id of the series", true]
+])("what was read keeps its chapter when the title goes back from a source that files under %s", (_id, isOwn) => {
+    beforeEach(() => {
+        isUnderOwnId = isOwn
+    })
     const moveAway = async (site: Site = "new") => {
         const request = { mangaId: ID, sourceId: site, sourceMangaId: "moon", mangaUrl: at(site) }
         const moved = titleSourcesHandlers["title:source-change"]!({ type: "title:source-change", ...request }, ctx)
@@ -321,6 +338,34 @@ describe("what was read keeps its chapter when the title goes back to its former
         await onOldSite()
         await moveAway()
         expect(await seen()).toMatchObject(allOn("new"))
+    })
+
+    it.each(Object.keys(ways))("also in a restore point and on an empty device, %s", async way => {
+        await onOldSite()
+        await ways[way]!(await moveAway())
+        const [id, back] = [await createBackup("auto"), await copy()]
+        await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id }, ctx)
+        expect(await seen()).toMatchObject(allOn("old"))
+        await clear()
+        await take(back)
+        expect(await seen()).toMatchObject(allOn("old"))
+        await read("old:2", 6000, true)
+        expect((await seen()).stats).toMatchObject({ completedChapters: 2 })
+    })
+
+    it.each(Object.keys(ways))("when version 0.35.3 had moved it, %s", async way => {
+        await onOldSite()
+        const backupId = await asBefore(() => moveAway())
+        if (isOwn)
+            await db.chapters
+                .where("mangaId")
+                .equals(ID)
+                .modify({ mangaId: ownId("new") })
+        await read("new:4", 4004)
+        await ways[way]!(backupId)
+        const { events, progress } = await seen()
+        expect(events).toEqual([...READ, "started 4"].sort())
+        expect(progress).toEqual([...allOn("old").progress, "old:4 1 false"])
     })
 
     it.each(Object.keys(ways))("in the language it was read in, %s", async way => {
