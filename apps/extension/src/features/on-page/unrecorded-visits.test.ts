@@ -523,6 +523,7 @@ describe("the right of every open page", () => {
         `https://reader.example/manga/${slug}/1?ch=3`,
         `https://reader.example/manga/${slug}/1?ch=4`
     ]
+    const chapterOf = (url: string) => url.replace(/(\/chapter-\d).*/, "$1")
 
     it.each(Array.from({ length: 60 }, (_, i) => i + 1))("holds in random order %i", async seed => {
         const next = random(seed * 7919)
@@ -547,8 +548,17 @@ describe("the right of every open page", () => {
                 const id = pick([1, 2, 3])
                 const slug = pick(SLUGS)
                 const url = pick(pagesOf(slug))
-                if (tabs.get(id)?.url !== url) tabs.set(id, { slug, url, removed: false })
+                const tab = tabs.get(id)
+                if (tab && chapterOf(tab.url) === url) tab.url = url
+                else if (tab?.url !== url) tabs.set(id, { slug, url, removed: false })
                 tell(id)
+            },
+            // Another page of the chapter: the same visit, as far as the title goes.
+            turn: () => {
+                const [id, tab] = pick([...tabs].filter(([, { url }]) => url.includes("/chapter-"))) ?? []
+                if (!tab) return
+                tab.url = chapterOf(tab.url) + pick(["", "/1", "/2", "/page/3", "/page-4"])
+                tell(id!)
             },
             scroll: () => tabs.size > 0 && tell(pick([...tabs.keys()]), `#p${steps.length}`),
             leave: () => {
@@ -581,7 +591,7 @@ describe("the right of every open page", () => {
         }
         const names = Object.keys(DOES)
         for (let i = 0; i < 30; i++) {
-            const step = pick(["open", "open", "scroll", "scroll", "remove", ...names])
+            const step = pick(["open", "open", "scroll", "scroll", "turn", "remove", ...names])
             steps.push(step)
             await DOES[step]!()
             if (next() < 0.4) await finish()

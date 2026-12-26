@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
 import { rowsOf, startWorker, type SavedDevice, type WebPage, type WholeWorker } from "../test-support/whole-worker"
 
 // As in a store build, which has no seeds of its own.
@@ -201,6 +202,57 @@ describe.each(BARE)("a page of a site that writes %s", name => {
     })
 })
 
+// Turning a page is no new visit to the chapter: a title the reader took out stays out until another chapter is opened.
+describe.each(Object.entries(FORMS))("a removed title whose chapter is open, on a site with %s", (_, write) => {
+    const site = (on: string) => (on === "added" ? HOST : `detected:${HOST}`)
+    const removed = async (on: string, page: number) => {
+        const worker = await startWorker(ENTRY, web)
+        if (on === "added") await added(worker, at(84, 1, "iron-harbor"))
+        await worker.visit(at(86, page))
+        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:lantern-keeper`, 86]])
+        await worker.ask({ type: "library:remove", mangaId: `${site(on)}:manga:lantern-keeper` })
+        return worker
+    }
+    const keepersOf = async (worker: WholeWorker) =>
+        titlesOf(await worker.save()).flatMap(([id, , read]) => (id.endsWith("lantern-keeper") ? [[id, read]] : []))
+    beforeEach(() => {
+        form = write
+    })
+
+    it.each([
+        ["added", [1, 2, 3, 4]],
+        ["added", [3, 4, 5, 6]],
+        ["added", [2, 1, 2, 1]],
+        ["not added", [1, 2, 3, 4]],
+        ["not added", [3, 4, 5, 6]],
+        ["not added", [2, 1, 2, 1]]
+    ] as const)("stays out while pages are turned, %s, pages %j", async (on, [first, ...turns]) => {
+        const worker = await removed(on, first)
+        for (const page of turns) {
+            await worker.visit(at(86, page))
+            expect(await keepersOf(worker), `page ${page}`).toEqual([])
+        }
+        await worker.visit(at(87, 2))
+        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:lantern-keeper`, 87]])
+    })
+
+    it.each(["added", "not added"])("stays out when the page turn wakes the background, %s", async on => {
+        const before = await removed(on, 3)
+        const held: Record<string, unknown> = await fakeBrowser.storage.session.get()
+        const worker = await startWorker(ENTRY, web, await before.save(), {
+            "storage.session": {
+                get: async (key: string) => ({ [key]: structuredClone(held[key]) }),
+                set: async (values: Record<string, unknown>) => void Object.assign(held, structuredClone(values)),
+                remove: async (key: string) => void delete held[key]
+            }
+        })
+        await worker.visit(at(86, 4))
+        expect(await keepersOf(worker)).toEqual([])
+        await worker.visit(at(87))
+        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:lantern-keeper`, 87]])
+    })
+})
+
 // The address says nothing of the number, which is known from the page's label and from the list.
 describe("a chapter with an id for its number", () => {
     const chapter = (n: number, page = "") => address("lantern-keeper", `chapter/${11100000 + n}${page}`)
@@ -302,13 +354,17 @@ describe("a title 0.35.3 has for the pages of one chapter", () => {
 })
 
 describe("a series with a number as its name, in a folder of its site", () => {
-    const eighty = (n: number) => `https://${HOST}/manga/drama/86/${n}`
+    let genre = "drama"
+    beforeEach(() => {
+        genre = "drama"
+    })
+    const eighty = (n: number) => `https://${HOST}/manga/${genre}/86/${n}`
     const page = (title: (n: number) => string) => (url: string) => {
         const [, , folder, series, chapter] = new URL(url).pathname.split("/")
-        if (folder !== "drama" || series !== "86") return undefined
+        if (folder !== genre || series !== "86") return undefined
         const links = [3, 2, 1].map(n => ({ href: eighty(n), text: `Chapter ${n}` }))
         if (!chapter) return { title: "Eighty-Six", links }
-        const up = { href: `/manga/drama/86`, text: "Eighty-Six" }
+        const up = { href: `/manga/${genre}/86`, text: "Eighty-Six" }
         return { title: title(Number(chapter)), links: [up], reader: true }
     }
 
@@ -326,5 +382,19 @@ describe("a series with a number as its name, in a folder of its site", () => {
         await worker.visit(eighty(2))
         await worker.visit(eighty(3))
         expect(titlesOf(await worker.save())).toEqual([[`detected:${HOST}:manga:86`, expect.any(String), 3]])
+    })
+
+    // No list knows this folder, so the address alone does not tell its chapters from the pages of one.
+    it.each(["added", "not added"])("comes back with the chapter after the one it was removed on, %s", async on => {
+        genre = "machines"
+        const worker = await startWorker(ENTRY, { page: page(n => `Eighty-Six Chapter ${n}`) })
+        if (on === "added") await added(worker, eighty(1))
+        const id = `${on === "added" ? "" : "detected:"}${HOST}:manga:86`
+        await worker.visit(eighty(2))
+        await worker.ask({ type: "library:remove", mangaId: id })
+        await worker.visit(`${eighty(2)}#p2`)
+        expect(titlesOf(await worker.save())).toEqual([])
+        await worker.visit(eighty(3))
+        expect(titlesOf(await worker.save())).toEqual([[id, expect.any(String), 3]])
     })
 })

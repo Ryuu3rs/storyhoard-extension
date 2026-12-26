@@ -599,7 +599,7 @@ export const readerHandlers: HandlerMap = {
                     isSource: isReadSource,
                     completed: countsAsRead,
                     createIfMissing: mayAdd,
-                    mayCreate,
+                    mayCreate: () => mayCreate(shown.firstPage !== undefined),
                     ...(mayAdd ? { autoAdded: true } : {}),
                     mangaInfo: { sourceMangaId, mangaUrl },
                     ...(number !== undefined ? { number } : {})
