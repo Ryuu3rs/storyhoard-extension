@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
     changeState,
+    hasRested,
     PAGES_PER_DAY,
     PAGES_PER_SITE,
     readState,
@@ -80,6 +81,18 @@ async function run(all: string[], days: number, brought: (key: string) => PageBr
         wait: (keys: string[]) => Math.max(...keys.map(longestWait))
     }
 }
+
+describe("the address of a list that brought nothing", () => {
+    it.each([
+        ["did not answer", { failed: true }, [0, 4, 23, 47, 95, 191, 383, 383]],
+        ["had no more chapters", {}, [0, 23, 47]]
+    ])("%s: how many hours it rests after each time in a row", (_, kind, hours) => {
+        const rests = hours.map((_, misses) => {
+            for (let hour = 0; ; hour++) if (hasRested({ at: now - hour * HOUR, misses, ...kind })) return hour
+        })
+        expect(rests).toEqual(hours)
+    })
+})
 
 describe("the budget of pages opened in the background", () => {
     it.each([

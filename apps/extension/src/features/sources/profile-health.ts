@@ -25,6 +25,9 @@ const BAD_RUNS_TO_DEGRADE = 2
 const BROKEN_AFTER_MS = 7 * DAY_MS
 // A degraded site is still read, but on scheduled runs only once a day, so it stops costing every run.
 export const SLOW_LANE_MS = DAY_MS
+// Checks that follow each other sooner than this can all meet one short time that a site is away. An hour less than
+// half a day, for a check twice a day.
+const SAME_TIME_AWAY_MS = 11 * 60 * 60 * 1000
 // A healed list that goes bad again this soon was the wrong list, so the one before it comes back.
 const ROLLBACK_WINDOW_RUNS = 3
 
@@ -83,6 +86,10 @@ export function inSlowLane(record: ProfileHealth | undefined, now: number): bool
     const since = now - record.lastRunAt
     return Number.isFinite(since) && since >= 0 && since < SLOW_LANE_MS
 }
+
+// The last run was a bad one, a short time ago.
+export const wasJustBad = (record: ProfileHealth | undefined, now: number): boolean =>
+    !!record?.badRuns && Math.abs(now - record.lastRunAt) < SAME_TIME_AWAY_MS
 
 const STATES = new Set<string>(["healthy", "degraded", "broken"])
 const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0

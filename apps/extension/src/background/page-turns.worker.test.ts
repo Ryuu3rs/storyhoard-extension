@@ -45,9 +45,9 @@ async function library(sites: Record<string, number>, shown: Shown = ONLY_OPENED
 const nextIsOut = (shelf: Shelf) => {
     for (const shown of Object.values(shelf)) shown.out = 11
 }
-const upToDate = async (worker: { save(): Promise<SavedDevice> }, of: string[]) => {
+const upToDate = async (worker: { save(): Promise<SavedDevice> }, of: string[], out = 11) => {
     const latest = latestOf(await worker.save())
-    return of.filter(name => latest[name] === 11).length
+    return of.filter(name => latest[name] === out).length
 }
 
 describe("a new chapter of titles that only an opened page shows", () => {
@@ -242,9 +242,9 @@ describe("a site that names an address for the rest of its list", () => {
 })
 
 describe("a site whose address for the rest of its lists does not always answer", () => {
-    // Twelve titles that were read past their links before, so whatever comes out now is news.
-    async function known() {
-        const made = await library({ big: 12 }, { out: 100, linked: 63, rest: "address" }, 70)
+    // Titles that were read past their links before, so whatever comes out now is news.
+    async function known(count = 12) {
+        const made = await library({ big: count }, { out: 100, linked: 63, rest: "address" }, 70)
         delete made.device.storage["tabListRenderedAt"]
         const worker = await startWorker(ENTRY, made.web, made.device)
         for (let check = 0; check < 2; check++) await worker.check(24 * 60)
@@ -304,8 +304,7 @@ describe("a site whose address for the rest of its lists does not always answer"
             await out(101)
             site.isBad = () => false
             const left = all.filter(name => !first.slice(0, 4).includes(name))
-            // On the schedule the four that were read are not due again yet.
-            expect(new Set((await check(6)).slice(0, 8))).toEqual(new Set(left))
+            expect(new Set((await check(12)).slice(0, 8))).toEqual(new Set(left))
             expect(new Set(Object.values(latestOf(await worker.save())))).toEqual(new Set([101]))
         },
         120_000
@@ -342,6 +341,143 @@ describe("a site whose address for the rest of its lists does not always answer"
         expect([after["listTitles"], await health(), told]).toEqual([[], "healthy", 0])
         expect(new Set(Object.values(latestOf(await worker.save())))).toEqual(new Set([101]))
     }, 120_000)
+
+    it.each([1, 2, 3, 12])(
+        "loses nothing over a few minutes in which it did not answer, with %i titles",
+        async count => {
+            const { worker, site, all, health, out } = await known(count)
+            await out(101)
+            site.isBad = () => true
+            for (let press = 0; press < 2; press++) await worker.check(5)
+            site.isBad = () => false
+            let { told } = await worker.check(5)
+            expect(await health()).toBe("healthy")
+            await worker.visit(chapterUrl(all[0]!, 71))
+            told += (await worker.check(4 * 60)).told
+            expect(told).toBe(count)
+            expect(await upToDate(worker, all, 101)).toBe(count)
+        },
+        60_000
+    )
+
+    it.each([1, 12])(
+        "is read again the same day after four hours without an answer, with %i titles and a check an hour",
+        async count => {
+            const { worker, site, all, health, out } = await known(count)
+            await worker.ask({ type: "settings:update", settings: { updateIntervalMinutes: 60 } })
+            const from = Date.now() + DAY
+            await out(101)
+            for (let hour = 0; hour < 10; hour++) {
+                site.isBad = () => hour < 4
+                await worker.checkOnSchedule(from + hour * HOUR)
+                expect(await health()).toBe("healthy")
+            }
+            expect(await upToDate(worker, all, 101)).toBe(count)
+        },
+        60_000
+    )
+
+    it.each([
+        [3, "asks for that site"],
+        [12, "asks for that site"],
+        [12, "waits for the daily check"]
+    ])(
+        "is read again after two weeks without an answer: %i titles, the reader %s",
+        async (count, then) => {
+            const { worker, site, all, out } = await known(count)
+            await out(101)
+            site.isBad = () => true
+            for (let day = 0; day < 14; day++) await worker.check(24 * 60)
+            site.isBad = () => false
+            if (then === "asks for that site") await worker.check(60, [SITE])
+            else for (let day = 0; day < 2; day++) await worker.check(24 * 60)
+            expect(await upToDate(worker, all, 101)).toBe(count)
+        },
+        120_000
+    )
+
+    it("is not asked again by the run that goes on a minute later", async () => {
+        const { worker, site, out, askedLists } = await known()
+        await out(101)
+        site.isBad = () => true
+        const from = Date.now() + DAY
+        await worker.checkOnSchedule(from)
+        expect(askedLists()).toHaveLength(2)
+        await worker.checkOnSchedule(from + 60_000)
+        expect(askedLists()).toHaveLength(2)
+    }, 60_000)
+
+    // A reader who follows one or two long titles there beside eleven whose page links all their chapters. For the long
+    // ones the address is away for good, and the reader reads on there every second day.
+    it.each([1, 2])(
+        "costs no title its notice whose page links every chapter: %i that need it, 11 that do not",
+        async count => {
+            const long: Shown = { out: 100, linked: 63, rest: "address" }
+            const whole = ["big-whole", ...range(1, 10).map(i => `big-whole-${i}x`)]
+            const longs = ["big-first", ...more("big", count)]
+            const shelf: Shelf = Object.fromEntries([
+                ...longs.map(name => [name, { ...long }] as const),
+                ...whole.map(name => [name, { out: 30, linked: 30, rest: "address" as const }] as const)
+            ])
+            const { web, site } = siteOf(shelf)
+            let worker = await startWorker(ENTRY, web)
+            await addedFrom(worker, "big-first", 70)
+            // A title of a site that is added already is followed once it is read.
+            await worker.visit(chapterUrl("big-whole", 25))
+            const device = withTitlesLike(await worker.save(), "big-first", longs.slice(1))
+            worker = await startWorker(ENTRY, web, withTitlesLike(device, "big-whole", whole.slice(1)))
+            for (let check = 0; check < 3; check++) await worker.check(24 * 60)
+            site.isBad = () => true
+            const health = []
+            const untold = []
+            for (let day = 0; day < 28; day++) {
+                const out = whole.filter((_, i) => i % 7 === day % 7)
+                for (const name of out) shelf[name]!.linked = shelf[name]!.out += 1
+                if (day % 2) await worker.visit(chapterUrl("big-whole", 26))
+                const seen = worker.notices.length
+                await worker.check(24 * 60)
+                const notices = worker.notices.slice(seen).join()
+                // A visit keeps the chapters of its own title itself.
+                untold.push(...out.filter(name => name !== "big-whole" && !notices.includes(name)))
+                const { storage } = await worker.save()
+                health.push((storage["profileHealth"] as Record<string, { state: string }>)[SITE]!.state)
+            }
+            expect(untold).toEqual([])
+            expect(health.includes("degraded")).toBe(count > 1)
+        },
+        240_000
+    )
+
+    it.each<["address" | "page"]>([["address"], ["page"]])(
+        "shows the first chapter past the links of a young title within two days: the rest is in the %s",
+        async rest => {
+            const young = [15, 17, 18, 19].map(age => [`big-young-${age}x`, age] as const)
+            const shelf: Shelf = Object.fromEntries([
+                ["big-long", { out: 40, linked: 20, rest }],
+                ...young.map(([name, age]) => [name, { out: age, linked: age, rest }] as const)
+            ])
+            const { web } = siteOf(shelf)
+            const worker = await startWorker(ENTRY, web)
+            await addedFrom(worker, "big-long", 38)
+            for (const [name, age] of young) await worker.visit(chapterUrl(name, age - 2))
+            const late: Record<string, number> = {}
+            const since: Record<string, number> = {}
+            for (let day = 1; day <= 98; day++) {
+                young.forEach(([name], i) => {
+                    if ((day + 3 * i) % 14) return
+                    const shown = shelf[name]!
+                    shown.linked = Math.min(++shown.out, 20)
+                    if (shown.out === 21) since[name] = day
+                })
+                await worker.check(24 * 60)
+                const latest = latestOf(await worker.save())
+                for (const [name, first] of Object.entries(since)) if (latest[name]! > 20) late[name] ??= day - first
+            }
+            expect(Object.keys(late)).toHaveLength(young.length)
+            expect(Math.max(...Object.values(late))).toBeLessThanOrEqual(2)
+        },
+        240_000
+    )
 })
 
 describe("on Android", () => {

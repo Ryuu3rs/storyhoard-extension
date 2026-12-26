@@ -3,6 +3,7 @@ import {
     nextProfileHealth,
     profileHealthNeedsRollBack,
     sanitizeProfileHealth,
+    wasJustBad,
     type ProfileHealth
 } from "./profile-health"
 
@@ -20,6 +21,22 @@ function after(observations: Array<ReturnType<typeof run>>, start?: ProfileHealt
     }
     return record
 }
+
+describe("wasJustBad", () => {
+    it.each([
+        ["an hour after a bad run", 1, 1, true],
+        ["at the next of two checks a day", 1, 12, false],
+        ["an hour after a good run", 0, 1, false],
+        ["with a clock that was a week ahead", 1, -7 * 24, false]
+    ])("%s", (_, badRuns, hours, expected) => {
+        const record: ProfileHealth = { state: "healthy", badRuns, lastRunAt: T0 }
+        expect(wasJustBad(record, T0 + (hours * DAY) / 24)).toBe(expected)
+    })
+
+    it("is not said of a site that was never read", () => {
+        expect(wasJustBad(undefined, T0)).toBe(false)
+    })
+})
 
 describe("nextProfileHealth", () => {
     it("stays healthy on a clean run", () => {

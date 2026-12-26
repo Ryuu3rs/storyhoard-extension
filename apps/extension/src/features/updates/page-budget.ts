@@ -25,7 +25,7 @@ const STORAGE_KEY = "tabListRenderedAt"
 
 // `misses`: how often in a row it brought nothing. -1 for a title that wants a page and has had none.
 // `since`: when it last brought something, once a later one did not. The first that did not is no miss yet.
-// `failed`: it did not answer, which says nothing of what is there.
+// `failed`: an address that did not answer, which says nothing of what is there.
 export type Tries = { at: number; misses: number; since?: number; failed?: boolean }
 export type Look = {
     page?: Tries
@@ -49,9 +49,20 @@ export const titleKey = (sourceId: string, sourceMangaId: string): string => `${
 const siteOf = (key: string): string => key.slice(0, key.indexOf(":"))
 
 // Whether what brought nothing before may be asked again: after 1, 2, 4, 8 and then every 16 days, or every day when it
-// once brought something. An hour less, for a check at the same time every day.
-export const hasRested = ({ at, misses, since }: Tries): boolean =>
-    misses < 1 || Date.now() - at >= DAY * 2 ** Math.min(misses - 1, since ? 0 : 4) - HOUR
+// once brought something. An hour less, for a check at the same time every day. An address that did not answer is asked
+// once more before that, after a few hours: the site can have been away for a moment.
+export function hasRested({ at, misses, since, failed }: Tries): boolean {
+    const times = failed ? misses - 1 : misses
+    if (misses < 1) return true
+    return Date.now() - at >= (times < 1 ? SHORTEST_WAIT : DAY * 2 ** Math.min(times - 1, since ? 0 : 4) - HOUR)
+}
+
+// Something of a site works again after it brought nothing at least twice in a row, so the site was at fault: the
+// others there that worked before, or that only did not answer, get their usual turn back.
+export function siteWorks({ looks }: State, key: string, step: "page" | "address"): void {
+    for (const [other, { [step]: tries }] of Object.entries(looks))
+        if ((tries?.since || tries?.failed) && siteOf(other) === siteOf(key)) tries.misses = 0
+}
 
 export async function readState(): Promise<State> {
     const stored = (await browser.storage.local.get(STORAGE_KEY))[STORAGE_KEY] as
@@ -208,10 +219,7 @@ export async function takePage(
             if (look?.page?.at === at) {
                 if (brought === "more") {
                     look.page = { at, misses: 0 }
-                    // It worked, then missed at least twice, and works again: the site was at fault, not its titles.
-                    if (earlier.misses > 0 && earlier.since)
-                        for (const [other, { page }] of Object.entries(state.looks))
-                            if (page?.since && siteOf(other) === siteOf(key)) page.misses = 0
+                    if (earlier.misses > 0 && earlier.since) siteWorks(state, key, "page")
                 }
                 if (brought === "blocked" || brought === "unopened") look.page = earlier
             }

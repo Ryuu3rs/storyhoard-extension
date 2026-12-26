@@ -6,7 +6,18 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { isReadOnSeries } from "../../core/repositories/chapters"
 import { isProfileSource, isTabListSource } from "../sources"
 import { listChaptersViaRenderedTab } from "./chapter-cache"
-import { changeState, hasRested, isWaiting, readState, STEPS, titleKey, type PageTurn, type State } from "./page-budget"
+import {
+    changeState,
+    hasRested,
+    isWaiting,
+    readState,
+    siteWorks,
+    STEPS,
+    titleKey,
+    type PageTurn,
+    type State,
+    type Tries
+} from "./page-budget"
 
 // A page can link only a part of its title's chapters. The links are the list while they reach what the title has. When
 // they do not, or when another title showed that this site's links end early, the check looks further: in the page's own
@@ -34,8 +45,8 @@ export type FurtherLook = {
     // Its last page brought nothing, so it waits longer than for its turn.
     hasMissed: boolean
     seen: boolean
-    // The address its page names brought nothing the last time.
-    hasMissedAddress: boolean
+    // What came of the address its page names the last time, when that was nothing.
+    address: Tries | undefined
     // That address is left alone in this check: "new" because those of other titles just did not answer, "old" because it
     // did not answer itself, more than once.
     silence?: Silence | undefined
@@ -70,10 +81,12 @@ export const waitsForPage = async (link: SourceLinkRecord): Promise<boolean> =>
     isWaiting((await readState().catch(() => undefined))?.looks[keyOf(link)])
 
 // What is known about a title before its list is read. Only for a site read through a profile. `addresses`: by site.
+// `isAskedFor`: the reader asked for this title or its site by itself, so its address waits no longer.
 export async function lookFurther(
     item: LibraryManga,
     link: SourceLinkRecord,
-    addresses: Map<string, ListAddresses>
+    addresses: Map<string, ListAddresses>,
+    isAskedFor: boolean
 ): Promise<FurtherLook | undefined> {
     const source = isProfileSource(link.sourceId) ? sourceRegistry.get(link.sourceId) : undefined
     if (!source) return undefined
@@ -87,7 +100,7 @@ export async function lookFurther(
     const site = addresses.get(link.sourceId) ?? { failed: 0, short: 0 }
     addresses.set(link.sourceId, site)
     const isSilent = site.failed >= BAD_ANSWERS
-    const isResting = address !== undefined && !hasRested(address)
+    const isResting = address !== undefined && !isAskedFor && !hasRested(address)
     const look: FurtherLook = {
         known: known < 0 ? undefined : known,
         further: {
@@ -96,13 +109,13 @@ export async function lookFurther(
             mayAsk: !isSilent && !isResting,
             onRead: read => {
                 look.read = read
-                if (read.address === "failed") site.failed += address ? 1 : BAD_ANSWERS / 2
+                if (read.address === "failed") site.failed += address?.failed ? 1 : BAD_ANSWERS / 2
                 else if (read.address && read.address !== "unasked") Object.assign(site, { failed: 0, isUp: true })
             }
         },
         hasMissed: (page?.misses ?? 0) > 0,
         seen,
-        hasMissedAddress: address !== undefined,
+        address,
         silence: isResting ? (address.failed ? "old" : undefined) : isSilent ? "new" : undefined,
         site,
         isWaiting: isWaiting(own),
@@ -158,8 +171,8 @@ export function linksEndAt(look: FurtherLook | undefined, chapters: SourceChapte
 
 // Whether the address a title's page names for its list did not answer, or was left alone because of that. "new" when it
 // did the time before, or when nobody asked it: that says nothing of the title.
-export function silenceOf({ read, silence, hasMissedAddress }: FurtherLook): Silence | undefined {
-    if (read?.address === "failed") return hasMissedAddress ? "old" : "new"
+export function silenceOf({ read, silence, address }: FurtherLook): Silence | undefined {
+    if (read?.address === "failed") return address?.failed ? "old" : "new"
     return read?.address === "unasked" ? silence : undefined
 }
 
@@ -180,23 +193,27 @@ export async function noteLook(link: SourceLinkRecord, look: FurtherLook | undef
     const step = page === "more" ? "page" : read.step
     const partAt = step && reached && read.links >= 0 && read.links < known && now - (short[step] ?? 0) > DAY && step
     const isNew = !seen && reached && (read.links < known || !!further.isShort) && isLooked(link, look, read, chapters)
-    const hasFailed = read.address === "failed"
-    const isMissed = hasFailed || read.address === "gone" || read.address === "nothing"
-    const isAnswered = read.address === "more" && look.hasMissedAddress
+    const isBare = read.address === "nothing"
+    const isMissed = read.address === "failed" || read.address === "gone" || isBare
+    const isAnswered = read.address === "more" && look.address !== undefined
     const isDone = look.isWaiting && !page && !wantsPage(link, look, chapters)
-    if (!partAt && !isNew && !isMissed && !isAnswered && !isDone) return
+    // A chapter came out among the links, so the next one can be past them.
+    const isGrown = look.hasMissed && read.links > known
+    if (!partAt && !isNew && !isMissed && !isAnswered && !isDone && !isGrown) return
     await changeState(state => {
-        const own = (state.looks[keyOf(link)] ??= {})
+        const key = keyOf(link)
+        const own = (state.looks[key] ??= {})
         if (partAt) (state.short[link.sourceId] ??= {})[partAt] = now
         if (isNew) own.seen = true
         if (isDone) delete own.asked
-        if (isMissed)
-            own.address = {
-                at: now,
-                // The first that did not answer is no miss yet, so it is asked again in the next check.
-                misses: (own.address?.misses ?? (hasFailed ? -1 : 0)) + 1,
-                failed: read.address !== "nothing"
-            }
+        if (isGrown && own.page) own.page.misses = Math.min(own.page.misses, 1)
+        const { misses = 0, failed } = own.address ?? {}
+        if (failed && misses > 0 && (isBare || isAnswered)) siteWorks(state, key, "address")
+        // One that answered costs a single request, so it never rests longer than two days. The first that did not
+        // answer is no miss yet, so it is asked again in the next check.
+        if (isBare) own.address = { at: now, misses: Math.min((failed ? 0 : misses) + 1, 2) }
+        else if (isMissed)
+            own.address = { at: now, misses: failed ? misses + 1 : read.address === "gone" ? 2 : 0, failed: true }
         else if (isAnswered) delete own.address
         return true
     }).catch(() => {})

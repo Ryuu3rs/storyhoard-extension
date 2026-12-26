@@ -39,6 +39,7 @@ import {
     resolveGenresFor,
     rollBackHealedRecipe,
     searchManga,
+    wasJustBad,
     type ListRow,
     type ProfileRunObservation
 } from "../sources"
@@ -591,6 +592,7 @@ async function runUpdateCheck(
     const siteIsOff = siteOffCheck()
     let sharing: ReadonlySet<string> | undefined
     const addresses = new Map<string, ListAddresses>()
+    const isAskedFor = !!(sourceIds ?? retryIds)
     // What this run actually looked at, so a scheduled run only replaces those titles' part of the status.
     const checkedIds = new Set<string>()
     const reachedSources = new Set<string>()
@@ -987,6 +989,7 @@ async function runUpdateCheck(
                 await writeProgress(item.title)
                 const host = hostOf(link.url) ?? pulled.host
                 let stampChecked = true
+                let isLeftOut = false
                 let newlyBlocked = false
                 const held = { ...schedule.backoff }
                 const noteBlocked = async (limit?: SourceRequestError) => {
@@ -1014,7 +1017,7 @@ async function runUpdateCheck(
                     const listedLink = link
                     const isDetected = detected.has(item.id)
                     const storedLink = isDetected ? await db.sourceLinks.get(item.id) : undefined
-                    let look = await lookFurther(item, listedLink, addresses)
+                    let look = await lookFurther(item, listedLink, addresses, isAskedFor)
                     const listPlainly: typeof listMangaChapters = seenChallenge ? async () => [] : listMangaChapters
                     let chapters = await listPlainly(item, listedLink, language, {
                         onChallenge: error => {
@@ -1065,7 +1068,7 @@ async function runUpdateCheck(
                         if (!isLeftToVisits) {
                             sharing ??= titlesSharing(await checkedLinks())
                             const isBlocked = seenChallenge !== undefined
-                            const turn = { sharing, isBlocked, isAskedFor: !!(sourceIds ?? retryIds) }
+                            const turn = { sharing, isBlocked, isAskedFor }
                             const rendered = await listRenderedChapters(item, link, chapters, look, turn)
                             isWaiting = rendered === undefined && !look?.hasMissed
                             if (rendered === undefined && chapters.length === 0) {
@@ -1165,13 +1168,12 @@ async function runUpdateCheck(
                     const stoppedShort = applied.stoppedShort || look?.read?.goesOn === true
                     const silence = look && !look.page && !isWaiting ? silenceOf(look) : undefined
                     if (silence && stoppedShort && !seenLimit) look!.site.short += 1
-                    // As good as not checked, so it is asked for first in the next check, whoever starts that.
-                    if (silence === "new") {
-                        isWaiting = true
-                        stampChecked = false
-                    }
                     if (!profileListed) await noteChapterHighWater(highWater, item, latest)
-                    else if (!isWaiting && !silence) noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
+                    // A list that is whole without that address was read well, whatever became of it.
+                    else if (silence ? !stoppedShort : !isWaiting)
+                        noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
+                    // As good as not checked, so it is asked for first in the next check, whoever starts that.
+                    if (silence === "new") isLeftOut = isWaiting = true
                     if (stoppedShort && isWaiting) {
                         // Its list ends early until it is read whole: what was said of it before stays.
                         checkedIds.delete(item.id)
@@ -1262,11 +1264,12 @@ async function runUpdateCheck(
                         diag.warn("update-check", `failed for ${item.sourceId}`, { mangaId: item.id, message })
                     }
                 } finally {
-                    // The next check the reader starts asks for it first, one on the schedule in its usual turn.
+                    // The next check the reader starts asks for it first, one on the schedule in its usual turn. One left
+                    // out there goes before those that were read, but not in the run that goes on with the rest soon.
                     if (isWaiting && scheduled) total -= 1
                     else if (isWaiting) stampChecked = false
                     if (stampChecked && !updateCheckAborted) {
-                        schedule.lastChecked[item.id] = Date.now()
+                        schedule.lastChecked[item.id] = isLeftOut ? startedAt : Date.now()
                         delete schedule.refused[item.id]
                     }
                     queue.markRequested(host, Date.now())
@@ -1406,9 +1409,13 @@ async function runUpdateCheck(
             for (const id of moved) movedTitles.delete(id)
         }
         await browser.storage.local.set(finalWrite)
-        // Lists that end early because an address did not answer say something of the site only when none did.
-        for (const [id, { isUp, short }] of addresses)
-            for (let left = isUp ? 0 : short; left > 0; left--) noteProfileRun(id, "short")
+        // Lists that end early because an address did not answer say something of the site only when some were asked and
+        // none answered, and not again while it can still be away since the run before.
+        const records = await readProfileHealth()
+        for (const [id, { isUp, failed, short }] of addresses) {
+            const isTold = failed > 0 && !isUp && !wasJustBad(records[id], Date.now())
+            for (let left = isTold ? short : 0; left > 0; left--) noteProfileRun(id, "short")
+        }
         await recordProfileRuns(profileRuns, Date.now(), rollBackHealedRecipe).catch(error =>
             diag.warn("update-check", "recording source health failed", { error })
         )
