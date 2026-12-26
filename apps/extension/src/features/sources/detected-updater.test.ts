@@ -213,7 +213,9 @@ describe("a site followed from a detected page gets an updater", () => {
 
         expect(status.updated).toBe(0)
         expect(notifyNewChaptersMock).not.toHaveBeenCalledWith(["Demo Title"])
-        expect(await db.manga.get(FOLLOWED_ID)).toMatchObject({ latestChapterNumber: 5, latestChapterAt: before })
+        const title = await db.manga.get(FOLLOWED_ID)
+        expect([title?.latestChapterNumber, title?.latestChapterAt]).toEqual([5, before])
+        expect(before).toBeUndefined()
     })
 
     it("reports exactly one new chapter when the page gains one, then none", async () => {
