@@ -46,11 +46,14 @@ export type AniListConfig = {
     gone?: number[] | undefined
     // Ids the reader took off their list. An unread title among them is not added again.
     offList?: number[] | undefined
-    // Titles removed here whose entry still has to go from the list: the id each one had here, by AniList id.
-    leaving?: Record<number, string> | undefined
+    // Titles removed here whose entry still has to go from the list, by AniList id.
+    leaving?: Record<number, RemovedTitle> | undefined
     // Which status each title had on AniList when a sync with statuses last looked, and since when.
     statuses?: Record<number, StatusThere> | undefined
 }
+
+// The id a title had here and the address of its series, which it keeps when it is filed under another id.
+export type RemovedTitle = { id: string; mangaUrl?: string | undefined }
 
 // `sent`: this device put it there, when, and over which other one, if that was older.
 export type StatusThere = { status: string; at: number; sent?: { at: number; over?: string | undefined } }

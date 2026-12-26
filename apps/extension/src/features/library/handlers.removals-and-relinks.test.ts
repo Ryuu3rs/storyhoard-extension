@@ -983,7 +983,8 @@ describe("shadows after a removal", () => {
 
     it("library:remove whose shadow cleanup fails after the delete reports success and still mirrors to AniList", async () => {
         const id = "demo:manga:al"
-        await synced(manga({ id, title: "AL", anilistId: 4242 }))
+        const mangaUrl = "https://demo.example/manga/al"
+        await synced(manga({ id, title: "AL", anilistId: 4242, mangaUrl }))
         await linked()
         const realBulkDelete = db.syncShadow.bulkDelete.bind(db.syncShadow)
         let failed = false
@@ -1004,7 +1005,7 @@ describe("shadows after a removal", () => {
         // Expected: the caller is told it worked and the AniList mirror runs, as for any removal that went.
         expect({ outcome, anilist: vi.mocked(removeFromAniList).mock.calls }).toEqual({
             outcome: "ok",
-            anilist: [[4242, id]]
+            anilist: [[4242, id, mangaUrl]]
         })
     })
     it("library:cleanup:apply whose shadow cleanup fails still counts the group as applied", async () => {

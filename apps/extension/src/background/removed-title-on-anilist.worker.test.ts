@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../core/db/database"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { FakeAniList, refused, type AniListRequest, type Entry } from "../test-support/fake-anilist"
+import { HOSTS, seasonWeb, seriesOn, folderOf } from "../test-support/season-sites"
+import { read } from "../test-support/series-web"
 import { moveClockTo } from "../test-support/skip-pauses"
 import { quiet, rowsOf, startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
 
@@ -24,7 +26,7 @@ let list: Map<number, Entry>
 let happened: string[]
 
 const web = {
-    page: () => undefined,
+    page: seasonWeb,
     api: (url: URL, init: RequestInit | undefined) =>
         accountIs === "up" ? accountAnswer(account, url, init) : undefined
 }
@@ -119,6 +121,12 @@ const IN_ORDER = ["account heard 1", "AniList lost 1"]
 const aniListIsDown = () => {
     throw new TypeError("Failed to fetch")
 }
+
+// As in a store build, which has no seeds of its own.
+vi.mock("../features/sources/seed-profiles", async original => ({
+    ...(await original<typeof import("../features/sources/seed-profiles")>()),
+    seedIsBundled: () => false
+}))
 
 describe("a title removed here, with its AniList entry", { timeout: 60_000 }, () => {
     it("is gone from the library at once, however long the account and AniList take", async () => {
@@ -369,6 +377,63 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
             aniList.before = undefined
             await aniListByHand(worker)
             expect(happened).toEqual(["account heard 1"])
+            expect([...list.keys()]).toEqual([1, 2])
+        })
+    })
+
+    // Releases up to 0.35.3 named a title after the folder of its chapters, which every series of a site can have. Read
+    // again it is named after its series, and AniList may know that by another name than the site.
+    describe.each(HOSTS)("under the name 0.35.3 gave it on %s", host => {
+        const folder = folderOf(host)
+        const series = seriesOn(host)
+        const sourceId = `detected:${host}`
+        async function removed(): Promise<WholeWorker> {
+            const worker = await start(await linked(2))
+            const { db } = await import("../core/db/database")
+            const old = { sourceId, sourceMangaId: folder, mangaUrl: `https://${host}${series.page}` }
+            const id = `${sourceId}:manga:${folder}`
+            await db.manga.put({ ...title(3), ...old, sourceUrl: old.mangaUrl, id })
+            aniList.change(list, 3, { progress: 10, status: "CURRENT" })
+            accountIs = "down"
+            await worker.ask({ type: "library:remove", mangaId: id })
+            await quiet()
+            return worker
+        }
+        const accountIsBack = async (worker: WholeWorker) => {
+            accountIs = "up"
+            await accountAlarm(worker)
+            await quiet()
+        }
+        const namesOf = async (worker: WholeWorker) =>
+            rowsOf<LibraryManga>(await worker.copy(), "manga").flatMap(m =>
+                m.sourceId?.endsWith(host) ? [m.sourceMangaId] : []
+            )
+
+        it("keeps its entry when it is read again", async () => {
+            const worker = await removed()
+            await read(worker, host, series, 12)
+            expect(await namesOf(worker)).toEqual([expect.stringMatching(/^lantern-keeper/)])
+            await accountIsBack(worker)
+            expect([...list.keys()]).toEqual([1, 2, 3])
+        })
+
+        it("keeps its entry when it is read again on the site, added since", async () => {
+            const worker = await removed()
+            await read(worker, host, series, 11)
+            expect(await worker.add(`https://${host}${series.chapter(11)}`)).toMatchObject({ ok: true })
+            await read(worker, host, series, 12)
+            expect(rowsOf<LibraryManga>(await worker.copy(), "manga")).toContainEqual(
+                expect.objectContaining({ sourceId: host, lastReadChapterNumber: 12 })
+            )
+            await accountIsBack(worker)
+            expect([...list.keys()]).toEqual([1, 2, 3])
+        })
+
+        it("loses its entry when only another series with such a folder is read", async () => {
+            const worker = await removed()
+            await read(worker, host, seriesOn(host, "Iron Harbor"), 2, 3)
+            expect(await namesOf(worker)).toEqual([expect.stringMatching(/^iron-harbor/)])
+            await accountIsBack(worker)
             expect([...list.keys()]).toEqual([1, 2])
         })
     })
