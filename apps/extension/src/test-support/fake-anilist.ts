@@ -2,7 +2,7 @@
 // features/anilist/anilist.ts sends, stamps an entry with its own clock on every change, and a test can make it slow,
 // busy or unreachable through `before`.
 
-export type Entry = { id: number; progress: number; status: string; updatedAt: number }
+export type Entry = { id: number; progress: number; status: string; updatedAt: number; score?: number }
 type Kind = "viewer" | "list" | "search" | "progress" | "entryId" | "entry" | "save" | "delete"
 export type AniListRequest = { kind: Kind; token: string; mediaId?: number; at: number }
 
@@ -45,7 +45,11 @@ export class FakeAniList {
     }
 
     // The reader's own change on the AniList site, or the extension's.
-    change(list: Map<number, Entry>, mediaId: number, change: Partial<Pick<Entry, "progress" | "status">>): Entry {
+    change(
+        list: Map<number, Entry>,
+        mediaId: number,
+        change: Partial<Pick<Entry, "progress" | "status" | "score">>
+    ): Entry {
         const held = list.get(mediaId) ?? { id: this.nextId++, progress: 0, status: "CURRENT" }
         const entry = { ...held, ...change, updatedAt: Math.floor(Date.now() / 1000) }
         list.set(mediaId, entry)
