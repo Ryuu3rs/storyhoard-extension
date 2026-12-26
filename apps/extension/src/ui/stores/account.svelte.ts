@@ -7,6 +7,7 @@ import {
     safeParseRuntimeRequest,
     sendRuntimeMessage
 } from "../../runtime"
+import { leftOutText } from "../../features/data-sync/left-out"
 import { requestSyncData, syncDataSupported } from "../../features/account-sync/sync-data-permission"
 
 export const MALFORMED_LINK_TOKEN = "That doesn't look like a full link token. Copy it again from weeb.ltd/account."
@@ -144,8 +145,10 @@ class AccountStore {
         this.gistBusy = true
         this.gistMessage = ""
         try {
-            const res = await sendRuntimeMessage<{ manga: number; chapters: number }>({ type: "sync:pull" })
-            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.`
+            const res = await sendRuntimeMessage<{ manga: number; chapters: number; leftOut?: number }>({
+                type: "sync:pull"
+            })
+            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.${leftOutText(res.leftOut)}`
             await afterPull()
             await this.loadSync()
         } catch (cause) {

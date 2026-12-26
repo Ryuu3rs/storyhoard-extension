@@ -76,7 +76,7 @@ function randomRows(random: () => number, firstId: number): Row[] {
 
 const stubEnvelope = { marker: "envelope" } as unknown as LibraryBackup["envelope"]
 
-// The retention code exactly as it was before it went key-only, run on its own database.
+// The retention rule worked out from whole rows, newest by id, run on its own database.
 class ReferenceDb extends Dexie {
     backups!: EntityTable<LibraryBackup, "id">
     constructor() {
@@ -90,7 +90,7 @@ const SAFETY_MAX = 5
 
 async function referenceCreateBackup(reason: LibraryBackup["reason"], now: number): Promise<number> {
     const id = await reference.backups.add({ createdAt: now, reason, envelope: stubEnvelope })
-    const all = await reference.backups.orderBy("createdAt").reverse().toArray()
+    const all = await reference.backups.reverse().toArray()
     const autos = all.filter(b => b.reason === "auto")
     const safety = all.filter(b => b.reason !== "auto")
     const stale = [...autos.slice(AUTO_MAX), ...safety.slice(SAFETY_MAX)]
@@ -101,7 +101,7 @@ async function referenceCreateBackup(reason: LibraryBackup["reason"], now: numbe
 }
 
 async function referenceListBackups(): Promise<BackupSummary[]> {
-    const all = await db.backups.orderBy("createdAt").reverse().toArray()
+    const all = (await db.backups.orderBy("createdAt").toArray()).sort((a, b) => b.id! - a.id!)
     return all.map(b => ({ id: b.id!, createdAt: b.createdAt, reason: b.reason }))
 }
 

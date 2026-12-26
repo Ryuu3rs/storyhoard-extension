@@ -1,8 +1,9 @@
-import type { SourceLinkRecord } from "@amr/contracts"
+import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
 import type { SourceAdapter } from "@amr/source-sdk"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { db, type LibraryManga } from "../../core/db/database"
 import { seriesOf, titleOnSite, type SeriesAddress } from "../../core/repositories/chapters"
+import { isOnAnotherSite, isTakenBack } from "../../core/repositories/titles"
 import { isDetectedSourceId } from "./detected-site"
 import { withoutWww } from "./source-scope"
 import { followedSourceForDetected, getSourceById } from "./sources"
@@ -14,6 +15,28 @@ export function titleAt(
     mangaInfo: SeriesAddress | undefined = source.parseMangaUrl?.(new URL(url)) ?? undefined
 ): Promise<LibraryManga | undefined> {
     return titleOnSite({ sourceId: source.manifest.id, url, mangaInfo, matchers: seriesMatchers(source) })
+}
+
+const isSource = (sourceId: string): boolean => getSourceById(sourceId) !== undefined
+
+// A title's chapters on the site it is on. One read elsewhere, before a change of source or on the old site since,
+// only counts when its own site has none. One above a latest that was taken back never does.
+export function chaptersOfOwnSite(title: LibraryManga, stored: ChapterRecord[]): ChapterRecord[] {
+    const chapters = stored.filter(row => !isTakenBack(title, row))
+    const own = chapters.filter(({ sourceId, url }) => !isOnAnotherSite(title, { sourceId, url, isSource }))
+    return own.length > 0 ? own : chapters
+}
+
+// The chapters a page of a title offers to go to. On the site the title is on these are the ones of that site, so none
+// leads back to a site it was moved away from.
+export function chaptersFromPage(
+    title: LibraryManga,
+    source: SourceAdapter | undefined,
+    url: string,
+    chapters: ChapterRecord[]
+): ChapterRecord[] {
+    const page = { sourceId: source?.manifest.id ?? "", url, domains: source?.manifest.domains, isSource }
+    return isOnAnotherSite(title, page) ? chapters : chaptersOfOwnSite(title, chapters)
 }
 
 // The series an added source reads at the address of a detected title, or at one of its chapters, on the source's own

@@ -1,7 +1,9 @@
 import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "../db/database"
 import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
+import { CHAPTER_TABLES } from "./chapters"
 import { isAsImported, readerValues } from "./title-fields"
+import { impliedSourceLink, settleSite } from "./title-site"
 import { keepIdsWithTheirNumbers, keepListEnd } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"
 
@@ -242,21 +244,6 @@ export async function applySyncAnswer(
     )
 }
 
-// The link a row's own address implies. Without a link a title is never checked for updates.
-function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefined {
-    const url = row.mangaUrl
-    if (!url || !/^https?:\/\//i.test(url)) return undefined
-    return {
-        mangaId: row.id,
-        sourceId: row.sourceId,
-        url,
-        ...(row.sourceMangaId ? { sourceMangaId: row.sourceMangaId } : {}),
-        ...(row.title.trim() ? { title: row.title.trim() } : {}),
-        addedAt: row.addedAt,
-        updatedAt: Date.now()
-    }
-}
-
 // A pulled title that is not here. Returns false, writing nothing, when a title with its id was added here
 // since the caller looked: that one is merged with the pulled copy instead of replaced by it.
 export async function addSyncedManga(record: LibraryManga): Promise<boolean> {
@@ -274,17 +261,18 @@ export async function addSyncedManga(record: LibraryManga): Promise<boolean> {
     )
 }
 
-// Titles pulled from the account sync before addSyncedManga wrote a link have none. Rebuilds it from the
-// row so those titles are checked again instead of each waiting for a manual relink.
+// The link of a title that has none, or whose link names another site than its row: titles pulled from the account before
+// addSyncedManga wrote a link, and titles version 0.35.3 left on two sites (see settleSite). They are put right here, so
+// they are checked again instead of each waiting for a manual relink.
 export async function restoreSourceLink(mangaId: string): Promise<SourceLinkRecord | undefined> {
     return trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", db.manga, db.sourceLinks, async () => {
+            db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
                 const existing = await db.sourceLinks.get(mangaId)
-                if (existing) return existing
                 const row = await db.manga.get(mangaId)
-                const link = row ? impliedSourceLink(row) : undefined
+                if (existing || !row) return existing && row ? settleSite(row, existing) : existing
+                const link = impliedSourceLink(row)
                 if (link) await db.sourceLinks.put(link)
                 return link
             }),

@@ -2,8 +2,17 @@ import { sourceRegistry } from "@amr/sources"
 import { getCachedOfficialSites, isVerifiedOfficialHost, type OfficialSite } from "../sources"
 import { hasNoSite } from "./find-source"
 import { workKeyOf } from "../../core/work-identity"
-import { db, isHttpUrl, trackKeys, type LibraryManga, type VersionRecord } from "../../core/db/database"
+import {
+    db,
+    isHttpUrl,
+    trackKeys,
+    type LibraryManga,
+    type VersionRecord,
+    type WorkOverride
+} from "../../core/db/database"
+import { listWorkOverrides, putWorkOverride } from "../../core/repositories/sources"
 import { listAllVersions, putVersions } from "../../core/repositories/versions"
+import { holdersOfFormerKeys } from "./stored-sites"
 
 // ARCH TRACK A: write-through helpers that populate the best-version pool. Own-source rows come from
 // the library (ensureOwnSourceVersions); cross-source rows come from an explicit mirror-check of a
@@ -63,22 +72,44 @@ export function keptSourceVersion(
     return { ...ownSourceVersion(m, officialSites, now), observedVia: "mirror-check" }
 }
 
+// A pin written before its title's key changed names only the old key; it gets the title itself as well.
+async function tiePinsToTheirTitles(holders: ReadonlyMap<string, LibraryManga>): Promise<void> {
+    if (holders.size === 0) return
+    const tied = (pin: WorkOverride): WorkOverride[] => {
+        const holder = pin.preferredSourceId ? holders.get(pin.members[0] ?? "") : undefined
+        return holder && !pin.members.includes(holder.id) ? [{ ...pin, members: [...pin.members, holder.id] }] : []
+    }
+    if ((await listWorkOverrides()).flatMap(tied).length === 0) return
+    // Read again where it is written, so a pin the reader cleared meanwhile stays cleared.
+    await db.transaction("rw", db.workOverrides, async () => {
+        for (const pin of (await listWorkOverrides()).flatMap(tied)) await putWorkOverride(pin)
+    })
+}
+
 // Keep every library row's own-source version row present AND current, and none for a title that has
 // left the library (removed, relinked, merged or synced away), so it neither ranks nor keeps its source
 // listed. `rows` must be the whole library. Reads the pool once and writes only rows that are new or
 // whose tracked fields changed (latest chapter, release time, officialness, numbering, languages), so a
 // title that advances from ch 100 to ch 300 updates its pool row instead of ranking forever against a
-// stale count. Cheap (writes only on change) and safe to call fire-and-forget from library:list. Only
-// ever touches own-source rows; cross-source pool rows are left untouched.
+// stale count. Cheap (writes only on change) and safe to call fire-and-forget from library:list. In
+// cross-source pool rows it only corrects the officialness and the key they are filed under.
 export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<void> {
     const existing = new Map((await listAllVersions()).map(v => [v.id, v]))
     const officialSites = rows.length > 0 || existing.size > 0 ? await getCachedOfficialSites() : []
     const officialNow = (v: VersionRecord) => isVerifiedOfficialHost(hostOf(v.url), officialSites)
+    const holders = holdersOfFormerKeys(rows)
+    const keyNow = ({ workKey }: VersionRecord) => {
+        const holder = holders.get(workKey)
+        return holder ? workKeyOf(holder, holder.id) : workKey
+    }
     // Another source's row keeps the officialness it was recorded with until its next mirror check, so a
-    // site that stopped being official would go on ranking as official. Those rows are corrected here.
-    const relabelled = [...existing.values()].filter(
-        v => v.observedVia !== "own-source" && (v.isOfficialAtObservation === true) !== officialNow(v)
-    )
+    // site that stopped being official would go on ranking as official. It also keeps the key its title had
+    // before its AniList number or Work id was known. Those rows are corrected here.
+    const isOutdated = (v: VersionRecord) =>
+        v.observedVia !== "own-source" &&
+        ((v.isOfficialAtObservation === true) !== officialNow(v) || keyNow(v) !== v.workKey)
+    const outdated = [...existing.values()].filter(isOutdated)
+    await tiePinsToTheirTitles(holders)
     const now = Date.now()
     const toWrite: { mangaId: string; version: VersionRecord }[] = []
     const ownIds = new Set<string>()
@@ -89,6 +120,7 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
         const changed =
             !prev ||
             prev.observedVia !== "own-source" ||
+            prev.workKey !== desired.workKey ||
             prev.latestChapterNumber !== desired.latestChapterNumber ||
             prev.latestChapterAt !== desired.latestChapterAt ||
             prev.isOfficialAtObservation !== desired.isOfficialAtObservation ||
@@ -97,7 +129,7 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
         if (changed) toWrite.push({ mangaId: m.id, version: desired })
     }
     const orphans = [...existing.values()].filter(v => v.observedVia === "own-source" && !ownIds.has(v.id))
-    if (toWrite.length === 0 && orphans.length === 0 && relabelled.length === 0) return
+    if (toWrite.length === 0 && orphans.length === 0 && outdated.length === 0) return
     // `rows` and the pool were read a moment before this ran, so both are checked again where it matters: a
     // title removed or moved to another source since then gets no row back, a title added since then keeps
     // the row another call wrote, and a row kept as one of a title's other sources since then stays.
@@ -117,14 +149,12 @@ export async function ensureOwnSourceVersions(rows: LibraryManga[]): Promise<voi
             if (owners.some(m => versionIdFor(m.sourceId, m.sourceMangaId, m.id) === orphan.id)) continue
             await trackKeys("versions", [orphan.id], () => db.versions.delete(orphan.id))
         }
-        for (const row of relabelled) {
-            const current = await db.versions.get(row.id)
-            if (!current || current.observedVia === "own-source") continue
-            const official = officialNow(current)
-            if ((current.isOfficialAtObservation === true) !== official) {
-                await putVersions([{ ...current, isOfficialAtObservation: official }])
-            }
-        }
+        const current = (await db.versions.bulkGet(outdated.map(row => row.id))).flatMap(row => row ?? [])
+        await putVersions(
+            current
+                .filter(isOutdated)
+                .map(row => ({ ...row, workKey: keyNow(row), isOfficialAtObservation: officialNow(row) }))
+        )
     })
 }
 

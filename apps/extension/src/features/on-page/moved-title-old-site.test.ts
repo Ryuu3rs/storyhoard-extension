@@ -290,6 +290,138 @@ describe("a moved title after a visit to its old site", () => {
     })
 })
 
+// Change source keeps what was read on the old site and is not on the new one, so its number stays known.
+describe("a title moved to a site that lacks chapters that were read", () => {
+    const listing = (id: string, at: (n: number) => string, numbers: number[]) =>
+        numbers.map(n => ({
+            id: `${id}:chapter:demo-title:${n}`,
+            mangaId: ID,
+            sourceId: id,
+            title: `Chapter ${n}`,
+            url: at(n),
+            sortKey: n,
+            sourceChapterId: String(n)
+        }))
+    const NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    const change = (sourceId: string) =>
+        libraryHandlers["library:switch"]!(
+            {
+                type: "library:switch",
+                mangaId: ID,
+                sourceId,
+                sourceMangaId: "demo-title",
+                mangaUrl: `https://${sourceId}/manga/demo-title`
+            } as never,
+            ctx
+        )
+    beforeEach(async () => {
+        for (const [id, at, numbers] of [
+            [OLD_ID, oldCh, NUMBERS],
+            [NEW_ID, newCh, [6, 8, 10]]
+        ] as const) {
+            const site = adapter({ id, hosts: [id] })
+            site.listChapters = async () => listing(id, at, [...numbers]) as never
+            sourceRegistry.unregister(id)
+            sourceRegistry.register(site)
+        }
+        await moved()
+        await change(OLD_ID)
+        for (const n of [1, 2, 3, 4, 5, 6, 7]) await captureChapter(oldCh(n))
+        await change(NEW_ID)
+    })
+    const steps = async (url: string) => {
+        const { prevUrl, nextUrl } = (await readerHandlers["chapter:siblings"]!(
+            { type: "chapter:siblings", url },
+            ctx
+        )) as { prevUrl: string | null; nextUrl: string | null }
+        return [prevUrl, nextUrl]
+    }
+    const listOn = async (url: string) =>
+        (
+            (await readerHandlers["work:chapter-list"]!({ type: "work:chapter-list", url }, ctx)) as { url: string }[]
+        ).map(chapter => chapter.url)
+
+    it("its panel goes only to chapters of the site it is on", async () => {
+        expect(await steps(newCh(6))).toEqual([null, newCh(8)])
+        expect(await steps(newCh(8))).toEqual([newCh(6), newCh(10)])
+        expect(await listOn(newCh(8))).toEqual([newCh(6), newCh(8), newCh(10)])
+    })
+    it("nor from a chapter the site has and does not list", async () => {
+        for (const read of [false, true]) {
+            if (read) await captureChapter(newCh(7))
+            for (const url of [...(await steps(newCh(7))), ...(await listOn(newCh(7)))])
+                expect(url ?? newCh(7)).toContain("https://new.example/")
+        }
+    })
+    // Chapter 7 was read on the old site. The new one has its page and leaves it out of its list.
+    it.each([
+        ["by a visit", true, () => captureChapter(newCh(7))],
+        [
+            "with Mark read",
+            true,
+            () => readerHandlers["chapter:track"]!({ type: "chapter:track", url: newCh(7) } as never, ctx)
+        ],
+        ["by a visit whose page cannot be read", false, () => captureChapter(newCh(7))]
+    ])("a chapter read again there is one of that site, %s", async (_how, isReadable, readAgain) => {
+        if (!isReadable) {
+            const site = adapter({ id: NEW_ID, hosts: [NEW_ID], blocked: true })
+            site.listChapters = async () => listing(NEW_ID, newCh, [6, 8, 10]) as never
+            sourceRegistry.unregister(NEW_ID)
+            sourceRegistry.register(site)
+        }
+        await readAgain()
+        await settle()
+        expect(await steps(newCh(7))).toEqual([newCh(6), newCh(8)])
+        expect(await steps(`${newCh(7)}?page=2`)).toEqual([newCh(6), newCh(8)])
+        expect(await listOn(newCh(7))).toEqual([6, 7, 8, 10].map(newCh))
+        const history = (await libraryHandlers["history:list"]!({ type: "history:list" }, ctx)) as {
+            chapterNumber: number
+            chapterUrl: string
+        }[]
+        const ofSeven = history.filter(event => event.chapterNumber === 7).map(event => event.chapterUrl)
+        expect([...new Set(ofSeven)]).toEqual([newCh(7), oldCh(7)])
+        const stats = await libraryHandlers["stats:get"]!({ type: "stats:get" }, ctx)
+        expect(stats).toMatchObject({ completedChapters: 7 })
+    })
+    it("its new chapters are those of that site", async () => {
+        const { updatesSourcesHandlers } = await import("../updates/handlers")
+        const preview = async () =>
+            (
+                (await updatesSourcesHandlers["updates:new-chapters"]!(
+                    { type: "updates:new-chapters", mangaId: ID },
+                    ctx
+                )) as {
+                    url: string
+                }[]
+            ).map(chapter => chapter.url)
+        expect(await preview()).toEqual([newCh(10)])
+        await db.manga.update(ID, { lastReadChapterNumber: 0 })
+        expect(await preview()).toEqual([newCh(6), newCh(8), newCh(10)])
+    })
+    it("and a page of the old site still steps to its chapters", async () => {
+        expect(await steps(oldCh(4))).toEqual([oldCh(3), oldCh(5)])
+    })
+})
+
+describe("a title that came back to a site that is only detected", () => {
+    it("has a chapter in its list that was read on the site it was on in between", async () => {
+        const id = "detected:old-detected.com:manga:demo-title"
+        const at = (n: number) => `https://old-detected.com/manga/demo-title/chapter-${n}`
+        await moved({ sourceId: "detected:old-detected.com", mangaUrl: at(9).replace(/.chapter-9$/, "") }, id)
+        await db.chapters.bulkDelete([8, 9].map(n => `${NEW_ID}:chapter:demo-title:${n}`))
+        await readerHandlers["work:record-chapter-list"]!(
+            {
+                type: "work:record-chapter-list",
+                url: at(9),
+                items: [8, 9, 10, 11, 12].map(n => ({ url: at(n), text: `Chapter ${n}` }))
+            } as never,
+            ctx
+        )
+        const urls = (await db.chapters.where("mangaId").equals(id).toArray()).map(chapter => chapter.url)
+        expect(urls).toContain(at(10))
+    })
+})
+
 describe("a title that was not moved", () => {
     const M = "multi.example"
     const MID = `${M}:manga:demo-title`

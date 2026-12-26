@@ -339,12 +339,7 @@ export function migrateLegacyImport(raw: unknown): {
         return { envelope: raw, migrated: false, converted: 0, skipped: 0, needsAttention: [] }
     }
 
-    const manga: LibraryManga[] = []
-    const sourceLinks: SourceLinkRecord[] = []
-    const chapters: ChapterRecord[] = []
-    const historyEvents: HistoryEvent[] = []
-    const needsAttention: string[] = []
-    const seen = new Set<string>()
+    const byId = new Map<string, NonNullable<ReturnType<typeof convertEntry>>>()
     let skipped = 0
 
     for (const entry of raw.mangas) {
@@ -353,14 +348,13 @@ export function migrateLegacyImport(raw: unknown): {
             skipped += 1
             continue
         }
-        if (seen.has(converted.manga.id)) continue
-        seen.add(converted.manga.id)
-        manga.push(converted.manga)
-        if (converted.manga.manualTracking) needsAttention.push(converted.manga.id)
-        if (converted.sourceLink) sourceLinks.push(converted.sourceLink)
-        if (converted.chapter) chapters.push(converted.chapter)
-        if (converted.history) historyEvents.push(converted.history)
+        // A series listed twice (one entry per language) is one title, at the further of its places.
+        const { id, lastReadChapterNumber: place = -1 } = converted.manga
+        const listed = byId.get(id)
+        if (!listed || place > (listed.manga.lastReadChapterNumber ?? -1)) byId.set(id, converted)
     }
+    const entries = [...byId.values()]
+    const manga = entries.map(entry => entry.manga)
 
     const pageBookmarks: PageBookmark[] = []
     const seenBookmarks = new Set<string>()
@@ -377,11 +371,18 @@ export function migrateLegacyImport(raw: unknown): {
             format: "all-mangas-reader",
             version: 1,
             exportedAt: Date.now(),
-            data: { manga, sourceLinks, chapters, progress: [], historyEvents, pageBookmarks }
+            data: {
+                manga,
+                sourceLinks: entries.flatMap(entry => entry.sourceLink ?? []),
+                chapters: entries.flatMap(entry => entry.chapter ?? []),
+                progress: [],
+                historyEvents: entries.flatMap(entry => entry.history ?? []),
+                pageBookmarks
+            }
         },
         migrated: true,
         converted: manga.length,
         skipped,
-        needsAttention
+        needsAttention: manga.filter(row => row.manualTracking).map(row => row.id)
     }
 }
