@@ -358,22 +358,27 @@ describe("on a site added from a series under its own genre", () => {
         }
     })
 
-    it.each(["It", "He", "My", "No"])("a site added from a series named %s follows the others", async title => {
-        const named = { ...LANTERN, name: title.toLowerCase(), title }
-        for (const shape of BESIDE) {
-            const own = siteOf(shape, "added")
-            const pages = { page: folderWeb(() => out, { series: [named, HARBOR] }) }
-            const first = await startWorker(ENTRY, pages)
-            await addFrom(first, chapterOf(own, named, 2))
-            // The library is all the next start of the background has to tell the folders by.
-            const worker = await startWorker(ENTRY, pages, await first.save())
-            await read(worker, own, HARBOR, 3)
-            const { status } = await worker.check()
-            expect(status).toMatchObject({ failed: 0, emptyLists: {} })
-            const ids = titlesOn(await worker.save(), own).map(({ id }) => id)
-            expect(ids.sort()).toEqual([named, HARBOR].map(series => `${own.host}:manga:${idOf(shape, series)}`).sort())
+    it.each(["It", "He", "My", "No", "It Returns"])(
+        "a site added from a series named %s follows the others",
+        async title => {
+            const named = { ...LANTERN, name: title.toLowerCase().split(" ")[0]!, title }
+            for (const shape of BESIDE) {
+                const own = siteOf(shape, "added")
+                const pages = { page: folderWeb(() => out, { series: [named, HARBOR] }) }
+                const first = await startWorker(ENTRY, pages)
+                await addFrom(first, chapterOf(own, named, 2))
+                // The library is all the next start of the background has to tell the folders by.
+                const worker = await startWorker(ENTRY, pages, await first.save())
+                await read(worker, own, HARBOR, 3)
+                const { status } = await worker.check()
+                expect(status).toMatchObject({ failed: 0, emptyLists: {} })
+                const ids = titlesOn(await worker.save(), own).map(({ id }) => id)
+                expect(ids.sort()).toEqual(
+                    [named, HARBOR].map(series => `${own.host}:manga:${idOf(shape, series)}`).sort()
+                )
+            }
         }
-    })
+    )
 })
 
 // Where each site has its two series once both were read on after the update.
