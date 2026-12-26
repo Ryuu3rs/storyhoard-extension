@@ -17,6 +17,7 @@ import {
     endAt,
     lastListEnd,
     followLatest,
+    isOnAnotherSite,
     isTakenAway,
     moveLatest,
     takeListEnd
@@ -655,6 +656,10 @@ async function renameListedChapters(
 
 const ofAnySeries = (_chapterUrl: string): boolean => true
 
+// The chapters of a title go under the source it is on now, but one of a site it was moved away from stays of that site.
+const underSource = (title: LibraryManga, mangaId: string, sourceId: string) => (chapter: ChapterRecord) =>
+    void Object.assign(chapter, { mangaId, ...(isOnAnotherSite(title, chapter) ? {} : { sourceId }) })
+
 // The writes of promoteOne once the moved title's new id is known, inside promoteOne's transaction.
 async function promoteRow(
     copy: LibraryManga,
@@ -682,7 +687,10 @@ async function promoteRow(
     if (nextId === row.id) {
         await db.manga.update(nextId, siteFields)
         await db.sourceLinks.put(siteLink)
-        await db.chapters.where("mangaId").equals(nextId).modify({ sourceId: toSourceId })
+        await db.chapters
+            .where("mangaId")
+            .equals(nextId)
+            .modify(underSource(row, nextId, toSourceId))
         return nextId
     }
     const here = await db.manga.get(nextId)
@@ -703,7 +711,7 @@ async function promoteRow(
         // The detected site and the followed one are the same site with the same numbering, so a
         // title the followed source already has takes what the detected copy read further, and the
         // chapters and progress it holds are carried over rather than dropped with the old row.
-        await bringChapters(row.id, nextId, toSourceId, holds)
+        await bringChapters(row, nextId, toSourceId, holds)
         await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
         await db.manga.update(nextId, { ...(values as Partial<LibraryManga>), listBaselinePending: true })
         return nextId
@@ -722,7 +730,10 @@ async function promoteRow(
     await db.manga.put({ ...row, id: nextId, ...siteFields, updatedAt: fromSync ? row.updatedAt : now })
     await db.sourceLinks.delete(row.id)
     await db.sourceLinks.put(siteLink)
-    await db.chapters.where("mangaId").equals(row.id).modify({ mangaId: nextId, sourceId: toSourceId })
+    await db.chapters
+        .where("mangaId")
+        .equals(row.id)
+        .modify(underSource(row, nextId, toSourceId))
     await db.progress.where("mangaId").equals(row.id).modify({ mangaId: nextId })
     await db.historyEvents.where("mangaId").equals(row.id).modify({ mangaId: nextId })
     await db.downloads.where("mangaId").equals(row.id).modify({ mangaId: nextId })
@@ -737,14 +748,15 @@ async function promoteRow(
 
 // The chapters of a title go to another title of the series. One that is there already takes only the read mark and
 // the history.
-async function bringChapters(fromId: string, toId: string, sourceId: string, holds = ofAnySeries): Promise<void> {
+async function bringChapters(from: LibraryManga, toId: string, sourceId: string, holds = ofAnySeries): Promise<void> {
     const kept = (await db.chapters.where("mangaId").equals(toId).toArray()).filter(({ url }) => holds(url))
-    await remapExternalChapterProgress(fromId, kept)
+    await remapExternalChapterProgress(from.id, kept)
     const canonicalOf = canonicalChapterIn(kept)
-    for (const chapter of await db.chapters.where("mangaId").equals(fromId).toArray()) {
-        if (canonicalOf(chapter)) continue
-        await db.chapters.update(chapter.id, { mangaId: toId, sourceId })
-    }
+    await db.chapters
+        .where("mangaId")
+        .equals(from.id)
+        .filter(chapter => !canonicalOf(chapter))
+        .modify(underSource(from, toId, sourceId))
 }
 
 type FoldedSide = { row: LibraryManga; held: SyncShadow | undefined }
@@ -788,7 +800,7 @@ export async function foldMovedTitle(fromId: string, toId: string): Promise<void
                     const values = foldedValues({ row: from, held }, { row: to, held: shown })
                     // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
                     const sameSite = from.sourceId === fromSourceId
-                    await bringChapters(fromId, toId, sameSite ? to.sourceId : from.sourceId)
+                    await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
                     const merged = { ...(await mergeMangaRecords(toId, [fromId], { sameSite })), ...values }
                     const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(
                         field => !same(merged[field], to[field])

@@ -398,6 +398,38 @@ describe("a title moved to a site that lacks chapters that were read", () => {
         await db.manga.update(ID, { lastReadChapterNumber: 0 })
         expect(await preview()).toEqual([newCh(6), newCh(8), newCh(10)])
     })
+    // A title takes the id of the site it is on when that site is followed, or when its series has another name there.
+    describe.each([
+        ["the site is followed", `detected:${NEW_ID}`, false],
+        ["the site is followed and another device had it there first", `detected:${NEW_ID}`, true],
+        ["its series got another name", NEW_ID, false],
+        ["its series got another name that the library has", NEW_ID, true]
+    ])("and that then takes the id of that site, as %s", (_when, from, isThere) => {
+        const MOVED_ID = `${NEW_ID}:manga:demo-title`
+        beforeEach(async () => {
+            if (from !== NEW_ID) {
+                await db.manga.update(ID, { sourceId: from })
+                await db.chapters.where("sourceId").equals(NEW_ID).modify({ sourceId: from })
+            }
+            if (isThere) await db.manga.put({ ...(await db.manga.get(ID))!, id: MOVED_ID, sourceId: NEW_ID })
+            const { carryDetectedTitlesOver, moveTitlesUnder } = await import("../sources/add-source-handlers")
+            const moves = from === NEW_ID ? moveTitlesUnder(from, NEW_ID) : carryDetectedTitlesOver(at, NEW_ID)
+            expect(await moves).toBe(1)
+        })
+        const at = new URL(newCh(8))
+
+        it("keeps what was read on the old site as chapters of the old site", async () => {
+            expect((await db.manga.toArray()).map(title => title.id)).toEqual([MOVED_ID])
+            const rows = await db.chapters.orderBy("sortKey").toArray()
+            expect(rows.map(row => [row.mangaId, row.sourceId, row.sortKey])).toEqual(
+                NUMBERS.filter(n => n !== 9).map(n => [MOVED_ID, [6, 8, 10].includes(n) ? NEW_ID : OLD_ID, n])
+            )
+            expect(await steps(newCh(6))).toEqual([null, newCh(8)])
+            expect(await listOn(newCh(8))).toEqual([newCh(6), newCh(8), newCh(10)])
+            const stats = await libraryHandlers["stats:get"]!({ type: "stats:get" }, ctx)
+            expect(stats).toMatchObject({ completedChapters: 7 })
+        })
+    })
     it("and a page of the old site still steps to its chapters", async () => {
         expect(await steps(oldCh(4))).toEqual([oldCh(3), oldCh(5)])
     })
