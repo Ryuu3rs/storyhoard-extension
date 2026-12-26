@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs"
-import { beforeAll, describe, expect, it } from "vitest"
+import { setTimeout as realTimeout } from "node:timers"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import type { ListChaptersInput } from "@amr/source-sdk"
 import { FORMS, siteOf, webOf, type ReaderSite } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { keptOf, page, SITES as RELEASED } from "../test-support/released-library"
+import { moveClockTo } from "../test-support/skip-pauses"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
 // The real background, and what the reader hears of: a chapter that comes out is told once, whatever number the title
@@ -248,6 +250,108 @@ describe("on sites of every address form", () => {
             expect([same.told, next.told, again.told]).toEqual([0, names.length, 0])
         },
         120_000
+    )
+})
+
+// Its addresses hold only an id, so the numbers are in the words of the links alone.
+const idOnly = (series: string, n: number) => `https://ids.example/manga/${series}/chapter/${9475000 + n * 3}`
+const HOUR = 60 * 60_000
+
+describe("a series opened for the first time on a site the reader added", () => {
+    const FORMS_OF = {
+        "holds only an id": idOnly,
+        "says the number": (series: string, n: number) => `https://ids.example/manga/${series}/chapter-${n}`
+    }
+    type Form = keyof typeof FORMS_OF
+    type Shown = { listed: number[]; isReadable: boolean; onChapters: boolean }
+    const seriesOn = async (form: Form, shown: Shown) => {
+        const at = FORMS_OF[form]
+        const all = upTo(20)
+        const web: Web = {
+            page: url => {
+                const [, , series] = new URL(url).pathname.split("/")
+                const isNew = series === "new-moon"
+                const title = isNew ? "New Moon" : NAME
+                const links = (isNew ? shown.listed : upTo(12))
+                    .map(n => ({ href: at(series!, n), text: `Chapter ${n}` }))
+                    .reverse()
+                if (url.replace(/\/$/, "").endsWith(`/manga/${series}`))
+                    return isNew && !shown.isReadable ? undefined : { title, links }
+                if (!all.some(n => at(series!, n) === url)) return undefined
+                return { title, links: !isNew || shown.onChapters ? links : [], reader: true }
+            }
+        }
+        const worker = await startWorker(ENTRY, web)
+        await worker.visit(at("quiet-garden", 5))
+        expect(await worker.add(at("quiet-garden", 5))).toMatchObject({ ok: true })
+        const title = async () => (await titlesOf(worker)).find(title => title.sourceMangaId === "new-moon")!
+        return { worker, title, open: (n: number) => worker.visit(at("new-moon", n)) }
+    }
+    const pause = (ms: number) => new Promise<void>(done => realTimeout(done, ms))
+
+    it.each(
+        (Object.keys(FORMS_OF) as Form[]).flatMap(form =>
+            (["answers late", "cannot be read"] as const).flatMap(how =>
+                (["a check", "the list on its page"] as const).map(next => [form, how, next] as const)
+            )
+        )
+    )(
+        "its address %s and its page %s: nothing is told, and what %s finds next is told once",
+        async (form, how, next) => {
+            const shown = { listed: upTo(12), isReadable: how === "answers late", onChapters: true }
+            const { worker, title, open } = await seriesOn(form, shown)
+            const answer = globalThis.fetch
+            vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+                if (/\/new-moon\/?$/.test(String(args[0] instanceof Request ? args[0].url : args[0]))) await pause(300)
+                return answer(...args)
+            })
+            await open(5)
+            await pause(500)
+            await worker.save()
+            vi.stubGlobal("fetch", answer)
+            expect({ notices: worker.notices, latest: (await title()).latestChapterNumber }).toEqual({
+                notices: [],
+                latest: 12
+            })
+            if (form === "holds only an id") expect((await title()).latestChapterAt).toBeUndefined()
+
+            shown.isReadable = true
+            shown.listed = upTo(13)
+            moveClockTo(Date.now() + HOUR)
+            if (next === "a check") await worker.check()
+            else await open(6)
+            for (let i = 0; i < 2; i++) {
+                expect(worker.notices).toEqual([expect.stringContaining("New Moon")])
+                await worker.check()
+            }
+            expect(await title()).toMatchObject({ latestChapterNumber: 13, latestChapterAt: expect.any(Number) })
+        },
+        60_000
+    )
+
+    it.each(
+        (["a visit", "a check"] as const).flatMap(finder =>
+            [upTo(12), upTo(12).slice(7)].map(listed => [finder, listed] as const)
+        )
+    )(
+        "its list is read an hour later, by %s, and holds %j: nothing is told, and chapter 13 is told once",
+        async (finder, listed) => {
+            const shown = { listed, isReadable: false, onChapters: false }
+            const { worker, title, open } = await seriesOn("holds only an id", shown)
+            await open(5)
+            shown.isReadable = true
+            moveClockTo(Date.now() + HOUR)
+            if (finder === "a visit") await open(6)
+            else await worker.check()
+            const { latestChapterNumber, latestChapterAt } = await title()
+            expect([worker.notices, latestChapterNumber, latestChapterAt]).toEqual([[], 12, undefined])
+            shown.listed = [...listed, 13]
+            for (let i = 0; i < 2; i++) {
+                await worker.check()
+                expect(worker.notices).toEqual([expect.stringContaining("New Moon")])
+            }
+        },
+        60_000
     )
 })
 

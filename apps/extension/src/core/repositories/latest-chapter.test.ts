@@ -617,6 +617,35 @@ describe("a chapter that its site gives another number under the same id", () =>
     })
 })
 
+// The first list says what came out before the title was added, wherever the chapter it was opened at stands in it.
+describe("the first list of a title that was opened at an address without a number", () => {
+    const opened = {
+        ...at(20),
+        ...{ id: "demo:chapter:night-walker:9475020", url: `${HOST}/series/night-walker/chapter/9475020` },
+        sortKey: Number.POSITIVE_INFINITY
+    }
+    const list = (end: number) => upTo(end).map(row => (row.sortKey === 20 ? { ...row, url: opened.url } : row))
+    const ways: Record<string, (list: ChapterRecord[]) => Promise<unknown>> = {
+        "an update check": list => check(list, true),
+        "the app reading the list": list => chapters.putChapters(list, { counted: list, foldVisits: true }),
+        "a page": list => recordObservedChapters({ mangaId: ID, chapters: list })
+    }
+    it.each(
+        Object.keys(ways).flatMap(way =>
+            [undefined, 5, 60].flatMap(typed => [30, 15].map(end => [way, typed, end] as const))
+        )
+    )("%s, with %s typed, of %s chapters: only what comes out after it is news", async (way, typed, end) => {
+        await seed(plain(ID, { latestChapterId: opened.id }), [opened])
+        if (typed) await type(typed)
+        for (let i = 0; i < 2; i++) await ways[way]!(list(end))
+        expect((await row()).latestChapterAt).toBeUndefined()
+        expect((await row()).latestChapterNumber).toBe(Math.max(end, typed === 60 ? 60 : 0))
+        expect(await check(list(end), true)).toBe(false)
+        expect(await check(list(end + 1), true)).toBe(true)
+        expect(await check(list(end + 1), true)).toBe(false)
+    })
+})
+
 describe("a copy whose latest chapter stands under a wrong number", () => {
     const copyOf = async (number: number, url: string) => {
         const id = `detected:reader.example.invalid:manga:night-walker`

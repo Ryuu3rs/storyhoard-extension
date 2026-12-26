@@ -18,9 +18,11 @@ import {
     isNewRelease,
     isOnAnotherSite,
     isTakenAway,
+    lastListEnd,
     moveLatest,
     moveToListEnd,
-    openedUnder
+    openedUnder,
+    takeListEnd
 } from "./titles"
 import {
     isVisitRow,
@@ -430,11 +432,15 @@ export async function putChapters(
                 }
                 const latest = counted && latestNumberedChapter(underTheirHalves(counted, stored, rows))
                 const known = (await db.manga.get(mangaId))!
+                const isFirst = lastListEnd(title, stored) === undefined
                 if (latest && latest.sortKey > (known.latestChapterNumber ?? -1)) {
                     const wasPart = partsFiledWhole(stored, listed).some(part => part.sortKey >= latest.sortKey)
-                    const isNew = !wasPart && isNewRelease(known, latest, held)
+                    const isNew = !isFirst && !wasPart && isNewRelease(known, latest, held)
                     await db.manga.update(mangaId, moveToListEnd(known, latest, held, Date.now(), isNew))
                     if (isNew) news = title
+                } else if (latest && isFirst) {
+                    const end = { mayBeNew: false, part: listed }
+                    await db.manga.update(mangaId, takeListEnd(known, latest, held, end).patch)
                 } else if (latest && isTakenAway(known, latest))
                     await db.manga.update(mangaId, { latestWas: undefined })
                 if (latest && title.listBaselinePending)

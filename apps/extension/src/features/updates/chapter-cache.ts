@@ -50,7 +50,7 @@ const lastRefreshStartedAt = new Map<string, number>()
 
 // A new chapter in a list read for a page or the app is told here: the next check finds it already stored. Not of a
 // title that the checks leave alone, nor of one just added: its first list holds what was there before.
-function tellOf({ title, addedAt, manualTracking, onHold }: LibraryManga): void {
+export function tellOf({ title, addedAt, manualTracking, onHold }: LibraryManga): void {
     const isJustAdded = Date.now() - addedAt < REFRESH_COOLDOWN_MS
     if (!isJustAdded && !manualTracking && !onHold) void notifyNewChapters([title])
 }

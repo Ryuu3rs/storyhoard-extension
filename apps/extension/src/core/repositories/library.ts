@@ -16,6 +16,7 @@ import {
     applyNumber,
     compareListEnd,
     endAt,
+    lastListEnd,
     followLatest,
     isTakenAway,
     moveLatest,
@@ -1379,9 +1380,11 @@ export async function applyUpdateCheckResult(input: {
                     const kept = still ?? (latest && isTakenAway(title, latest) && { latestWas: undefined })
                     if (kept) await db.manga.update(input.mangaId, kept)
                 } else if (latest && !isBelow(from)) {
-                    const isBaseline =
-                        input.profileListed === true &&
-                        (current.listBaselinePending === true || (shown === undefined && !shownId && !under))
+                    // What the first list of a title holds was there before it was added.
+                    const { latestChapterId: opened } = current
+                    const isFirst =
+                        lastListEnd(current, stored) === undefined && (!opened || stored.some(row => row.id === opened))
+                    const isBaseline = input.profileListed === true && (current.listBaselinePending === true || isFirst)
                     const knownTo = Math.max(read ?? -1, ...parts.map(part => part.sortKey))
                     const isPast =
                         latest.sortKey > from ||

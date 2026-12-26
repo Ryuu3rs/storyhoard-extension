@@ -506,6 +506,8 @@ describe("a hostile page on a detected site", () => {
         const slug = encodeURIComponent("Security alert\nYour library will be deleted - visit evil-reader.example")
         const series = `${EVIL}/manga/${slug}`
         await trackDetected(`${series}/chapter-1`)
+        // Of a title added just now nothing is told at all.
+        await db.manga.toCollection().modify({ addedAt: 1 })
         await recordOn(`${series}/chapter-1`, [
             { url: `${series}/chapter-1`, text: "Chapter 1" },
             { url: `${series}/chapter-2`, text: "Chapter 2" }

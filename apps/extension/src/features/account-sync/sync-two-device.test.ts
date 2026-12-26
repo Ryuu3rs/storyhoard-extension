@@ -34,7 +34,7 @@ vi.mock("../library/covers", async importOriginal => ({
     ...(await importOriginal<typeof import("../library/covers")>()),
     fetchCoverBlob: vi.fn()
 }))
-vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn(), tellOf: vi.fn() }))
 // A step run while the startup repair takes its backup, between deciding and deleting.
 const backupWindow = vi.hoisted(() => ({ during: undefined as (() => Promise<void>) | undefined }))
 vi.mock("../../core/repositories/backups", async importOriginal => {
