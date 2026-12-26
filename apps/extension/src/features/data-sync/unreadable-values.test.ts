@@ -15,7 +15,7 @@ const ctx = { sender: {} as never }
 const ID = "s:manga:1"
 const REQUIRED = ["id", "title", "normalizedTitle", "sourceId", "sourceUrl", "addedAt", "updatedAt"]
 // Kept on this device only, so a file has no say in them.
-const LOCAL_ONLY = ["autoAddedAt", "placedAt", "restoredAt", "pageName"]
+const LOCAL_ONLY = ["autoAddedAt", "placedAt", "restoredAt", "imported", "fileNote", "pageName"]
 
 type Row = Record<string, unknown>
 type Tables = Record<string, Row[]>
@@ -196,8 +196,8 @@ it("reads a file of version 0.35.3 whole", async () => {
         readFileSync(new URL("../../../fixtures/released-0.35.3/backup.json", import.meta.url), "utf8")
     ) as { data: Tables }
     const result = await imported(released)
-    expect(result).toMatchObject({ manga: 45, chapters: 135, skipped: [], leftOut: 0 })
-    expect(await kept()).toEqual([45, 45, 135, 118, 236, 0])
+    expect(result).toMatchObject({ manga: 49, chapters: 149, skipped: [], leftOut: 0 })
+    expect(await kept()).toEqual([49, 49, 149, 130, 260, 0])
 })
 
 it("reads a file of 40000 unreadable tags in linear time", async () => {

@@ -52,7 +52,20 @@ export const libraryMangaSchema = mangaRecordSchema
         placedAt: z.number().int().nonnegative().optional(),
         restoredAt: z.number().int().nonnegative().optional(),
         pageName: z.string().optional(),
-        latestWas: z.object({}).passthrough().optional(),
+        latestWas: z
+            .strictObject({
+                id: z.string().optional(),
+                number: z.number().optional(),
+                low: z.number().optional(),
+                left: z.number().optional(),
+                given: z.literal(true).optional(),
+                at: z.number().optional()
+            })
+            .optional(),
+        imported: z
+            .object({ point: z.number(), at: z.number(), as: z.string(), from: z.array(z.string()).optional() })
+            .optional(),
+        fileNote: z.string().optional(),
         workId: z.string().trim().min(1).optional(),
         altTitles: z.array(z.string().trim().min(1)).optional(),
         mediaType: z.enum(["manga", "manhwa", "manhua", "webtoon", "novel", "book"]).optional()
