@@ -4,7 +4,7 @@
 // sees only a token-free status view. Public metadata reads live separately in
 // metadata/anilist.ts and need no token.
 
-import { aniListRefusal, type MangaStatus } from "../metadata"
+import { aniListRefusal, namedLike, type MangaStatus } from "../metadata"
 import { isPlaceholderCoverUrl } from "../../core/cover-url"
 import { getProtected, updateProtected } from "../../core/protected-store"
 import { aniListStatusOf, type AniListRound, type AniListStatus } from "./round"
@@ -46,6 +46,8 @@ export type AniListConfig = {
     gone?: number[] | undefined
     // Ids the reader took off their list. An unread title among them is not added again.
     offList?: number[] | undefined
+    // Titles removed here whose entry still has to go from the list: the id each one had here, by AniList id.
+    leaving?: Record<number, string> | undefined
     // Which status each title had on AniList when a sync with statuses last looked, and since when.
     statuses?: Record<number, StatusThere> | undefined
 }
@@ -312,6 +314,24 @@ export async function getMediaListEntryId(token: string, mediaId: number): Promi
         { mediaId }
     )
     return data.Media?.mediaListEntry?.id ?? undefined
+}
+
+// The same for an entry that may have to go, and what tells whether a title without an AniList id is that series: it
+// would be looked up by its name, and get this id.
+export async function getLeavingEntry(
+    token: string,
+    mediaId: number
+): Promise<{ id: number | undefined; isNamed: (title: string) => boolean }> {
+    const { Media } = await anilistFetch<{
+        Media: (Parameters<typeof namedLike>[0] & { mediaListEntry: { id: number } | null }) | null
+    }>(
+        token,
+        `query ($mediaId: Int) {
+            Media(id: $mediaId, type: MANGA) { mediaListEntry { id } title { romaji english native } synonyms }
+        }`,
+        { mediaId }
+    )
+    return { id: Media?.mediaListEntry?.id, isNamed: namedLike(Media ?? {}) }
 }
 
 // Adds/ensures the title on the user's list with a status (e.g. PLANNING for an

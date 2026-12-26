@@ -3963,11 +3963,12 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
 
     // B still knows the title's entry from its last sync, and is the first to find it gone.
     describe("an entry that is gone from AniList, but not because the reader took the title off", () => {
-        async function known() {
+        async function known(id = "t") {
             const list = server.account("A", "reader")
             server.account("B", "reader")
-            for (const id of [1, 7]) server.change(list, id, { progress: 9, status: "CURRENT" })
-            const [a, b] = await startWith(row("one", 1), row("t", 7))
+            server.otherNames.set(7, "Title t")
+            for (const media of [1, 7]) server.change(list, media, { progress: 9, status: "CURRENT" })
+            const [a, b] = await startWith(row("one", 1), row(id, 7, { title: "Title t" }))
             for (const device of [a, b]) link(device, { syncMembership: true })
             for (const device of [a, b]) await finish(device)
             await converge(a, b)
@@ -3994,6 +3995,207 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             expect(statuses(a, b)).toEqual([all, all])
             expect(list.get(7)).toMatchObject({ progress: 12, status: "CURRENT" })
         })
+
+        // Until the network was not asked for a while. An AniList entry goes some time after its title was removed.
+        async function idle() {
+            for (let turns = 0, asked = 0; turns < 1000; turns++) {
+                if (fetchMock.mock.calls.length > asked) turns = 0
+                asked = fetchMock.mock.calls.length
+                await new Promise(resolve => setImmediate(resolve))
+            }
+        }
+        // A step on a device and all it starts there.
+        const step = (device: Device, run: () => Promise<unknown>, { aniListDown = false } = {}) =>
+            part(device, aniListDown ? { requests: 0, how: "silent" } : undefined, undefined, async () => {
+                await run()
+                await idle()
+            })
+        // The app's own Add, which does not know the title's AniList id, and a chapter read there.
+        async function addHere(site: string) {
+            tick()
+            const mangaUrl = `https://${site}.example/manga/t`
+            const request = { type: "library:add", sourceId: site, sourceMangaId: "t", mangaUrl, title: "Title t" }
+            await libraryHandlers["library:add"]!(request as never, ctx)
+            await readHere(`${site}:manga:t`, 12)
+        }
+        const gone = (a: Device, b: Device, list: Map<number, unknown>) => {
+            const onlyOne = [["one", undefined]]
+            expect(statuses(a, b)).toEqual([onlyOne, onlyOne])
+            expect([...account.live().keys()]).toEqual(["one"])
+            expect([...list.keys()]).toEqual([1])
+        }
+
+        it.each(["hears of it at once", "is down until B has synced with AniList"])(
+            "removed on A while the account %s: it does not come back as dropped by B",
+            async how => {
+                const { a, b, list } = await known()
+                const answers = fetchMock.getMockImplementation()!
+                if (how.startsWith("is down")) {
+                    fetchMock.mockImplementation(async (input, init) =>
+                        String(input).includes("/api/sync") ? json({ error: "bad gateway" }, 502) : answers(input, init)
+                    )
+                }
+                await step(a, () => removeHere("t"))
+                vi.setSystemTime(Date.now() + 300_000)
+                await step(b, runAniListSync)
+                fetchMock.mockImplementation(answers)
+                for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                for (const device of [a, b]) await finish(device)
+                for (const device of [a, b]) await step(device, runAccountSync)
+                gone(a, b, list)
+            }
+        )
+
+        it.each([
+            ["asks the account, and does not drop it", false, []],
+            ["cannot ask the account, and drops it only until it hears of that", true, [["t", "dropped"]]]
+        ])("removed on A while a sync of B is halfway: B %s", async (_, down, dropped) => {
+            const { a, b, list } = await known()
+            const answers = fetchMock.getMockImplementation()!
+            await part(b, { requests: 99, how: "silent" }, async () => {
+                const at = Date.now()
+                account.apply([{ clientId: "t", title: "t", normalizedTitle: "t", deleted: true, clientUpdatedAt: at }])
+                list.delete(7)
+                if (down) {
+                    fetchMock.mockImplementation(async (input, init) =>
+                        String(input).includes("/api/sync") ? json({ error: "bad gateway" }, 502) : answers(input, init)
+                    )
+                }
+            })
+            fetchMock.mockImplementation(answers)
+            expect(statuses(b)).toEqual([[["one", undefined], ...dropped]])
+            await converge(b, a)
+            for (const device of [a, b]) await finish(device)
+            await converge(a, b)
+            gone(a, b, list)
+        })
+
+        // Invariant 3, for AniList too: both sides sync whenever their alarms go off, and the account can be out of
+        // reach at any time.
+        it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+            "removed on A: it is gone everywhere in the end, whoever syncs when (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const { a, b, list } = await known()
+                const answers = fetchMock.getMockImplementation()!
+                let down = false
+                fetchMock.mockImplementation(async (input, init) =>
+                    down && String(input).includes("/api/sync")
+                        ? json({ error: "bad gateway" }, 502)
+                        : answers(input, init)
+                )
+                const steps: Record<string, () => Promise<unknown>> = {
+                    "A removes it": () => step(a, () => removeHere("t")),
+                    "the account goes down": async () => (down = true),
+                    "the account is back": async () => (down = false),
+                    "account sync of A": () => step(a, runAccountSync),
+                    "account sync of B": () => step(b, runAccountSync),
+                    "AniList sync of A": () => step(a, runAniListSync),
+                    "AniList sync of B": () => step(b, runAniListSync),
+                    "AniList sync of B by its alarm": () => step(b, runDueAniListSync)
+                }
+                const order = shuffle([...Object.keys(steps), "AniList sync of B", "account sync of B"], random)
+                for (const name of order) {
+                    vi.setSystemTime(Date.now() + 60_000 * (1 + Math.floor(random() * 90)))
+                    await steps[name]!()
+                }
+                down = false
+                for (let round = 0; round < 2; round++) {
+                    for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                    for (const device of [a, b]) await finish(device)
+                }
+                for (const device of [a, b, a]) await step(device, runAccountSync)
+                gone(a, b, list)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        const there = (a: Device, b: Device, list: Map<number, unknown>, id: string) => {
+            const both = ["one", id].sort()
+            const reading = both.map(held => [held, undefined])
+            expect(statuses(a, b)).toEqual([reading, reading])
+            expect([...account.live().keys()].sort()).toEqual(both)
+            expect(list.get(7)).toMatchObject({ progress: 12, status: "CURRENT" })
+        }
+
+        it("added again on B while its entry waits on A for AniList: it stays, also when A does not know yet", async () => {
+            const { a, b, list } = await known()
+            await step(a, () => removeHere("t"), { aniListDown: true })
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(b, runAccountSync)
+            await step(b, () => addHere("other"))
+            await step(b, runAccountSync)
+            await step(b, runAniListSync)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(a, runAniListSync)
+            expect(list.has(7)).toBe(true)
+            await finish(b)
+            for (const device of [b, a, b, a]) await step(device, runAccountSync)
+            there(a, b, list, "other:manga:t")
+        })
+
+        it("removed on A and added again there, which only the account knows: B asks it before it drops the title", async () => {
+            const { a, b, list } = await known("demo:manga:t")
+            await step(a, () => removeHere("demo:manga:t"))
+            expect(list.has(7)).toBe(false)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(a, () => addHere("demo"), { aniListDown: true })
+            await step(a, runAccountSync)
+            vi.setSystemTime(Date.now() + 300_000)
+            await step(b, runAniListSync)
+            for (const device of [b, a, b, a]) await step(device, runAccountSync)
+            for (const device of [b, a]) await finish(device)
+            for (const device of [a, b, a]) await step(device, runAccountSync)
+            there(a, b, list, "demo:manga:t")
+        })
+
+        // The account and AniList can be out of reach at any time, so the entry of the removed title can still wait to go
+        // when the title is back, with or without another device having synced since.
+        it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+            "removed on A and added again there: it is no dropped title in the end, whoever syncs when (seed %i)",
+            async seed => {
+                const random = rng(seed)
+                const site = seed % 2 === 0 ? "demo" : "other"
+                const { a, b, list } = await known("demo:manga:t")
+                const answers = fetchMock.getMockImplementation()!
+                let accountDown = false
+                let aniListDown = random() < 0.5
+                fetchMock.mockImplementation(async (input, init) =>
+                    accountDown && String(input).includes("/api/sync")
+                        ? json({ error: "bad gateway" }, 502)
+                        : answers(input, init)
+                )
+                const act = (device: Device, run: () => Promise<unknown>) => () =>
+                    step(device, run, { aniListDown: aniListDown && device === a })
+                const changes = [act(a, () => removeHere("demo:manga:t")), act(a, () => addHere(site))]
+                const change = () => changes.shift()!()
+                const steps: Record<string, () => Promise<unknown>> = {
+                    "A removes it": change,
+                    "A adds it again": change,
+                    "the account goes down": async () => (accountDown = true),
+                    "the account is back": async () => (accountDown = false),
+                    "A cannot reach AniList": async () => (aniListDown = true),
+                    "A reaches AniList": async () => (aniListDown = false),
+                    "account sync of A": act(a, runAccountSync),
+                    "account sync of B": act(b, runAccountSync),
+                    "AniList sync of A": act(a, runAniListSync),
+                    "AniList sync of B": act(b, runAniListSync)
+                }
+                const order = shuffle([...Object.keys(steps), ...Object.keys(steps).slice(-4)], random)
+                for (const name of order) {
+                    vi.setSystemTime(Date.now() + 60_000 * (1 + Math.floor(random() * 90)))
+                    await steps[name]!()
+                }
+                accountDown = aniListDown = false
+                for (let round = 0; round < 2; round++) {
+                    for (const device of [b, a, b, a]) await step(device, runAccountSync)
+                    for (const device of shuffle([a, b], random)) await finish(device)
+                }
+                for (const device of [a, b, a]) await step(device, runAccountSync)
+                there(a, b, list, `${site}:manga:t`)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
 
         it("marked dropped, and set back to Reading on A: B does not drop it again", async () => {
             const { a, b, list } = await known()

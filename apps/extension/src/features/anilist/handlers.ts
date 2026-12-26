@@ -14,6 +14,7 @@ import {
     getViewerMangaList,
     getViewerListEntry,
     getMediaListEntryId,
+    getLeavingEntry,
     saveMediaStatus,
     deleteMediaListEntry,
     getKnownMembership,
@@ -29,6 +30,7 @@ import {
     aniListStatusOf,
     answerStatus,
     pausedBy,
+    problemOf,
     switchedOn,
     waitLeft,
     type AniListRound,
@@ -39,7 +41,7 @@ import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm, minutesSinceAniListSync } from "../../background/alarms"
 import { whileBusy } from "../self-update"
 import type { HandlerMap } from "../../background/handler-types"
-import { hearOtherDevices, syncDataAllowed, SyncDataPermissionError } from "../account-sync"
+import { hearOtherDevices, syncDataAllowed, SyncDataPermissionError, untoldRemovals } from "../account-sync"
 import {
     dropRemovedFromAniList,
     markCompletedFromAniList,
@@ -100,7 +102,7 @@ export async function runAniListImport(): Promise<AniListImportResult> {
     for (const entry of entries) {
         try {
             const title = entry.title.trim()
-            if (!title || entry.anilistId <= 0) continue
+            if (!title || entry.anilistId <= 0 || config.leaving?.[entry.anilistId]) continue
             // Respect the import-status opt-outs: when the user turned off importing
             // paused/dropped/planning titles, skip those AniList entries entirely.
             if (entry.listStatus === "paused" && !settings.anilistImportPaused) continue
@@ -165,29 +167,112 @@ const forgetStatus = ({ statuses }: AniListConfig, id: number): Pick<AniListConf
     return { statuses: rest }
 }
 
-// Deletes a title's AniList list entry when it's removed from the library, unless another copy of the series is still
-// there. No-op unless membership sync is on and the title has a known AniList id. Fire-and-forget safe: swallows its
-// own errors so a library removal never fails on an AniList hiccup.
-export async function removeFromAniList(anilistId: number | undefined): Promise<void> {
-    if (!anilistId || !(await syncDataAllowed())) return
+const warnOfRemoval = (error: unknown) => console.warn("[StoryHoard] AniList remove failed", error)
+
+// Deletes the list entry of a title that was removed here, unless another copy of the series is still there or the
+// title is back by now. One just added has no AniList id yet, so it goes by its id here and its name. An entry that
+// AniList refuses to look up or delete counts as done: it would refuse again.
+async function deleteEntry(anilistId: number, mangaId: string | undefined, token: string): Promise<void> {
+    let isHere = false
     try {
-        const config = await getAniListConfig()
-        if (!config.token || !config.syncMembership) return
-        if ((await db.manga.filter(m => m.anilistId === anilistId).count()) > 0) return
-        const entryId = await getMediaListEntryId(config.token, anilistId)
-        if (entryId !== undefined) await deleteMediaListEntry(config.token, entryId)
-        // Added again later, the title is a new one: its missing entry is no sign that the reader took it off there.
-        await setAniListConfig(
-            held => ({
-                knownMembership: minus(held.knownMembership, anilistId),
-                offList: minus(held.offList, anilistId),
-                ...forgetStatus(held, anilistId),
-                ...(held.round ? { gone: plus(held.gone, anilistId) } : {})
-            }),
-            config.token
+        const { id, isNamed } = await getLeavingEntry(token, anilistId)
+        isHere = (await db.manga.toArray()).some(m =>
+            m.anilistId === undefined ? m.id === mangaId || isNamed(m.title) : m.anilistId === anilistId
         )
+        if (id !== undefined && !isHere) await deleteMediaListEntry(token, id)
     } catch (error) {
-        console.warn("[StoryHoard] AniList remove failed", error)
+        if (problemOf(error)) throw error
+        warnOfRemoval(error)
+    }
+    await setAniListConfig(held => {
+        const { [anilistId]: _done, ...leaving } = held.leaving ?? {}
+        if (isHere) return { leaving }
+        // Added again later, the title is a new one: its missing entry is no sign that the reader took it off there.
+        return {
+            leaving,
+            knownMembership: minus(held.knownMembership, anilistId),
+            offList: minus(held.offList, anilistId),
+            ...forgetStatus(held, anilistId),
+            ...(held.round ? { gone: plus(held.gone, anilistId) } : {})
+        }
+    }, token)
+}
+
+// After this long an entry goes although the account could not be told.
+const TELL_WITHIN_MS = 24 * 60 * 60_000
+const HEARD_JUST_NOW_MS = 60_000
+
+let removing = false
+// How many more account syncs the removals that still wait for one may begin.
+let tells = 0
+
+async function deleteEntries(): Promise<void> {
+    const failed = new Set<number>()
+    let asked = false
+    for (;;) {
+        const { token, leaving = {}, round } = await getAniListConfig()
+        const ids = Object.keys(leaving)
+            .map(Number)
+            .filter(id => !failed.has(id))
+        if (!token || ids.length === 0 || (round && waitLeft(round) > 0) || !(await syncDataAllowed())) return
+        const untold = await untoldRemovals()
+        const told = ids.find(id => untold[leaving[id]!] === undefined)
+        const next = told ?? ids.find(id => Math.abs(Date.now() - untold[leaving[id]!]!) >= TELL_WITHIN_MS)
+        if (told === undefined && tells > 0) {
+            tells--
+            asked = true
+            await hearOtherDevices()
+        } else if (next === undefined) {
+            return
+        } else if (!asked) {
+            // It may have waited for long: the account can be back by now, and so can the title, on another device.
+            asked = true
+            await hearOtherDevices(HEARD_JUST_NOW_MS)
+        } else {
+            try {
+                await whileBusy(() => deleteEntry(next, leaving[next], token))
+            } catch (error) {
+                if (problemOf(error) !== "offline") throw error
+                warnOfRemoval(error)
+                failed.add(next)
+                // AniList may fail on this title only, for ever. The others go on when it does answer something else.
+                await getViewerName(token)
+            }
+        }
+        // Many titles removed at once: the ones that go meanwhile are told to the account together.
+        await pause()
+    }
+}
+
+// Takes the titles that were removed here off the reader's AniList list, each once the account has heard that it was
+// removed. Another device takes an entry that is gone for one the reader took off there, and marks the title dropped.
+// Did it see that before it could hear of the removal, the drop would be the later change and bring the title back.
+// What cannot go now stays for after the next sync with the account or with AniList, so this can be cut off anywhere.
+export async function sendRemovals(): Promise<void> {
+    if (removing) return
+    removing = true
+    try {
+        await deleteEntries()
+    } catch (error) {
+        warnOfRemoval(error)
+    } finally {
+        removing = false
+    }
+}
+
+// A title was removed from the library. No-op unless membership sync is on and the title has a known AniList id. The
+// reader does not wait for this, and it swallows its own errors, so a library removal never fails on it.
+export async function removeFromAniList(anilistId: number | undefined, mangaId: string): Promise<void> {
+    if (!anilistId) return
+    try {
+        const { token, syncMembership } = await getAniListConfig()
+        if (!token || !syncMembership) return
+        await setAniListConfig(({ leaving }) => ({ leaving: { ...leaving, [anilistId]: mangaId } }), token)
+        // The first can be a sync that already runs, and sent the removals before this one was there.
+        tells = 2
+        await sendRemovals()
+    } catch (error) {
+        warnOfRemoval(error)
     }
 }
 
@@ -202,6 +287,16 @@ type SyncRun = {
     listed: Set<number>
     // When the last sync that ended had gone through every title.
     lastEnd: number
+    // When the account was last asked why an entry is gone.
+    heardAt: number
+}
+
+const HEAR_MS = 20_000
+
+// Hears what was changed on the reader's other devices, and goes on without that when no answer comes.
+async function hearOrGoOn(oldMs = 0): Promise<void> {
+    const tooLong = new Promise(resolve => AbortSignal.timeout(HEAR_MS).addEventListener("abort", resolve))
+    await Promise.race([hearOtherDevices(oldMs), tooLong]).catch(() => undefined)
 }
 
 const wantsStatus = (config: AniListConfig): boolean => Boolean(config.statusPush || config.statusPull)
@@ -447,6 +542,12 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
         onList = (await getMediaListEntryId(token, anilistId)) !== undefined
     }
 
+    // Its entry can also be gone because the title was removed on another device, and the account knows that by then.
+    if (!onList && wasListed(before.config) && Date.now() - run.heardAt >= HEARD_JUST_NOW_MS) {
+        run.heardAt = Date.now()
+        await hearOrGoOn()
+    }
+
     const now = await asItIs(mangaId, token)
     // The questions fitted another state of the title: it gets another turn.
     if (!now || neverRead(now.manga) === read || (now.manga.anilistId ?? anilistId) !== anilistId) {
@@ -606,7 +707,8 @@ async function syncPart(result: AniListSyncResult, goesOn: () => void): Promise<
         startedAt: round.startedAt,
         onList,
         listed: new Set(titles.onList ? [...(await getKnownMembership()), ...onList] : []),
-        lastEnd: config.lastSyncAt ?? config.syncedFrom ?? Infinity
+        lastEnd: config.lastSyncAt ?? config.syncedFrom ?? Infinity,
+        heardAt: 0
     }
 
     for (;;) {
@@ -715,10 +817,10 @@ export async function runAniListSync(): Promise<AniListSyncResult> {
         anilistSyncRunning = false
         anilistSyncAborted = false
         await configureAniListAlarm()
+        void sendRemovals()
     }
 }
 
-const HEAR_MS = 20_000
 const HEARD_LONG_AGO_MS = 30 * 60_000
 
 // The alarm went off: the next part of an open sync, or a new one. The alarm of the last part, a minute later, can
@@ -733,8 +835,7 @@ export async function runDueAniListSync(): Promise<void> {
     const layStill = !round || Date.now() - (round.at ?? round.startedAt) >= HEARD_LONG_AGO_MS
     if (layStill && (await syncDataAllowed())) {
         await configureAniListAlarm(true)
-        const tooLong = new Promise(resolve => AbortSignal.timeout(HEAR_MS).addEventListener("abort", resolve))
-        await Promise.race([hearOtherDevices(round ? HEARD_LONG_AGO_MS : 0), tooLong]).catch(() => undefined)
+        await hearOrGoOn(round ? HEARD_LONG_AGO_MS : 0)
     }
     await runAniListSync()
 }
@@ -749,6 +850,7 @@ const ANOTHER_ACCOUNT = {
     knownMembership: undefined,
     gone: undefined,
     offList: undefined,
+    leaving: undefined,
     statuses: undefined,
     lastSyncAt: undefined,
     syncedFrom: undefined,
@@ -764,6 +866,8 @@ export const anilistHandlers: HandlerMap = {
         const patch: Partial<AniListConfig> = Object.fromEntries(
             Object.entries(request.config).filter(([, v]) => v !== undefined)
         )
+        // Turned on again much later, it would delete entries the reader has kept there since.
+        if (patch.syncMembership === false) patch.leaving = undefined
         // Validate a newly-pasted token. Reject only on a genuine AUTH error (4xx) so a
         // bad paste fails fast; on a transient error (5xx / 429 / network - AniList down) save
         // the token anyway rather than rejecting a good token during an outage.

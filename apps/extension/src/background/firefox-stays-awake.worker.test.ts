@@ -26,8 +26,9 @@ const until = async (over: () => unknown): Promise<void> => {
 }
 const stored = async <T>(key: string) => (await fakeBrowser.storage.local.get(key))[key] as T | undefined
 
-// AniList knows every title and has none on the reader's list.
+// AniList knows every title and has none on the reader's list, unless `listed`.
 let pushed = 0
+let listed = false
 function anilist(): void {
     const others = globalThis.fetch
     vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
@@ -36,14 +37,14 @@ function anilist(): void {
         const { query } = JSON.parse(String(init?.body)) as { query: string }
         if (query.includes("mutation")) pushed++
         const data = query.includes("mutation")
-            ? { SaveMediaListEntry: { id: 1 } }
-            : { Media: { mediaListEntry: null }, Page: { media: [] }, Viewer: { name: "made-up" } }
+            ? { SaveMediaListEntry: { id: 1 }, DeleteMediaListEntry: { deleted: true } }
+            : { Media: { mediaListEntry: listed ? { id: 1 } : null }, Page: { media: [] }, Viewer: { name: "made-up" } }
         return new Response(JSON.stringify({ data }), { status: 200, headers: { "content-type": "application/json" } })
     })
 }
-const linkAniList = async () => {
+const linkAniList = async (syncMembership = false) => {
     const { setAniListConfig } = await import("../features/anilist/anilist")
-    await setAniListConfig({ token: "made-up", autoSync: true })
+    await setAniListConfig({ token: "made-up", autoSync: true, syncMembership })
 }
 const finishedCheck = async () => {
     const progress = await stored<{ running: boolean; done: number; startedAt: number }>("updateProgress")
@@ -76,6 +77,7 @@ beforeEach(() => {
     vi.stubEnv("BROWSER", "firefox")
     vi.spyOn(console, "error").mockImplementation(() => {})
     pushed = 0
+    listed = false
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -102,6 +104,17 @@ const work: [string, (worker: WholeWorker) => Promise<unknown>, () => unknown][]
         async worker => {
             await linkAniList()
             await worker.ask({ type: "anilist:sync" })
+        },
+        allPushed
+    ],
+    [
+        "taking many removed titles off the AniList list",
+        async worker => {
+            listed = true
+            await linkAniList(true)
+            const { db } = await import("../core/db/database")
+            for (const mangaId of await db.manga.toCollection().primaryKeys())
+                await worker.ask({ type: "library:remove", mangaId })
         },
         allPushed
     ],

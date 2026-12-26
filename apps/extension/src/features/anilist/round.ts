@@ -68,23 +68,26 @@ export const answerStatus = (error: unknown): number | undefined => {
     return status === undefined ? undefined : Number(status)
 }
 
-// The round as it waits after an error, still at the same title. Undefined when AniList did answer, about this title
-// only (it does not know it, or refuses the change), or when it is the third part that got none.
-export function pausedBy(error: unknown, round: AniListRound): AniListRound | undefined {
-    const { message, retryAfterMs = MINUTE } = error as { message?: string; retryAfterMs?: number }
-    const text = String(message)
+// Why AniList gave no answer. Undefined when it did, about this title only: it does not know it, or refuses the change.
+export function problemOf(error: unknown): AniListRound["problem"] {
+    const text = String((error as { message?: string }).message)
     const status = answerStatus(error)
-    const wait = (problem: AniListRound["problem"], ms: number, tries = 0): AniListRound => ({
-        ...round,
-        problem,
-        tries,
-        waitUntil: Date.now() + ms
-    })
-    if (status === 429) return wait("limit", Math.min(retryAfterMs, HOUR))
-    if (status === 401 || /invalid token/i.test(text)) return wait("token", HOUR)
+    if (status === 429) return "limit"
+    if (status === 401 || /invalid token/i.test(text)) return "token"
     const aboutTitle =
         status === undefined ? text.startsWith("AniList: ") : status < 500 && status !== 403 && status !== 408
-    return aboutTitle || round.tries >= 2 ? undefined : wait("offline", 10 * MINUTE, round.tries)
+    return aboutTitle ? undefined : "offline"
+}
+
+// The round as it waits after an error, still at the same title. Undefined when the error is about this title only, or
+// when it is the third part that got no answer.
+export function pausedBy(error: unknown, round: AniListRound): AniListRound | undefined {
+    const { retryAfterMs = MINUTE } = error as { retryAfterMs?: number }
+    const problem = problemOf(error)
+    const wait = (ms: number, tries = 0): AniListRound => ({ ...round, problem, tries, waitUntil: Date.now() + ms })
+    if (problem === "limit") return wait(Math.min(retryAfterMs, HOUR))
+    if (problem === "token") return wait(HOUR)
+    return !problem || round.tries >= 2 ? undefined : wait(10 * MINUTE, round.tries)
 }
 
 // What the page may know: never the token.

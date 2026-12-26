@@ -1010,7 +1010,7 @@ export const libraryHandlers: HandlerMap = {
                 return { removed: row ? [row.id] : [], value: row }
             }
         )
-        void removeFromAniList(existing?.anilistId)
+        void removeFromAniList(existing?.anilistId, request.mangaId)
         return null
     },
 
