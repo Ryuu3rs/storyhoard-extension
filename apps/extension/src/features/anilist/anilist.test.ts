@@ -4,7 +4,9 @@ import {
     getAniListConfig,
     setAniListConfig,
     getAniListStatus,
+    getViewerListEntry,
     getViewerProgress,
+    saveMediaStatus,
     saveViewerProgress,
     getViewerName,
     getViewerMangaList,
@@ -93,14 +95,68 @@ describe("AniList authed API", () => {
         expect(await getViewerProgress("t", 1)).toBe(42)
     })
 
-    it("saves progress and returns the stored value", async () => {
-        vi.stubGlobal(
-            "fetch",
-            vi
-                .fn()
-                .mockResolvedValue({ ok: true, json: async () => ({ data: { SaveMediaListEntry: { progress: 50 } } }) })
-        )
-        expect(await saveViewerProgress("t", 1, 50)).toBe(50)
+    describe("the look of an entry, by which the next sync knows what was changed in it", () => {
+        const ENTRY = {
+            progress: 50,
+            status: "CURRENT",
+            updatedAt: 100,
+            score: 7,
+            progressVolumes: 1,
+            repeat: 0,
+            priority: 0,
+            private: false,
+            notes: null as string | null,
+            hiddenFromStatusLists: false,
+            customLists: { "Made up": false },
+            advancedScores: { Story: 0 },
+            startedAt: { year: 2026, month: 1, day: null },
+            completedAt: { year: null, month: null, day: null }
+        }
+        // As AniList does, it answers with the fields it is asked for and no others.
+        const has = (entry: typeof ENTRY) =>
+            vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+                const { query } = JSON.parse(String(init.body)) as { query: string }
+                const [, asked] = /(?:mediaListEntry|SaveMediaListEntry\([^)]*\)) {(.*)}/s.exec(query)!
+                const isAsked = ([name]: [string, unknown]) => new RegExp(`\\b${name}\\b`).test(asked!)
+                const answer = Object.fromEntries(Object.entries(entry).filter(isAsked))
+                return new Response(
+                    JSON.stringify({ data: { Media: { mediaListEntry: answer }, SaveMediaListEntry: answer } })
+                )
+            })
+        const lookOf = async (entry: typeof ENTRY) => {
+            has(entry)
+            return (await getViewerListEntry("t", 1))!.look
+        }
+
+        it("is the same after a save as when it is read, and says when it was changed", async () => {
+            const look = await lookOf(ENTRY)
+            expect(look.at).toBe(100)
+            expect(await saveViewerProgress("t", 1, 50)).toEqual(look)
+            expect(await saveMediaStatus("t", 1, "CURRENT")).toEqual(look)
+        })
+
+        it("is the same with another status", async () => {
+            const look = await lookOf(ENTRY)
+            expect(await lookOf({ ...ENTRY, status: "PAUSED", updatedAt: 200 })).toEqual({ ...look, at: 200 })
+        })
+
+        it.each([
+            { progress: 51 },
+            { score: 8 },
+            { progressVolumes: 2 },
+            { repeat: 1 },
+            { priority: 1 },
+            { private: true },
+            { notes: "made up" },
+            { hiddenFromStatusLists: true },
+            { customLists: { "Made up": true } },
+            { advancedScores: { Story: 5 } },
+            { startedAt: { year: 2026, month: 2, day: null } },
+            { completedAt: { year: 2026, month: null, day: null } }
+        ])("is another one with %o", async change => {
+            const look = await lookOf(ENTRY)
+            expect((await lookOf({ ...ENTRY, ...change } as typeof ENTRY)).rest).not.toBe(look.rest)
+        })
     })
 
     it("throws on a GraphQL error (e.g. invalid token)", async () => {

@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { LibraryManga } from "../../core/db/database"
-import { FakeAniList, refused, type AniListRequest } from "../../test-support/fake-anilist"
+import { FakeAniList, refused, type AniListRequest, type Entry } from "../../test-support/fake-anilist"
 
 // The AniList sync against an AniList that keeps a list per account, through the real handlers, settings store, title
 // writes and alarms. The browser stops the background about half a minute after it woke, wherever the sync is then;
@@ -1216,6 +1216,49 @@ describe("with statuses going both ways, the side changed last wins and stays", 
             expect(list.get(1)?.status).toBe("statusPush" in directions ? "DROPPED" : status)
         }
     )
+
+    // AniList only says when an entry was changed, not what: that shows in the rest of it. A device that saw Reading
+    // before and sees it again after a pause here may not have seen what was there in between.
+    describe("what was changed on AniList after a change here that was not sent yet", () => {
+        type Change = (list: Map<number, Entry>) => void
+        const LAST_SYNC: [what: string, there: [progress: number, status: string], row: LibraryManga][] = [
+            ["changed nothing", [11, "CURRENT"], title(1)],
+            ["sent the number", [5, "CURRENT"], title(1)],
+            ["sent Reading", [11, "PAUSED"], title(1, { readingStatusUpdatedAt: START - 8 * HOUR })]
+        ]
+        const THERE: [what: string, change: Change, stays: "there" | "here"][] = [
+            [
+                "the status, set to another one and back",
+                list => ["DROPPED", "CURRENT"].forEach(status => aniList.change(list, 1, { status })),
+                "there"
+            ],
+            ["a score", list => aniList.change(list, 1, { score: 8 }), "here"],
+            ["a number", list => aniList.change(list, 1, { progress: 15 }), "here"],
+            ["nothing", () => undefined, "here"]
+        ]
+        const cases = LAST_SYNC.flatMap(([last, there, row]) =>
+            THERE.flatMap(([what, change, stays]) =>
+                (["paused", "dropped"] as const).map(put => ({ last, there, row, what, change, stays, put }))
+            )
+        )
+        it.each(cases)("$put here, $what there, the last sync $last", async ({ there, row, change, stays, put }) => {
+            const { background, list, nextSync } = await given(BOTH, [row], [[1, ...there]])
+            await background.runAniListSync()
+            expect(list.get(1)).toMatchObject({ progress: 11, status: "CURRENT" })
+            pass(HOUR)
+            await background.ask("library:status", { mangaId: ID, status: put })
+            pass(HOUR)
+            change(list)
+
+            for (let i = 0; i < 3; i++) {
+                await nextSync()
+                const { readingStatus } = (await background.db.manga.get(ID))!
+                expect({ here: readingStatus, there: list.get(1)?.status }, `sync ${i + 1} after it`).toEqual(
+                    stays === "there" ? { here: undefined, there: "CURRENT" } : { here: put, there: put.toUpperCase() }
+                )
+            }
+        })
+    })
 
     // An entry has one time for all that is in it, and every number sent there moves it. None of these may be taken for
     // a status the reader chose there after what they did here.

@@ -327,6 +327,11 @@ const numberHere = (manga: LibraryManga): number => Math.floor(manga.lastReadCha
 // What an entry also has when nobody chose a status for it.
 const isUnchosen = (status: string): boolean => status === "CURRENT" || status === "PLANNING"
 
+// The entry has the status the last sync saw and was changed since, but nothing else in it is different: the status was
+// set to another one and back. With another score, number or note it cannot be told, and is taken for that change alone.
+const isSetBack = (entry: EntryOnAniList, { status, look }: StatusThere): boolean =>
+    Boolean(look && entry?.look && entry.status === status && look.rest === entry.look.rest && look.at < entry.look.at)
+
 // Since when an entry has the status it has. AniList only tells when anything in it changed, and every number that is
 // sent there, by any device, is a change. So a status is as old as when it was first seen, and one seen for the first
 // time as old as the entry, unless nobody chose it and the entry has the number of here, from after it was read here:
@@ -371,14 +376,16 @@ type StatusDecision = StatusSyncDecision & {
     leaves?: StatusThere | undefined
 }
 
-// Which side's status goes over: with both directions on, the more recently changed one (last-writer). `before` is
+// Which side's status goes over: with both directions on, the more recently changed one (last-writer). `lastSeen` is
 // what the last sync saw or left on AniList.
 function decideStatus(
     manga: LibraryManga,
     entry: EntryOnAniList,
     config: AniListConfig,
-    before: StatusThere | undefined
+    lastSeen: StatusThere | undefined
 ): StatusDecision {
+    // Which status it had in between is not known, only that this one was chosen again after it.
+    const before = lastSeen && isSetBack(entry, lastSeen) ? { ...lastSeen, status: "" } : lastSeen
     const { kind, setAt, explicit, at } = statusHere(manga)
     const status = entry?.status
     const since = status ? statusSince(manga, entry, status, before, config) : 0
@@ -436,6 +443,7 @@ async function asSeries(manga: LibraryManga, anilistId: number, config: AniListC
     const readingStatus = last.explicit ? last.kind : undefined
     return { ...manga, readingStatus, readingStatusUpdatedAt: last.at } as LibraryManga
 }
+
 // Takes over the status the reader set on AniList, with the time it has there: it is no change made here, and loses
 // to a later one on any side. Only a status that replaces a later one here, as AniList's always does with push off, is
 // stamped with the time the round began, so a change the reader makes here while it runs is newer and is kept.
@@ -571,11 +579,12 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
     const progressHere = numberHere(manga)
     const progress = read && (progressThere === undefined || progressHere > progressThere) ? [progressHere] : []
     const adds = !read && !onList && config.syncMembership
+    let look = entry?.look
     if (decision?.action === "push") {
-        await saveMediaStatus(token, anilistId, decision.status, ...progress)
+        look = await saveMediaStatus(token, anilistId, decision.status, ...progress)
         result.statusPushed++
     } else if (progress[0] !== undefined) {
-        await saveViewerProgress(token, anilistId, progress[0])
+        look = await saveViewerProgress(token, anilistId, progress[0])
     } else if (adds) {
         // Unread library title: add as PLANNING only when not already on the list, so an existing
         // CURRENT/COMPLETED status is never clobbered.
@@ -583,7 +592,7 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
     }
     if (progress.length > 0) result.pushed++
     if (adds) result.added++
-    return { ...done, onList: anilistId, status: decision?.leaves }
+    return { ...done, onList: anilistId, status: decision?.leaves && { ...decision.leaves, look } }
 }
 
 // AniList allows ~90 requests/min, and a title mostly takes two: what is there, and the change.
