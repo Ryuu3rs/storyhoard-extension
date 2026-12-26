@@ -30,7 +30,7 @@ const { _resetProtectedStoreForTests, getProtected, setProtected } = await impor
 const { db } = await import("../../core/db/database")
 const { applyUpdateCheckResult, promoteDetectedManga, setMangaNote } = await import("../../core/repositories/library")
 const { setChapterNumbers } = await import("../../core/repositories/titles")
-const { exportDatabase } = await import("../../core/repositories/backups")
+const { createBackup, exportDatabase } = await import("../../core/repositories/backups")
 const { getTombstones, recordTombstone } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
@@ -277,6 +277,20 @@ const checkFindsChapter = (device: Device, mangaId: string, n: number) =>
             previousLatestChapterId: undefined,
             previousLatestChapterNumber: n - 1
         })
+    })
+
+const fileWith = async (device: Device, ...titles: LibraryManga[]) => {
+    const file = await on(device, exportDatabase)
+    return { ...file, data: { ...file.data, manga: titles } }
+}
+const importFile = (device: Device, envelope: unknown) =>
+    on(device, () => (tick(), send(dataSyncSettingsHandlers, { type: "data:import", envelope, resolutions: {} })))
+// Restores the last restore point made for that reason.
+const goBack = (device: Device, reason: "auto" | "pre-import") =>
+    on(device, async () => {
+        tick()
+        const point = (await db.backups.toArray()).filter(backup => backup.reason === reason).at(-1)!
+        await send(dataSyncSettingsHandlers, { type: "data:backup:restore", id: point.id })
     })
 
 // A title added from the catalog, on no site yet, and the same title on one.
@@ -623,20 +637,18 @@ describe("a detected title moves under its site", () => {
         ["old\n\nmore", "old"],
         ["old", ""]
     ] as const
+    const idOn = (device: Device) =>
+        [HARBOR, HARBOR_DETECTED].find(id => titlesOf(device).some(row => row.id === id)) ?? "gone"
     const writeNote = (device: Device, text: string) =>
-        on(device, () => {
-            tick()
-            const mangaId = [HARBOR, HARBOR_DETECTED].find(id => titlesOf(device).some(row => row.id === id))
-            return send(libraryHandlers, { type: "library:note", mangaId, note: text })
-        })
+        on(device, () => (tick(), send(libraryHandlers, { type: "library:note", mangaId: idOn(device), note: text })))
     const withNote = async (before: string | undefined) =>
         (await sharing(["A", "B"], title("y"), {
             ...harbor(DETECTED, 3),
             ...(before ? { notes: before } : {})
         })) as [Device, Device]
-    const endsWithNote = (devices: Device[], text: string) =>
+    const endsWithNote = (devices: Device[], text: string, id = HARBOR) =>
         ends(
-            everywhere(HARBOR, "notes", ...devices).map(value => value || null),
+            everywhere(id, "notes", ...devices).map(value => value || null),
             text || null
         )
     const orders = noteChanges.flatMap((_, i) => [i, i + 5, i + 10, i + 15])
@@ -785,6 +797,94 @@ describe("a detected title moves under its site", () => {
             return endsWithNote([b, mover], "")
         }
     )
+
+    // The note A's restore point holds, whether the account had it by then, and the last one, written since.
+    const sinceThePoint = [
+        ["", false, "last"],
+        ["first", false, "last"],
+        ["first", true, "last"],
+        ["first", true, ""]
+    ] as const
+    scenario(
+        "a note from after a restore point stands when A goes back to that point, whoever adds the site then",
+        async (random, seed) => {
+            const [earlier, sent, last] = sinceThePoint[seed % 4]!
+            const [a, b] = await withNote(undefined)
+            if (earlier) await writeNote(a, earlier)
+            if (sent) await syncTimes(1, a, b)
+            const reason = random() < 0.5 ? "auto" : "pre-import"
+            if (reason === "auto") await on(a, () => createBackup(reason))
+            else await importFile(a, await fileWith(a, title("imported")))
+            if (earlier) await writeNote(a, "second")
+            await syncTimes(1, a, b)
+            const writer = random() < 0.5 ? a : b
+            await writeNote(writer, last)
+            await sync(writer)
+            if (random() < 0.7) await syncTimes(1, a, b)
+
+            const adders = random() < 0.2 ? [] : random() < 0.25 ? [a] : [a, b]
+            const siteAdded = new Set<Device>()
+            const adds = (device: Device) => async () => {
+                if (!adders.includes(device) || siteAdded.has(device)) return
+                await addSite(device)
+                siteAdded.add(device)
+            }
+            const syncs = (device: Device) => (siteAdded.has(device) ? withSiteAdded(() => sync(device)) : sync(device))
+            if (random() < 0.3) await adds(b)()
+            if (random() < 0.5) await syncs(b)
+            await goBack(a, reason)
+            const rates = async () => (random() < 0.3 ? await rate(a, idOn(a), 4) : undefined)
+            for (const act of shuffled([rates, adds(a), adds(b)], random)) await act()
+            for (const device of shuffled([a, b], random)) await syncs(device)
+            for (const device of [a, b, a, b]) await syncs(device)
+            return endsWithNote([a, b], last, adders.length > 0 ? HARBOR : HARBOR_DETECTED)
+        },
+        { orders: Array.from({ length: 24 }, (_, i) => i) }
+    )
+
+    // What A writes before the point and after it, and once it went back to it. The account knows only "old".
+    const writtenOnA = [
+        ["mine", "", undefined, "mine"],
+        [undefined, "second", "", ""],
+        [undefined, "second", "mine", "mine"],
+        ["mine", "second", "old", "old"]
+    ] as const
+    scenario(
+        "a note only A has stands when A goes back to its restore point, whoever adds the site then",
+        async (random, seed) => {
+            const [before, after, then, text] = writtenOnA[seed % 4]!
+            const [a, b] = await withNote("old")
+            const syncs = (device: Device) => withSiteAdded(() => sync(device))
+            if (before !== undefined) await writeNote(a, before)
+            await on(a, () => createBackup("auto"))
+            await writeNote(a, after)
+            if (before === undefined && random() < 0.5) await syncTimes(1, a, b)
+            await goBack(a, "auto")
+            const writes = async () => (then === undefined ? undefined : await writeNote(a, then))
+            for (const act of shuffled([writes, () => addSite(a)], random)) await act()
+            if (random() < 0.6) await addSite(b)
+            for (const device of [a, b, a, b]) await syncs(device)
+            return endsWithNote([a, b], text)
+        },
+        { orders: Array.from({ length: 16 }, (_, i) => i) }
+    )
+
+    scenario("what an import adds to a note stays when A adds the site before its next sync", async random => {
+        const [a, b] = await withNote("old")
+        if (random() < 0.5) {
+            await writeNote(a, "older")
+            await writeNote(a, "old")
+            await syncTimes(1, a, b)
+        }
+        const held = titlesOf(a).find(({ id }) => id === HARBOR_DETECTED)!
+        await importFile(a, await fileWith(a, { ...held, notes: "from the file" }))
+        const adders = shuffled(random() < 0.5 ? [a, b] : [a], random)
+        for (const device of adders) await addSite(device)
+        for (const device of [a, b, a, b]) {
+            await (adders.includes(device) ? withSiteAdded(() => sync(device)) : sync(device))
+        }
+        return endsWithNote([a, b], "old\n\nfrom the file")
+    })
 
     const movedOnA = async (random: () => number, onB: (b: Device) => Promise<unknown>, when: "before" | "after") => {
         const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 9))) as [Device, Device]
@@ -1217,21 +1317,10 @@ describe("one value changed on both devices", () => {
 })
 
 describe("a library file imported on A", () => {
-    const fileWith = async (device: Device, ...titles: LibraryManga[]) => {
-        const file = await on(device, exportDatabase)
-        return { ...file, data: { ...file.data, manga: titles } }
-    }
-    const importFile = (device: Device, envelope: unknown) =>
-        on(device, () => (tick(), send(dataSyncSettingsHandlers, { type: "data:import", envelope, resolutions: {} })))
     // One the undo takes out here comes back from the account as long as WEEB-104 is open.
     const withoutUntouched = (...devices: Device[]) =>
         titlesEverywhere(...devices).map(ids => ids.filter(id => id !== "untouched"))
-    const undoImport = (device: Device) =>
-        on(device, async () => {
-            tick()
-            const point = (await db.backups.toArray()).filter(({ reason }) => reason === "pre-import").at(-1)!
-            await send(dataSyncSettingsHandlers, { type: "data:backup:restore", id: point.id })
-        })
+    const undoImport = (device: Device) => goBack(device, "pre-import")
 
     scenario("keeps a rating that was not sent yet", async random => {
         const [a, b] = (await sharing(["A", "B"], title("x", { rating: 2 }), title("y"))) as [Device, Device]

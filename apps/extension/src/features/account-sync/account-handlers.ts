@@ -81,6 +81,7 @@ import {
     MERGED_FIELDS,
     mergePulled,
     noteAfterMove,
+    ownNote,
     same,
     type MergedField,
     type SyncValues
@@ -398,7 +399,7 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
     const shown = { ...values, ...(item.sourceId ? { accountSourceId: item.sourceId } : {}) } as SyncShadow
     let notes = values.notes ?? null
     const changed = await mergeSyncedManga(there.id, withEarlierNotes(shown, was), local => {
-        notes = noteAfterMove(local.notes, was, values.notes)
+        notes = noteAfterMove(ownNote(local.notes, was), was, values.notes)
         if (same(notes, local.notes)) return {}
         return { notes: notes ?? undefined }
     })
@@ -484,7 +485,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     const movedFrom = Object.entries(await getTombstoneMoves()).flatMap(([from, to]) =>
         to === item.clientId && placed < (parkedAt[from] ?? 0) ? from : []
     )
-    const was = (await db.syncShadow.bulkGet(movedFrom)).find(earlier => earlier?.notes)
+    const was = (await db.syncShadow.bulkGet(movedFrom)).find(earlier => earlier?.notes || earlier?.earlierNotes)
     // A device that moved the title before it had pulled its last note sends the one from before that, or none (null),
     // which is no edit. One cleared there comes as "".
     const theirs = item.notes ?? null
@@ -492,9 +493,10 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing()): Promi
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = withEarlierNotes({ ...values } as SyncShadow, stored)
     return mergeSyncedManga(item.clientId, saved, local => {
-        const mine = toSyncItem(local)
+        const mine = { ...toSyncItem(local), notes: ownNote(local.notes, held ?? was) }
         const fromFile = !!local.notes && local.notes === local.fileNote
         const { changes } = mergePulled(mine, held, values, local.updatedAt, { fromFile, before })
+        if (!("notes" in changes) && !same(mine.notes, local.notes)) changes.notes = mine.notes
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
         // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
         // shadow keeps the account's address while a local one is pending and this device's otherwise, which
@@ -612,6 +614,9 @@ function withoutFlags(row: SyncItem): SyncValues {
     return values
 }
 
+// What a rewrite of the library answers. Only a restore says how many titles `stayed`.
+type Rewritten = { undone: readonly string[]; placed: readonly string[]; stayed?: number }
+
 // A restore, import or backup pull rewrites rows without the account seeing it, so the copy of what the
 // account showed no longer tells local edits apart. The next sync pulls everything again and the newer
 // value wins, as on a first sync, instead of every restored value going out as a fresh edit. A field the rewrite left as
@@ -620,9 +625,7 @@ function withoutFlags(row: SyncItem): SyncValues {
 // before it has pulled. `rewrite` runs inside this, so no sync write falls between it and the reset, and only once the
 // next sync is sure to start over, so a write that fails later leaves nothing to be sent as an edit. It must not wait
 // on the network, and a throw from it means it wrote nothing, so the baseline is put back as it was.
-export function resetSyncBaseline<T extends { undone: readonly string[]; placed: readonly string[] }>(
-    rewrite: (account: AccountSide) => Promise<T>
-): Promise<T> {
+export function resetSyncBaseline<T extends Rewritten>(rewrite: (account: AccountSide) => Promise<T>): Promise<T> {
     return changeAccount(async () => {
         const { shadowReady, pullCursor } = await getAccountProfile()
         const shadows = await readSyncShadows()
@@ -649,7 +652,18 @@ export function resetSyncBaseline<T extends { undone: readonly string[]; placed:
             if (!was || !is || !shadow || shadow.gone) return {}
             const told = shadow.outdated === "rewritten" ? (shadow.intact ?? []) : MERGED_FIELDS
             const relinked = shadow.relinked || shadow.outdated === "relinked" || (!shadowReady && !shadow.outdated)
-            return { intact: told.filter(field => same(was[field], is[field])), ...(relinked ? { relinked } : {}) }
+            let { restoredNote } = shadow
+            if (!same(was.notes, is.notes)) {
+                // Only an older note than the account's: what an import writes is the reader's choice, and so is a note
+                // from before the restore point that was not sent yet.
+                const isOlder = rewritten.stayed !== undefined && is.clientUpdatedAt <= (shadow.clientUpdatedAt ?? 0)
+                restoredNote = isOlder && (shadow.notes || shadow.earlierNotes) ? orNull(is.notes) : undefined
+            }
+            return {
+                intact: told.filter(field => same(was[field], is[field])),
+                ...(relinked ? { relinked } : {}),
+                ...(restoredNote !== undefined ? { restoredNote } : {})
+            }
         })
         // The account may have taken the removal of a title being added again, and the rewritten row no longer says it
         // was placed here after it. Saying so now lets the next sync add it again instead of removing it here.
@@ -1036,7 +1050,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             // A device that has yet to move this title takes no note (null) for one never seen, so a note cleared here
             // goes as "".
             const lastShown = shadow ?? shadows.get(movedFrom.get(manga.id) ?? "")
-            if (row?.notes === null && (lastShown?.notes || lastShown?.earlierNotes)) row = { ...row, notes: "" }
+            if (row?.notes === null && (lastShown?.notes || lastShown?.earlierNotes) && !ownNote(null, lastShown)) {
+                row = { ...row, notes: "" }
+            }
             if (row) rows.push(row)
             if (row || held?.sent) {
                 const known = shadow ?? { clientId: manga.id, outdated: "rewritten" as const }

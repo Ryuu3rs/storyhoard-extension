@@ -235,13 +235,19 @@ export type PullMerge = {
 // "relinked" when the link is new, so the title may be gone from the account; "rewritten" when the library here was
 // replaced since (a restore or import), or the title has only been sent, so the values no longer say what was
 // changed here, only what the account held. They still do for the `intact` fields, which the rewrite left as they were.
-// `relinked` when the link is new as well.
+// `relinked` when the link is new as well. `restoredNote` is the note a restore put back in place of a later one.
 export type KnownAccount = SyncValues & {
     sent?: SyncValues
     outdated?: "relinked" | "rewritten"
     intact?: readonly MergedField[]
     relinked?: true
+    restoredNote?: string | null
 }
+
+// The note here as the reader left it. One a restore put back is no change of theirs until they write in it, so it
+// counts as the one the account last showed.
+export const ownNote = (notes: string | null | undefined, known: KnownAccount | undefined): string | null =>
+    (known?.restoredNote !== undefined && same(notes, known.restoredNote) ? known.notes : notes) ?? null
 
 // Whether the account shows what a push of this device held whose answer never came.
 const wasSent = (known: KnownAccount | undefined, field: MergedField, value: unknown): boolean =>

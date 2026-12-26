@@ -615,7 +615,7 @@ type ImportResult = {
     undone: string[]
     // The titles put back here for good, which no longer count as moved to another id.
     placed: string[]
-    // How many titles an undone import left here that are not in its restore point.
+    // How many titles an undone import left here that are not in its restore point. Only a restore answers it.
     stayed?: number
 }
 

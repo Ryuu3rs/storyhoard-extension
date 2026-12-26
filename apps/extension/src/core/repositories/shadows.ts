@@ -59,7 +59,7 @@ export async function outdateSyncShadows(since: NonNullable<KnownAccount["outdat
     await markShadows(since, true)
 }
 
-type StillTold = Pick<KnownAccount, "intact" | "relinked">
+type StillTold = Pick<KnownAccount, "intact" | "relinked" | "restoredNote">
 
 // The same after a restore or import wrote the library: a title it put back is the copy the account showed. `told`
 // answers what the shadow of a title still tells.
@@ -77,7 +77,7 @@ async function markShadows(
         if (addedSince) await db.syncShadow.filter(shadow => Boolean(shadow.gone) && here.has(shadow.clientId)).delete()
         await db.syncShadow.toCollection().modify(shadow => {
             if (since === "rewritten") {
-                for (const field of ["sent", "intact", "relinked"] as const) delete shadow[field]
+                for (const field of ["sent", "intact", "relinked", "restoredNote"] as const) delete shadow[field]
                 Object.assign(shadow, told?.(shadow.clientId))
             }
             if (shadow.outdated !== "rewritten") shadow.outdated = since
