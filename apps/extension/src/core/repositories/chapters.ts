@@ -1637,7 +1637,9 @@ export async function trackExternalChapter(input: {
                 !isOtherPart(c, url) &&
                 !isWholeBesidePart(c, { url, sortKey: number }, stored)
         )
-        const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
+        // An earlier visit to this page may be filed under the id the title had before it moved.
+        const visit = stored.find(c => c.url === url && c.id.endsWith(`:ext:${chapterKey}`))
+        const chapterId = listed.length === 1 ? listed[0]!.id : (visit?.id ?? `${manga.id}:ext:${chapterKey}`)
         if (listed.length !== 1) {
             const row: ChapterRecord = {
                 id: chapterId,

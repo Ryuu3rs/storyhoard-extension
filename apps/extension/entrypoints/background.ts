@@ -10,7 +10,7 @@
 // subsequent sibling import, so import declaration order is what matters.
 import "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
-import { parseRuntimeRequest, type RuntimeRequest, type RuntimeResponse } from "../src/runtime"
+import { parseRuntimeRequest, type RuntimeResponse } from "../src/runtime"
 import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
@@ -83,7 +83,7 @@ import {
     whileBusy,
     type RanVersion
 } from "../src/features/self-update"
-import { handlers } from "../src/background/dispatch"
+import { answerRequest } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
 import { closeLeftoverInternalTabs, hiddenTabOpen } from "../src/features/sources/tab-fetch"
@@ -122,10 +122,8 @@ function answerMessage(message: unknown, sender: HandlerContext["sender"]): Prom
             // any handler decides whether a page or a library row belongs to a known source. The gate
             // never rejects and opens after a timeout, so a failed or stuck registration still answers.
             await userSourcesReady()
-            const handler = handlers[request.type]
-            const ctx: HandlerContext = { sender }
             const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
-            const run = () => (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+            const run = () => answerRequest(request, { sender })
             // "Update now" waits for every other request, so it must not wait for itself.
             const data = await (request.type === "extension-update:install" ? run() : whileBusy(run))
             if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)

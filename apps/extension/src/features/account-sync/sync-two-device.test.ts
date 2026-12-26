@@ -1923,7 +1923,7 @@ describe("a site added on one device with its chapters open in other tabs", () =
             await staysGone(a, ["y"])
         })
 
-        it("applies removals and other changes in the order the account sent them", async () => {
+        it("applies removals after the other changes, in the order the account sent them", async () => {
             const [a, b] = await startWith(...books(3).map(slug => siteTitle(SITE, slug, 1)), title("y"), title("z"))
             for (const step of [
                 () => removeHere(id("book-0")),
@@ -1945,7 +1945,7 @@ describe("a site added on one device with its chapters open in other tabs", () =
             })
             await sync(a)
             set.mockRestore()
-            expect(seen).toEqual(["book-0 book-1 book-2 y z", "book-1 book-2 y4 z", "book-2 y4 z5"])
+            expect(seen).toEqual(["book-0 book-1 book-2 y4 z5", "book-1 book-2 y4 z5", "book-2 y4 z5"])
             await staysGone(a, ["y", "z"])
         })
 

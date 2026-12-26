@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { SyncItem } from "./account"
-import { buildPatch, dirtyFields, joinNotes, laterCopyValues, mergePulled } from "./sync-merge"
+import { buildPatch, dirtyFields, joinNotes, laterCopyValues, mergePulled, movedCopyValues } from "./sync-merge"
 
 describe("laterCopyValues", () => {
     const here = { rating: 2, notes: "mine", nsfw: false, readingStatus: "reading" as const }
@@ -635,5 +635,87 @@ describe("the read chapter's link", () => {
                 expect([here.lastReadChapterNumber, here.lastReadChapterUrl]).toEqual([9, "https://b.test/9"])
             }
         })
+    })
+})
+
+describe("movedCopyValues", () => {
+    const known = { rating: 2, notes: "first", clientUpdatedAt: 1000 }
+    const moved = (values: object, at = 1000, seen: object | undefined = known) => ({
+        values,
+        known: seen,
+        updatedAt: at,
+        fromFile: false
+    })
+    const here = (values: object, shown: object | undefined = values, at = 5000) => ({
+        values,
+        shown: shown && { ...shown, clientUpdatedAt: at },
+        updatedAt: at
+    })
+    const fold = (from: ReturnType<typeof moved>, to: ReturnType<typeof here>, nowhere = false) =>
+        movedCopyValues(from, to, { nowhere })
+
+    it("lets go of what the account knew of the old copy already", () => {
+        const now = { rating: 5, notes: "changed since" }
+        expect(fold(moved({ rating: 2, notes: "first" }), here(now))).toMatchObject(now)
+    })
+
+    it("takes an edit of the old copy that the account has not seen and is later", () => {
+        const now = { rating: 5, notes: "first" }
+        const values = { rating: 3, notes: "first" }
+        expect(fold(moved(values, 9000), here(now))).toMatchObject({ rating: 3, notes: "first" })
+    })
+
+    it("keeps an edit of the title there that is on its way to the account", () => {
+        const values = { rating: 3, notes: "first" }
+        expect(fold(moved(values, 9000), here({ rating: 1, notes: "first" }, { rating: 5 }))).toMatchObject({
+            rating: 1
+        })
+    })
+
+    it("joins two notes the account never saw, whole and once, up to its limit", () => {
+        const notes = (one: string, other: string) =>
+            fold(moved({ notes: one }, 9000, undefined), here({ notes: other }, {})).notes
+        expect(notes("b", "a")).toBe("a\n\nb")
+        expect(notes("a", "b")).toBe("a\n\nb")
+        expect(notes("line one\n\nline two", "line two")).toBe("line one\n\nline two")
+        expect(notes("x".repeat(3000), "y".repeat(3000))).toBe("y".repeat(3000))
+    })
+
+    it("keeps both notes when each copy changed the one the account knew, but not the old one a file put back", () => {
+        expect(fold(moved({ notes: "b" }), here({ notes: "a" })).notes).toBe("a\n\nb")
+        expect(fold({ ...moved({ notes: "older" }, 500), fromFile: true }, here({ notes: "a" })).notes).toBe("a")
+    })
+
+    it("keeps the tags of both copies, but none that was taken off either since the account showed them", () => {
+        const tags = (mine: string[], theirs: string[] | undefined, seen: object | undefined) =>
+            fold(moved({ categories: mine }, 9000, seen), here(theirs ? { categories: theirs } : {})).categories
+        expect(tags(["weekly"], ["shelf"], undefined)).toEqual(["shelf", "weekly"])
+        expect(tags([], ["shelf"], undefined)).toEqual(["shelf"])
+        const seen = { categories: ["one", "two"], clientUpdatedAt: 1000 }
+        expect(tags(["one", "two"], ["two", "new"], seen)).toEqual(["two", "new"])
+        expect(tags(["one", "two", "mine"], ["two"], seen)).toEqual(["two", "mine"])
+        expect(tags(["one", "two"], undefined, seen)).toBeNull()
+        expect(tags(["one"], ["two"], seen)).toBeNull()
+    })
+
+    it("does not know which tags changed on a copy that a library file or restore point replaced", () => {
+        const seen = { categories: ["one"], outdated: "rewritten" as const, clientUpdatedAt: 1000 }
+        const tags = (at: number, known: object) =>
+            fold(moved({ categories: ["old"] }, at, known), here({ categories: ["one", "new"] })).categories
+        expect(tags(500, seen)).toEqual(["one", "new"])
+        expect(tags(9000, seen)).toEqual(["one", "new", "old"])
+        expect(tags(500, { ...seen, intact: ["categories"] })).toEqual(["new", "old"])
+    })
+
+    it("reads a value a stored title leaves out as one it does not have", () => {
+        const now = fold(moved({ rating: 2, onHold: true }, 1000, { ...known, onHold: true }), here({}))
+        expect(now).toMatchObject({ rating: null, onHold: null })
+    })
+
+    it("does not take manual tracking from a title without a site", () => {
+        const values = { manualTracking: true }
+        const there = here({ manualTracking: null })
+        expect(fold(moved(values, 9000, undefined), there, true).manualTracking).toBeNull()
+        expect(fold(moved(values, 9000, undefined), there).manualTracking).toBe(true)
     })
 })

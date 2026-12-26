@@ -2,8 +2,10 @@ import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
+import { detectedSourceIdFor } from "../../core/chapter-urls"
+import { movesOf } from "../../core/repositories/backups"
 import { setTimesBack } from "../../core/repositories/shadows"
-import type { LibraryManga } from "../../core/db/database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 import { same } from "./sync-merge"
 
@@ -283,6 +285,44 @@ export async function getTombstoneMoves(): Promise<Record<string, string>> {
 export async function getMovedTitles(): Promise<Record<string, string>> {
     const raw = (await browser.storage.local.get(MOVED_TITLES_KEY))[MOVED_TITLES_KEY]
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
+}
+
+// Titles the account shows under another id now. Noted before they move here, so one stopped in between is known.
+export async function noteMovedTitles(moves: readonly (readonly [mangaId: string, to: string])[]): Promise<void> {
+    if (moves.length === 0) return
+    await withTombstoneLock(async () => {
+        await browser.storage.local.set({ [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), moves) })
+    })
+}
+
+// The ids that titles have now, by the ones they had. A page or a reader keeps the one a title had when it was opened.
+// `sameSeries` leaves out the copies that went into another title: only a detected one that is under its site now counts.
+export async function movedIds(
+    mangaIds: readonly string[],
+    { sameSeries = false }: { sameSeries?: boolean } = {}
+): Promise<Map<string, string>> {
+    const now = new Map<string, string>()
+    if (mangaIds.length === 0) return now
+    const here = await db.manga.bulkGet([...mangaIds])
+    const gone = mangaIds.filter((_, i) => !here[i])
+    if (gone.length === 0) return now
+    const moved = await getMovedTitles()
+    for (const id of gone) {
+        const title = (await db.manga.bulkGet([...movesOf(id, moved)])).find(row => row !== undefined)
+        if (title && (!sameSeries || detectedIdOf(title) === id)) now.set(id, title.id)
+    }
+    return now
+}
+
+// The source a title's site has, or would have, on a device that only detected it.
+export function detectedSiteOf({ mangaUrl }: LibraryManga): string | undefined {
+    return mangaUrl && URL.canParse(mangaUrl) ? detectedSourceIdFor(new URL(mangaUrl).hostname) : undefined
+}
+
+// The id a title of an added site had, or would have, on a device that only detected its site.
+export function detectedIdOf(title: LibraryManga): string | undefined {
+    const site = detectedSiteOf(title)
+    return site && `${site}:manga:${title.sourceMangaId}`
 }
 
 // A title removed without a move counts as moved no longer. When the list is full the removed ones go first.

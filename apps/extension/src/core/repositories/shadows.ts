@@ -27,6 +27,17 @@ export function withEarlierNotes(shadow: SyncShadow, was: SyncShadow | undefined
     return earlierNotes.length > 0 ? { ...shadow, earlierNotes } : shadow
 }
 
+// The note that a title under a new id is told apart from, `was` being what the account last showed under the old one.
+// A device that moved the title before it had pulled its last note sends the one from before that, or none (null), which
+// is no edit. One cleared there comes as "".
+export function noteBeforeMove(
+    was: SyncShadow | undefined,
+    theirs: string | null | undefined
+): string | null | undefined {
+    if (theirs === null || theirs === undefined) return null
+    return was?.earlierNotes?.includes(theirs) ? theirs : was?.notes
+}
+
 export function liveShadow(held: SyncShadow | undefined): SyncShadow | undefined {
     if (!held || held.outdated || held.gone) return undefined
     const { sent: _sent, ...shadow } = held
