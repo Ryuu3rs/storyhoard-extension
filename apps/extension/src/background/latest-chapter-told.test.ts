@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs"
-import { beforeAll, describe, expect, it } from "vitest"
+import { setTimeout as realTimeout } from "node:timers"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import type { ListChaptersInput } from "@amr/source-sdk"
 import { FORMS, siteOf, webOf, type ReaderSite } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { keptOf, page, SITES as RELEASED } from "../test-support/released-library"
+import { moveClockTo } from "../test-support/skip-pauses"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
 // The real background, and what the reader hears of: a chapter that comes out is told once, whatever number the title
@@ -249,6 +251,232 @@ describe("on sites of every address form", () => {
         },
         120_000
     )
+})
+
+// Its addresses hold only an id, so the numbers are in the words of the links alone.
+const idOnly = (series: string, n: number) => `https://ids.example/manga/${series}/chapter/${9475000 + n * 3}`
+const HOUR = 60 * 60_000
+
+describe("a series opened for the first time on a site the reader added", () => {
+    const FORMS_OF = {
+        "holds only an id": idOnly,
+        "says the number": (series: string, n: number) => `https://ids.example/manga/${series}/chapter-${n}`
+    }
+    type Form = keyof typeof FORMS_OF
+    type Shown = { listed: number[]; isReadable: boolean; onChapters: boolean }
+    const seriesOn = async (form: Form, shown: Shown) => {
+        const at = FORMS_OF[form]
+        const all = upTo(20)
+        const web: Web = {
+            page: url => {
+                const [, , series] = new URL(url).pathname.split("/")
+                const isNew = series === "new-moon"
+                const title = isNew ? "New Moon" : NAME
+                const links = (isNew ? shown.listed : upTo(12))
+                    .map(n => ({ href: at(series!, n), text: `Chapter ${n}` }))
+                    .reverse()
+                if (url.replace(/\/$/, "").endsWith(`/manga/${series}`))
+                    return isNew && !shown.isReadable ? undefined : { title, links }
+                if (!all.some(n => at(series!, n) === url)) return undefined
+                return { title, links: !isNew || shown.onChapters ? links : [], reader: true }
+            }
+        }
+        const worker = await startWorker(ENTRY, web)
+        await worker.visit(at("quiet-garden", 5))
+        expect(await worker.add(at("quiet-garden", 5))).toMatchObject({ ok: true })
+        const title = async () => (await titlesOf(worker)).find(title => title.sourceMangaId === "new-moon")!
+        return { worker, title, open: (n: number) => worker.visit(at("new-moon", n)) }
+    }
+    const pause = (ms: number) => new Promise<void>(done => realTimeout(done, ms))
+
+    it.each(
+        (Object.keys(FORMS_OF) as Form[]).flatMap(form =>
+            (["answers late", "cannot be read"] as const).flatMap(how =>
+                (["a check", "the list on its page"] as const).map(next => [form, how, next] as const)
+            )
+        )
+    )(
+        "its address %s and its page %s: nothing is told, and what %s finds next is told once",
+        async (form, how, next) => {
+            const shown = { listed: upTo(12), isReadable: how === "answers late", onChapters: true }
+            const { worker, title, open } = await seriesOn(form, shown)
+            const answer = globalThis.fetch
+            vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+                if (/\/new-moon\/?$/.test(String(args[0] instanceof Request ? args[0].url : args[0]))) await pause(300)
+                return answer(...args)
+            })
+            await open(5)
+            await pause(500)
+            await worker.save()
+            vi.stubGlobal("fetch", answer)
+            expect({ notices: worker.notices, latest: (await title()).latestChapterNumber }).toEqual({
+                notices: [],
+                latest: 12
+            })
+            if (form === "holds only an id") expect((await title()).latestChapterAt).toBeUndefined()
+
+            shown.isReadable = true
+            shown.listed = upTo(13)
+            moveClockTo(Date.now() + HOUR)
+            if (next === "a check") await worker.check()
+            else await open(6)
+            for (let i = 0; i < 2; i++) {
+                expect(worker.notices).toEqual([expect.stringContaining("New Moon")])
+                await worker.check()
+            }
+            expect(await title()).toMatchObject({ latestChapterNumber: 13, latestChapterAt: expect.any(Number) })
+        },
+        60_000
+    )
+
+    it.each(
+        (["a visit", "a check"] as const).flatMap(finder =>
+            [upTo(12), upTo(12).slice(7)].map(listed => [finder, listed] as const)
+        )
+    )(
+        "its list is read an hour later, by %s, and holds %j: nothing is told, and chapter 13 is told once",
+        async (finder, listed) => {
+            const shown = { listed, isReadable: false, onChapters: false }
+            const { worker, title, open } = await seriesOn("holds only an id", shown)
+            await open(5)
+            shown.isReadable = true
+            moveClockTo(Date.now() + HOUR)
+            if (finder === "a visit") await open(6)
+            else await worker.check()
+            const { latestChapterNumber, latestChapterAt } = await title()
+            expect([worker.notices, latestChapterNumber, latestChapterAt]).toEqual([[], 12, undefined])
+            shown.listed = [...listed, 13]
+            for (let i = 0; i < 2; i++) {
+                await worker.check()
+                expect(worker.notices).toEqual([expect.stringContaining("New Moon")])
+            }
+        },
+        60_000
+    )
+})
+
+describe("a chapter whose number its site puts right, at an address that holds only an id", () => {
+    type Row = { id: string; url: string; sortKey: number }
+    const at = (n: number) => idOnly("quiet-garden", n)
+    const LAST = at(20)
+    // The chapters 1 to 12, then the one that is put right, then what came out after it.
+    const siteWith = (number: number) => {
+        const site = { number, after: [] as number[], onChapters: true }
+        const web: Web = {
+            page: url => {
+                const links = [
+                    ...upTo(12).map(n => ({ href: at(n), text: `Chapter ${n}` })),
+                    { href: LAST, text: `Chapter ${site.number}` },
+                    ...site.after.map(n => ({ href: at(n + 20), text: `Chapter ${n}` }))
+                ].reverse()
+                if (/\/quiet-garden\/?$/.test(url)) return { title: NAME, links }
+                if (!links.some(link => link.href === url)) return undefined
+                return { title: NAME, links: site.onChapters ? links : [], reader: true }
+            }
+        }
+        return { site, web }
+    }
+    const stateOf = async (worker: WholeWorker) => {
+        const device = await worker.save()
+        const [title] = rowsOf<Title & { lastReadChapterNumber?: number; lastReadChapterId?: string }>(device, "manga")
+        const rows = rowsOf<Row>(device, "chapters").filter(row => row.url === LAST)
+        const progress = rowsOf<{ chapterId: string; completed: boolean }>(device, "progress")
+        const isRead = rows.some(row => progress.some(({ chapterId, completed }) => completed && chapterId === row.id))
+        return { device, title: title!, rows, isRead, read: title!.lastReadChapterNumber }
+    }
+    const followed = async (number: number) => {
+        const { site, web } = siteWith(number)
+        const worker = await startWorker(ENTRY, web)
+        await worker.visit(at(11))
+        expect(await worker.add(at(11))).toMatchObject({ ok: true })
+        site.onChapters = false
+        await worker.visit(at(11))
+        await worker.check()
+        return { site, web, worker }
+    }
+    const FINDERS: Record<string, (worker: WholeWorker) => Promise<unknown>> = {
+        "a check": worker => worker.check(),
+        "opening it": worker => worker.visit(LAST),
+        "opening another one": worker => worker.visit(at(5))
+    }
+
+    it.each(
+        Object.keys(FINDERS).flatMap(finder =>
+            [true, false].flatMap(wasRead =>
+                (
+                    [
+                        [13, 13.5],
+                        [12.5, 13],
+                        [13, 31],
+                        [13.5, 13],
+                        [14, 13]
+                    ] as const
+                ).map(([wrong, right]) => [wrong, right, finder, wasRead] as const)
+            )
+        )
+    )(
+        "%s becomes %s, found by %s, read before: %s",
+        async (wrong, right, finder, wasRead) => {
+            const { site, worker } = await followed(wrong)
+            if (wasRead) await worker.visit(LAST)
+            const before = await stateOf(worker)
+            expect([before.title.latestChapterNumber, before.read]).toEqual([wrong, wasRead ? wrong : 11])
+
+            site.number = right
+            moveClockTo(Date.now() + HOUR)
+            await FINDERS[finder]!(worker)
+            const { title, rows, isRead, read } = await stateOf(worker)
+            expect(rows).toMatchObject([{ id: title.latestChapterId, sortKey: right }])
+            expect(title).toMatchObject({ latestChapterNumber: right })
+            expect(title.latestChapterAt).toBe(before.title.latestChapterAt)
+            expect(isRead).toBe(wasRead || finder === "opening it")
+            // The chapters between 13 and 31 were not opened.
+            if (wasRead && right - wrong <= 1) expect(read).toBe(Math.max(wrong, right))
+
+            await worker.visit(LAST)
+            await worker.check()
+            const opened = await stateOf(worker)
+            expect(opened).toMatchObject({ rows: [{ sortKey: right }], isRead: true })
+            // A reading under the wrong number is never taken back, and the visit came before the list was read.
+            expect(opened.read).toBe(wasRead || finder === "opening it" ? Math.max(wrong, right) : right)
+            expect(worker.notices).toEqual([])
+
+            site.after = [Math.floor(right) + 1]
+            for (let i = 0; i < 2; i++) {
+                await worker.check()
+                expect(worker.notices).toHaveLength(1)
+            }
+            expect((await stateOf(worker)).title.latestChapterNumber).toBe(site.after[0])
+        },
+        60_000
+    )
+
+    it("shown by a chapter page first: nothing is told and no second row is kept", async () => {
+        const { site, worker } = await followed(13)
+        await worker.visit(LAST)
+        Object.assign(site, { number: 13.5, onChapters: true })
+        await worker.visit(LAST)
+        await worker.check()
+        const { title, rows, read } = await stateOf(worker)
+        expect([title.latestChapterNumber, read, rows.map(row => row.sortKey)]).toEqual([13.5, 13.5, [13.5]])
+        expect(worker.notices).toEqual([])
+    }, 60_000)
+
+    it("kept twice by an earlier version: the next check leaves one row, read, and tells nothing", async () => {
+        const { site, web, worker } = await followed(13)
+        await worker.visit(LAST)
+        const { device, rows } = await stateOf(worker)
+        site.number = 13.5
+        const second = { ...rows[0]!, id: rows[0]!.id.replace(/13$/, "13.5"), title: "Ch.13.5", sortKey: 13.5 }
+        rowsOf<Row>(device, "chapters").push(second)
+        Object.assign(rowsOf<Title>(device, "manga")[0]!, { latestChapterNumber: 13.5, latestChapterId: second.id })
+        const next = await startWorker(ENTRY, web, device)
+        await next.check()
+        const { title, rows: left, isRead, read } = await stateOf(next)
+        expect(left.map(row => row.id)).toEqual([second.id])
+        expect([title.latestChapterNumber, title.latestChapterId, read, isRead]).toEqual([13.5, second.id, 13.5, true])
+        expect(next.notices).toEqual([])
+    }, 60_000)
 })
 
 describe("a library of 0.35.3", () => {

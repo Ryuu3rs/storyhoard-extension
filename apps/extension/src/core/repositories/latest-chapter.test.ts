@@ -617,6 +617,130 @@ describe("a chapter that its site gives another number under the same id", () =>
     })
 })
 
+// The first list says what came out before the title was added, wherever the chapter it was opened at stands in it.
+describe("the first list of a title that was opened at an address without a number", () => {
+    const opened = {
+        ...at(20),
+        ...{ id: "demo:chapter:night-walker:9475020", url: `${HOST}/series/night-walker/chapter/9475020` },
+        sortKey: Number.POSITIVE_INFINITY
+    }
+    const list = (end: number) => upTo(end).map(row => (row.sortKey === 20 ? { ...row, url: opened.url } : row))
+    const ways: Record<string, (list: ChapterRecord[]) => Promise<unknown>> = {
+        "an update check": list => check(list, true),
+        "the app reading the list": list => chapters.putChapters(list, { counted: list, foldVisits: true }),
+        "a page": list => recordObservedChapters({ mangaId: ID, chapters: list })
+    }
+    it.each(
+        Object.keys(ways).flatMap(way =>
+            [undefined, 5, 60].flatMap(typed => [30, 15].map(end => [way, typed, end] as const))
+        )
+    )("%s, with %s typed, of %s chapters: only what comes out after it is news", async (way, typed, end) => {
+        await seed(plain(ID, { latestChapterId: opened.id }), [opened])
+        if (typed) await type(typed)
+        for (let i = 0; i < 2; i++) await ways[way]!(list(end))
+        expect((await row()).latestChapterAt).toBeUndefined()
+        expect((await row()).latestChapterNumber).toBe(Math.max(end, typed === 60 ? 60 : 0))
+        expect(await check(list(end), true)).toBe(false)
+        expect(await check(list(end + 1), true)).toBe(true)
+        expect(await check(list(end + 1), true)).toBe(false)
+    })
+})
+
+// The site's own list, where the row of a chapter goes by its number.
+describe("a chapter that its site gives another number at the same address", () => {
+    const page = `${HOST}/series/night-walker/chapter/9475050`
+    const last = (number: number, url = page) => ({ ...at(number), url })
+    const list = (...end: ChapterRecord[]) => [...upTo(48), ...end]
+    const read = { lastReadChapterNumber: 50, lastReadChapterId: at(50).id }
+    const start = async (more: More = {}, url = page) => {
+        await seed(held(50, { latestChapterAt: 7, ...read, ...more }), list(last(50, url)))
+        await db.progress.put({
+            ...{ chapterId: at(50).id, mangaId: ID, pageIndex: 1, pageCount: 1 },
+            ...{ completed: true, updatedAt: 500 }
+        })
+    }
+    const rowsAt = async (url = page) => (await db.chapters.toArray()).filter(row => row.url === url)
+    const ways: [string, (list: ChapterRecord[]) => Promise<boolean>][] = [
+        ["an update check", list => check(list, true)],
+        [
+            "the app reading the list",
+            async list => {
+                const onNew = vi.fn()
+                await chapters.putChapters(list, { counted: list, foldVisits: true, onNew })
+                return onNew.mock.calls.length > 0
+            }
+        ]
+    ]
+
+    describe.each(ways)("%s", (_, take) => {
+        it.each([
+            [50.5, 50.5],
+            [51, 51],
+            [60, 50],
+            [49.5, 50],
+            [49, 50]
+        ])(
+            "now %s: row, latest and reading go along, read to %s, and only the next is news",
+            async (number, readTo) => {
+                await start()
+                for (let i = 0; i < 2; i++) expect(await take(list(last(number)))).toBe(false)
+                const { id } = at(number)
+                expect(await rowsAt()).toMatchObject([{ id, sortKey: number }])
+                expect(await db.progress.toArray()).toMatchObject([{ chapterId: id, completed: true }])
+                const { latestResetAt, ...title } = await row()
+                expect(title).toMatchObject({ latestChapterNumber: number, latestChapterId: id, latestChapterAt: 7 })
+                expect(title).toMatchObject({ lastReadChapterNumber: readTo, lastReadChapterId: id })
+                expect(latestResetAt).toBeUndefined()
+                const next = Math.floor(number) + 1
+                expect(await take(list(last(number), at(next)))).toBe(true)
+                expect(await take(list(last(number), at(next)))).toBe(false)
+                expect((await row()).latestChapterNumber).toBe(next)
+            }
+        )
+
+        it("back and forth: one row, and nothing is news", async () => {
+            await start()
+            for (const number of [50.5, 50, 50.5, 49.5, 50]) {
+                expect(await take(list(last(number)))).toBe(false)
+                expect(await rowsAt()).toMatchObject([{ sortKey: number }])
+                expect((await row()).latestChapterNumber).toBe(number)
+            }
+        })
+
+        it("behind a typed number: the end of the list goes along", async () => {
+            await start()
+            await type(60)
+            expect(await take(list(last(50.5)))).toBe(false)
+            expect(await row()).toMatchObject({
+                latestChapterNumber: 60,
+                latestWas: { id: at(50.5).id, number: 50.5, left: 60 }
+            })
+            expect(await check(list(last(50.5), at(51)), true)).toBe(true)
+        })
+
+        it("after the reader set the title back: it stays there", async () => {
+            await start({ lastReadChapterNumber: 3, lastReadChapterId: at(3).id, progressResetAt: 900 })
+            await take(list(last(50.5)))
+            expect(await row()).toMatchObject({ lastReadChapterNumber: 3, lastReadChapterId: at(3).id })
+        })
+
+        it("while another chapter has the old number: that one came out, and it is news", async () => {
+            await start()
+            expect(await take(list(last(50, `${page}1`), last(50.5)))).toBe(true)
+            expect(await rowsAt()).toMatchObject([{ sortKey: 50.5 }])
+            expect(await rowsAt(`${page}1`)).toMatchObject([{ sortKey: 50 }])
+        })
+
+        it("whose address says the old number: the row keeps it", async () => {
+            const { url } = at(50)
+            await start({}, url)
+            await take(list(last(51, url)))
+            expect((await rowsAt(url)).map(row => row.sortKey)).toEqual([50, 51])
+            expect(await row()).toMatchObject(read)
+        })
+    })
+})
+
 describe("a copy whose latest chapter stands under a wrong number", () => {
     const copyOf = async (number: number, url: string) => {
         const id = `detected:reader.example.invalid:manga:night-walker`

@@ -34,7 +34,7 @@ vi.mock("../library/covers", async importOriginal => ({
     ...(await importOriginal<typeof import("../library/covers")>()),
     fetchCoverBlob: vi.fn()
 }))
-vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn(), tellOf: vi.fn() }))
 // A step run while the startup repair takes its backup, between deciding and deleting.
 const backupWindow = vi.hoisted(() => ({ during: undefined as (() => Promise<void>) | undefined }))
 vi.mock("../../core/repositories/backups", async importOriginal => {
@@ -94,8 +94,9 @@ const { aniListStatusToLocal, resolveStatusSync } = await import("../anilist/ani
 const { anilistAlarmName, configureAccountAlarm, configureAniListAlarm } = await import("../../background/alarms")
 const { detectedPageFor } = await import("../sources")
 const { chaptersFromObservedList, recordObservedChapters } = await import("../on-page/observed-chapter-list")
-const { linkMangaToUrl, putChapters, startListReading, trackExternalChapter } =
+const { linkMangaToUrl, putChapters, saveResolvedChapter, startListReading, trackExternalChapter } =
     await import("../../core/repositories/chapters")
+const { saveProgress } = await import("../../core/repositories/progress")
 const { setMangaNote } = await import("../../core/repositories/library")
 const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
@@ -2417,6 +2418,100 @@ describe("a latest chapter whose number is corrected, on two devices", () => {
         await converge(a, b)
         for (const device of [a, b]) await check(device)
         for (const title of everywhere()) expect(title).toMatchObject({ latestChapterNumber: 14 })
+        expect(told.length).toBeGreaterThan(0)
+        expect(new Set(told).size).toBe(told.length)
+        await converge(a, b)
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
+// The address holds only an id, and the site gives its newest chapter another number. Both devices have it, a read it.
+describe.each([
+    [13, 13.5],
+    [12.5, 13],
+    [13.5, 13]
+])("a newest chapter that its site lists as %s and then as %s, on two devices", (wrong, right) => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const url = `${series}/chapter/9475013`
+    const LINK = { mangaId: id, sourceId: "demo", sourceMangaId: "m" }
+    const row = (number: number, at = `${series}/chapter/${9475000 + number}`) => ({
+        ...{ id: `demo:chapter:m:${number}`, mangaId: id, sourceId: "demo" },
+        ...{ title: `Ch.${number}`, url: at, sortKey: number }
+    })
+
+    it.each(SEEDS)("both have it once and read, and only the next one is told (seed %s)", async seed => {
+        const [a, b] = await startWith(
+            title(id, {
+                ...{ sourceMangaId: "m", sourceUrl: url, mangaUrl: series, latestChapterNumber: wrong },
+                ...{ lastReadChapterNumber: 12, lastReadAt: Date.now() }
+            })
+        )
+        for (const device of [a, b])
+            await on(device, async () => {
+                await db.chapters.bulkPut([row(12), row(wrong, url)])
+                const latest = { latestChapterId: row(wrong).id, latestChapterAt: 7 }
+                await db.manga.update(id, { lastReadChapterId: row(12).id, ...latest })
+            })
+        const list = [row(12), row(right, url)]
+        const told: string[] = []
+        const check = (device: Device) =>
+            on(device, async () => {
+                tick()
+                const before = await db.manga.get(id)
+                const { advanced } = await applyUpdateCheckResult({
+                    ...{ mangaId: id, chapters: list, latest: list.at(-1), profileListed: true },
+                    previousLatestChapterId: before?.latestChapterId,
+                    previousLatestChapterNumber: before?.latestChapterNumber
+                })
+                if (advanced) told.push(device.name)
+            })
+        const open = (device: Device) =>
+            on(device, async () => {
+                tick()
+                const now = Date.now()
+                const { title, normalizedTitle, authors, status, addedAt } = (await db.manga.get(id))!
+                const opened = await saveResolvedChapter({
+                    manga: { id, title, normalizedTitle, authors, status, addedAt, updatedAt: now },
+                    chapter: { ...row(Number.POSITIVE_INFINITY, url), id: "demo:chapter:m:9475013" },
+                    sourceLink: { ...LINK, url: series, addedAt: 1, updatedAt: now }
+                })
+                if (!opened) throw new Error("the title is gone")
+                const page = { pageIndex: 0, pageCount: 1, completed: true, updatedAt: now }
+                await saveProgress({ ...page, mangaId: id, chapterId: opened.id }, url)
+            })
+        await open(a)
+        const steps = [
+            ...[() => check(a), () => check(b), () => open(b), () => sync(a), () => sync(b)],
+            ...[() => check(a), () => sync(b), () => sync(a)]
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const device of [a, b]) await check(device)
+        await converge(a, b)
+        const highest = Math.max(wrong, right)
+        for (const device of [a, b])
+            await on(device, async () => {
+                const rows = (await db.chapters.toArray()).filter(chapter => chapter.url === url)
+                expect(rows).toMatchObject([{ id: row(right).id, sortKey: right }])
+                expect(await db.progress.get(row(right).id)).toMatchObject({ completed: true })
+                const kept = await db.manga.get(id)
+                expect(kept).toMatchObject({ lastReadChapterNumber: highest, latestChapterAt: 7 })
+                if (right > wrong) expect(kept).toMatchObject({ latestChapterId: row(right).id })
+            })
+        for (const title of [a.manga[0], b.manga[0], account.rows.get(id)]) {
+            expect(title).toMatchObject({ latestChapterNumber: highest, lastReadChapterNumber: highest })
+            expect(title?.latestResetAt ?? title?.progressResetAt ?? undefined).toBeUndefined()
+        }
+        expect(told).toEqual([])
+
+        list.push(row(14))
+        for (const step of shuffle([() => check(a), () => check(b), () => sync(a), () => sync(b)], rng(seed)))
+            await step()
+        await converge(a, b)
+        for (const device of [a, b]) await check(device)
+        for (const title of [a.manga[0], b.manga[0], account.rows.get(id)])
+            expect(title).toMatchObject({ latestChapterNumber: 14 })
         expect(told.length).toBeGreaterThan(0)
         expect(new Set(told).size).toBe(told.length)
         await converge(a, b)

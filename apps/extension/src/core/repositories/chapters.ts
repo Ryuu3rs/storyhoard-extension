@@ -18,9 +18,11 @@ import {
     isNewRelease,
     isOnAnotherSite,
     isTakenAway,
+    lastListEnd,
     moveLatest,
     moveToListEnd,
-    openedUnder
+    openedUnder,
+    takeListEnd
 } from "./titles"
 import {
     isVisitRow,
@@ -416,7 +418,7 @@ export async function putChapters(
                 if (isOnAnotherSite(title, rows[0]!)) return []
                 const stored = await chaptersOf(mangaId)
                 const listed = underTheirHalves(rows, stored)
-                await dropRenumberedRows(title, stored, listed)
+                await dropRenumberedRows(title, stored, listed, foldVisits)
                 const held = await chaptersOf(mangaId)
                 await followRenumbered(mangaId, held, listed)
                 await db.chapters.bulkPut(listed)
@@ -430,11 +432,15 @@ export async function putChapters(
                 }
                 const latest = counted && latestNumberedChapter(underTheirHalves(counted, stored, rows))
                 const known = (await db.manga.get(mangaId))!
+                const isFirst = lastListEnd(title, stored) === undefined
                 if (latest && latest.sortKey > (known.latestChapterNumber ?? -1)) {
                     const wasPart = partsFiledWhole(stored, listed).some(part => part.sortKey >= latest.sortKey)
-                    const isNew = !wasPart && isNewRelease(known, latest, held)
+                    const isNew = !isFirst && !wasPart && isNewRelease(known, latest, held)
                     await db.manga.update(mangaId, moveToListEnd(known, latest, held, Date.now(), isNew))
                     if (isNew) news = title
+                } else if (latest && isFirst) {
+                    const end = { mayBeNew: false, part: listed }
+                    await db.manga.update(mangaId, takeListEnd(known, latest, held, end).patch)
                 } else if (latest && isTakenAway(known, latest))
                     await db.manga.update(mangaId, { latestWas: undefined })
                 if (latest && title.listBaselinePending)
@@ -724,14 +730,15 @@ type ReadTitle = Pick<LibraryManga, "id"> & {
 
 // Moves rows onto others with all that hangs on them. When the title was read up to such a row (its whole number, for a
 // part of that chapter, or no number), it is now read up to the other one, unless the reader or another device set the
-// title back after that reading. Must run inside a transaction over CHAPTER_TABLES.
+// title back after that reading, or it went up by more than a chapter: those in between were not opened. Must run inside
+// a transaction over CHAPTER_TABLES.
 async function moveReadRows(title: ReadTitle, moves: ReadonlyMap<ChapterRecord, ChapterRecord>): Promise<void> {
     if (moves.size === 0) return
     const progress = await db.progress.bulkGet([...moves.keys()].map(row => row.id))
     const readTo = latestNumberedChapter(
         [...moves].flatMap(([{ sortKey }, next], at) => {
             const isRead = progress[at]?.completed && progress[at].updatedAt >= (title.progressResetAt ?? 0)
-            const isPosition = sortKey === title.lastReadChapterNumber && Math.trunc(next.sortKey) === sortKey
+            const isPosition = sortKey === title.lastReadChapterNumber && next.sortKey - sortKey <= 1
             return isRead && (isPosition || !isNumberedChapter(sortKey)) ? [next] : []
         })
     )
@@ -892,16 +899,17 @@ export async function foldMisreadRows(
 // The same for every chapter a list has: a row filed for it under a misread number is that chapter, not another one
 // beside it, and so is a second row whose id only differs in the zeros of the number. A number that opens a title is only
 // misread here when the list has another chapter with it: the list has the row's own number otherwise (see
-// underTheirHalves). Runs before the list is stored, as that other chapter can have the row's id.
+// underTheirHalves). A chapter whose number the site put right goes along (see correctedIn). Runs before the list is
+// stored, as that other chapter can have the row's id.
 export async function foldMisreadList(
     title: ReadTitle,
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const listedAt = listedAtPage(listed)
+    const [listedAt, isCorrected] = [listedAtPage(listed), correctedIn(listed)]
     await moveOntoListed(title, stored, row => {
         const chapter = listedAt(row)
-        return chapter && isMisread(row, chapter) ? chapter : undefined
+        return chapter && (isMisread(row, chapter) || isCorrected(row, chapter)) ? chapter : undefined
     })
 }
 
@@ -912,6 +920,17 @@ function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) =>
 
 const isMisread = (row: ChapterRecord, chapter: ChapterRecord) =>
     oneSpelling(chapter) === oneSpelling(row) || misreadFrom(row.url, row.sortKey, chapter.sortKey) !== undefined
+
+// Whether the site's own list puts the number of a chapter right: it has the same page under another number and no other
+// chapter under the old one. The address of the page must not say the old number, as it is right then.
+function correctedIn(listed: readonly ChapterRecord[]): (row: ChapterRecord, chapter: ChapterRecord) => boolean {
+    const numbers = new Set(listed.map(chapter => chapter.sortKey))
+    return ({ url, sortKey }, chapter) =>
+        isNumberedChapter(sortKey) &&
+        isNumberedChapter(chapter.sortKey) &&
+        !numbers.has(sortKey) &&
+        Math.trunc(chapterNumberInAddress(new URL(url)) ?? -1) !== Math.trunc(sortKey)
+}
 
 // All at once, as the listed chapter a row moves onto can have the id of another row that moves.
 async function moveOntoListed(
@@ -1106,15 +1125,18 @@ async function moveChapterRows(
 //   list's label now numbers. A read visit then moves the read chapter forward to it.
 // - a part of a chapter filed under the whole number (see partsAmong), also where the address was written another
 //   way (a trailing slash, a tracking parameter), which takes the read position along when it was that whole number.
-// A relabelled numbered link keeps its first row (see recordObservedChapters). Must run inside a transaction
+// - a chapter whose number the site put right, when this is the site's own list and numbers chapters as visits do (see
+//   correctedIn).
+// A numbered link that a page relabels keeps its first row (see recordObservedChapters). Must run inside a transaction
 // over CHAPTER_TABLES.
 export async function dropRenumberedRows(
     title: ReadTitle,
     stored: readonly ChapterRecord[],
-    listed: readonly ChapterRecord[]
+    listed: readonly ChapterRecord[],
+    isSiteList: boolean | undefined = false
 ): Promise<void> {
     const listedByUrl = new Map(listed.map(chapter => [chapter.url, chapter]))
-    const [listedAt, partOf] = [listedAtPage(listed), partsAmong(listed)]
+    const [listedAt, partOf, isCorrected] = [listedAtPage(listed), partsAmong(listed), correctedIn(listed)]
     await moveOntoListed(title, stored, row => {
         const atPage = listedAt(row)
         const isNumbered = isNumberedChapter(row.sortKey)
@@ -1126,7 +1148,7 @@ export async function dropRenumberedRows(
             next.sortKey !== row.sortKey &&
             (next.title === row.title || !isNumbered || next.sortKey === part?.sortKey)
         if (isRenumbered) return next
-        return atPage && isMisread(row, atPage) ? atPage : undefined
+        return atPage && (isMisread(row, atPage) || (isSiteList && isCorrected(row, atPage))) ? atPage : undefined
     })
 }
 

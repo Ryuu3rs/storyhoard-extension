@@ -534,7 +534,7 @@ export function compareListEnd(title: LibraryManga, end: Row | undefined, held: 
           : end.id === under.id
             ? {}
             : { latestWas: { ...under, id: end.id }, sourceUrl: end.url }
-    return { under, still, from: Math.min(shown, under?.number ?? Infinity) }
+    return { under, still, from: Math.min(shown, under ? (under.number ?? -1) : Infinity) }
 }
 
 // A list ends with another chapter than before. One that can be a part of the whole (`part`) never lowers the number
@@ -559,10 +559,17 @@ export function takeListEnd(
     return { isNew, patch: { ...patch, sourceUrl: end.url, updatedAt: now } }
 }
 
-// Whether a chapter is a release the library learns of now, whatever read found it. What a title's first list holds was
-// there before.
+// The number the site's list ended with as far as the title knows. None as long as its latest is only a chapter that was
+// opened at an address without a number: the first list then holds what was there before, wherever that chapter stands
+// in it. To be asked before the list gives that chapter its number.
+export function lastListEnd(title: LibraryManga, held: readonly Row[]): number | undefined {
+    const under = listedUnder(title, held)
+    return under ? under.number : title.latestChapterNumber
+}
+
+// Whether a chapter is a release the library learns of now, whatever read found it.
 export function isNewRelease(title: LibraryManga, chapter: Row, held: readonly Row[]): boolean {
-    const end = listedUnder(title, held)?.number ?? title.latestChapterNumber
+    const end = lastListEnd(title, held)
     return (
         end !== undefined &&
         chapter.sortKey > end &&

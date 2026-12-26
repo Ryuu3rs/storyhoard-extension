@@ -18,8 +18,8 @@ import {
     type SourceAdapter,
     type SourcePageMatch
 } from "@amr/source-sdk"
-import { db, trackTitles } from "../../core/db/database"
-import { compareListEnd, isTakenAway, takeListEnd } from "../../core/repositories/titles"
+import { db, trackTitles, type LibraryManga } from "../../core/db/database"
+import { compareListEnd, isTakenAway, lastListEnd, takeListEnd } from "../../core/repositories/titles"
 import {
     CHAPTER_TABLES,
     dropRenumberedRows,
@@ -29,7 +29,7 @@ import {
 } from "../../core/repositories/chapters"
 import { chapterNumberInAddress, halfNamedBy } from "../../core/chapter-number"
 import { MAX_GAP, chapterPage, isVisitRow } from "../../core/chapter-urls"
-import { notifyNewChapters } from "../updates"
+import { tellOf } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
 
 export const MAX_OBSERVED_ITEMS = 2000
@@ -174,7 +174,7 @@ export async function recordObservedChapters(input: {
 }): Promise<{ recorded: number; advanced: boolean }> {
     if (input.chapters.length === 0) return { recorded: 0, advanced: false }
     let result = { recorded: 0, advanced: false }
-    let announce: string | undefined
+    let news: LibraryManga | undefined
     await trackTitles(
         [input.mangaId],
         () =>
@@ -209,21 +209,22 @@ export async function recordObservedChapters(input: {
                 const latest = latestNumberedChapter(chapters)
                 // Its latest may have gone along with a row that moved to a listed one just now.
                 const title = (await db.manga.get(input.mangaId)) ?? manga
-                const { under, still, from } = compareListEnd(title, latest, stored)
+                const { still, from } = compareListEnd(title, latest, stored)
                 const advanced = latest !== undefined && !still && latest.sortKey > from
                 if (advanced) {
                     // A part already held under the whole number, and the parts before it, are no new chapters.
-                    const mayBeNew = partsFiledWhole(held, chapters).every(part => latest.sortKey > part.sortKey)
+                    const mayBeNew =
+                        lastListEnd(before, held) !== undefined &&
+                        partsFiledWhole(held, chapters).every(part => latest.sortKey > part.sortKey)
                     const { isNew, patch } = takeListEnd(title, latest, stored, { mayBeNew, part: chapters })
                     await db.manga.update(input.mangaId, patch)
-                    const isFirst = title.latestChapterNumber === undefined && !under
-                    if (isNew && !isFirst) announce = manga.title
+                    if (isNew) news = title
                 } else if (latest && isTakenAway(title, latest))
                     await db.manga.update(input.mangaId, { latestWas: undefined })
                 result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }
             }),
         ["chapters"]
     )
-    if (announce !== undefined) void notifyNewChapters([announce])
+    if (news) tellOf(news)
     return result
 }

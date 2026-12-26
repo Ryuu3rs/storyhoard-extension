@@ -22,7 +22,7 @@ vi.mock("../../features/sources/sources", async importOriginal => ({
     findSource: vi.fn(),
     listChaptersForSource: vi.fn()
 }))
-vi.mock("../../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.mock("../../features/updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn(), tellOf: vi.fn() }))
 
 vi.stubGlobal("browser", fakeBrowser)
 const fetchMock = vi.fn<typeof fetch>()
