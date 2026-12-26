@@ -800,6 +800,78 @@ describe("a title removed while a chapter of it stays open", () => {
         }
     )
 
+    // The panel of a page no site reads reports its chapter, and the tab is on another page before that is recorded.
+    const report = (url: string, markRead: boolean) => {
+        let release!: () => void
+        settingsGate.wait = new Promise(resolve => (release = resolve))
+        const request = { type: "work:track-detected" as const, url, markRead }
+        const answer = readerHandlers["work:track-detected"]!(request, fromPage(SECOND_TAB, url)) as Promise<Answer>
+        settingsGate.wait = undefined
+        return { answer, release }
+    }
+    it.each(["not added", "added, on its www twin", "added since"])(
+        "stays removed when its panel reported the chapter before the tab left, the site %s",
+        async site => {
+            const url = site.includes("twin") ? SECOND_URL.replace("//", "//www.") : SECOND_URL
+            if (site.includes("twin")) {
+                await addFromFirstTab()
+                const { profile } = (await db.archProfiles.get(HOST))!
+                await putArchProfile(
+                    HOST,
+                    { ...(profile as SiteProfile), domains: [HOST], origins: [`https://${HOST}/*`] },
+                    "user"
+                )
+                await resyncStoredArchProfiles()
+            }
+            await openIn(SECOND_TAB, url)
+            if (site !== "added since") {
+                await readerHandlers["work:track-detected"]!(
+                    { type: "work:track-detected", url: url.replace("chapter-9", "chapter-8"), markRead: true },
+                    fromPage(THIRD_TAB, url)
+                )
+                expect(await siteTitles()).toHaveLength(1)
+            }
+            const { answer, release } = report(url, true)
+            if (site === "added since") {
+                await addFromFirstTab()
+                await settle()
+            }
+            const titles = await siteTitles()
+            expect(titles).toEqual([site === "not added" ? `detected:${SECOND_TITLE}` : SECOND_TITLE])
+            await openIn(SECOND_TAB, `https://${HOST}/`)
+            await remove(titles[0]!)
+            release()
+            await answer
+            await settle()
+            expect(await siteTitles()).toEqual([])
+        }
+    )
+
+    it("stays removed when its page was still to say which chapter it shows as the tab left", async () => {
+        const url = `https://${HOST}/read/other-title/en/86/3`
+        const id = `detected:${SECOND_TITLE}`
+        const mangaUrl = `https://${HOST}/read/other-title/en`
+        const site = { sourceId: `detected:${HOST}`, sourceMangaId: "other-title", sourceUrl: mangaUrl, mangaUrl }
+        const about = { title: "Other", normalizedTitle: "other", authors: [], status: "unknown" as const }
+        await db.manga.put({ id, ...site, ...about, addedAt: 1, updatedAt: 1 })
+        await openIn(SECOND_TAB, url)
+        let answerPage!: () => void
+        const page = new Promise<void>(resolve => (answerPage = resolve))
+        pageSignals.mockClear()
+        pageSignals.mockImplementationOnce(async () => {
+            await page
+            return { ...signalsOf(SECOND_URL), url, ogTitle: "Other Chapter 86", links: [] }
+        })
+        const { answer, release } = report(url, true)
+        release()
+        await vi.waitFor(() => expect(pageSignals).toHaveBeenCalled())
+        await openIn(SECOND_TAB, `https://${HOST}/`)
+        await remove(id)
+        answerPage()
+        expect(await answer).toMatchObject({ supported: true, tracked: false })
+        expect(await siteTitles()).toEqual([])
+    })
+
     it("stays removed when its visit was waiting for others to be read, and its tab was closed", async () => {
         await addFromFirstTab()
         await openIn(SECOND_TAB, `https://${HOST}/manga/other-title/chapter-8`)
