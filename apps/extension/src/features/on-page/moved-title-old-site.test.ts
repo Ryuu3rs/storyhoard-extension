@@ -398,6 +398,33 @@ describe("a title moved to a site that lacks chapters that were read", () => {
         await db.manga.update(ID, { lastReadChapterNumber: 0 })
         expect(await preview()).toEqual([newCh(6), newCh(8), newCh(10)])
     })
+    it("keeps the pages bookmarked and the copies saved of a chapter that was not read, for a site that has it", async () => {
+        const { downloadsBookmarksHandlers: handlers } =
+            await import("../data-sync/downloads-bookmarks-analytics-handlers")
+        const site = adapter({ id: "third.example", hosts: ["third.example"] })
+        const thirdCh = (n: number) => `https://third.example/manga/demo-title/chapter-${n}`
+        site.listChapters = async () => listing("third.example", thirdCh, NUMBERS) as never
+        sourceRegistry.unregister("third.example")
+        sourceRegistry.register(site)
+        await change(OLD_ID)
+        const [marked, saved] = [4, 9].map(n => `${OLD_ID}:chapter:demo-title:${n}`) as [string, string]
+        await db.progress.bulkDelete([marked, saved])
+        await db.historyEvents.where("chapterId").anyOf([marked, saved]).delete()
+        const page = { mangaId: ID, chapterId: marked, pageIndex: 2, chapterUrl: oldCh(4) }
+        await handlers["bookmark:toggle"]!(
+            { type: "bookmark:toggle", ...page, mangaTitle: "Demo Title", chapterTitle: "Chapter 4" } as never,
+            ctx
+        )
+        await db.downloads.put({ chapterId: saved, mangaId: ID, pages: [], downloadedAt: 1 } as never)
+        await change(NEW_ID)
+        expect(await steps(newCh(6))).toEqual([null, newCh(8)])
+        await change("third.example")
+        const [markedNow, savedNow] = [4, 9].map(n => `third.example:chapter:demo-title:${n}`) as [string, string]
+        const pages = await handlers["bookmark:pages"]!({ type: "bookmark:pages", chapterId: markedNow }, ctx)
+        expect(pages).toEqual([2])
+        const copy = { type: "chapter:download:get", chapterId: savedNow } as const
+        expect(await handlers["chapter:download:get"]!(copy, ctx)).toMatchObject({ mangaId: ID })
+    })
     // A title takes the id of the site it is on when that site is followed, or when its series has another name there.
     describe.each([
         ["the site is followed", `detected:${NEW_ID}`, false],

@@ -541,7 +541,7 @@ export async function saveLinkedChapters(
 // who follows it in their own language: the stored chapters in that language stand in, which also brings back down
 // a count other languages already raised. A title never seen in the language keeps the fallback, so one followed
 // only in another language still updates. A site the reader set up lists one language, so chapters left from another
-// source say nothing about its list. Neither do the few that Change source leaves, all of them read (see replaceList):
+// source say nothing about its list. Neither do the few that Change source leaves, all of them used (see replaceList):
 // chapters of another source only stand in where they are a whole list, that of a title this one was merged with.
 export async function chaptersForUpdateCheck(
     mangaId: string,
@@ -557,7 +557,8 @@ export async function chaptersForUpdateCheck(
     const isWholeList = async () => {
         const { latestChapterId, lastReadChapterNumber = -1 } = (await db.manga.get(mangaId)) ?? {}
         if (stored.some(c => c.id === latestChapterId)) return true
-        const ahead = stored.filter(c => c.sortKey > lastReadChapterNumber)
+        const marked = await markedChapters(mangaId)
+        const ahead = stored.filter(c => c.sortKey > lastReadChapterNumber && !marked.has(c.id))
         return (await db.progress.bulkGet(ahead.map(c => c.id))).includes(undefined)
     }
     const standIn = !oneLanguageSite && own.length < stored.length && (await isWholeList()) ? stored : own
@@ -793,8 +794,16 @@ async function moveReadRows(title: ReadTitle, moves: ReadonlyMap<ChapterRecord, 
     )
 }
 
+// The chapters of a title with a page the reader bookmarked or a saved copy.
+async function markedChapters(mangaId: string): Promise<Set<string>> {
+    const marks = await db.pageBookmarks.where("mangaId").equals(mangaId).toArray()
+    const saved = await db.downloads.where("mangaId").equals(mangaId).primaryKeys()
+    return new Set([...marks.map(mark => mark.chapterId), ...saved])
+}
+
 // Rows of a title that do not belong to its list (`listed`): each moves onto the listed row of the same number, in its
-// language if the site has it in several, with its progress and history, and one the list lacks goes unless it was read.
+// language if the site has it in several, with its progress and history, and one the list lacks goes unless it was read
+// or holds a bookmark or a saved copy.
 // A listed row that another title of the library has read is not one to move onto: a chapter holds one title's progress.
 // `isRead` says which count as read without progress or history of their own. Returns the rows that stay. Must run
 // inside a transaction over CHAPTER_TABLES.
@@ -819,15 +828,15 @@ export async function foldRowsOnto(
         else moves.set(row.id, target)
     }
     const progress = await db.progress.bulkGet(unlisted.map(row => row.id))
-    const read = new Set(progress.flatMap(row => row?.chapterId ?? []))
+    const used = await markedChapters(title.id)
     const events = await db.historyEvents.where("mangaId").equals(title.id).toArray()
-    for (const event of events) read.add(event.chapterId)
+    for (const row of [...progress, ...events]) if (row) used.add(row.chapterId)
     const theirs = await rowsOfOthers(
         title.id,
         unlisted.map(row => row.id)
     )
     const [stay, go] = [[], []] as [ChapterRecord[], ChapterRecord[]]
-    for (const row of unlisted) if (!theirs.has(row.id)) (read.has(row.id) || isRead(row) ? stay : go).push(row)
+    for (const row of unlisted) if (!theirs.has(row.id)) (used.has(row.id) || isRead(row) ? stay : go).push(row)
     await trackTitles(
         [title.id],
         async () => {

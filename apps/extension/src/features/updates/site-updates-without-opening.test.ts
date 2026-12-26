@@ -68,6 +68,7 @@ const { readerHandlers } = await import("../on-page/handlers")
 const { captureChapter } = await import("../on-page/capture")
 const { backfillMangaGenres, checkScheduledUpdates, checkUpdates } = await import("./handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { toggleBookmark } = await import("../../core/repositories/bookmarks")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { libraryHandlers } = await import("../library/handlers")
 const { titleCheckLine } = await import("../sources/title-check-line")
@@ -304,10 +305,10 @@ describe("a source in many languages", () => {
         expect(await latest(ID)).toBe(50)
     })
 
-    // Change source leaves chapter 10.5 of the former site, which this one lacks: it was read there.
-    it.each([true, false])(
-        "goes on with a title moved to it that was read elsewhere (finished: %s)",
-        async completed => {
+    // Change source leaves chapter 10.5 of the former site, which this one lacks: it was used there.
+    it.each(["finished", "started", "bookmarked"])(
+        "goes on with a title moved to it with a chapter that was %s elsewhere",
+        async used => {
             const OLD = "other.example:manga:lantern"
             const there = {
                 sourceId: "other.example",
@@ -337,12 +338,10 @@ describe("a source in many languages", () => {
                 completed: true,
                 updatedAt: now
             })
-            await saveProgress({
-                ...page,
-                chapterId: row("other.example", 10.5, "en").id,
-                completed,
-                updatedAt: now + 1
-            })
+            const { id: chapterId, url: page10 } = row("other.example", 10.5, "en")
+            const labels = { mangaTitle: "Lantern", chapterTitle: "Chapter 10.5", chapterUrl: page10 }
+            if (used === "bookmarked") await toggleBookmark({ mangaId: OLD, pageIndex: 1, chapterId, ...labels })
+            else await saveProgress({ ...page, chapterId, completed: used === "finished", updatedAt: now + 1 })
 
             listedTo = 30
             const target = { sourceId: MANY, sourceMangaId: "lantern", mangaUrl: `https://${MANY}/lantern` }
