@@ -3708,13 +3708,13 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
         }
         type AniListSync = (device: Device) => Promise<unknown>
 
-        async function open(was: Status) {
+        async function open(was: Status, ...more: LibraryManga[]) {
             const list = server.account("A", "reader")
             server.account("B", "reader")
             server.change(list, 7, { progress: 9, status: thereAs(was) })
             list.get(7)!.updatedAt -= 100_000
             const held = was ? { readingStatus: was, readingStatusUpdatedAt: Date.now() - 100_000_000 } : {}
-            const [a, b] = await startWith(row("t", 7, { lastReadAt: Date.now() - 200_000_000, ...held }))
+            const [a, b] = await startWith(row("t", 7, { lastReadAt: Date.now() - 200_000_000, ...held }), ...more)
             const state = () => [...[a, b].map(d => d.manga[0]!.readingStatus), list.get(7)!.status]
             // Three hours, as the alarms of both go.
             const threeHours = async (syncA: AniListSync, syncB: AniListSync) => {
@@ -3864,6 +3864,50 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
                 expect(new Set(rest.map(it => it?.toUpperCase() ?? "CURRENT")).size, `${rest}`).toBe(1)
                 for (let i = 0; i < 3; i++) expect(await threeHours(syncA, syncB)).toEqual(rest)
                 expect(server.saved.length).toBe(saved)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        // The same series from two sites, not merged: two titles on each device, one entry on AniList.
+        const TWICE: [how: string, a: AniListSync, b: AniListSync][] = [
+            ["both only send", syncing(PUSH), syncing(PUSH)],
+            ["A only takes statuses over, B only sends", syncing(PULL), syncing(PUSH)],
+            ["A does both, B only sends", syncing(BOTH), syncing(PUSH)],
+            ["both do both", syncing(BOTH), syncing(BOTH)]
+        ]
+        it.each(TWICE.flatMap(([how, syncA, syncB]) => SEEDS.map(seed => ({ how, syncA, syncB, seed }))))(
+            "a series that is here twice, whatever was set on either copy and either device ($how, seed $seed)",
+            async ({ syncA, syncB, seed }) => {
+                const random = rng(seed)
+                const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!
+                const other = row("u", 7, { sourceId: "other", lastReadAt: Date.now() - 200_000_000 })
+                const { a, b, list, threeHours } = await open(undefined, other)
+                await threeHours(syncA, syncB)
+
+                const set = (status: Status) => () =>
+                    on(pick([a, b]), () => titles.setReadingStatus(pick(["t", "u"]), status))
+                const edits = [
+                    set("paused"),
+                    set("dropped"),
+                    set(undefined),
+                    () => on(pick([a, b]), () => readHere(pick(["t", "u"]), 20))
+                ]
+                const syncs = [() => sync(a), () => sync(b), () => syncA(a), () => syncB(b)]
+                for (const step of shuffle([...edits, ...syncs, ...syncs, ...syncs], random)) {
+                    later(1 + Math.floor(random() * 60))
+                    await step()
+                }
+                for (let i = 0; i < 5; i++) await threeHours(syncA, syncB)
+
+                const statuses = () =>
+                    [a, b].map(d => ["t", "u"].map(id => d.manga.find(m => m.id === id)!.readingStatus))
+                const [rest, there, saved] = [statuses(), list.get(7)!.status, server.saved.length]
+                expect(rest[0]).toEqual(rest[1])
+                for (let i = 0; i < 3; i++) {
+                    await threeHours(syncA, syncB)
+                    expect([statuses(), list.get(7)!.status]).toEqual([rest, there])
+                }
+                expect(server.saved.length, "nothing more is sent").toBe(saved)
                 for (const device of [a, b]) await settled(device)
             }
         )
