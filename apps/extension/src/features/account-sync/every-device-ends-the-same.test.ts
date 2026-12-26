@@ -903,6 +903,44 @@ describe("a title is merged into another one, or moved onto it, on A", () => {
         return { right: ended.every(values => all(values, values[0])), ended }
     })
 
+    // The reader sets each of these on B once the title has left A, and A has it back before it syncs.
+    const setOnB = { rating: 5, notes: "from B", categories: ["one", "two"], readingStatus: "dropped" }
+    const cameBack = {
+        "merged and added again": { id: "l", leaves: (a: Device) => merge(a, "p", "l") },
+        "relinked and added again": { id: "l", leaves: (a: Device) => relink(a, "l") },
+        "merged and read again": { id: HARBOR_DETECTED, leaves: (a: Device) => merge(a, "p", HARBOR_DETECTED) }
+    }
+    for (const [how, { id, leaves }] of Object.entries(cameBack)) {
+        for (const had of ["nothing", "other values"] as const) {
+            scenario(
+                `${how}, a title that had ${had} takes what B set on it meanwhile`,
+                async random => {
+                    const before = { rating: 2, notes: "old", categories: ["one"], readingStatus: "paused" as const }
+                    const held = id === "l" ? title("l") : harbor(DETECTED, 3)
+                    const titles = [title("p"), { ...held, ...(had === "nothing" ? {} : before) }]
+                    const [a, b] = (await sharing(["A", "B"], ...titles)) as [Device, Device]
+                    const onB = (message: { type: string } & Row) =>
+                        on(b, () => (tick(), send(libraryHandlers, { ...message, mangaId: id })))
+                    await leaves(a)
+                    const steps = [
+                        () => (id === "l" ? on(a, () => (tick(), db.manga.put(title("l")))) : openHarbor(a, false, 4)),
+                        () => onB({ type: "library:rate", rating: setOnB.rating }),
+                        () => onB({ type: "library:note", note: setOnB.notes }),
+                        () => onB({ type: "library:categories", categories: setOnB.categories })
+                    ]
+                    for (const step of shuffled(steps, random)) await step()
+                    // Last, because adding a title again starts its status and progress over.
+                    await onB({ type: "library:status", status: setOnB.readingStatus })
+                    await syncTimes(1, ...shuffled([a, b], random))
+                    await syncTimes(2, a, b)
+                    const ended = Object.keys(setOnB).map(field => everywhere(id, field, a, b))
+                    return { right: Object.values(setOnB).every((value, i) => all(ended[i]!, value)), ended }
+                },
+                { orders: Array.from({ length: 16 }, (_, i) => i) }
+            )
+        }
+    }
+
     scenario("its note and one B wrote for the title both added are joined", async random => {
         const [a, b] = (await sharing(["A", "B"], title("l", { notes: "of l" }))) as [Device, Device]
         for (const device of [a, b]) {

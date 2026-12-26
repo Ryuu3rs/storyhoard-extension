@@ -1009,7 +1009,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         for (const manga of library) {
             const current = toSyncItem(manga)
             builtFrom.set(manga.id, current)
-            const held = freshReAdds.has(manga.id) ? undefined : shadows.get(manga.id)
+            // Added or read here again since its removal, it is not the title the account showed under this id, also
+            // when the account keeps that one because another device changed it.
+            const held = beingReAdded.has(manga.id) ? undefined : shadows.get(manga.id)
             const shadow = liveShadow(held)
             // Undoing a source change leaves updatedAt alone, so a whole row goes out stamped at the undo.
             const whole = {

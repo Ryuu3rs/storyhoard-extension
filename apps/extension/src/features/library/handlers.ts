@@ -134,8 +134,9 @@ async function removeFromLibraryAndAccount<T>(
         remove
     )
     // The removal already happened and is parked. A shadow left behind is harmless: settling the removal
-    // forgets it, and a re-add of the id starts fresh without it. A title folded into another keeps its own until
-    // then: the account may show it once more, and only that tells its old note from one written elsewhere.
+    // forgets it, and a title added or read again under the id is never compared with it. A title folded into
+    // another keeps its own until then: the account may show it once more, and only that tells its old note from one
+    // written elsewhere.
     if (replacedBy === undefined) {
         await forgetSyncShadows(removed).catch((error: unknown) =>
             diag.warn("account-sync", "could not forget the shadows of removed titles", { error: String(error) })
