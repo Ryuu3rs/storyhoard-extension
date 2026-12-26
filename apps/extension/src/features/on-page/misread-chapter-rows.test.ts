@@ -272,7 +272,12 @@ describe("a chapter an older release filed under a number it misread, opened aga
             url: "https://second.example/manga/demo/chapter-14"
         })
         await visitAs(14, TITLED)
-        expect((await stored()).numbers).toEqual([14])
+        // The row of the other site stays what it is: a chapter of that site.
+        const { rows } = await stored()
+        expect(rows.map(row => [row.sourceId, row.sortKey]).sort()).toEqual([
+            [DETECTED, 14],
+            ["other", 14]
+        ])
     })
 
     it("keeps a read number the reader set by hand", async () => {

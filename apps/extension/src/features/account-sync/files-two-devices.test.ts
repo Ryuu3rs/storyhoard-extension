@@ -264,9 +264,10 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
         expect(account.seq).toBe(seq)
     }
 
-    // Whether a title is left out of the checks goes with the site it is on, and each device keeps its own site.
+    // Whether a title is left out of the checks goes with the site it is on. A title on no site takes the site another
+    // device has for it, and its checks.
     it.each(Array.from({ length: 16 }, (_, i) => i + 1))(
-        "a site a file gives a title on one device stays checked there, and the other keeps its title without one (%i)",
+        "a site a file gives a title on one device is checked there, and on the other one, which had none (%i)",
         async seed => {
             await twoDevices()
             account = new FakeAccount()
@@ -294,15 +295,9 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
             for (const act of shuffled<() => Promise<unknown>>(work, seed)) await act()
             await settle(a, b)
             const both = { notes: "mine", rating: 4, categories: ["B"], readingStatus: "dropped" }
-            expect(await seen(a)).toMatchObject({
-                ...both,
-                sourceId: "old",
-                manualTracking: false,
-                link: "old",
-                listed: ["old"],
-                latestChapterNumber: 10
-            })
-            expect(await seen(b)).toMatchObject({ ...both, sourceId: "anilist.co", manualTracking: true, listed: [] })
+            const checked = { ...both, sourceId: "old", manualTracking: false, link: "old", latestChapterNumber: 10 }
+            expect(await seen(a)).toMatchObject({ ...checked, listed: ["old"] })
+            expect(await seen(b)).toMatchObject({ ...checked, listed: [] })
         }
     )
 
