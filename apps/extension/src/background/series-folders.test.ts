@@ -14,6 +14,7 @@ import {
     type Site
 } from "../test-support/folder-sites"
 import { accountAnswer, FakeAccount, type Row } from "../test-support/fake-account"
+import { seriesWeb, upTo, type WebSeries } from "../test-support/series-web"
 import {
     rowsOf,
     startWorker,
@@ -389,6 +390,37 @@ const syncs = async (worker: WholeWorker) => {
     await worker.ask(LINK)
     await worker.ask({ type: "account:sync" })
 }
+
+// The reader of such a site looks for a series in front of every language and every "issue" it finds in an address.
+describe.each(["webcomics", "ler"])("a site with its chapters straight in /%s", folder => {
+    const host = "straight.example"
+    const lantern: WebSeries = {
+        title: LANTERN.title,
+        page: `/${folder}/lantern-keeper`,
+        chapter: n => `/${folder}/lantern-keeper-chapter-${n}`,
+        out: upTo(2)
+    }
+
+    it.each(["/report/issue", "/report/issue/7", "/privacy/en", "/account/en/history"])(
+        "has the new chapters of a list that holds a link to %s too",
+        async other => {
+            const worker = await startWorker(ENTRY, { page: seriesWeb(host, () => [lantern]) })
+            const [first, url] = [1, 2].map(n => `https://${host}${lantern.chapter(n)}`) as [string, string]
+            await addFrom(worker, first)
+            await worker.visit(url)
+            const items = [
+                ...upTo(8).map(n => ({ url: `https://${host}${lantern.chapter(n)}`, text: `Chapter ${n}` })),
+                { url: `https://${host}${other}`, text: "More" }
+            ]
+            const sender = { tab: { id: 7, url }, url }
+            expect(await worker.ask({ type: "work:record-chapter-list", url, items }, sender)).toMatchObject({
+                advanced: true
+            })
+            const titles = rowsOf<Record<string, unknown>>(await worker.save(), "manga")
+            expect(titles).toMatchObject([{ id: `${host}:manga:lantern-keeper`, latestChapterNumber: 8 }])
+        }
+    )
+})
 
 describe("two devices that 0.35.3 left behind", () => {
     const READS = { A: [LANTERN, 4, HARBOR, 3], B: [HARBOR, 5, HARBOR, 4] } as const

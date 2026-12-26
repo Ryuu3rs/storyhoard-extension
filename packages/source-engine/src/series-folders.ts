@@ -58,7 +58,7 @@ const inFolders = (profile: SiteProfile, site: readonly string[], own: readonly 
 
 // The language folder a site was added with behind the name of its series, by its chapter address.
 const languageOfSite = ({ match }: SiteProfile): string | undefined =>
-    /\(\?:([\w-]+)\/\)\?/.exec(match.chapter ?? "")?.[1]
+    [...(match.chapter ?? "").matchAll(/\(\?:([\w-]+)\/\)\?/g)].map(([, folder]) => folder!).find(isLanguageFolder)
 
 // The same site as if it had been added from a chapter in this language.
 function inLanguage(profile: SiteProfile, own: string | undefined, language: string): SiteProfile {
@@ -103,10 +103,12 @@ function rewritten(
 
 // A site a release up to 0.35.3 added from a chapter under a volume, a language or the word "issue" took that folder for
 // the series and the series for a folder of the site. The same site as it is drafted now, from its own chapter address.
+// Undefined where no folder in front of that one is a series, as in "/webcomics/{slug}-chapter-1": a site drafted again
+// has fewer folders in front of its series, or its reader would draft it again without end.
 function namedByItsSeries(profile: SiteProfile, behind: string): SiteProfile | undefined {
     const sample = profile.match.chapter && samplePathOf(profile.match.chapter, behind)
     const shape = sample ? deriveChapterShape(sample) : undefined
-    if (!shape) return undefined
+    if (!shape || shape.folders.length >= (foldersOfSite(profile)?.length ?? 0)) return undefined
     const { list } = profile
     return {
         ...profile,
@@ -178,18 +180,21 @@ type Place = { reader: SiteAdapter; url: URL; own?: string[]; sure?: boolean; la
 // The adapter of a stored site, which also reads the series that are in other folders than the one it was added from,
 // under their own number, code or genre, and in other languages. What the stored site reads by itself is read as before.
 // `behind` is the folder an earlier release took for the series, on a site where it did, and `hasOldNames` whether a
-// title is still named by it. `others` are the other chapter patterns of the site.
+// title is still named by it. `others` are the other chapter patterns of the site. `language` is the one a site was
+// rewritten to, see readerIn.
 export function createSiteAdapter(
     profile: SiteProfile,
     {
         behind,
         hasOldNames = true,
         others = [],
+        language: ownLanguage,
         halfNamedBy
     }: {
         behind?: string | undefined
         hasOldNames?: boolean
         others?: readonly string[]
+        language?: string
         halfNamedBy?: Parameters<typeof createAdapterFromProfile>[1]
     } = {}
 ): SiteAdapter {
@@ -208,7 +213,7 @@ export function createSiteAdapter(
     }
     const newer = behind === undefined ? undefined : readerBehind(behind)
     const site = newer ? undefined : foldersOfSite(profile)
-    const siteLanguage = languageOfSite(profile)
+    const siteLanguage = ownLanguage ?? languageOfSite(profile)
 
     // The page of another series, put into the folders of the site.
     const moved = (url: URL): Place | undefined => {
@@ -283,10 +288,13 @@ export function createSiteAdapter(
         if (match(series) === "manga") return parse(series)
         return isBeside(segments) ? (readerBehind(behindIt)?.parseMangaUrl!(series) ?? null) : null
     }
-    const readerIn = (language: string): SiteAdapter => {
+    const readerIn = (language: string): SourceAdapter => {
+        // The site already is in this language, and only writes the page of a series in another way.
+        if (language === siteLanguage) return plain
         const site = (chapter: string) => ({ ...profile, match: { ...profile.match, chapter } })
         return createSiteAdapter(inLanguage(profile, siteLanguage, language), {
             others: others.map(chapter => inLanguage(site(chapter), siteLanguage, language).match.chapter!),
+            language,
             halfNamedBy
         })
     }
