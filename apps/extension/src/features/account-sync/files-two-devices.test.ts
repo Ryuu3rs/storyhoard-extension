@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord } from "@amr/contracts"
+import { sourceRegistry } from "@amr/sources"
 import type { LibraryManga } from "../../core/db/database"
 import { accountAnswer, FakeAccount } from "../../test-support/fake-account"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
@@ -37,6 +38,7 @@ const { libraryHandlers } = await import("../library/handlers")
 const { saveProgress } = await import("../../core/repositories/progress")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
 const { listChaptersForSource } = await import("../sources/sources")
+const { carryDetectedTitlesOver } = await import("../sources/add-source-handlers")
 const ctx = { sender: {} as never }
 
 type Device = { tables: Record<string, unknown[]>; storage: Record<string, unknown>; profile: unknown }
@@ -454,6 +456,95 @@ describe("files, moves and adds on two devices of one account", { timeout: 30_00
                     )
                     const listed = new Set((await db.chapters.toArray()).map(chapter => chapter.sourceId))
                     expect([...listed]).toEqual(["old"])
+                })
+            }
+        }
+    )
+})
+
+// One device tries another site for a title of a site that is not added, reads there a chapter its own site lacks and
+// undoes the change. Both devices add the site at some point, which gives the title its id there.
+describe("a site added after a change of source was undone", { timeout: 30_000 }, () => {
+    const DETECTED = "detected:old.example"
+    beforeEach(() => {
+        sourceRegistry.register({
+            manifest: {
+                id: "old",
+                name: "Old",
+                domains: ["old.example"],
+                languages: ["en"],
+                capabilities: ["chapters"]
+            },
+            match: (url: URL) => (url.hostname === "old.example" ? "chapter" : "none"),
+            parseMangaUrl: () => ({ sourceMangaId: "moon", mangaUrl: at("old") }),
+            listChapters: async () => []
+        } as never)
+    })
+    afterEach(() => sourceRegistry.unregister("old"))
+
+    it.each(Array.from({ length: 40 }, (_, i) => i + 1))(
+        "leaves every chapter with the site it was read on, on both (%i)",
+        async seed => {
+            const [a, b] = [newDevice(), newDevice()]
+            const detected = `${DETECTED}:manga:moon`
+            const { lastReadChapterId: _id, lastReadChapterNumber: _n, lastReadChapterUrl: _url, ...unread } = title
+            await on(a, async () => {
+                await db.manga.put({ ...unread, id: detected, sourceId: DETECTED })
+                const link = { sourceMangaId: "moon", url: at("old"), addedAt: 1000, updatedAt: 1000 }
+                await db.sourceLinks.put({ ...link, mangaId: detected, sourceId: DETECTED })
+            })
+            await sync(a)
+            await sync(b)
+            const own = async () => {
+                const [row, another] = await db.manga.toArray()
+                expect(another).toBeUndefined()
+                return row!
+            }
+            const read = async (site: string, number: number) => {
+                const { id: mangaId, sourceId } = await own()
+                const row = { ...chapters(site, number).at(-1)!, mangaId, sourceId }
+                if (!(await db.chapters.get(row.id))) await db.chapters.put(row)
+                const page = { pageIndex: 0, pageCount: 1, completed: true, updatedAt: Date.now() }
+                await saveProgress({ mangaId, chapterId: row.id, ...page })
+            }
+            const tryAnother = async () => {
+                const { id: mangaId } = await own()
+                vi.mocked(listChaptersForSource).mockResolvedValue(listing("third", 12, 8) as never)
+                const page = { mangaId, sourceId: "third", sourceMangaId: "moon", mangaUrl: at("third") }
+                const change = { type: "title:source-change", ...page } as const
+                const { backupId } = (await titleSourcesHandlers["title:source-change"]!(change, ctx)) as any
+                await read("third", 11)
+                await titleSourcesHandlers["title:source-undo"]!({ type: "title:source-undo", mangaId, backupId }, ctx)
+            }
+            const addSite = async () => void (await carryDetectedTitlesOver(new URL(at("old", "/1")), "old"))
+            const work = [
+                ...[() => read("old", 1), () => read("old", 2), tryAnother, addSite].map(step => () => on(a, step)),
+                ...[() => read("old", 3), () => read("old", 4), addSite].map(step => () => on(b, step)),
+                ...[a, b, a, b].map(device => () => sync(device))
+            ]
+            for (const act of shuffled<() => Promise<unknown>>(work, seed)) await act()
+            for (const device of [a, b, a, b]) await sync(device)
+
+            for (const [device, numbers] of [
+                [a, [1, 2, 11]],
+                [b, [3, 4]]
+            ] as const) {
+                await on(device, async () => {
+                    expect(await own()).toMatchObject({
+                        id: "old:manga:moon",
+                        sourceId: "old",
+                        lastReadChapterNumber: 11
+                    })
+                    const rows = await db.chapters.toArray()
+                    expect(rows.map(row => `https://${row.sourceId}.example`)).toEqual(
+                        rows.map(row => new URL(row.url).origin)
+                    )
+                    const byId = new Map(rows.map(row => [row.id, row.sortKey]))
+                    const events = (await db.historyEvents.toArray()).filter(event => event.type === "completed")
+                    expect(events.map(event => byId.get(event.chapterId)).sort((x, y) => x! - y!)).toEqual(numbers)
+                    const stats = await libraryHandlers["stats:get"]!({ type: "stats:get" }, ctx)
+                    // With the last chapter that was read on either device.
+                    expect(stats).toMatchObject({ completedChapters: 3 })
                 })
             }
         }
