@@ -580,6 +580,77 @@ describe("the other ways a latest moves", () => {
     })
 })
 
+describe("a chapter that its site gives another number under the same id", () => {
+    const list = (last: number, more: ChapterRecord[] = []) => [...upTo(49), { ...at(50), sortKey: last }, ...more]
+    const ways: Record<string, (list: ChapterRecord[]) => Promise<unknown>> = {
+        "an update check": list => check(list),
+        "the app reading the list": list => chapters.putChapters(list, { counted: list }),
+        "opening it": list => {
+            const { id, title, normalizedTitle, authors, status, addedAt } = held()
+            const manga = { id, title, normalizedTitle, authors, status, addedAt, updatedAt: Date.now() }
+            return chapters.saveResolvedChapter({ manga, chapter: list.at(-1)!, sourceLink: link() })
+        }
+    }
+    it.each(Object.keys(ways).flatMap(way => [50.5, 49.5].map(last => [way, last] as const)))(
+        "%s, now %s: the latest has it too, and only the next chapter is news",
+        async (way, last) => {
+            await seed(held(50, { latestChapterAt: 7 }))
+            for (let i = 0; i < 2; i++) await ways[way]!(list(last))
+            const { latestResetAt, ...title } = await row()
+            expect(title).toMatchObject({ latestChapterNumber: last, latestChapterId: at(50).id, latestChapterAt: 7 })
+            // The site corrected it, so a lower number is lowered on the other devices as well.
+            expect(latestResetAt !== undefined).toBe(last < 50)
+            expect(await check(list(last))).toBe(false)
+            expect(await check(list(last, [at(51)]))).toBe(true)
+            expect(await check(list(last, [at(51)]))).toBe(false)
+            expect((await row()).latestChapterNumber).toBe(51)
+        }
+    )
+
+    it("behind a typed number: the end of the list has it, and only the next chapter is news", async () => {
+        await seed()
+        await type(60)
+        expect(await check(list(50.5))).toBe(false)
+        expect(await row()).toMatchObject({ latestChapterNumber: 60, latestWas: { id: at(50).id, number: 50.5 } })
+        expect(await check(list(50.5, [at(51)]))).toBe(true)
+        expect(await check(list(50.5, [at(51)]))).toBe(false)
+    })
+})
+
+describe("a copy whose latest chapter stands under a wrong number", () => {
+    const copyOf = async (number: number, url: string) => {
+        const id = `detected:reader.example.invalid:manga:night-walker`
+        const last = { ...at(number), id: `${id}:ext:ch-${number}`, mangaId: id, url }
+        await db.manga.put(plain(id, { latestChapterNumber: number, latestChapterId: last.id }))
+        await db.chapters.put(last)
+        return id
+    }
+
+    it.each([
+        ["down to the chapter the title has at its address", 50.2024, at(50).url, 50],
+        ["not at all when it is a chapter the title does not have", 51, at(51).url, 51]
+    ])("merged in, the latest goes %s", async (_, number, url, expected) => {
+        await seed()
+        await library.mergeMangaRecords(ID, [await copyOf(number, url)])
+        const { latestChapterNumber, latestChapterId } = await row()
+        expect(latestChapterNumber).toBe(expected)
+        expect(await db.chapters.get(latestChapterId!)).toMatchObject({ mangaId: ID, sortKey: expected, url })
+        expect(await check(upTo(expected))).toBe(false)
+        expect(await check(upTo(expected + 1))).toBe(true)
+    })
+
+    it("and the series at a new address: number and row stay together", async () => {
+        await seed(held(50.2024, { latestChapterId: at(50.2024).id }), [...upTo(49), at(50.2024)])
+        const moved = { ...(await row()), id: `${ID}-2`, sourceMangaId: "night-walker-2" }
+        await library.moveMangaToNewAddress(ID, moved, link(moved.id))
+        const { latestChapterNumber, latestChapterId } = (await db.manga.get(moved.id))!
+        expect(await db.chapters.get(latestChapterId!)).toMatchObject({
+            mangaId: moved.id,
+            sortKey: latestChapterNumber
+        })
+    })
+})
+
 describe("a record that makes no sense", () => {
     it.each([null, 7, "x", {}, { at: "x" }, { id: 1, number: "50", low: null, at: 0 }])(
         "%j in a file costs no title and no chapter",

@@ -16,6 +16,7 @@ import {
     applyNumber,
     compareListEnd,
     endAt,
+    followLatest,
     isTakenAway,
     moveLatest,
     takeListEnd
@@ -25,10 +26,11 @@ import { holdPromotion } from "../promotion-lock"
 import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
 import {
     remapExternalChapterProgress,
-    findCanonicalChapter,
+    canonicalChapterIn,
     fixupDanglingChapterIds,
     foldMisreadList,
     foldVisitRows,
+    followRenumbered,
     underTheirHalves,
     dropRenumberedRows,
     partsFiledWhole,
@@ -605,8 +607,9 @@ async function promoteRow(
         // chapters and progress it holds are carried over rather than dropped with the old row.
         const kept = await db.chapters.where("mangaId").equals(nextId).toArray()
         await remapExternalChapterProgress(row.id, kept)
+        const canonicalOf = canonicalChapterIn(kept)
         for (const chapter of await db.chapters.where("mangaId").equals(row.id).toArray()) {
-            if (findCanonicalChapter(chapter, kept)) continue
+            if (canonicalOf(chapter)) continue
             await db.chapters.update(chapter.id, { mangaId: nextId, sourceId: toSourceId })
         }
         await mergeMangaRecords(nextId, [row.id], { sameSite: true })
@@ -678,6 +681,22 @@ export async function mergeMangaRecords(
     return trackTitles([primaryId, ...loserIds], () => mergeRows(primaryId, loserIds, options), TITLE_STORES)
 }
 
+// A copy with its latest as the chapters of the title it is merged into have it.
+async function withLatestOn(
+    chapters: ChapterRecord[],
+    canonicalOf: ReturnType<typeof canonicalChapterIn>,
+    copy: LibraryManga
+): Promise<LibraryManga> {
+    const own = await db.chapters.where("mangaId").equals(copy.id).toArray()
+    const moves = new Map(
+        own.flatMap(row => {
+            const next = canonicalOf(row)
+            return next ? [[row.id, next]] : []
+        })
+    )
+    return { ...copy, ...followLatest(copy, moves, [...own, ...chapters]) }
+}
+
 async function mergeRows(
     primaryId: string,
     loserIds: string[],
@@ -724,16 +743,18 @@ async function mergeRows(
                 // within one, the further position wins; across sources the primary's stays and a loser's only
                 // fills a title with none (mergeTitleRows).
                 const sameSource = options.sameSite === true || loser.sourceId === merged.sourceId
-                merged = mergeTitleRows(merged, loser, { sameSource })
+                const primaryChapters = await db.chapters.where("mangaId").equals(primaryId).toArray()
+                const canonicalOf = canonicalChapterIn(primaryChapters)
+                const copy = sameSource ? await withLatestOn(primaryChapters, canonicalOf, loser) : loser
+                merged = mergeTitleRows(merged, copy, { sameSource })
 
                 // A same-source copy numbers its chapters like the primary: carry each chapter's read mark and
                 // history onto the primary's matching chapter, and keep the copy's chapters the primary does not
                 // list (often the newest ones, read at the series' new address) instead of deleting them.
-                const primaryChapters = await db.chapters.where("mangaId").equals(primaryId).toArray()
                 if (sameSource) {
                     await remapExternalChapterProgress(loserId, primaryChapters)
                     for (const chapter of await db.chapters.where("mangaId").equals(loserId).toArray()) {
-                        if (!findCanonicalChapter(chapter, primaryChapters)) {
+                        if (!canonicalOf(chapter)) {
                             await db.chapters.update(chapter.id, { mangaId: primaryId })
                         }
                     }
@@ -1310,6 +1331,7 @@ export async function applyUpdateCheckResult(input: {
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
                 if (input.profileListed) await foldMisreadList(current, stored, chapters)
                 const held = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
+                await followRenumbered(input.mangaId, held, chapters)
                 await db.chapters.bulkPut(chapters)
                 if (input.purgeStaleMangahub) {
                     await input.purgeStaleMangahub(new Set(chapters.map(c => c.id)))
@@ -1317,9 +1339,8 @@ export async function applyUpdateCheckResult(input: {
                 if (input.profileListed) await foldVisitRows(current, stored, chapters)
                 const latest = input.latest && underTheirHalves([input.latest], stored, input.chapters)[0]
                 const title = (await db.manga.get(input.mangaId)) ?? current
-                const known = { ...current, latestWas: title.latestWas }
-                const { latestChapterNumber: shown, latestChapterId: shownId } = known
-                const { under, still, from } = compareListEnd(known, latest, held)
+                const { latestChapterNumber: shown, latestChapterId: shownId } = title
+                const { under, still, from } = compareListEnd(title, latest, held)
                 const readRow = title.lastReadChapterId && (await db.chapters.get(title.lastReadChapterId))
                 const read = readRow && isReadOnSeries(title, readRow, input.matchers) ? readRow.sortKey : undefined
                 const isBelow = (known: number | undefined): known is number =>
@@ -1351,11 +1372,11 @@ export async function applyUpdateCheckResult(input: {
                     const now = Date.now()
                     const opened = { id: title.lastReadChapterId!, sortKey: read }
                     await db.manga.update(input.mangaId, {
-                        ...moveLatest(known, opened, held, now, false),
+                        ...moveLatest(title, opened, held, now, false),
                         updatedAt: now
                     })
                 } else if (isKnownEnd || isOlder) {
-                    const kept = still ?? (latest && isTakenAway(known, latest) && { latestWas: undefined })
+                    const kept = still ?? (latest && isTakenAway(title, latest) && { latestWas: undefined })
                     if (kept) await db.manga.update(input.mangaId, kept)
                 } else if (latest && !isBelow(from)) {
                     const isBaseline =
@@ -1364,11 +1385,11 @@ export async function applyUpdateCheckResult(input: {
                     const knownTo = Math.max(read ?? -1, ...parts.map(part => part.sortKey))
                     const isPast =
                         latest.sortKey > from ||
-                        (!input.profileListed && goesOn(chapters, latest, held, [shownId, known.latestWas?.id]))
+                        (!input.profileListed && goesOn(chapters, latest, held, [shownId, title.latestWas?.id]))
                     // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
                     // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
                     // "recently updated" reflects real releases.
-                    const { isNew, patch } = takeListEnd(known, latest, held, {
+                    const { isNew, patch } = takeListEnd(title, latest, held, {
                         mayBeNew:
                             !isBaseline && (!Number.isFinite(latest.sortKey) || (isPast && latest.sortKey > knownTo)),
                         part: input.profileListed ? chapters : undefined

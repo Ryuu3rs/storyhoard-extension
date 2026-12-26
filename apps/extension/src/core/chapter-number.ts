@@ -201,13 +201,19 @@ export function realHalfOf<T extends { url: string; sortKey: number; id?: string
 
 // The number a title is read up to once this chapter is. When its latest chapter is the number this very address was
 // misread as, or the half this address turns out to be, the reader has just read the latest: up to that number, or
-// the title would go on showing a new chapter. Not when another page has a chapter in between that is still unread.
+// the title would go on showing a new chapter, also where the account still has it (see followLatest). Not when another
+// page has a chapter in between that is still unread.
 export async function readThrough(
     chapter: { url: string; sortKey: number },
-    title: { latestChapterNumber?: number | undefined; lastReadChapterNumber?: number | undefined },
+    title: {
+        latestChapterNumber?: number | undefined
+        lastReadChapterNumber?: number | undefined
+        latestWas?: { left?: number | undefined; at?: number } | undefined
+    },
     rowsOfTitle: () => Promise<readonly { url: string; sortKey: number }[]>
 ): Promise<number> {
-    const { latestChapterNumber: latest, lastReadChapterNumber: read = 0 } = title
+    const { latestChapterNumber: shown, lastReadChapterNumber: read = 0, latestWas: was } = title
+    const latest = shown === undefined || was?.at !== undefined ? shown : Math.max(shown, was?.left ?? shown)
     if (latest === undefined || misreadFrom(chapter.url, latest, chapter.sortKey) === undefined) return chapter.sortKey
     const from = Math.max(chapter.sortKey, read)
     const page = chapterPage(chapter.url)

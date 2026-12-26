@@ -397,6 +397,64 @@ function wasAfter(
     return was && !(went >= was.number!) ? was : undefined
 }
 
+// The row that the chapter `id` with this number is now, if its row or another one with the number moved. One that went
+// down leaves the highest chapter below the number. An id beside the number of another chapter moves alone.
+function rowAfter(
+    id: string | undefined,
+    number: number | undefined,
+    moves: ReadonlyMap<string, Row>,
+    held: readonly Row[]
+): { id: string; sortKey: number | undefined } | undefined {
+    const own = held.find(row => row.id === id)
+    const target = own && moves.get(own.id)
+    const isOther = finite(own?.sortKey) !== undefined && own!.sortKey !== number
+    const moved = isOther ? [] : held.flatMap(row => (row.sortKey === number && moves.get(row.id)) || [])
+    if (moved.length === 0) {
+        const isHigher = !isOther && (finite(target?.sortKey) ?? -1) > (number ?? -1)
+        return target && { id: target.id, sortKey: isHigher ? target.sortKey : number }
+    }
+    const below = held.map(row => moves.get(row.id) ?? row).filter(row => row.sortKey <= number!)
+    const top = [...(target ? [target] : []), ...moved, ...below].reduce((a, b) => (b.sortKey > a.sortKey ? b : a))
+    return top.sortKey === number && !target ? undefined : top
+}
+
+// Chapters of the title became other rows: a number was corrected, or a row was folded into another one. The latest goes
+// with its chapter, up or down, and so does the end of the site's list kept beside it (see LatestWas). That is no news:
+// the time of the last new chapter stays. Nor is it a lowering on purpose, which would take newer chapters off devices
+// that know of them: the account keeps the number that was wrong until the next chapter, and `latestWas` knows it when
+// it comes back. `moves` gives the row each of them is now, `held` what was stored before.
+export function followLatest(
+    title: LibraryManga,
+    moves: ReadonlyMap<string, Row>,
+    held: readonly Row[]
+): Partial<LibraryManga> {
+    const { latestChapterId: id, latestChapterNumber: shown, latestWas } = title
+    const under = listedUnder(title, held)
+    const was = under && under !== latestWas && !latestWas?.at ? { ...under, given: true as const } : latestWas
+    const to = rowAfter(id, shown, moves, held)
+    const end = was && rowAfter(was.id, was.number, moves, held)
+    if (!to && !end) return {}
+    const number = finite(to?.sortKey) ?? shown
+    const patch: Partial<LibraryManga> = {
+        ...(to ? { latestChapterId: to.id } : {}),
+        ...(number !== shown ? { latestChapterNumber: number! } : {})
+    }
+    if (!was) return number! < shown! ? { ...patch, latestWas: { ...endAt(to!.id, number, held), left: shown } } : patch
+    const isShown = was.left === (shown ?? -1)
+    const left = isShown ? (number ?? -1) : was.left
+    const went = finite(end?.sortKey)
+    const next: LatestWas = {
+        ...was,
+        left,
+        ...(end ? { id: end.id } : {}),
+        ...(went !== undefined ? { number: went, low: Math.min(was.low ?? went, went) } : {})
+    }
+    if (was.at === undefined && isShown && next.number === left)
+        return { ...patch, latestChapterId: next.id!, latestWas: undefined }
+    const isBack = was.at !== undefined && next.number !== undefined && next.number <= (number ?? -1)
+    return { ...patch, latestWas: isBack ? undefined : next }
+}
+
 // The latest becomes a chapter that was opened. `held` is what the title had stored before.
 export const moveLatest = (
     title: LibraryManga,
@@ -630,9 +688,11 @@ export function keepListEnd(
 ): Pick<LibraryManga, "latestChapterId" | "latestWas"> {
     const now = Date.now()
     const { id, number: listed } = highestEndOf(local, held, now)
+    const was = local.latestWas
+    if (was && was.at === undefined && was.left === number) return { latestWas: was }
     if (number! < listed! || (id === undefined && !local.latestWas)) {
-        const was = wasAfter(local, { sortKey: number }, held, now)
-        return { latestWas: was && { ...was, left: number } }
+        const above = wasAfter(local, { sortKey: number }, held, now)
+        return { latestWas: above && { ...above, left: number } }
     }
     const { latestWas } = applyNumber(local, number, held, now)
     if (latestWas) return { latestWas: { ...latestWas, given: true } }

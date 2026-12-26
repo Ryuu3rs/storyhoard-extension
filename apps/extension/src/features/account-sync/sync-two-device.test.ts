@@ -2350,6 +2350,80 @@ describe("a chapter filed under a misread number, opened again on two devices", 
     )
 })
 
+// A part that was kept as the whole chapter ("chapter-13-part-2" as 13) is the latest of both devices.
+describe("a latest chapter whose number is corrected, on two devices", () => {
+    const id = "demo:manga:m"
+    const series = "https://demo.example/manga/m"
+    const url = `${series}/chapter-13-part-2`
+    const row = (number: number, at = `${series}/chapter-${number}`) => ({
+        ...{ id: `demo:chapter:m:${number}`, mangaId: id, sourceId: "demo" },
+        ...{ title: `Ch.${number}`, url: at, sortKey: number }
+    })
+
+    it.each(SEEDS)("both and the account have it, and only the next one is told (seed %s)", async seed => {
+        const [a, b] = await startWith(
+            title(id, {
+                ...{ sourceMangaId: "m", sourceUrl: url, mangaUrl: series, latestChapterNumber: 13 },
+                ...{ lastReadChapterNumber: 12, lastReadAt: Date.now() }
+            })
+        )
+        for (const device of [a, b])
+            await on(device, async () => {
+                await db.chapters.bulkPut([row(12), row(13, url)])
+                const latest = { latestChapterId: row(13).id, latestChapterAt: 7 }
+                await db.manga.update(id, { lastReadChapterId: row(12).id, ...latest })
+            })
+        const list = [row(12), row(13.2, url)]
+        const told: string[] = []
+        const check = (device: Device) =>
+            on(device, async () => {
+                tick()
+                const before = await db.manga.get(id)
+                const { advanced } = await applyUpdateCheckResult({
+                    ...{ mangaId: id, chapters: list, latest: list.at(-1), profileListed: true },
+                    previousLatestChapterId: before?.latestChapterId,
+                    previousLatestChapterNumber: before?.latestChapterNumber
+                })
+                if (advanced) told.push(device.name)
+            })
+        const open = (device: Device) =>
+            on(device, () => {
+                tick()
+                return trackExternalChapter({
+                    ...{ url, sourceId: "demo", number: 13.2, createIfMissing: false },
+                    mangaInfo: { sourceMangaId: "m", mangaUrl: series }
+                })
+            })
+        const steps = [
+            ...[() => check(a), () => check(b), () => open(a), () => sync(a), () => sync(b)],
+            ...[() => check(a), () => sync(b), () => sync(a)]
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        for (const device of [a, b]) await check(device)
+        await converge(a, b)
+        const everywhere = () => [a.manga[0], b.manga[0], account.rows.get(id)]
+        for (const title of everywhere()) {
+            expect(title).toMatchObject({ latestChapterNumber: 13.2, lastReadChapterNumber: 13.2 })
+            expect(title?.latestResetAt ?? title?.progressResetAt ?? undefined).toBeUndefined()
+        }
+        expect(told).toEqual([])
+        for (const { manga } of [a, b])
+            expect(manga[0]).toMatchObject({ latestChapterId: row(13.2).id, latestChapterAt: 7 })
+
+        list.push(row(14))
+        for (const step of shuffle([() => check(a), () => check(b), () => sync(a), () => sync(b)], rng(seed)))
+            await step()
+        await converge(a, b)
+        for (const device of [a, b]) await check(device)
+        for (const title of everywhere()) expect(title).toMatchObject({ latestChapterNumber: 14 })
+        expect(told.length).toBeGreaterThan(0)
+        expect(new Set(told).size).toBe(told.length)
+        await converge(a, b)
+        for (const device of [a, b]) await settled(device)
+    })
+})
+
 describe("a list check over chapters 0.35.3 misread, on two devices", () => {
     const id = "demo:manga:m"
     const series = "https://demo.example/manga/m"

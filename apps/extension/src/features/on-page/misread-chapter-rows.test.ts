@@ -307,7 +307,7 @@ describe("a chapter an older release filed under a number it misread, opened aga
             const { title } = await stored()
             expect(title).toMatchObject({
                 latestChapterId: `${DETECTED_TITLE}:ext:ch-14`,
-                latestChapterNumber: 14.2,
+                latestChapterNumber: 14,
                 lastReadChapterNumber: 14.2
             })
             expect(title.latestResetAt).toBeUndefined()
@@ -329,11 +329,9 @@ describe("a chapter an older release filed under a number it misread, opened aga
         }
     )
 
-    it("shows nothing new from the next page on when it is first opened at the page with its own number", async () => {
+    it("shows nothing new when it is first opened at the page with its own number", async () => {
         await misreadLatest([[13, "/chapter-13"]])
-        await visitAs(14, `${TITLED}?page=14`)
-        expect(unreadChapterCount((await stored()).title)).toBe(1)
-        for (const shown of ["?page=15", ""]) {
+        for (const shown of ["?page=14", "?page=15", ""]) {
             await visitAs(14, `${TITLED}${shown}`)
             expect(unreadChapterCount((await stored()).title)).toBe(0)
         }

@@ -1047,7 +1047,10 @@ async function runUpdateCheck(
                     const listedFrom = isDetected ? storedLink : link
                     const source = sourceRegistry.get(link.sourceId)
                     // Not in a check of one site: the reader who asked for it is looking at it.
-                    const mayBeNews = !sourceIds && latest?.id !== item.latestChapterId
+                    // The id its latest had can be the new chapter's, once that one is known by its own number.
+                    const known =
+                        latest?.id === item.latestChapterId ? latest && (await db.chapters.get(latest.id)) : undefined
+                    const mayBeNews = !sourceIds && latest?.url !== known?.url
                     const told = mayBeNews ? await titlesToAnnounce() : undefined
                     const note = (titles: FoundTitles) =>
                         browser.storage.local.set({ [TO_ANNOUNCE_KEY]: titles }).catch(() => {})

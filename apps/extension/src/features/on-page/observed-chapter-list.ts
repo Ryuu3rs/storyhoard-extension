@@ -207,17 +207,17 @@ export async function recordObservedChapters(input: {
                 const { lastReadChapterNumber } = before
                 await foldVisitRows({ ...manga, lastReadChapterNumber }, stored, chapters)
                 const latest = latestNumberedChapter(chapters)
-                // The row of a visit that the title remembers may have moved to the listed one just now.
-                const title = { ...manga, latestWas: (await db.manga.get(input.mangaId))?.latestWas }
+                // Its latest may have gone along with a row that moved to a listed one just now.
+                const title = (await db.manga.get(input.mangaId)) ?? manga
                 const { under, still, from } = compareListEnd(title, latest, stored)
                 const advanced = latest !== undefined && !still && latest.sortKey > from
                 if (advanced) {
-                    const { isNew, patch } = takeListEnd(title, latest, stored, { mayBeNew: true, part: chapters })
-                    await db.manga.update(input.mangaId, patch)
                     // A part already held under the whole number, and the parts before it, are no new chapters.
-                    const parts = partsFiledWhole(held, chapters)
-                    const isFirst = manga.latestChapterNumber === undefined && !under
-                    if (isNew && !isFirst && parts.every(part => latest.sortKey > part.sortKey)) announce = manga.title
+                    const mayBeNew = partsFiledWhole(held, chapters).every(part => latest.sortKey > part.sortKey)
+                    const { isNew, patch } = takeListEnd(title, latest, stored, { mayBeNew, part: chapters })
+                    await db.manga.update(input.mangaId, patch)
+                    const isFirst = title.latestChapterNumber === undefined && !under
+                    if (isNew && !isFirst) announce = manga.title
                 } else if (latest && isTakenAway(title, latest))
                     await db.manga.update(input.mangaId, { latestWas: undefined })
                 result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }

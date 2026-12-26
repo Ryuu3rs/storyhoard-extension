@@ -296,6 +296,53 @@ describe("a library of 0.35.3", () => {
     )
 })
 
+describe("a library of 0.35.3 with a latest chapter whose number it read wrong", () => {
+    const fixture = new URL("../../fixtures/released-0.35.3/library.json", import.meta.url)
+    const released: SavedDevice = JSON.parse(readFileSync(fixture, "utf8"))
+    // The address of that chapter, and its own number.
+    const misread = RELEASED.flatMap(site => {
+        const { chapters, latest, checked } = keptOf(released, site)
+        const own = site.before.find(([ending]) => ending === chapters.at(-1)?.[0])
+        return checked && own && own[1] !== latest ? [{ site, own }] : []
+    })
+    let moreIsOut = false
+    const all = (site: ReaderSite) => [...site.before, ...site.after]
+    const until = new Map(misread.map(({ site, own }) => [site, site.before.slice(0, site.before.indexOf(own) + 1)]))
+    const web = { page: page((site: ReaderSite) => (moreIsOut ? all(site) : (until.get(site) ?? site.before))) }
+    const latestOf = async (worker: WholeWorker, site: ReaderSite) => {
+        const device = await worker.save()
+        const title = rowsOf<Title>(device, "manga").find(title => title.sourceMangaId === site.name)!
+        const rows = rowsOf<{ id: string; sortKey: number }>(device, "chapters")
+        const row = rows.find(row => row.id === title.latestChapterId)
+        return { shown: title.latestChapterNumber, row: row?.sortKey, at: title.latestChapterAt }
+    }
+
+    it.each(["a check", "opening it"])(
+        "%s gives the title that number and tells nothing, and what comes out next is told once",
+        async act => {
+            moreIsOut = false
+            const worker = await startWorker(ENTRY, web, structuredClone(released))
+            await worker.updated()
+            const [names, before] = [misread.map(({ site }) => site.title), new Map<ReaderSite, unknown>()]
+            for (const { site } of misread) before.set(site, (await latestOf(worker, site)).at)
+            const told = async () => (await worker.check()).announced.filter(title => names.includes(title)).toSorted()
+            if (act === "a check") expect(await told()).toEqual([])
+            else for (const { site, own } of misread) await worker.visit(site.at(own[0]))
+            for (const { site, own } of misread) {
+                const { at, ...latest } = await latestOf(worker, site)
+                expect([site.name, latest, at]).toEqual([site.name, { shown: own[1], row: own[1] }, before.get(site)])
+            }
+            expect(worker.notices.filter(notice => names.some(name => notice.includes(name)))).toEqual([])
+            expect(await told()).toEqual([])
+            moreIsOut = true
+            expect(await told()).toEqual(names.toSorted())
+            expect(await told()).toEqual([])
+            expect(names).toHaveLength(4)
+        },
+        120_000
+    )
+})
+
 describe("a wrong chapter at the end of the list", () => {
     it("is taken back, and the chapters after it are told, each once", async () => {
         const site = { listed: upTo(10) }
