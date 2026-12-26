@@ -32,7 +32,7 @@ export { DETECTED_SOURCE_PREFIX, detectedSourceIdFor, siteIdForHost }
 
 // Longest path the matcher will test, the page's own address included. Both come from the page, so they are
 // length-bounded first.
-const MAX_PATH_LENGTH = 2048
+export const MAX_PATH_LENGTH = 2048
 
 export type DetectedPage = {
     // "detected:<host without www>", the id this site's tracked titles are filed under.

@@ -14,6 +14,7 @@ import {
     DETECTED_SOURCE_PREFIX,
     findSource,
     isDetectedSourceId,
+    MAX_PATH_LENGTH,
     onSourceDomain,
     readingSourceFor,
     sourceAddressFor
@@ -106,7 +107,7 @@ function pageOf(url: string): string {
 function chapterOf(page: string): { chapter: string; first: string[]; isSure: boolean } {
     const { origin, pathname, search } = new URL(page)
     const path = pathname.replace(/\/+$/, "")
-    const pages = firstPagesOf(path)
+    const pages = path.length > MAX_PATH_LENGTH ? [] : firstPagesOf(path)
     const series = deriveChapterShape(pages[1] ?? "")?.slug
     const isSure = !series || !chapterOfPage(path)
     const isPage = series && (!isSure || [undefined, series].includes(deriveChapterShape(path)?.slug))

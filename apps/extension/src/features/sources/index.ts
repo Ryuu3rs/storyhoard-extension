@@ -30,7 +30,8 @@ export {
     detectedPageIn,
     isDetectedSourceId,
     isJoinedOnAccount,
-    isNamedAnew
+    isNamedAnew,
+    MAX_PATH_LENGTH
 } from "./detected-site"
 export { isHostnameTitle, type ListRow } from "./fix-it-groups"
 export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"

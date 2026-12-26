@@ -123,6 +123,19 @@ describe("what outlasts the worker", () => {
         expect((await (await freshWorker()).takeVisit(1, PAGE))?.()).toBe(false)
     })
 
+    it("goes on when a tab whose title was removed goes to an address of any length", async () => {
+        const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, PAGE, false)
+        await noteTitlesRemoved([TITLE])
+        for (const folder of ["/a", "/en", "/volume-1", "/1"]) {
+            const long = `https://reader.example/manga${folder.repeat(20_000)}/86/3`
+            await noteVisit(1, long, false)
+            expect((await takeVisit(1, long))?.()).toBe(true)
+            await noteVisit(1, PAGE, false)
+            await noteTitlesRemoved([TITLE])
+        }
+    })
+
     it("is the tab, page, order and two flags, without query or fragment, until the tab leaves or closes", async () => {
         const { forgetVisit, noteTitlesRemoved, noteVisit } = await freshWorker()
         const order = expect.any(Number)
