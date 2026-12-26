@@ -42,6 +42,7 @@ import {
     apiLinkCommunity,
     apiPull,
     apiPush,
+    canGetNewId,
     changeAccount,
     clearAccountProfile,
     clearTombstones,
@@ -64,6 +65,7 @@ import {
     startAccountRun,
     toSyncItem,
     updateAccountProfile,
+    whereDetected,
     CLOCKS,
     type AccountClocks,
     type AccountProfile,
@@ -419,9 +421,13 @@ function mergeShown(
 // Titles the account shows as removed that only moved: a device that adds a site takes them from their detected id to
 // that site, and the account names no reason. It is a move when the site's title is here and on the account. Then it is
 // no removal here either: all the reader has under the old id goes on in that title. Takes them out of `gone`. One that
-// 0.35.3 named after a folder can count another series here than the title that moved: it stays, placed here again.
+// 0.35.3 named after a folder can count another series here than the title that moved: it stays, placed here again. An
+// added site gives such a title the name of its series as well, once it is added again.
 async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
-    const sites = new Set([...gone.keys()].filter(isDetectedSourceId).map(id => id.split(":manga:")[0]))
+    const rows = await db.manga.bulkGet([...gone.keys()])
+    const here = new Map(rows.flatMap(title => (title ? [[title.id, title] as const] : [])))
+    const left = [...gone.keys()].filter(id => canGetNewId(id, here.get(id)))
+    const sites = new Set(left.map(id => whereDetected(id).split(":manga:")[0]))
     if (sites.size === 0) return
     const library = await db.manga.toArray()
     const onSite = library.filter(
@@ -434,16 +440,15 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
     const byId = new Map<string, string>()
     for (const at of [1, 0]) for (const [to, from] of ids) if (from[at]) byId.set(from[at], to)
     const folders = new Set(live.flatMap(own => olderIdsOf(own.mangaUrl, [own.lastReadChapterUrl])))
-    const here = new Map(library.map(manga => [manga.id, manga]))
     const [moved, waiting] = [await getMovedTitles(), await getTombstoneMoves()]
     const moves = new Map<string, string>()
-    for (const [from, { clientUpdatedAt }] of gone) {
+    for (const from of left) {
         // One the reader removed here starts over when it is read again.
-        if (!sites.has(from.split(":manga:")[0]) || moved[from] === "") continue
+        if (moved[from] === "") continue
         const title = here.get(from)
-        const to = (title ? movedFrom(from, title) : [from]).map(id => byId.get(id)).find(Boolean)
+        const to = (title ? movedFrom(whereDetected(from), title) : [from]).map(id => byId.get(id)).find(Boolean)
         if (to) moves.set(from, to)
-        else if (title && folders.has(from)) await placeAgain(from, clientUpdatedAt)
+        else if (title && folders.has(from)) await placeAgain(from, gone.get(from)!.clientUpdatedAt)
     }
     await noteMovedTitles([...moves])
     for (const [from, to] of moves) {
@@ -1137,7 +1142,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             await removePulled(local, decidedAt, tabs)
             return []
         }
-        // Detected titles removed from the account since the pull above.
+        // Titles removed from the account since the pull above that can have another id there now.
         const removedSince: PushResult["rejected"] = []
         const pushRows = async (rows: SyncItem[]): Promise<SyncItem[]> => {
             const sent = new Map(rows.map(row => [row.clientId, row]))
@@ -1182,7 +1187,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const row = sent.get(r.clientId)
                     if (!row || r.server?.clientId !== r.clientId) continue
                     const isGone = r.reason === "deleted" || r.server.deleted === true
-                    if (isGone && isDetectedSourceId(r.clientId) && !shownGone.has(r.clientId)) {
+                    const canHaveMoved =
+                        isGone && !shownGone.has(r.clientId) && canGetNewId(r.clientId, await db.manga.get(r.clientId))
+                    if (canHaveMoved) {
                         removedSince.push(r)
                     } else if (r.reason === "deleted") {
                         reAdds.push(...(await followRemoval(r.server, tabs)))

@@ -1,13 +1,13 @@
 import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
-import { SITE_BASE } from "../../core/config"
+import { DETECTED_SOURCE_PREFIX, SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
 import { detectedSourceIdFor } from "../../core/chapter-urls"
 import { movesOf } from "../../core/repositories/backups"
 import { setTimesBack } from "../../core/repositories/shadows"
 import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
-import { detectedNamesOf, olderIdsOf } from "../sources"
+import { detectedNamesOf, isDetectedSourceId, isNamedByFolder, olderIdsOf } from "../sources"
 import { same } from "./sync-merge"
 
 const TOMBSTONES_KEY = "accountTombstones"
@@ -297,7 +297,7 @@ export async function noteMovedTitles(moves: readonly (readonly [mangaId: string
 }
 
 // The ids that titles have now, by the ones they had. A page or a reader keeps the one a title had when it was opened.
-// `sameSeries` leaves out the copies that went into another title: only a detected one that is under its site now counts.
+// `sameSeries` leaves out the copies that went into another title: only one that can have got a new id counts.
 export async function movedIds(
     mangaIds: readonly string[],
     { sameSeries = false }: { sameSeries?: boolean } = {}
@@ -315,7 +315,18 @@ export async function movedIds(
     return now
 }
 
-async function isOfSeries(id: string, title: LibraryManga): Promise<boolean> {
+// Whether a title can get a new id by itself: a detected one when its site is added, and one that 0.35.3 named after a
+// folder when its site is added again.
+export function canGetNewId(id: string, title?: Pick<LibraryManga, "title" | "mangaUrl">): boolean {
+    return isDetectedSourceId(id) || (!!title && isNamedByFolder({ ...title, id }))
+}
+
+// The id such a title has on a device that only detected its site.
+export const whereDetected = (id: string): string => (isDetectedSourceId(id) ? id : `${DETECTED_SOURCE_PREFIX}${id}`)
+
+async function isOfSeries(oldId: string, title: LibraryManga): Promise<boolean> {
+    if (!canGetNewId(oldId, title)) return false
+    const id = whereDetected(oldId)
     if (detectedIdsOf(title).includes(id)) return true
     const chapters = await db.chapters.where("mangaId").equals(title.id).toArray()
     return olderIdsOf(

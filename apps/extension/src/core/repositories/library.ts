@@ -787,6 +787,8 @@ export async function foldMovedTitle(fromId: string, toId: string): Promise<void
                     const [from, to] = await db.manga.bulkGet([fromId, toId])
                     if (!from || !to) return
                     const [held, shown] = await db.syncShadow.bulkGet([fromId, toId])
+                    if (from.sourceId === to.sourceId && to.sourceMangaId)
+                        await renameListedChapters(from, to.sourceMangaId)
                     const values = foldedValues({ row: from, held }, { row: to, held: shown })
                     // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
                     const sameSite = from.sourceId === fromSourceId

@@ -427,17 +427,18 @@ describe.each(["webcomics", "ler"])("a site with its chapters straight in /%s", 
     )
 })
 
+const shuffled = <T>(items: readonly T[], seed: number): T[] => {
+    let state = seed
+    const next = () => (state = (state * 48271) % 2147483647) / 2147483647
+    return items
+        .map(item => [next(), item] as const)
+        .sort((a, b) => a[0] - b[0])
+        .map(([, item]) => item)
+}
+
 describe("two devices that 0.35.3 left behind", () => {
     const READS = { A: [LANTERN, 4, HARBOR, 3], B: [HARBOR, 5, HARBOR, 4] } as const
     type Device = keyof typeof READS
-    const shuffled = <T>(items: readonly T[], seed: number): T[] => {
-        let state = seed
-        const next = () => (state = (state * 48271) % 2147483647) / 2147483647
-        return items
-            .map(item => [next(), item] as const)
-            .sort((a, b) => a[0] - b[0])
-            .map(([, item]) => item)
-    }
     const steps = (["A", "B"] as const).flatMap(device => [
         ...SITES.flatMap(site => [0, 2].map(at => ({ device, site, at }))),
         { device },
@@ -516,6 +517,133 @@ it.each(FOLDED)("a site added again on one of two devices stays one title for ea
         ])
 })
 
+describe.each(FOLDED)("the title 0.35.3 gave the name of a folder on a site it added (%s)", shape => {
+    const site = siteOf(shape, "added")
+    type Device = "A" | "B"
+    type Run = (worker: WholeWorker, title: string) => Promise<unknown>
+    const reads =
+        (number: number, series = LANTERN): Run =>
+        worker =>
+            read(worker, site, series, number)
+    const rates: Run = (worker, mangaId) => worker.ask({ type: "library:rate", mangaId, rating: 4 })
+    const adds =
+        (number: number): Run =>
+        async worker => {
+            await worker.ask({ type: "source:remove", id: site.host })
+            await addFrom(worker, chapterOf(site, LANTERN, number))
+        }
+
+    function devices(start: Partial<Record<Device, SavedDevice>>) {
+        const account = new FakeAccount()
+        account.holds(structuredClone(released.account))
+        const saved = structuredClone(start) as Record<Device, SavedDevice>
+        let at = released.at
+        const on = async (device: Device, ...runs: Run[]) => {
+            for (const run of runs) {
+                const { databases = [], storage = {} } = saved[device] ?? {}
+                const worker = await startWorker(ENTRY, webWith(account), { databases, storage, at })
+                await run(worker, saved[device] ? (titlesOn(saved[device], site)[0]?.id ?? "") : "")
+                saved[device] = await worker.save()
+                at = saved[device].at
+            }
+        }
+        return { account, on, saved }
+    }
+    // What a device has of the first series: the chapters marked as read, and those its history names.
+    const heldOn = (device: SavedDevice) => {
+        const urls = new Map(rowsOn(device, site).map(row => [row["id"], new URL(row["url"]).pathname]))
+        const [title] = titlesOn(device, site)
+        const history = rowsOf<Record<string, any>>(device, "historyEvents")
+            .filter(({ mangaId }) => mangaId === title!.id)
+            .map(({ chapterId }) => urls.get(chapterId)!)
+        return { progress: title!.chapters, history: [...new Set(history)].sort() }
+    }
+    const all = (...numbers: number[]) => ({
+        progress: paths(shape, LANTERN, ...numbers),
+        history: paths(shape, LANTERN, ...numbers)
+    })
+
+    const again: [Device, Run][] = [
+        ["A", adds(4)],
+        ["A", syncs],
+        ["B", reads(5)],
+        ["B", rates],
+        ["B", syncs],
+        ["A", reads(6)]
+    ]
+    const onBoth: [Device, Run][] = again.map(step => (step[1] === again[2]![1] ? ["B", adds(5)] : step))
+    describe.each([
+        ["added again on one of them", { A: released, B: released }, [2, 3], again],
+        ["added again on both", { A: released, B: released }, [2, 3], onBoth],
+        ["added on one that knows it from the account", { B: released }, [], again]
+    ] as const)("is one title on two devices when the site is %s", (_, start, before, steps) => {
+        const ORDERS: [string, typeof steps][] = [
+            ["one after the other", steps],
+            ...[1, 2, 3, 4].map((seed): [string, typeof steps] => [`shuffled (${seed})`, shuffled(steps, seed)])
+        ]
+        it.each(ORDERS)("with all that was read and set there: %s", async (_order, order) => {
+            out = 8
+            const { on, saved } = devices(start)
+            await on("A", syncs)
+            for (const [device, run] of order) await on(device, run)
+            for (const device of ["B", "A", "B", "A"] as const) await on(device, syncs)
+            for (const device of ["A", "B"] as const) {
+                const titles = rowsOf<Record<string, any>>(saved[device], "manga")
+                    .filter(({ sourceId }) => sourceId.endsWith(site.host))
+                    .map(row => [row["id"], row["lastReadChapterNumber"], row["rating"]])
+                expect(titles, device).toEqual([[`${site.host}:manga:${idOf(shape, LANTERN)}`, 6, 4]])
+            }
+            expect(heldOn(saved.A), "A").toEqual(all(...before, 4, 6))
+            expect(heldOn(saved.B), "B").toEqual(all(2, 3, 5))
+        })
+    })
+
+    it("stays one title, with each chapter once, when the site is added again while the other device sends", async () => {
+        out = 8
+        const { account, on, saved } = devices({ A: released, B: released })
+        await on("A", syncs, adds(4))
+        await on("B", syncs, reads(5))
+        const before = { rows: new Map(account.rows), seq: account.seq }
+        await on("A", syncs)
+        const after = { rows: account.rows, seq: account.seq }
+        Object.assign(account, before)
+        const apply = account.apply.bind(account)
+        account.apply = items => {
+            Object.assign(account, after, { apply })
+            return apply(items)
+        }
+        await on("B", syncs)
+        for (const device of ["A", "B", "A"] as const) await on(device, syncs)
+        await on("B", worker => worker.check())
+        const right = [[`${site.host}:manga:${idOf(shape, LANTERN)}`, 5, 8]]
+        for (const device of ["A", "B"] as const)
+            expect(titlesOn(saved[device], site).map(({ id, read, latest }) => [id, read, latest])).toEqual(right)
+        expect(heldOn(saved.B)).toEqual(all(2, 3, 5))
+        expect(rowsOn(saved.B, site)).toHaveLength(8)
+    })
+
+    it("goes everywhere when it is removed on another device from a page that still has its old id", async () => {
+        const { on, saved } = devices({ A: released, B: released })
+        await on("B", syncs)
+        const [old] = titlesOn(saved.B, site)
+        await on("A", syncs, adds(4), syncs)
+        await on("B", syncs, worker => worker.ask({ type: "library:remove", mangaId: old!.id }))
+        for (const device of ["B", "A"] as const) await on(device, syncs)
+        for (const device of ["A", "B"] as const) expect(titlesOn(saved[device], site), device).toEqual([])
+    })
+
+    it("goes everywhere when it is removed under that name, and leaves the other series", async () => {
+        const { on, saved } = devices({ A: released, B: released })
+        await on("B", syncs, reads(3, HARBOR), syncs)
+        const [old] = titlesOn(released, site)
+        await on("A", syncs, worker => worker.ask({ type: "library:remove", mangaId: old!.id }), syncs)
+        for (const device of ["B", "A"] as const) await on(device, syncs)
+        for (const device of ["A", "B"] as const)
+            expect(titlesOn(saved[device], site).map(({ id, read }) => [id, read])).toEqual([
+                [`${site.host}:manga:${idOf(shape, HARBOR)}`, 3]
+            ])
+    })
+})
 it("a new device follows every series of a site once it is turned on there", async () => {
     const account = new FakeAccount()
     account.holds(structuredClone(released.account))
