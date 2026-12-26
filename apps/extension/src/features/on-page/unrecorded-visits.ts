@@ -1,4 +1,11 @@
-import { chapterOfPage, deriveChapterShape, firstPagesOf, seriesSlugKey } from "@amr/source-engine"
+import {
+    chapterOfPage,
+    deriveChapterShape,
+    firstPagesOf,
+    isBehindSeries,
+    isPieceOfSeries,
+    seriesSlugKey
+} from "@amr/source-engine"
 import { chapterBehindPath, chapterUrlWithoutPage, isVisitRow } from "../../core/chapter-urls"
 import { db, type LibraryManga } from "../../core/db/database"
 import { userSourcesReady } from "../../background/user-sources-ready"
@@ -321,7 +328,7 @@ export async function noteTitlesRemoved(
 
 // The chapter pages open in tabs, asked of the browser once. What tabs do after that is taken from `lastChange`, which
 // has it as soon as the browser tells, also while a worker that starts slowly has not handled it yet.
-type PageSeries = { slugs: string[]; storedOn: string[] }
+type PageSeries = { slugs: string[]; folder?: { slug: string; path: string } | undefined; storedOn: string[] }
 type TabListing = {
     tabs?: Promise<{ order: number; pages: Map<number, string> } | undefined> | undefined
     series: Map<string, PageSeries>
@@ -373,21 +380,24 @@ async function isRecorded(page: string): Promise<boolean> {
 }
 
 // The series a page can be of, by each of their names, and the titles that hold the page as a chapter: some sites name
-// only the chapter.
+// only the chapter. Releases up to 0.35.3 named one after the folder of its chapters, the season or language behind its
+// name. Every series of the site can have such a `folder`, so a title named after it is this one only by its address.
 async function seriesOn(page: string, { series }: TabListing): Promise<PageSeries> {
     let found = series.get(page)
     if (!found) {
         const url = new URL(page)
         const detected = detectedPageFor(page)
+        const path = detected ? new URL(detected.mangaUrl).pathname : ""
+        const last = path.split("/").at(-1)!
+        const folder = detected && last !== detected.sourceMangaId ? { slug: seriesSlugKey(last), path } : undefined
         const names = [
             detected?.sourceMangaId,
-            // As releases up to 0.35.3 named it.
-            detected?.mangaUrl.split("/").at(-1),
             chapterOfPage(url.pathname)?.series.split("/").at(-1),
             findSource(url)?.parseMangaUrl?.(url)?.sourceMangaId
         ]
         found = {
-            slugs: [...new Set(names.flatMap(name => (name ? [seriesSlugKey(name)] : [])))],
+            slugs: slugsOf(names).filter(slug => slug !== folder?.slug),
+            folder,
             storedOn: (await chaptersAt(page)).map(row => row.mangaId)
         }
         series.set(page, found)
@@ -395,34 +405,49 @@ async function seriesOn(page: string, { series }: TabListing): Promise<PageSerie
     return found
 }
 
+const slugsOf = (names: readonly (string | null | undefined)[]): string[] => [
+    ...new Set(names.flatMap(name => (name ? [seriesSlugKey(name)] : [])))
+]
+
 function matcherFor(titles: readonly RemovedTitle[]): (page: string, listing: TabListing) => Promise<boolean> {
     const ids = new Set(titles.map(title => title.id))
     const bySlug = titlesBySlug(titles)
     return async (page, listing) => {
-        const { slugs, storedOn } = await seriesOn(page, listing)
+        const { slugs, folder, storedOn } = await seriesOn(page, listing)
         if (storedOn.some(id => ids.has(id))) return true
-        for (const title of slugs.flatMap(slug => bySlug.get(slug) ?? [])) {
+        const named = slugs.flatMap(slug => bySlug.get(slug) ?? [])
+        const inFolder = (folder && bySlug.get(folder.slug))?.filter(title => {
+            const addresses = addressesOf(title)
+            return addresses.length === 0 || addresses.some(at => `${at.pathname}/`.startsWith(`${folder!.path}/`))
+        })
+        for (const title of named.concat(inFolder ?? [])) {
             if (await isOnSite(title, new URL(page).hostname)) return true
         }
         return false
     }
 }
 
+const isPieceBesideSeries = (folder: string): boolean => isPieceOfSeries(folder) && !isBehindSeries(folder)
+
 const addressesOf = (title: RemovedTitle): URL[] =>
     [title.mangaUrl, title.sourceUrl, title.lastReadChapterUrl].flatMap(address =>
         address && URL.canParse(address) ? [new URL(address)] : []
     )
 
-// Whatever the title's id says, any address it had can name the series: a site can change the id it gives one.
+// Whatever the title's id says, any address it had can name the series: a site can change the id it gives one. The
+// address of a season or part does not name the series in front of it, which is a title of its own.
 function titlesBySlug(titles: readonly RemovedTitle[]): Map<string, RemovedTitle[]> {
     const bySlug = new Map<string, RemovedTitle[]>()
     for (const title of titles) {
         const names = [
             title.id.split(":manga:")[1],
             title.sourceMangaId,
-            ...addressesOf(title).flatMap(address => address.pathname.split("/"))
+            ...addressesOf(title).flatMap(address => {
+                const folders = address.pathname.split("/")
+                return folders.slice(Math.max(0, folders.findLastIndex(isPieceBesideSeries)))
+            })
         ]
-        for (const slug of new Set(names.flatMap(name => (name ? [seriesSlugKey(name)] : [])))) {
+        for (const slug of slugsOf(names)) {
             const named = bySlug.get(slug)
             if (named) named.push(title)
             else bySlug.set(slug, [title])

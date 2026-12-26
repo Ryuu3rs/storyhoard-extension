@@ -636,6 +636,43 @@ describe("a removed title and a page opened before", () => {
         expect((await takeVisit(1, PAGE))?.()).toBe(mayAdd)
     })
 
+    // Every series of a site can have a folder of that name, which releases up to 0.35.3 took for its series.
+    const season = (series: string) => address(`/manga/${series}/season-2`)
+    it.each([
+        ["by its series", { id: "reader.example:manga:demo-title-season-2" }, false],
+        ["by that folder", { id: "reader.example:manga:season-2", mangaUrl: season("demo-title") }, false],
+        ["by that folder, its address unknown", { id: "reader.example:manga:season-2" }, false],
+        [
+            "by that folder, known only by its last link",
+            { id: "reader.example:manga:season-2", lastReadChapterUrl: `${season("demo-title")}/chapter-1` },
+            false
+        ],
+        ["for another season", { id: "reader.example:manga:demo-title-season-3" }, true],
+        ["by that folder of another series", { id: "reader.example:manga:season-2", mangaUrl: season("other") }, true],
+        ["for another series", { id: "reader.example:manga:other-season-2", mangaUrl: season("other") }, true]
+    ])("decide for a season by the series it is of, the title named %s", async (_what, title, mayAdd) => {
+        const page = `${season("demo-title")}/chapter-2`
+        const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, page, false)
+        await noteTitlesRemoved([title])
+        expect((await takeVisit(1, page))?.()).toBe(mayAdd)
+    })
+
+    it.each([
+        ["its season", "season-2", true],
+        ["its part", "part-2", true],
+        ["it, read in one language", "en", false]
+    ])("keep a page of a series apart from %s", async (_what, folder, mayAdd) => {
+        const page = address("/manga/demo-title/chapter-2")
+        const mangaUrl = address(`/manga/demo-title/${folder}`)
+        const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, page, false)
+        await noteTitlesRemoved([
+            { id: `reader.example:manga:${folder}`, mangaUrl, lastReadChapterUrl: `${mangaUrl}/chapter-3` }
+        ])
+        expect((await takeVisit(1, page))?.()).toBe(mayAdd)
+    })
+
     it.each([
         ["not listed yet", []],
         ["listed already", [{ id: 1, url: PAGE }]]

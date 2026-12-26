@@ -856,6 +856,38 @@ describe("a title removed while a chapter of it stays open", () => {
         await addFromFirstTab()
         expect(await secondTab()).toMatchObject({ titles: [SECOND_TITLE] })
     })
+
+    // Releases up to 0.35.3 named a title after the folder of its chapters, which every series of a site can have.
+    it.each([
+        ["as this version names it", "lantern-keeper"],
+        ["as a release before named it", "en"]
+    ])("does not count against another series in a folder of the same name, filed %s", async (_how, name) => {
+        const page = (series: string, n: number) => `https://${HOST}/manga/${series}/en/chapter-${n}`
+        permissions.contains.mockResolvedValue(false)
+        await openIn(SECOND_TAB, page("other-title", 9))
+        const lantern = {
+            id: `detected:${HOST}:manga:${name}`,
+            title: "Lantern Keeper",
+            normalizedTitle: "lantern keeper",
+            sourceId: `detected:${HOST}`,
+            sourceMangaId: name,
+            sourceUrl: page("lantern-keeper", 4),
+            mangaUrl: `https://${HOST}/manga/lantern-keeper/en`,
+            authors: [],
+            status: "unknown" as const,
+            addedAt: 1,
+            updatedAt: 1
+        }
+        await db.manga.put(lantern)
+        await remove(lantern.id)
+        permissions.contains.mockResolvedValue(true)
+        openTabs.set(FIRST_TAB, { url: page("demo-title", 2), status: "complete" })
+        const type = "source:add-from-tab" as const
+        const added = addSourceHandlers[type]!({ type, url: page("demo-title", 2), tabId: FIRST_TAB }, fromPopup)
+        expect(await added).toMatchObject({ ok: true })
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+    })
 })
 
 // The rule for every visit: what the reader takes out of the library stays out for as long as the tab stays on the
