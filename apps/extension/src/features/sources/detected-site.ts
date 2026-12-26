@@ -134,6 +134,17 @@ const nameIn = (folders: readonly string[], slug: string): string => pieceNameOf
 const nameOf = ({ folders, slug, volume, writtenSeries }: ChapterShape): string =>
     volume === undefined ? nameIn(folders, slug) : (pieceNameOf(foldersOf(writtenSeries)) ?? volume)
 
+// The names a title of a site can have where the site is not added: the one it has here, and the one its address or a
+// chapter of it gives. An added site can name a season after its folder alone, as releases up to 0.35.3 named every title.
+export function detectedNamesOf(
+    { sourceMangaId, mangaUrl }: { sourceMangaId?: string | null | undefined; mangaUrl?: string | null | undefined },
+    chapters: readonly (string | null | undefined)[] = []
+): string[] {
+    const first = mangaUrl && URL.canParse(mangaUrl) ? new URL(`${pathOf(mangaUrl)}/chapter/1`, mangaUrl).href : ""
+    const read = [first, ...chapters].map(url => detectedPageFor(url ?? "")?.sourceMangaId)
+    return [sourceMangaId, ...read].flatMap(name => name || [])
+}
+
 const foldersOf = (path: string): string[] => path.split("/").filter(Boolean)
 const segmentsOf = (address: string): string[] => foldersOf(pathOf(address))
 

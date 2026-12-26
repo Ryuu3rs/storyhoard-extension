@@ -46,8 +46,9 @@ import {
     clearAccountProfile,
     clearTombstones,
     commitForAccountRun,
-    detectedIdOf,
+    detectedIdsOf,
     detectedSiteOf,
+    folderIdOf,
     forgetLegacyRefusedRows,
     forgetPendingForOtherAccount,
     forgetMovedTitles,
@@ -357,9 +358,27 @@ async function afterJoin({ clientId, clientUpdatedAt }: SyncItem): Promise<Libra
     if (!local || placedHereAt(local) > clientUpdatedAt || !(await isJoinedOnAccount(local))) return local
     const options = { fromSync: true, removedHere: await getTombstones() }
     await joinOlderNames(local.sourceId, options, clientId)
-    const placedAt = Math.max(Date.now(), clientUpdatedAt + 1)
-    await patchSyncedManga(clientId, { placedAt, restoredAt: placedAt, updatedAt: placedAt })
+    await placeAgain(clientId, clientUpdatedAt)
     return db.manga.get(clientId)
+}
+
+async function placeAgain(clientId: string, removedAt: number): Promise<void> {
+    const placedAt = Math.max(Date.now(), removedAt + 1)
+    await patchSyncedManga(clientId, { placedAt, restoredAt: placedAt, updatedAt: placedAt })
+}
+
+// The ids that a title on a detected site can be moved from, in the order they tell: its own, that of the series its
+// address is in, and those of the series last read in it.
+type DetectedTitle = Pick<SyncItem, "sourceMangaId" | "mangaUrl" | "lastReadChapterUrl"> & { sourceUrl?: string }
+function movedFrom(id: string, title: DetectedTitle): string[] {
+    const { mangaUrl, sourceUrl, lastReadChapterUrl } = title
+    return [id, ...detectedIdsOf(title, [lastReadChapterUrl, sourceUrl === mangaUrl ? undefined : sourceUrl])]
+}
+
+// Whether a title is one that a detected title became when its site was added.
+function isMovedTo(own: LibraryManga, id: string, title: DetectedTitle): boolean {
+    const ids = detectedIdsOf(own)
+    return movedFrom(id, title).some(from => ids.includes(from))
 }
 
 // Moves the copies a pull queued. Runs even when the pull failed partway, so a copy already pulled is not left
@@ -399,25 +418,34 @@ function mergeShown(
 
 // Titles the account shows as removed that only moved: a device that adds a site takes them from their detected id to
 // that site, and the account names no reason. It is a move when the site's title is here and on the account. Then it is
-// no removal here either: all the reader has under the old id goes on in that title. Takes them out of `gone`.
+// no removal here either: all the reader has under the old id goes on in that title. Takes them out of `gone`. One that
+// 0.35.3 named after a folder can count another series here than the title that moved: it stays, placed here again.
 async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
-    if (![...gone.keys()].some(isDetectedSourceId)) return
+    const sites = new Set([...gone.keys()].filter(isDetectedSourceId).map(id => id.split(":manga:")[0]))
+    if (sites.size === 0) return
     const library = await db.manga.toArray()
     const onSite = library.filter(
-        own => !isDetectedSourceId(own.sourceId) && !gone.has(own.id) && gone.has(detectedIdOf(own) ?? "")
+        own => !isDetectedSourceId(own.sourceId) && !gone.has(own.id) && sites.has(detectedSiteOf(own))
     )
     const shown = await db.syncShadow.bulkGet(onSite.map(own => own.id))
-    const moved = await getMovedTitles()
-    const moves = new Map(
-        onSite.flatMap((own, i) => {
-            const from = detectedIdOf(own)!
-            // One the reader removed here starts over when it is read again.
-            return liveShadow(shown[i]) && moved[from] !== "" ? [[from, own.id] as const] : []
-        })
-    )
+    const live = onSite.filter((_, i) => liveShadow(shown[i]))
+    const ids = live.map(own => [own.id, detectedIdsOf(own)] as const)
+    // The name the site gives it counts before the one its address gives.
+    const byId = new Map<string, string>()
+    for (const at of [1, 0]) for (const [to, from] of ids) if (from[at]) byId.set(from[at], to)
+    const folders = new Set(live.map(folderIdOf))
+    const here = new Map(library.map(manga => [manga.id, manga]))
+    const [moved, waiting] = [await getMovedTitles(), await getTombstoneMoves()]
+    const moves = new Map<string, string>()
+    for (const [from, { clientUpdatedAt }] of gone) {
+        // One the reader removed here starts over when it is read again.
+        if (!sites.has(from.split(":manga:")[0]) || moved[from] === "") continue
+        const title = here.get(from)
+        const to = (title ? movedFrom(from, title) : [from]).map(id => byId.get(id)).find(Boolean)
+        if (to) moves.set(from, to)
+        else if (title && folders.has(from)) await placeAgain(from, clientUpdatedAt)
+    }
     await noteMovedTitles([...moves])
-    const here = new Set(library.map(manga => manga.id))
-    const waiting = await getTombstoneMoves()
     for (const [from, to] of moves) {
         if (here.has(from)) await foldMovedTitle(from, to)
         else if (waiting[from] === undefined) await forgetSyncShadow(from)
@@ -431,7 +459,7 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
 async function takeForMoved(item: SyncItem): Promise<boolean> {
     const to = (await getTombstoneMoves())[item.clientId]
     const own = to === undefined ? undefined : await db.manga.get(to)
-    if (!own || detectedIdOf(own) !== item.clientId) return false
+    if (!own || !isMovedTo(own, item.clientId, item)) return false
     const known = await db.syncShadow.get(item.clientId)
     const values = normalizeRemote(item)
     const shown = { ...values, notes: item.notes ?? null } as SyncShadow
@@ -1173,13 +1201,15 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // A detected title also leaves the account by moving under its site. Read again here while the library holds
         // the site's title of the series, and neither was removed by the reader, it does not start over. The site's
         // title may be one the reader removed that another device's edit just brought back.
-        const onlyMoved = ({ id, sourceId, sourceMangaId }: LibraryManga) =>
-            (parked[id] === undefined ? moved[id] !== "" : moves[id] !== undefined) &&
+        const onlyMoved = (title: LibraryManga) =>
+            (parked[title.id] === undefined ? moved[title.id] !== "" : moves[title.id] !== undefined) &&
+            isDetectedSourceId(title.sourceId) &&
             library.some(
                 own =>
-                    own.sourceId !== sourceId &&
+                    own.sourceId !== title.sourceId &&
+                    detectedSiteOf(own) === title.sourceId &&
                     moved[own.id] !== "" &&
-                    detectedIdOf(own) === `${sourceId}:manga:${sourceMangaId}`
+                    isMovedTo(own, title.id, title)
             )
         const localIds = new Set(library.map(m => m.id))
         const shadows = new Map(
@@ -1305,7 +1335,13 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             if (Object.keys(outOfDate).length > 0) await clearTombstones(outOfDate)
             const removed = Object.keys(moved).filter(id => moved[id] === "" && tombstones[id] === undefined)
             if (removed.length > 0) {
-                const back = new Set(library.flatMap(title => [title.id, detectedIdOf(title)]))
+                const sites = new Set(removed.map(id => id.split(":manga:")[0]))
+                const back = new Set(
+                    library.flatMap(title => [
+                        title.id,
+                        ...(sites.has(detectedSiteOf(title)) ? detectedIdsOf(title) : [])
+                    ])
+                )
                 await forgetMovedTitles(removed.filter(id => back.has(id)))
             }
             return { tombstones, outgoing }

@@ -26,6 +26,7 @@ export { forgetOpened } from "./every-chapter-form"
 export {
     chapterShownAt,
     DETECTED_SOURCE_PREFIX,
+    detectedNamesOf,
     detectedPageFor,
     detectedPageIn,
     isDetectedSourceId,
