@@ -1281,6 +1281,12 @@ async function withOtherTitles(
     })
     const kept = new Set(manga.map(title => title.id))
     const stays = <T extends { mangaId: string }>(list: readonly T[]) => list.filter(row => kept.has(row.mangaId))
+    const progress = stays(uses.progress)
+    const historyEvents = stays(uses.historyEvents as readonly HistoryEvent[])
+    const pageBookmarks = stays(uses.pageBookmarks)
+    // Its chapters can also be rows of the series it is on, or of another title there (see chaptersByTitle).
+    const series = new Set([...kept, ...manga.map(ownSeriesId).filter(id => !inPoint.has(id))])
+    const used = new Set([...progress, ...historyEvents, ...pageBookmarks].map(row => row.chapterId))
     const works = new Set(manga.flatMap(title => [title.id, workKeyOf(title, title.id)]))
     const added = <T extends { id: string }>(inData: readonly T[] | undefined, list: readonly T[]): T[] => {
         const known = new Set(inData?.map(row => row.id))
@@ -1296,10 +1302,13 @@ async function withOtherTitles(
                 ...data,
                 manga: [...data.manga, ...manga],
                 sourceLinks: [...data.sourceLinks, ...stays(await db.sourceLinks.toArray())],
-                chapters: [...data.chapters, ...stays(await db.chapters.toArray())],
-                progress: [...data.progress, ...stays(uses.progress)],
-                historyEvents: [...data.historyEvents, ...stays(uses.historyEvents as readonly HistoryEvent[])],
-                pageBookmarks: [...data.pageBookmarks, ...stays(uses.pageBookmarks)],
+                chapters: [
+                    ...data.chapters,
+                    ...(await db.chapters.toArray()).filter(row => series.has(row.mangaId) || used.has(row.id))
+                ],
+                progress: [...data.progress, ...progress],
+                historyEvents: [...data.historyEvents, ...historyEvents],
+                pageBookmarks: [...data.pageBookmarks, ...pageBookmarks],
                 archProfiles: added(
                     data.archProfiles,
                     (await db.archProfiles.toArray()).filter(site => sites.has(site.id))
