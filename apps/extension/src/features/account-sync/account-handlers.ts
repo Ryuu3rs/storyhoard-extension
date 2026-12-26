@@ -751,6 +751,13 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         await commit(() => promoteQueued(queued))
         const tabs = tabListing()
         for (const item of removals) await commit(() => applyRemoteItem(item, tabs))
+        // One that has moved here instead is gone from the account already. Sent again, with the time of the move, its
+        // removal would take what another device has read in it since.
+        await commit(async () => {
+            const ids = removals.map(({ clientId }) => clientId)
+            const held = await db.manga.bulkGet(ids)
+            await forgetTombstones(ids.filter((_, i) => !held[i]))
+        })
         await commit(() => joinCutNames({ synced: true }))
         // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
         // this run back over them.

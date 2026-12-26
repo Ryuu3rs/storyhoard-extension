@@ -206,6 +206,18 @@ describe("a volume opened on a device that has the ones in front from the accoun
             expect(readOn(device)).toEqual({ "volume-1": 8, "volume-2": 3, "volume-3": 4 })
     })
 
+    it("keeps what was read offline when a backup has brought back the titles from before the site was added", async () => {
+        const { on, readOn } = devices()
+        let envelope: unknown
+        await on("A", reads(301), sync)
+        await on("C", sync, async worker => (envelope = await worker.ask({ type: "data:export" })))
+        await on("A", worker => add(worker, host, lantern.chapter(302)), sync)
+        await on("A", worker => worker.ask({ type: "data:import", envelope }))
+        await on("B", reads(303))
+        for (const device of ["A", "B", "A", "B"] as const) await on(device, sync)
+        for (const device of ["A", "B"] as const) expect(readOn(device)).toEqual({ "volume-3": 3 })
+    })
+
     const steps: [Device, Run][] = [
         ["A", sync],
         ["A", reads(101, 102)],
