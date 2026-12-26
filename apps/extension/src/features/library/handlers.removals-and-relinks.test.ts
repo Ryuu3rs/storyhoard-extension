@@ -1005,7 +1005,7 @@ describe("shadows after a removal", () => {
         // Expected: the caller is told it worked and the AniList mirror runs, as for any removal that went.
         expect({ outcome, anilist: vi.mocked(removeFromAniList).mock.calls }).toEqual({
             outcome: "ok",
-            anilist: [[4242, id, mangaUrl]]
+            anilist: [[4242, id, mangaUrl, "al"]]
         })
     })
     it("library:cleanup:apply whose shadow cleanup fails still counts the group as applied", async () => {
