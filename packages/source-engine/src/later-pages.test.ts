@@ -141,7 +141,7 @@ describe("a chapter page drafted from a later page", () => {
 
     it("reads every chapter of a site of bare numbers as from its first page", () => {
         const { profile } = draftProfileFromChapterPage(pageAt("/manga/lantern/86/1"), true)!
-        const chapter = new RegExp(profile.match.chapter!)
+        const chapter = new RegExp((profile.match as { chapter: string }).chapter)
         expect(chapter.exec("/manga/lantern/86")?.slice(1, 3)).toEqual(["lantern", "86"])
         expect(chapter.exec("/manga/harbor/7/1")?.slice(1, 3)).toEqual(["harbor", "7"])
         expect(chapter.test("/manga/lantern/86/3")).toBe(false)

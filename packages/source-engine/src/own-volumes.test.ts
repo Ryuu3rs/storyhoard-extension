@@ -147,7 +147,7 @@ it.each([
     ["/manga/volume-control/3", undefined],
     ["/manga/lantern-volume-2/3", undefined],
     ["/manga/volume-20251225001/3", undefined],
-    [undefined, undefined]
+    ["", undefined]
 ])("the volume folder in %s is %s", (address, volume) => {
     expect(volumeFolderIn(address)).toBe(volume)
 })
