@@ -6,6 +6,7 @@ import { moveMangaToNewAddress } from "../../core/repositories/library"
 import { atNewAddress } from "../../core/repositories/title-site"
 import { diag } from "../../core/log"
 import { findMovedSeriesFor, listMangaChapters, type UpdateCheckRequest } from "./sources"
+import { chaptersOfOwnSite } from "./title-on-site"
 
 const CHAPTERS_TO_ASK = 3
 
@@ -59,7 +60,7 @@ export async function followMovedSeries(
     check?: UpdateCheckRequest
 ) {
     const rows = await db.chapters.where("mangaId").equals(item.id).toArray()
-    const chapterUrls = rows
+    const chapterUrls = chaptersOfOwnSite(item, rows)
         .filter(row => Number.isFinite(row.sortKey))
         .sort((a, b) => b.sortKey - a.sortKey)
         .slice(0, CHAPTERS_TO_ASK)

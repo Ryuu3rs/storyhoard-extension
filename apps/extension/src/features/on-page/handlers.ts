@@ -6,6 +6,7 @@ import { chapterUrlWithoutPage, humanizeSlug, isVisitRow, seriesMatchers } from 
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { chapterNumberInPath, halfNamedBy } from "../../core/chapter-number"
 import { diag } from "../../core/log"
+import type { ChapterRecord } from "@amr/contracts"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
 import {
@@ -141,15 +142,11 @@ async function storedChapterAt(url: string) {
     const source = page && findSource(page)
     const title = source && (await titleAt(source, url))
     if (!page || !title) return rows[0]
+    const own = rows.find(row => row.mangaId === title.id)
     const num = source.chapterNumberOf?.(page) ?? chapterNumberInPath(page.pathname)
-    return (
-        rows.find(row => row.mangaId === title.id) ??
-        (await db.chapters
-            .where("mangaId")
-            .equals(title.id)
-            .filter(c => c.sortKey === num && Number.isFinite(num))
-            .first())
-    )
+    if (own || !Number.isFinite(num)) return own
+    const ofTitle = await db.chapters.where("mangaId").equals(title.id).toArray()
+    return chaptersFromPage(title, source, url, ofTitle).find(c => c.sortKey === num)
 }
 
 // ARCH TRACK A: build the ranking context from the user's settings. preferredLanguages is the
@@ -254,7 +251,11 @@ async function recordDetectedList(request: {
         return none
     // A chapter the added site has listed already is not listed again by a page the site cannot read.
     const rows = await db.chapters.where("mangaId").equals(manga.id).toArray()
-    const listed = new Set(rows.filter(r => r.sourceId !== page.sourceId && !isVisitRow(r.id)).map(r => r.sortKey))
+    const isListed = (row: ChapterRecord) =>
+        row.sourceId !== page.sourceId &&
+        !isVisitRow(row.id) &&
+        !isOnAnotherSite(manga, { ...row, isSource: isReadSource })
+    const listed = new Set(rows.filter(isListed).map(row => row.sortKey))
     const chapters = chaptersFromObservedList({
         sourceId: page.sourceId,
         match: page.match,

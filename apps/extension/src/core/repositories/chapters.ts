@@ -1550,9 +1550,15 @@ export async function trackExternalChapter(input: {
                 chapterKey = stableParams ? `${lastSegment}?${stableParams}`.slice(0, 200) : lastSegment
             }
             // A chapter the title's list already holds under its own id is that same chapter: record the visit
-            // against it rather than minting a second row for the number. Only when exactly one row has the number.
+            // against it rather than minting a second row for the number. Only when exactly one row has the number. One
+            // left of a site the title was moved from is not the chapter of the site it is on (see replaceList).
             const listed = stored.filter(
-                c => c.sortKey === number && !isVisitRow(c.id) && !isPartOnlyOf(c, url) && !isOtherPart(c, url)
+                c =>
+                    c.sortKey === number &&
+                    !isVisitRow(c.id) &&
+                    !isPartOnlyOf(c, url) &&
+                    !isOtherPart(c, url) &&
+                    (otherSite || !isOnAnotherSite(manga, { ...c, isSource }))
             )
             const chapterId = listed.length === 1 ? listed[0]!.id : `${manga.id}:ext:${chapterKey}`
             if (listed.length !== 1) {
