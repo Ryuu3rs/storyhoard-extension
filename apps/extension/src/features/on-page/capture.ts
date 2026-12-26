@@ -54,6 +54,7 @@ import { whileBusy } from "../self-update"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
 import { nameAsOnceCut, seriesNameFromPage, type PageNameSignals } from "./series-name"
+import { removalsHeard } from "./unrecorded-visits"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
 // (e.g. rapid navigation events or the same URL from multiple listener paths).
@@ -61,10 +62,11 @@ const capturingUrls = new Map<string, { mayAdd: () => boolean; done: Promise<unk
 
 // A page turn in a reader that keeps the page in its address is the same chapter, so it costs no request and writes no
 // second row until this wait has passed, whichever page was opened first. A chapter that failed gets a shorter wait, so
-// a page that recovers still counts.
+// a page that recovers still counts. It ends when a title is removed, as another visit can bring that one back, and holds
+// back no visit that may add its title after one that may not.
 const PAGE_TURN_WAIT_MS = 10 * 60_000
 const FAILED_PAGE_TURN_WAIT_MS = 60_000
-const pageTurnWaitUntil = new Map<string, number>()
+const pageTurnWaits = new Map<string, { until: number; mayAdd: boolean; removals: number }>()
 
 // Captures under way, and the series page reads a visit starts without waiting for them, for the title and cover.
 const backgroundWork = new Set<Promise<void>>()
@@ -82,11 +84,11 @@ export async function backgroundWorkSettled(): Promise<void> {
     while (backgroundWork.size > 0) await Promise.allSettled([...backgroundWork])
 }
 
-function isPageTurnWaiting(chapterUrl: string): boolean {
-    const until = pageTurnWaitUntil.get(chapterUrl)
-    if (until === undefined) return false
-    if (until > Date.now()) return true
-    pageTurnWaitUntil.delete(chapterUrl)
+function isPageTurnWaiting(chapterUrl: string, mayAdd: boolean): boolean {
+    const wait = pageTurnWaits.get(chapterUrl)
+    if (!wait) return false
+    if (wait.until > Date.now() && wait.removals === removalsHeard()) return wait.mayAdd || !mayAdd
+    pageTurnWaits.delete(chapterUrl)
     return false
 }
 
@@ -98,21 +100,25 @@ export async function captureChapter(rawUrl: string, mayAdd: () => boolean = () 
     const pageless = chapterUrlWithoutPage(rawUrl)
     const chapterUrl = readByItsOwnSource(pageless) ? pageless : sourceAddressFor(pageless)
     const isPageTurn = new URL(chapterUrl).pathname !== new URL(rawUrl).pathname
-    if (isPageTurn && isPageTurnWaiting(chapterUrl)) return { supported: true as const, added: false as const }
+    if (isPageTurn && isPageTurnWaiting(chapterUrl, mayAdd()))
+        return { supported: true as const, added: false as const }
     let running = capturingUrls.get(chapterUrl)
     while (running) {
         if (running.mayAdd() || !mayAdd()) return { supported: true as const, added: false as const }
         await running.done.catch(() => undefined)
         running = capturingUrls.get(chapterUrl)
     }
+    const removals = removalsHeard()
     const capture = doCaptureChapter(chapterUrl, mayAdd)
     capturingUrls.set(chapterUrl, { mayAdd, done: capture })
     try {
         inBackground(capture.then(() => undefined))
         const result = await capture
         const isRecorded = result.supported && result.added
-        if (isPageTurn || isRecorded)
-            pageTurnWaitUntil.set(chapterUrl, Date.now() + (isRecorded ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS))
+        if (isPageTurn || isRecorded) {
+            const until = Date.now() + (isRecorded ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS)
+            pageTurnWaits.set(chapterUrl, { until, mayAdd: mayAdd(), removals })
+        }
         return result
     } finally {
         capturingUrls.delete(chapterUrl)

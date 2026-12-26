@@ -907,6 +907,28 @@ describe("a title removed while a chapter of it stays open", () => {
         expect(await siteTitles()).toEqual([SECOND_TITLE])
     })
 
+    // A page turn is not read again for ten minutes.
+    it.each([
+        ["its tab closed before that", false],
+        ["a page turned after that", true]
+    ])("comes back with a later page of the same chapter opened right after the removal, %s", async (_how, turned) => {
+        await addFromFirstTab()
+        await openIn(SECOND_TAB, SECOND_URL)
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+        if (!turned) {
+            openTabs.delete(SECOND_TAB)
+            closeTab(SECOND_TAB)
+        }
+        await remove(SECOND_TITLE)
+        if (turned) await openIn(SECOND_TAB, `${SECOND_URL}/2`)
+        await settle()
+        expect(await siteTitles()).toEqual([])
+        await openIn(THIRD_TAB, `${SECOND_URL}/3`)
+        await settle()
+        expect(await siteTitles()).toEqual([SECOND_TITLE])
+    })
+
     it("does not count against a title of the same name on another site", async () => {
         permissions.contains.mockResolvedValue(false)
         await open()

@@ -297,6 +297,9 @@ export type RemovedTitle = { id: string } & {
         | undefined
 }
 
+let removals = 0
+export const removalsHeard = (): number => removals
+
 // Titles leave the library: visits to them this device heard of before no longer add them. Settles once that is stored,
 // so a worker stopped after the removal still knows. Removals that follow each other share one `listing`. `isEcho` says
 // that this device made the removal itself and noted it then, and is asked only when a page would lose its right.
@@ -307,6 +310,7 @@ export async function noteTitlesRemoved(
 ): Promise<void> {
     if (titles.length === 0) return
     const heard = ++changes
+    removals++
     const held = await visits()
     await hearListedTabs(listing, held)
     const before = [...held.values(), ...[...lastChange.values(), ...underWay].flatMap(({ visit }) => visit ?? [])]
