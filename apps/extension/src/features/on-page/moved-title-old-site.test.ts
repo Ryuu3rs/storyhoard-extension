@@ -425,6 +425,25 @@ describe("a title moved to a site that lacks chapters that were read", () => {
         const copy = { type: "chapter:download:get", chapterId: savedNow } as const
         expect(await handlers["chapter:download:get"]!(copy, ctx)).toMatchObject({ mangaId: ID })
     })
+    it("keeps its own readings of a chapter that another title of the library was read in", async () => {
+        const readingsOf = async (mangaId: string) =>
+            ((await libraryHandlers["history:list"]!({ type: "history:list" }, ctx)) as any[])
+                .filter(event => event.mangaId === mangaId)
+                .map(event => [event.type, event.chapterNumber])
+                .sort()
+        const before = await readingsOf(ID)
+        await change(OLD_ID)
+        // The other title was set back since: it has no read mark there.
+        await db.manga.put({ ...(await db.manga.get(ID))!, id: "other", title: "Demo Title (colour)" })
+        const there = { mangaId: "other", chapterId: `${NEW_ID}:chapter:demo-title:6`, occurredAt: 5 }
+        await db.historyEvents.bulkAdd([
+            { ...there, type: "started" },
+            { ...there, type: "completed" }
+        ])
+        await change(NEW_ID)
+        expect(before).toContainEqual(["completed", 6])
+        expect(await readingsOf(ID)).toEqual(before)
+    })
     // A title takes the id of the site it is on when that site is followed, or when its series has another name there.
     describe.each([
         ["the site is followed", `detected:${NEW_ID}`, false],
