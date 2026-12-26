@@ -251,6 +251,22 @@ describe("a visit repairs a degraded site's list", () => {
         expect((await db.manga.get(MANGA_ID))?.latestChapterNumber).toBe(5)
     })
 
+    it("tells the next new chapter when the repaired list comes out as it was", async () => {
+        await installStaleSeed()
+        await installTitle(SEED_ID, 2)
+        setHealth(SEED_ID, { state: "degraded" })
+        await deriveSeedListOnVisit(7, CHAPTER_URL)
+        await check()
+        now += DAY
+        setHealth(SEED_ID, { state: "degraded" })
+        await deriveSeedListOnVisit(7, CHAPTER_URL)
+        expect(healthOf(SEED_ID)).toMatchObject({ state: "healthy", heal: { ok: true } })
+
+        titlePage = seriesPage(6)
+        expect(await check()).toMatchObject({ checked: 1, updated: 1 })
+        expect(notifyNewChaptersMock).toHaveBeenCalledWith(["Demo Title"])
+    })
+
     it("repairs a broken one too", async () => {
         await installStaleSeed()
         setHealth(SEED_ID, { state: "broken" })
