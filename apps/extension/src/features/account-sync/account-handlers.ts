@@ -48,7 +48,6 @@ import {
     commitForAccountRun,
     detectedIdsOf,
     detectedSiteOf,
-    folderIdOf,
     forgetLegacyRefusedRows,
     forgetPendingForOtherAccount,
     forgetMovedTitles,
@@ -81,7 +80,8 @@ import {
     isJoinedOnAccount,
     isNamedAnew,
     joinOlderNames,
-    moveTitlesUnder
+    moveTitlesUnder,
+    olderIdsOf
 } from "../sources"
 import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, removalHeard, tabListing } from "../on-page"
 import { diag } from "../../core/log"
@@ -433,7 +433,7 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
     // The name the site gives it counts before the one its address gives.
     const byId = new Map<string, string>()
     for (const at of [1, 0]) for (const [to, from] of ids) if (from[at]) byId.set(from[at], to)
-    const folders = new Set(live.map(folderIdOf))
+    const folders = new Set(live.flatMap(own => olderIdsOf(own.mangaUrl, [own.lastReadChapterUrl])))
     const here = new Map(library.map(manga => [manga.id, manga]))
     const [moved, waiting] = [await getMovedTitles(), await getTombstoneMoves()]
     const moves = new Map<string, string>()

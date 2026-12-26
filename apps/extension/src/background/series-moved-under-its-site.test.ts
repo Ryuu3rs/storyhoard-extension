@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { addFrom } from "../test-support/folder-sites"
 import { HOSTS, seasonWeb, seriesOn, type Host } from "../test-support/season-sites"
+import { seriesWeb, upTo } from "../test-support/series-web"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
 // As in a store build, which has no seeds of its own.
@@ -26,6 +27,11 @@ type Fields = Record<string, any>
 type Run = (worker: WholeWorker, titles: Fields[]) => Promise<unknown>
 
 const addressOf = (host: Host, n: number, title?: string) => `https://${host}${seriesOn(host, title).chapter(n)}`
+// The address an added site gives a series: without the word "issue", which only its chapters have behind them.
+const pageOnSite = (host: Host, title?: string) => {
+    const { page, also } = seriesOn(host, title)
+    return `https://${host}${also?.[0] ?? page}`
+}
 const syncs: Run = async worker => {
     await worker.ask({ type: "account:link", token: "made-up-token" })
     await worker.ask({ type: "account:sync" })
@@ -38,6 +44,15 @@ const reads =
 const addsSites: Run = async worker => {
     for (const host of SITES) await addFrom(worker, addressOf(host, 2))
 }
+// A series whose chapters stand straight behind it. A site added from it gives the others no language in their address.
+const PLAIN = {
+    title: "Paper Crown",
+    page: "/manga/paper-crown",
+    chapter: (n: number) => `/manga/paper-crown/chapter-${n}`,
+    out: upTo(9)
+}
+const plainWeb = seriesWeb("language.example", () => [PLAIN])
+const addsFromPlain: Run = worker => addFrom(worker, `https://language.example${PLAIN.chapter(2)}`)
 const rates: Run = async (worker, titles) => {
     for (const { id } of titles) await worker.ask({ type: "library:rate", mangaId: id, rating: 4 })
 }
@@ -59,7 +74,10 @@ const leftBy0353InHarbor = (): SavedDevice =>
 
 function devices(saved: Partial<Record<Device, SavedDevice>>) {
     const account = new FakeAccount()
-    const web: Web = { page: seasonWeb, api: (url, init) => accountAnswer(account, url, init) }
+    const web: Web = {
+        page: url => seasonWeb(url) ?? plainWeb(url),
+        api: (url, init) => accountAnswer(account, url, init)
+    }
     let now = released.at
     return {
         account,
@@ -198,12 +216,9 @@ it("a title of 0.35.3 that counts another series on B stays when A moves the one
     for (const host of SITES) {
         for (const device of ["A", "B"] as const) {
             const read = titlesOf(saved[device], host).map(title => [title["mangaUrl"], title["lastReadChapterNumber"]])
-            const pages = [seriesOn(host, "Iron Harbor").page, seriesOn(host).page].map(
-                page => `https://${host}${page}`
-            )
             expect(read.sort(), `${device} ${host}`).toEqual([
-                [pages[0], 4],
-                [pages[1], 3]
+                [pageOnSite(host, "Iron Harbor"), 4],
+                [pageOnSite(host), 3]
             ])
         }
         const harbor = [2, 3, 4].map(n => addressOf(host, n, "Iron Harbor"))
@@ -228,3 +243,33 @@ it("a title of 0.35.3 in which each device counted a series of its own keeps bot
     for (const device of ["A", "B"] as const) await on(device, syncs)
     expect(account.seq).toBe(seq)
 }, 120_000)
+
+describe("a title 0.35.3 named after a language, on a site A adds from a series without one", () => {
+    const HOST = "language.example"
+    const pages = (device: SavedDevice) => titlesOf(device, HOST).map(title => new URL(title["mangaUrl"]).pathname)
+
+    it("stays on B when it counts another series there", async () => {
+        const { on, saved } = devices({ A: leftBy0353(), B: leftBy0353InHarbor() })
+        await on("A", syncs, addsFromPlain, syncs)
+        for (const device of ["B", "A", "B", "A"] as const) await on(device, syncs)
+        for (const device of ["A", "B"] as const)
+            expect(pages(saved[device]).sort(), device).toEqual([
+                "/manga/iron-harbor",
+                "/manga/lantern-keeper",
+                PLAIN.page
+            ])
+        const harbor = [2, 3].map(n => addressOf(HOST, n, "Iron Harbor"))
+        expect(readOn(saved.B, HOST)).toEqual({ progress: harbor, history: harbor })
+    })
+
+    it("goes everywhere when it is removed on B from a page that still has its old id", async () => {
+        const { on, saved } = devices({ A: leftBy0353(), B: leftBy0353() })
+        await on("A", syncs)
+        await on("B", syncs)
+        const [old] = titlesOf(saved.B, HOST)
+        await on("A", addsFromPlain, syncs)
+        await on("B", syncs, worker => worker.ask({ type: "library:remove", mangaId: old!.id }))
+        for (const device of ["B", "A"] as const) await on(device, syncs)
+        for (const device of ["A", "B"] as const) expect(pages(saved[device]), device).toEqual([PLAIN.page])
+    })
+})

@@ -32,7 +32,8 @@ export {
     isDetectedSourceId,
     isJoinedOnAccount,
     isNamedAnew,
-    MAX_PATH_LENGTH
+    MAX_PATH_LENGTH,
+    olderIdsOf
 } from "./detected-site"
 export { isHostnameTitle, type ListRow } from "./fix-it-groups"
 export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"

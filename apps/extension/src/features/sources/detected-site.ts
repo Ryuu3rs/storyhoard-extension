@@ -214,7 +214,18 @@ export function isNamedAnew({ sourceId, sourceMangaId = "", mangaUrl = "" }: Lib
     return folders.slice(0, -1).includes(sourceMangaId) || pieceNameOf(folders) === sourceMangaId
 }
 
-const olderIdOf = ({ sourceId, mangaUrl }: LibraryManga) => `${sourceId}:manga:${segmentsOf(mangaUrl!).at(-1)}`
+// The id those releases gave the title of a series, by its address as they wrote it.
+const olderIdOf = ({ sourceId, mangaUrl }: { sourceId: string; mangaUrl?: string }) =>
+    `${sourceId}:manga:${segmentsOf(mangaUrl!).at(-1)}`
+
+// The ids a title of a site can have had there in those releases, which other series of the site can have too. An added
+// site can give a series an address without that folder, and then only the chapters still have it.
+export function olderIdsOf(mangaUrl: string | null | undefined, chapters: readonly (string | null | undefined)[]) {
+    const own = URL.canParse(mangaUrl ?? "")
+        ? [{ sourceId: detectedSourceIdFor(new URL(mangaUrl!).hostname), mangaUrl: mangaUrl! }]
+        : []
+    return [...own, ...chapters.flatMap(url => detectedPageFor(url ?? "") ?? [])].map(olderIdOf)
+}
 
 // The titles of such a site that two devices have twice, one of them on such a release: by the id of the one named anew,
 // what the other is filed under. Only that one is known to both. Two titles stay when it counts another series. `joined`

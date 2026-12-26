@@ -7,7 +7,7 @@ import { movesOf } from "../../core/repositories/backups"
 import { setTimesBack } from "../../core/repositories/shadows"
 import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
-import { detectedNamesOf } from "../sources"
+import { detectedNamesOf, olderIdsOf } from "../sources"
 import { same } from "./sync-merge"
 
 const TOMBSTONES_KEY = "accountTombstones"
@@ -310,9 +310,18 @@ export async function movedIds(
     const moved = await getMovedTitles()
     for (const id of gone) {
         const title = (await db.manga.bulkGet([...movesOf(id, moved)])).find(row => row !== undefined)
-        if (title && (!sameSeries || [...detectedIdsOf(title), folderIdOf(title)].includes(id))) now.set(id, title.id)
+        if (title && (!sameSeries || (await isOfSeries(id, title)))) now.set(id, title.id)
     }
     return now
+}
+
+async function isOfSeries(id: string, title: LibraryManga): Promise<boolean> {
+    if (detectedIdsOf(title).includes(id)) return true
+    const chapters = await db.chapters.where("mangaId").equals(title.id).toArray()
+    return olderIdsOf(
+        title.mangaUrl,
+        chapters.map(({ url }) => url)
+    ).includes(id)
 }
 
 type Placed = Pick<SyncItem, "sourceMangaId" | "mangaUrl">
@@ -326,13 +335,6 @@ export function detectedSiteOf({ mangaUrl }: Placed): string | undefined {
 export function detectedIdsOf(title: Placed, chapters?: readonly (string | null | undefined)[]): string[] {
     const site = detectedSiteOf(title)
     return site ? detectedNamesOf(title, chapters).map(name => `${site}:manga:${name}`) : []
-}
-
-// The one releases up to 0.35.3 gave it: the last folder of its address, which can be a season or language that other
-// series of the site have too.
-export function folderIdOf(title: Placed): string | undefined {
-    const site = detectedSiteOf(title)
-    return site && `${site}:manga:${new URL(title.mangaUrl!).pathname.split("/").findLast(Boolean)}`
 }
 
 // A title removed without a move counts as moved no longer. When the list is full the removed ones go first.

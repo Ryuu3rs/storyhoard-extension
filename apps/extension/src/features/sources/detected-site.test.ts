@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { chaptersFromObservedList } from "../on-page/observed-chapter-list"
-import { detectedPageFor, detectedSourceIdFor, isDetectedSourceId, siteIdForHost } from "./detected-site"
+import { detectedPageFor, detectedSourceIdFor, isDetectedSourceId, olderIdsOf, siteIdForHost } from "./detected-site"
 
 const SLUG_PAGE = "https://reader.example/manga/demo-title/chapter-4"
 const BARE_PAGE = "https://reader.example/read/demo-title/12"
@@ -362,5 +362,20 @@ describe("the title a chapter behind a folder of its series is filed under", () 
         expect(ownerOf(u(`https://reader.example${path.replace(/\d+$/, "9")}`))).toBe(sourceMangaId)
         const other = path.replace(/lantern/, "harbor")
         if (other !== path) expect(ownerOf(u(`https://reader.example${other}`))).not.toBe(sourceMangaId)
+        // An added site can give the series another address. The chapter still tells the id 0.35.3 gave the title.
+        const older = `detected:reader.example:manga:${mangaUrl.split("/").at(-1)}`
+        const chapter = `https://www.reader.example${path}`
+        expect(olderIdsOf("https://reader.example/series/9", [chapter])).toEqual([
+            "detected:reader.example:manga:9",
+            older
+        ])
+        expect(olderIdsOf(`https://reader.example${mangaUrl}`, [])).toEqual([older])
+    })
+
+    it("has no older id by a chapter without an address, and one of its own on another site", () => {
+        expect(olderIdsOf(undefined, [undefined, null, "", "no address", "https://reader.example/about"])).toEqual([])
+        expect(
+            olderIdsOf("https://reader.example/manga/lantern", ["https://other.example/read/lantern/en/chapter-3"])
+        ).toEqual(["detected:reader.example:manga:lantern", "detected:other.example:manga:en"])
     })
 })
