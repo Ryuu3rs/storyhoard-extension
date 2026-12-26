@@ -3,6 +3,7 @@ import { withChapterShapes } from "./chapter-shapes"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
 import {
     deriveChapterShape,
+    draftProfileFromChapterPage,
     endsInVolume,
     isBehindSeries,
     isLanguageFolder,
@@ -10,7 +11,9 @@ import {
     isNameOfSeries,
     isPieceOfSeries,
     languageBehindSeries,
-    seriesFolderKind
+    seriesFolderKind,
+    volumeTitleOf,
+    type CaptureSignals
 } from "./draft"
 import type { SiteProfile } from "./profile-schema"
 import { samplePathOf } from "./sample-path"
@@ -130,6 +133,27 @@ export function inFoldersOfSite(site: SiteProfile, drafted: SiteProfile): SitePr
     return folders && own?.length === folders.length && foldersAt(folders, [...own, ""])
         ? inFolders(drafted, own, folders)
         : drafted
+}
+
+// A chapter page of a stored site drafted again, for its chapter list, in the form that site was added in: one that a
+// release up to 0.35.3 added has the folder behind the series for its name. `names` are what such a site can call it.
+export function draftedForSite(
+    site: SiteProfile,
+    signals: CaptureSignals
+): { profile: SiteProfile; names: string[] } | undefined {
+    const shape = URL.canParse(signals.url) ? deriveChapterShape(new URL(signals.url).pathname) : undefined
+    if (!shape) return undefined
+    const { slug, volume } = shape
+    const written = segmentsOf(shape.writtenSeries)
+    const name = written.pop()!
+    const folders = foldersOfSite(site)
+    const isOlder = written.length > shape.folders.length && written.length === folders?.length
+    const drafted = draftProfileFromChapterPage(signals, false, isOlder)?.profile as SiteProfile | undefined
+    if (!drafted) return undefined
+    return {
+        profile: isOlder ? inFolders(drafted, written, folders!) : inFoldersOfSite(site, drafted),
+        names: [slug, ...(isOlder ? [name] : []), ...(volume === undefined ? [] : [volumeTitleOf(slug, volume)])]
+    }
 }
 
 export type SiteAdapter = SourceAdapter & {

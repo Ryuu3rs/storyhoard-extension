@@ -671,16 +671,22 @@ export function showsLaterPage(signals: CaptureSignals): boolean | undefined {
 // not look like "<prefix>/<series>/<chapter-N>[/<tail>]".
 // An address too long for a pattern that takes every form of a chapter, in a page file or not, gets one without the page
 // files, and one too long for that too still gets one for the form it has itself. `asPage`: the last of its two numbers is
-// a page (see chapterOfPage).
-export function deriveChapterShape(pathname: string, asPage = false): ChapterShape | undefined {
+// a page (see chapterOfPage). `asWritten`: with the series named as its `writtenSeries` names it.
+export function deriveChapterShape(pathname: string, asPage = false, asWritten = false): ChapterShape | undefined {
     return (
-        draftShape(pathname, asPage, true, ANY_PAGE_FILE) ??
-        draftShape(pathname, asPage, true) ??
-        draftShape(pathname, asPage, false)
+        draftShape(pathname, asPage, asWritten, true, ANY_PAGE_FILE) ??
+        draftShape(pathname, asPage, asWritten, true) ??
+        draftShape(pathname, asPage, asWritten, false)
     )
 }
 
-function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFile = ""): ChapterShape | undefined {
+function draftShape(
+    pathname: string,
+    asPage: boolean,
+    asWritten: boolean,
+    everyForm: boolean,
+    anyFile = ""
+): ChapterShape | undefined {
     const segs = pathname.split("/").filter(Boolean)
     let slugIdx = -1
     let chapterPieces: string[] = []
@@ -689,6 +695,7 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
     let opaqueId = false
     // The series address up to where 0.35.3 read the name of the series.
     let written: string[] = []
+    const nameAt = (chapterAt: number): number => (asWritten ? written.length - 1 : seriesAt(segs, chapterAt))
     // Set when the title is part of the chapter segment itself ("/manga/one-piece-chapter-12"): the
     // series is then named by that segment's title portion, not by a directory in front of it.
     let embeddedTitle: string | undefined
@@ -724,8 +731,9 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
             ci >= 2 &&
             inFront.some(seg => READER_DIR_SEGMENT.test(seg)) &&
             inFront.every(seg => READER_DIR_SEGMENT.test(seg) || LANGUAGE_SEGMENT.test(seg))
-        // A volume in front of the chapter word ("/lantern/volume-3-chapter-12") is no title when a folder can be.
-        const volumeLead = ci >= 1 && VOLUME_SEGMENT.test(leadTitle) && !READER_DIR_SEGMENT.test(before)
+        // A volume in front of the chapter word ("/lantern/volume-3-chapter-12") is no title when a folder can be. Releases
+        // up to 0.35.3 took it for one where a title can be embedded.
+        const volumeLead = !asWritten && ci >= 1 && VOLUME_SEGMENT.test(leadTitle) && !READER_DIR_SEGMENT.test(before)
         const embedded =
             leadTitle !== "" && !volumeLead && (ci === 0 || (ci === 1 && before !== named) || underReaderArea)
         if (embedded) {
@@ -773,7 +781,7 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
         const overVolume = ci >= 2 && VOLUME_SEGMENT.test(segs[ci - 1]!) && !READER_DIR_SEGMENT.test(segs[ci - 2]!)
         const isTakenForTitle = volumeLead && (ci === 1 || underReaderArea)
         written = isTakenForTitle ? [...segs.slice(0, ci), leadTitle] : segs.slice(0, overVolume ? ci - 1 : ci)
-        slugIdx = seriesAt(segs, ci)
+        slugIdx = nameAt(ci)
         const between = behindOrVolume(segs.slice(slugIdx + 1, ci))
         chapterPieces = [`${between}${piece("", "[^/]", plain ? CHAPTER_POST : ANY_POST)}`]
         itemChapterPieces = [`${between}${piece("?<chapterNumber>", ITEM_PART, ITEM_CHAPTER_POST)}`]
@@ -787,7 +795,7 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
             const tokenId = tokenIdPattern(idSegment)
             if (!longId && !tokenId && !NUMERIC_SEGMENT.test(idSegment)) continue
             written = segs.slice(0, k)
-            slugIdx = seriesAt(segs, k)
+            slugIdx = nameAt(k)
             opaqueId = longId || !!tokenId || Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
             const idPattern = tokenId ?? (opaqueId ? OPAQUE_ID : NUMBER)
             const open = everyForm && !opaqueId
@@ -807,7 +815,7 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
             segs.slice(0, seriesIdx).some(seg => READER_DIR_SEGMENT.test(seg))
         ) {
             written = segs.slice(0, overVolume ? last - 1 : last)
-            slugIdx = seriesIdx
+            slugIdx = nameAt(last)
             const between = behindOrVolume(segs.slice(slugIdx + 1, last))
             chapterPieces = [`${between}[cC](${NUMBER})${OPTIONAL_PAGE_FILE}`]
             itemChapterPieces = [`${between}[cC](?<chapterNumber>${NUMBER})${OPTIONAL_PAGE_FILE}`]
@@ -843,7 +851,7 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
         // unrecognised (see the keyword path above, which handles ids because the keyword proves it).
         if (NUMERIC_SEGMENT.test(idSegment) && segs.slice(0, last - 1).some(seg => READER_DIR_SEGMENT.test(seg))) {
             written = segs.slice(0, last)
-            slugIdx = seriesAt(segs, last)
+            slugIdx = nameAt(last)
             opaqueId = Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
             const idPattern = opaqueId ? OPAQUE_ID : NUMBER_AND_PART
             const between = behindPattern(segs.slice(slugIdx + 1, last))
@@ -857,7 +865,7 @@ function draftShape(pathname: string, asPage: boolean, everyForm: boolean, anyFi
         const tokenId = tokenIdPattern(segs[last]!)
         if (tokenId && segs.slice(0, last - 1).some(seg => READER_DIR_SEGMENT.test(seg))) {
             written = segs.slice(0, last)
-            slugIdx = seriesAt(segs, last)
+            slugIdx = nameAt(last)
             opaqueId = true
             const between = behindPattern(segs.slice(slugIdx + 1, last))
             chapterPieces = [`${between}(${tokenId})`]
@@ -1017,14 +1025,18 @@ function textNumbering(
 
 // Draft a format-2 profile from a chapter page. Returns undefined when the URL does not look like
 // a chapter page, so the caller offers nothing rather than a broken source.
-export function draftProfileFromChapterPage(signals: CaptureSignals, asPage = false): ChapterDraft | undefined {
+export function draftProfileFromChapterPage(
+    signals: CaptureSignals,
+    asPage = false,
+    asWritten = false
+): ChapterDraft | undefined {
     let url: URL
     try {
         url = new URL(signals.url)
     } catch {
         return undefined
     }
-    const shape = deriveChapterShape(url.pathname, asPage)
+    const shape = deriveChapterShape(url.pathname, asPage, asWritten)
     if (!shape) return undefined
 
     // When the URL carries only an internal chapter id, the chapter number has to come from the page

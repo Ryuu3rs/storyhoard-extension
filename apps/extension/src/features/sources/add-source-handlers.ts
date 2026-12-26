@@ -7,9 +7,9 @@ import { sourceRegistry } from "@amr/sources"
 import {
     addressNumberText,
     deriveChapterShape,
+    draftedForSite,
     draftProfileFromChapterPage,
     firstPagesOf,
-    inFoldersOfSite,
     isInAnotherFile,
     looksLikeChapterUrl,
     looksLikeReaderPage,
@@ -397,8 +397,10 @@ function seedListHoldsUp(
 }
 
 // Only the list comes from a draft: everything else about the source stays its own.
-function draftedList(site: SiteProfile, drafted: Record<string, unknown>): DerivedSeedList {
-    const { list, numberSource, numberingKind } = inFoldersOfSite(site, drafted as SiteProfile) as DerivedSeedList
+function draftedList(site: SiteProfile, signals: CaptureSignals, name: string): DerivedSeedList | undefined {
+    const drafted = draftedForSite(site, signals)
+    if (!drafted?.names.includes(name)) return undefined
+    const { list, numberSource, numberingKind } = drafted.profile as DerivedSeedList
     return {
         list,
         ...(numberSource ? { numberSource } : {}),
@@ -422,11 +424,8 @@ export async function deriveSeedList(
     if (!source || !identity) {
         return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
     }
-    const draft = draftProfileFromChapterPage(signals)
-    if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
-        return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
-    }
-    const derived = draftedList(seed, draft.profile)
+    const derived = draftedList(seed, signals, identity.sourceMangaId)
+    if (!derived) return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
     const candidate = withDerivedList(seed, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
@@ -551,11 +550,8 @@ async function healSource(target: HealTarget, url: URL, signals: CaptureSignals)
     if (!source || !identity) {
         return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
     }
-    const draft = draftProfileFromChapterPage(signals)
-    if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
-        return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
-    }
-    const derived = draftedList(target.profile, draft.profile)
+    const derived = draftedList(target.profile, signals, identity.sourceMangaId)
+    if (!derived) return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
     const candidate = healCandidate(target, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 

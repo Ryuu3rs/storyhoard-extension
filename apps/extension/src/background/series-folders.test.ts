@@ -264,6 +264,24 @@ describe.each(Object.keys(SHAPES))("a site 0.35.3 added, removed after the updat
     })
 })
 
+// The site changed its pages, and the update checks have found that the list of chapters is no longer read.
+it.each(Object.keys(SHAPES))("a site 0.35.3 added is repaired by a visit when its pages changed (%s)", async shape => {
+    const added = siteOf(shape, "added")
+    const device = structuredClone(released)
+    for (const row of rowsOf<Row & { profile: SavedDevice["storage"] }>(device, "archProfiles"))
+        row.profile["list"] = JSON.parse(JSON.stringify(row.profile["list"]).replaceAll("href", "data-gone"))
+    const degraded = { state: "degraded", badRuns: 3, lastRunAt: device.at - 1000, degradedSince: device.at - 1000 }
+    device.storage["profileHealth"] = { [added.host]: degraded }
+    const worker = await startWorker(ENTRY, web, device)
+    await read(worker, added, LANTERN, 4)
+    const { storage } = await worker.save()
+    expect(storage["profileHealth"]).toMatchObject({ [added.host]: { state: "healthy", heal: { ok: true } } })
+    out = 7
+    await worker.check()
+    const own = titlesOn(await worker.save(), added).filter(({ title }) => title === "Lantern Keeper")
+    expect(own).toMatchObject([{ read: 4, latest: 7 }])
+})
+
 describe("on a site added from a series under its own genre", () => {
     const site = siteOf("genre", "added")
     const at = (path: string) => `https://${site.host}/comics/${path}`
