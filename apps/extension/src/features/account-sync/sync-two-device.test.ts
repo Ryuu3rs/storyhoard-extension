@@ -4998,7 +4998,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         tick()
         await on(a, () => EDITS[field]!.clear(way.id))
         await converge(b, a)
-        expect(account.rows.get(way.id)?.[field] ?? null).toBeNull()
+        expect(account.rows.get(way.id)?.[field] || null).toBeNull()
         for (const device of [a, b]) expect(only(device)[field as keyof LibraryManga], device.name).toBeUndefined()
         await quiet(a, b)
     })
@@ -5070,9 +5070,10 @@ describe("a title added on a device that has not pulled it yet", () => {
             fetchMock.mockImplementation(online)
         }
     }
+    // The account holds a cleared note as an empty text.
     const everywhere = (field: string, id: string, ...devices: Device[]) => [
         ...devices.map(device => device.manga.find(m => m.id === id)?.[field as keyof LibraryManga]),
-        account.rows.get(id)?.[field] ?? undefined
+        (field === "notes" ? account.rows.get(id)?.[field] || null : account.rows.get(id)?.[field]) ?? undefined
     ]
 
     it("a rating set on a title whose first push failed survives another device adding the title", async () => {
@@ -5584,8 +5585,7 @@ describe("a title added on a device that has not pulled it yet", () => {
 
     it("a title A found a site for after B added it without one stays checked on A", () => staysChecked("A"))
 
-    // Open, and not about empty fields: the add with no site carries the flag, B keeps its own site but takes the flag.
-    it.fails("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
+    it("a title B found a site for before A added it without one stays checked on B", () => staysChecked("B"))
 
     // B's row reaches the account between A's pull and A's push.
     async function bArrivesDuringAPush(b: Partial<LibraryManga>, rateOnA: boolean) {

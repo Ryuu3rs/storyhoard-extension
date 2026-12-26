@@ -48,8 +48,10 @@ import { normalizeTitle } from "@amr/normalize"
 import { sanitizeMangaRow } from "./backups"
 import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
-import { isDifferentWork } from "../work-identity"
+import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
+import { isAsImported, markImported, readerValues, touchedMark } from "./title-fields"
+import { renewedMark, storedUses, untouchedImports } from "./import-marks"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
 // BOTH are undefined. Replaces the `Math.max(a ?? 0, b ?? 0) || undefined` idiom,
@@ -380,6 +382,8 @@ async function rekeyRows(
             db.covers
         ],
         async () => {
+            // The reader picked the site, so the title stays when the import that added it is undone.
+            if (relinked && next.imported) next = { ...next, imported: touchedMark(next.imported) }
             if (next.id === oldId) {
                 // Same ID - plain update, no migration needed
                 await db.manga.put(next)
@@ -792,11 +796,13 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
             // enough - if a cross-source loser fills an empty slot first, a later same-source
             // loser's legitimate max could carry that cross-source loser's inflated number
             // alongside a live id, since the id-carry fill condition would already be cleared.
-            // Sorting relative to the PRIMARY's sourceId (which never changes) avoids that.
+            // Sorting relative to the site the merge ends on avoids that: the PRIMARY's, or the first copy's
+            // that has one when the primary is on none.
+            const { sourceId: site } = [primary, ...loserRecords].find(copy => !hasNoSite(copy)) ?? primary
             loserRecords.sort(
                 (a, b) =>
-                    Number(options.sameSite === true || b.sourceId === primary.sourceId) -
-                    Number(options.sameSite === true || a.sourceId === primary.sourceId)
+                    Number(options.sameSite === true || b.sourceId === site) -
+                    Number(options.sameSite === true || a.sourceId === site)
             )
 
             for (const loser of loserRecords) {
@@ -804,12 +810,16 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
                 // Chapter numbers are only comparable within a single source (see chapterNumberingUnreliable):
                 // within one, the further position wins; across sources the primary's stays and a loser's only
                 // fills a title with none (mergeTitleRows).
-                const sameSource = options.sameSite === true || loser.sourceId === merged.sourceId
+                const { sourceId } = merged
+                const sameSource =
+                    options.sameSite === true || loser.sourceId === sourceId || hasNoSite(loser) || hasNoSite(merged)
                 const held = await db.chapters.where("mangaId").equals(primaryId).toArray()
                 const primaryChapters = held.filter(({ url }) => holds(url))
                 const canonicalOf = canonicalChapterIn(primaryChapters)
                 const copy = sameSource ? await withLatestOn(primaryChapters, canonicalOf, loser) : loser
                 merged = mergeTitleRows(merged, copy, { sameSource })
+                const link = merged.sourceId === sourceId ? undefined : await db.sourceLinks.get(loserId)
+                if (link) await db.sourceLinks.put({ ...link, mangaId: primaryId })
 
                 // A same-source copy numbers its chapters like the primary: carry each chapter's read mark and
                 // history onto the primary's matching chapter, and keep the copy's chapters the primary does not
@@ -904,6 +914,12 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
                         ? { lastReadChapterId: repoint(merged.lastReadChapterId, merged.lastReadChapterNumber) }
                         : {})
                 }
+            }
+
+            // Undoing the import that added this title brings back the ones merged into it, so it can go then.
+            if (loserRecords.length > 0 && isAsImported(primary)) {
+                const from = [...(primary.imported!.from ?? []), ...loserRecords.map(loser => loser.id)]
+                merged = { ...merged, imported: { ...primary.imported!, as: readerValues(merged), from } }
             }
 
             // A merge the user made is an edit of the whole row, as a relink is: its clock moves with the placement,
@@ -1010,6 +1026,8 @@ export type ImportMergeOptions = {
     mergeMatches?: boolean
     // A match also takes the file's read progress when the file is ahead. Never lowers.
     raiseProgress?: boolean
+    // The restore point made before this import.
+    point?: number | undefined
 }
 
 const finitePositive = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0
@@ -1101,8 +1119,9 @@ export async function mergeImportedManga(
     candidates: LibraryManga[],
     options: ImportMergeOptions = {}
 ): Promise<ImportPlan> {
-    const { dryRun = false, mergeMatches = false, raiseProgress = false } = options
-    return db.transaction("rw", [db.manga, db.chapters], async () => {
+    const { dryRun = false, mergeMatches = false, raiseProgress = false, point } = options
+    const stores = [db.manga, db.chapters, db.progress, db.historyEvents, db.pageBookmarks, db.workOverrides]
+    return db.transaction("rw", stores, async () => {
         const all = await db.manga.toArray()
         const byId = new Map(all.map(m => [m.id, m]))
         // A lab sample is not the user's title: it never stands in for one they import, so the import gets its
@@ -1218,6 +1237,8 @@ export async function mergeImportedManga(
         if (dryRun) return { rows, counts }
 
         return trackTitles([...patches.keys(), ...toWrite.map(row => row.id)], async () => {
+            const changed = point === undefined ? [] : all.filter(row => patches.has(row.id) && isAsImported(row))
+            const untouched = changed.length > 0 ? untouchedImports(changed, await storedUses()) : undefined
             for (const [id, patch] of patches) {
                 const update: Partial<LibraryManga> = { ...patch }
                 // The read number and its chapter id move together: point the id at the furthest cached
@@ -1239,9 +1260,11 @@ export async function mergeImportedManga(
                 ) {
                     update.updatedAt = now
                 }
+                const mark = untouched?.get(id)
+                if (mark) update.imported = renewedMark(mark, { ...byId.get(id)!, ...update })
                 await db.manga.update(id, update)
             }
-            if (toWrite.length > 0) await db.manga.bulkPut(toWrite)
+            if (toWrite.length > 0) await db.manga.bulkPut(toWrite.map(row => markImported(row, point)))
             return { rows, counts }
         })
     })
@@ -1287,6 +1310,8 @@ export async function switchMangaSource(input: {
     numberingUnreliable: boolean
     sourceLink: SourceLinkRecord
     onlyIf?: (manga: LibraryManga) => boolean
+    // The site was found, not picked, so undoing the import that added the title still takes it out.
+    found?: boolean
 }): Promise<boolean> {
     let written = false
     await trackTitles(
@@ -1314,6 +1339,12 @@ export async function switchMangaSource(input: {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
                 } as Partial<LibraryManga>)
                 await db.sourceLinks.put(input.sourceLink)
+                if (current.imported && (!input.found || isAsImported(current))) {
+                    const as = readerValues((await db.manga.get(input.mangaId))!)
+                    await db.manga.update(input.mangaId, {
+                        imported: input.found ? { ...current.imported, as } : touchedMark(current.imported)
+                    })
+                }
                 written = true
             }),
         ["chapters", "sourceLinks"]

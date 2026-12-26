@@ -94,6 +94,8 @@ const A_VALUES: Values = {
     autoAddedAt: 200,
     placedAt: 220,
     restoredAt: 220,
+    imported: { point: 1, at: 220, as: "[]" },
+    fileNote: "Notes A",
     pageName: "Page Name A",
     latestWas: { id: "was-a", number: 21, low: 21, at: 65 },
     chapterNumberingUnreliable: true,
@@ -141,6 +143,8 @@ const B_VALUES: Values = {
     autoAddedAt: 210,
     placedAt: 230,
     restoredAt: 230,
+    imported: { point: 2, at: 230, as: "[]" },
+    fileNote: "Notes B",
     pageName: "Page Name B",
     latestWas: { id: "was-b", number: 21, low: 21, at: 66 },
     chapterNumberingUnreliable: false,
@@ -746,7 +750,8 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
                 "manualTracking",
                 "chapterNumberingUnreliable",
                 "sourceRestoredAt",
-                "lastReadChapterId"
+                "lastReadChapterId",
+                "imported"
             ])
         )
         // The read chapter's id belongs to the source being undone, so it may go while the number stays.
@@ -862,7 +867,8 @@ describe("changing a title's source (library:switch)", () => {
                 "lastReadChapterId",
                 "latestWas",
                 "manualTracking",
-                "chapterNumberingUnreliable"
+                "chapterNumberingUnreliable",
+                "imported"
             ]),
             ...groupProblems(after, [
                 before,

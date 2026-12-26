@@ -39,7 +39,7 @@ const autoBackupSigKey = "autoBackupSig"
 // releases up to 0.35.3 did joins its title here.
 async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<typeof importDatabase>) {
     let sources: Promise<void> | undefined
-    const { manga, chapters, skipped } = await resetSyncBaseline(async account => {
+    const { manga, chapters, skipped, stayed } = await resetSyncBaseline(async account => {
         const result = await rewrite(account)
         sources = reapplyStoredSources()
         return result
@@ -48,7 +48,7 @@ async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<type
     for (const id of await db.manga.orderBy("sourceId").uniqueKeys()) {
         if (isDetectedSourceId(String(id))) await joinOlderNames(String(id)).catch(() => undefined)
     }
-    return { manga, chapters, skipped }
+    return { manga, chapters, skipped, ...(stayed ? { stayed } : {}) }
 }
 
 function reapplyStoredSources(): Promise<void> {
@@ -74,8 +74,8 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     "data:import": async request => {
         // Pre-import safety net: snapshot the current library before applying any
         // mutation, so a bad import/merge can always be undone via data:backup:restore.
-        await createBackup("pre-import")
-        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account }))
+        const point = await createBackup("pre-import", true)
+        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account, point }))
     },
     ...(LAB_BUILD ? { "data:seed": () => seedDatabase(sampleEntries(Date.now())) } : {}),
     // Response: BackupSummary[] = { id, createdAt, reason }[] - small and safe to

@@ -2,8 +2,10 @@ import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
+import { setTimesBack } from "../../core/repositories/shadows"
 import type { LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
+import { same } from "./sync-merge"
 
 const TOMBSTONES_KEY = "accountTombstones"
 const TOMBSTONE_MOVES_KEY = "accountTombstoneMoves"
@@ -34,6 +36,10 @@ export type AccountProfile = {
     // Why the last sync did not finish. Cleared by the next one that does.
     // "permission": Firefox has not granted the browsingActivity data permission, so nothing is sent.
     syncProblem?: "suspended" | "failed" | "permission" | undefined
+    // Values the account refused in the last sync, so they are only on this device. The reader is told which.
+    notTaken?: Array<{ title: string; field: string }> | undefined
+    // How many more there were than `notTaken` names.
+    notTakenMore?: number | undefined
     autoSync: boolean
     // The community id last confirmed linked on the site; re-sent only when it changes.
     communityLinkedId?: string
@@ -319,6 +325,16 @@ export async function getTombstones(): Promise<Record<string, number>> {
     return raw && typeof raw === "object" ? (raw as Record<string, number>) : {}
 }
 
+// This device's clock runs `ahead` of the account's (0 when it is right): the times of its titles and parked removals
+// that have not come yet go back.
+export async function setClockBack(ahead: number): Promise<void> {
+    await withTombstoneLock(async () => {
+        const list = await getTombstones()
+        const back = await setTimesBack(ahead, list, (await getAccountProfile()).lastSyncAt)
+        if (!same(back, list)) await browser.storage.local.set({ [TOMBSTONES_KEY]: back })
+    })
+}
+
 // Titles put back here before their removal went out: the account may still hold them, so nothing is removed.
 export async function forgetTombstones(mangaIds: readonly string[]): Promise<void> {
     const list = await getTombstones()
@@ -345,6 +361,9 @@ export async function clearTombstones(pushed: Record<string, number>): Promise<v
         if (changed) await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
     })
 }
+
+export const CLOCKS = ["clientUpdatedAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"] as const
+export type AccountClocks = { [clock in (typeof CLOCKS)[number]]?: number }
 
 export type SyncItem = {
     clientId: string
@@ -389,6 +408,9 @@ export type SyncItem = {
     // A partial row: absent keys keep the server's value, and null clears.
     patch?: boolean
     clientUpdatedAt: number
+    // Never sent. The times the account holds for the title that have not come yet: a value with one of them as its
+    // clock counts there next only with a later one.
+    accountClocks?: AccountClocks | undefined
     // Read-only, from a pull: what the server shows after its own title and cover fixes.
     displayTitle?: string | null
     displayCoverUrl?: string | null

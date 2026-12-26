@@ -1,5 +1,7 @@
-import { type LibraryManga, trackTitles, db } from "../db/database"
+import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "../db/database"
+import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
+import { isAsImported, readerValues } from "./title-fields"
 import { keepIdsWithTheirNumbers, keepListEnd } from "./titles"
 import type { SourceLinkRecord } from "@amr/contracts"
 
@@ -9,7 +11,21 @@ import type { SourceLinkRecord } from "@amr/contracts"
 // devices on the same one. `sent` and `outdated` say how far it can be trusted (see KnownAccount).
 // `gone` marks one whose title a restore took out of the library: the account most likely still holds it, but a title
 // added here under that id since is not that copy edited.
-export type SyncShadow = KnownAccount & { clientId: string; accountSourceId?: string; gone?: true }
+// `earlierNotes` are the last few notes the account showed before this one, newest last.
+export type SyncShadow = KnownAccount & {
+    clientId: string
+    accountSourceId?: string
+    gone?: true
+    earlierNotes?: string[]
+}
+
+const EARLIER_NOTES = 5
+
+export function withEarlierNotes(shadow: SyncShadow, was: SyncShadow | undefined): SyncShadow {
+    const replaced = was?.notes && was.notes !== shadow.notes ? [was.notes] : []
+    const earlierNotes = [...(was?.earlierNotes ?? []), ...replaced].slice(-EARLIER_NOTES)
+    return earlierNotes.length > 0 ? { ...shadow, earlierNotes } : shadow
+}
 
 export function liveShadow(held: SyncShadow | undefined): SyncShadow | undefined {
     if (!held || held.outdated || held.gone) return undefined
@@ -43,17 +59,27 @@ export async function outdateSyncShadows(since: NonNullable<KnownAccount["outdat
     await markShadows(since, true)
 }
 
-// The same after a restore or import wrote the library: a title it put back is the copy the account showed.
-export async function outdateRewrittenShadows(): Promise<void> {
-    await markShadows("rewritten", false)
+type StillTold = Pick<KnownAccount, "intact" | "relinked" | "restoredNote">
+
+// The same after a restore or import wrote the library: a title it put back is the copy the account showed. `told`
+// answers what the shadow of a title still tells.
+export async function outdateRewrittenShadows(told: (mangaId: string) => StillTold): Promise<void> {
+    await markShadows("rewritten", false, told)
 }
 
-async function markShadows(since: NonNullable<KnownAccount["outdated"]>, addedSince: boolean): Promise<void> {
+async function markShadows(
+    since: NonNullable<KnownAccount["outdated"]>,
+    addedSince: boolean,
+    told?: (mangaId: string) => StillTold
+): Promise<void> {
     await db.transaction("rw", db.manga, db.syncShadow, async () => {
         const here = new Set(await db.manga.toCollection().primaryKeys())
         if (addedSince) await db.syncShadow.filter(shadow => Boolean(shadow.gone) && here.has(shadow.clientId)).delete()
         await db.syncShadow.toCollection().modify(shadow => {
-            if (since === "rewritten") delete shadow.sent
+            if (since === "rewritten") {
+                for (const field of ["sent", "intact", "relinked", "restoredNote"] as const) delete shadow[field]
+                Object.assign(shadow, told?.(shadow.clientId))
+            }
             if (shadow.outdated !== "rewritten") shadow.outdated = since
             if (here.has(shadow.clientId)) delete shadow.gone
             else shadow.gone = true
@@ -75,6 +101,72 @@ export async function patchSyncedManga(mangaId: string, patch: Record<string, un
     await trackTitles([mangaId], () => db.table("manga").update(mangaId, patch))
 }
 
+// The times of a title that sync compares with those of other devices.
+const COMPARED_TIMES = [
+    "updatedAt",
+    "addedAt",
+    "placedAt",
+    "restoredAt",
+    "lastReadAt",
+    "readingStatusUpdatedAt",
+    "progressResetAt",
+    "latestResetAt",
+    "sourceRestoredAt"
+] as const
+
+// Sets the times back that have not come yet. This device's clock runs `ahead`, and they go back by that much. At 0 the
+// clock is right by now, which does not say how wrong it was: the latest time of a title goes back to the present then,
+// and its others by as much. Either way they keep their order and stay later than the title's times that have come,
+// which were all there before. `removed` holds the parked removals by title; answers them set back as well. One of a
+// title that is gone was made after the last sync, at `since`, or that would have sent it.
+export async function setTimesBack(
+    ahead: number,
+    removed: Readonly<Record<string, number>>,
+    since: number
+): Promise<Record<string, number>> {
+    const present = Date.now() - ahead
+    const limit = ahead > 0 ? present : present + CLOCK_SKEW_MS
+    const isLate = (at: number | undefined): at is number => at !== undefined && at > limit
+    const setBack = (times: readonly (number | undefined)[]): Map<number, number> => {
+        const inOrder = [...new Set(times)].filter(at => at !== undefined).sort((a, b) => a - b)
+        const by = ahead || inOrder.at(-1)! - present
+        const moved = new Map<number, number>()
+        let last = 0
+        for (const at of inOrder) {
+            last = isLate(at) ? Math.max(at - by, last + 1) : at
+            moved.set(at, last)
+        }
+        return moved
+    }
+    const back = { ...removed }
+    const held: Record<string, number> = {}
+    const late = (row: LibraryManga) => isLate(removed[row.id]) || COMPARED_TIMES.some(time => isLate(row[time]))
+    const ids = await db.manga.filter(late).primaryKeys()
+    if (ids.length > 0) {
+        await trackTitles(ids, () =>
+            db.manga.filter(late).modify(row => {
+                const { id, imported } = row
+                const untouched = isAsImported(row)
+                const times = setBack([removed[id], imported?.at, ...COMPARED_TIMES.map(time => row[time])])
+                for (const time of COMPARED_TIMES) if (row[time] !== undefined) row[time] = times.get(row[time])!
+                // The title is here, so it was placed after that removal, also where only the removal was late.
+                const placed = Math.max(row.addedAt, row.placedAt ?? 0)
+                if (isLate(removed[id])) held[id] = Math.min(times.get(removed[id])!, placed - 1)
+                else if (removed[id] !== undefined) held[id] = removed[id]
+                if (imported) {
+                    imported.at = times.get(imported.at)!
+                    if (untouched) imported.as = readerValues(row)
+                }
+            })
+        )
+    }
+    for (const id of ids) delete back[id]
+    for (const [id, at] of Object.entries(back)) {
+        if (isLate(at)) back[id] = Math.max(ahead > 0 ? at - ahead : present, since + 1)
+    }
+    return { ...back, ...held }
+}
+
 // One pulled row: re-reads inside a transaction, because a member's edit can land during a long paged
 // pull, and records what the server showed together with the merge. Returns whether the row changed.
 export async function mergeSyncedManga(
@@ -83,17 +175,25 @@ export async function mergeSyncedManga(
     merge: (local: LibraryManga) => Record<string, unknown>
 ): Promise<boolean> {
     return trackTitles([mangaId], () =>
-        db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
+        db.transaction("rw", db.manga, db.syncShadow, db.chapters, db.sourceLinks, async () => {
             const local = await db.manga.get(mangaId)
             if (!local) return false
             const patch = merge(local)
             await db.syncShadow.put(shadow)
-            if (Object.keys(patch).length === 0) return false
-            await keepSyncedIdsWithTheirNumbers(local, patch)
-            await db.table("manga").update(mangaId, patch)
-            return true
+            return writeSyncedValues(local, patch)
         })
     )
+}
+
+// A title on no site that takes the account's is checked there from now on, so its link names that site too.
+async function writeSyncedValues(local: LibraryManga, patch: Record<string, unknown>): Promise<boolean> {
+    if (Object.keys(patch).length === 0) return false
+    await keepSyncedIdsWithTheirNumbers(local, patch)
+    await db.table("manga").update(local.id, patch)
+    const row = { ...local, ...patch }
+    const link = hasNoSite(local) && !hasNoSite(row) ? impliedSourceLink(row) : undefined
+    if (link) await trackKeys("sourceLinks", [local.id], () => db.sourceLinks.put(link))
+    return true
 }
 
 // Chapter ids never sync, so a number taken from the account keeps this device's id only when that id's
@@ -121,15 +221,12 @@ export async function applySyncAnswer(
     ) => { shadow: SyncShadow; patch: Record<string, unknown> }
 ): Promise<boolean> {
     return trackTitles([mangaId], () =>
-        db.transaction("rw", db.manga, db.syncShadow, db.chapters, async () => {
+        db.transaction("rw", db.manga, db.syncShadow, db.chapters, db.sourceLinks, async () => {
             const local = await db.manga.get(mangaId)
             if (!local) return false
             const { shadow, patch } = answer(local, liveShadow(await db.syncShadow.get(mangaId)))
             await db.syncShadow.put(shadow)
-            if (Object.keys(patch).length === 0) return false
-            await keepSyncedIdsWithTheirNumbers(local, patch)
-            await db.table("manga").update(mangaId, patch)
-            return true
+            return writeSyncedValues(local, patch)
         })
     )
 }

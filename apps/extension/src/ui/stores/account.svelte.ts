@@ -30,6 +30,28 @@ function syncProblem(profile: AccountProfile): string | undefined {
     return undefined
 }
 
+const FIELD_NAMES: Record<string, string> = {
+    title: "name",
+    normalizedTitle: "name",
+    notes: "note",
+    categories: "tags",
+    genres: "genres",
+    coverUrl: "cover"
+}
+
+// Names each value the account refused, so the reader knows what to shorten.
+export function notTakenText(profile: AccountProfile | undefined): string {
+    const refused = profile?.notTaken ?? []
+    if (refused.length === 0) return ""
+    const named = refused.map(({ title, field }) => {
+        const signs = [...title]
+        const short = signs.length > 60 ? `${signs.slice(0, 60).join("")}...` : title
+        return `the ${FIELD_NAMES[field] ?? "address"} of "${short}"`
+    })
+    const more = profile?.notTakenMore ? ` and ${profile.notTakenMore} more` : ""
+    return `Only on this device, because your account finds it too long or not valid: ${[...new Set(named)].join(", ")}${more}.`
+}
+
 export type SyncStatus = {
     hasToken: boolean
     gistId?: string
@@ -73,6 +95,7 @@ class AccountStore {
         this.linked || Boolean(this.syncStatus?.hasToken) || Boolean(this.anilistStatus?.hasToken)
     )
     readonly showSyncDataPrompt = $derived(Boolean(import.meta.env.FIREFOX) && this.syncInUse && !this.syncDataGranted)
+    readonly notTaken = $derived(notTakenText(this.profile))
     // The Settings sign-in nudge is shown until the user links an account or dismisses it.
     readonly showNudge = $derived(!this.linked && !this.nudgeDismissed)
 

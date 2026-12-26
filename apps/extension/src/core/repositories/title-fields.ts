@@ -118,6 +118,8 @@ export const TITLE_FIELD_KIND = {
     autoAddedAt: "row-state",
     placedAt: "row-state",
     restoredAt: "row-state",
+    imported: "row-state",
+    fileNote: "row-state",
     pageName: "row-state",
     latestWas: "row-state",
     chapterNumberingUnreliable: "row-state"
@@ -149,6 +151,36 @@ export function hasReaderValues(row: Partial<LibraryManga>): boolean {
         return !Array.isArray(value) || value.length > 0
     })
 }
+
+// Fields that change without the reader: found, checked or paired with another.
+const NOT_BY_READER: readonly TitleField[] = ["manualTracking", "lastReadChapterId", "lastReadChapterUrl"]
+const TOUCHED_FIELDS = [...fieldsOf("read", "status", "user"), "progressResetAt"].filter(
+    field => !NOT_BY_READER.includes(field as TitleField)
+) as TitleField[]
+
+// What the reader has on a title, to tell later whether they did anything to it since. Not its site, which also changes
+// by itself: one the reader picks says so in the mark (see touchedMark).
+export const readerValues = (row: Partial<LibraryManga>): string =>
+    JSON.stringify(
+        TOUCHED_FIELDS.map(field => [field, row[field]] as const).filter(
+            ([, value]) =>
+                value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && !value.length)
+        )
+    )
+
+// Whether the reader did nothing to a title since an import added it, as far as the title itself says.
+export const isAsImported = (row: Partial<LibraryManga>): boolean => row.imported?.as === readerValues(row)
+
+// The mark of an imported title the reader did something to that its values do not tell. A mark is never taken away: a
+// title without one counts as one that came another way, and goes when a title of the same name comes back.
+export const touchedMark = (mark: NonNullable<LibraryManga["imported"]>): NonNullable<LibraryManga["imported"]> => ({
+    ...mark,
+    as: ""
+})
+
+// A title an import adds, marked with the restore point made before it. Without one the import cannot be undone.
+export const markImported = (row: LibraryManga, point: number | undefined, at = Date.now()): LibraryManga =>
+    point === undefined ? row : { ...row, imported: { point, at, as: readerValues(row) } }
 
 // What a chapter capture must keep from the stored row: everything except what the site says about the
 // series and the newest chapter, which follows its own rule (it only rises within one source).

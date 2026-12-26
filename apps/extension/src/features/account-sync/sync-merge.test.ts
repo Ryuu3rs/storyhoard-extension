@@ -76,6 +76,11 @@ describe("joinNotes", () => {
         expect(joinNotes("Good art", "Good art\n\nSlow middle arc")).toBe("Good art\n\nSlow middle arc")
     })
 
+    it("does not repeat a paragraph both notes hold", () => {
+        expect(joinNotes("a\n\nb", "b\n\nc")).toBe("a\n\nb\n\nc")
+        expect(joinNotes("a\n\nb", "c\n\nb")).toBe("a\n\nb\n\nc")
+    })
+
     it("is stable when joined again, in both directions", () => {
         const joined = joinNotes("A", "B")
         expect(joinNotes(joined, "B")).toBe(joined)
@@ -310,21 +315,56 @@ describe("mergePulled", () => {
     })
 
     it("with no shadow, lets the newer row win", () => {
-        const older = mergePulled(
-            { ...base, notes: "mine" },
-            undefined,
-            { ...base, notes: "theirs", clientUpdatedAt: 1 },
-            6000
-        )
+        const older = mergePulled({ ...base, rating: 2 }, undefined, { ...base, rating: 5, clientUpdatedAt: 1 }, 6000)
         expect(older.changes).toEqual({})
-        expect(older.kept).toEqual(["notes"])
+        expect(older.kept).toEqual(["rating"])
         const newer = mergePulled(
-            { ...base, notes: "mine" },
+            { ...base, rating: 2 },
             undefined,
-            { ...base, notes: "theirs", clientUpdatedAt: 9000 },
+            { ...base, rating: 5, clientUpdatedAt: 9000 },
             6000
         )
-        expect(newer.changes).toEqual({ notes: "theirs" })
+        expect(newer.changes).toEqual({ rating: 5 })
+    })
+})
+
+describe("mergePulled of notes written on two devices", () => {
+    const pull = (mine: string | null, theirs: string | null, known?: Parameters<typeof mergePulled>[1]) =>
+        mergePulled({ ...base, notes: mine }, known, { ...base, notes: theirs }, 6000).changes.notes
+
+    it("joins them when neither device had seen a note, in one order whichever comes first", () => {
+        expect(pull("Slow start", "Good art")).toBe("Good art\n\nSlow start")
+        expect(pull("Good art", "Slow start")).toBe("Good art\n\nSlow start")
+        expect(pull("Slow start", "Good art", { ...base, notes: null })).toBe("Good art\n\nSlow start")
+    })
+
+    it("repeats no note the other already holds", () => {
+        expect(pull("Good art", "Good art\n\nSlow start")).toBe("Good art\n\nSlow start")
+        const { changes, kept } = mergePulled(
+            { ...base, notes: "Good art\n\nSlow start" },
+            undefined,
+            { ...base, notes: "Slow start" },
+            6000
+        )
+        expect(changes.notes).toBeUndefined()
+        expect(kept).toEqual(["notes"])
+    })
+
+    it("keeps the paragraphs of a note together", () => {
+        expect(pull("B one\n\nA two", "C")).toBe("B one\n\nA two\n\nC")
+    })
+
+    it("lets an edit stand alone once a note was shared, sent or not yet answered", () => {
+        expect(pull("Mine", "Theirs", { ...base, notes: "Shared" })).toBeUndefined()
+        expect(pull("Mine", "Theirs", { ...base, notes: null, sent: { notes: "Sent" } })).toBeUndefined()
+        expect(pull(null, "Theirs", { ...base, notes: null })).toBe("Theirs")
+        expect(pull("Mine", null, { ...base, notes: null })).toBeUndefined()
+    })
+
+    it("joins none longer than the account takes", () => {
+        const [mine, theirs] = ["a".repeat(2499), "b".repeat(2499)]
+        expect(pull(mine, theirs)).toHaveLength(5000)
+        expect(pull(`${mine}a`, theirs, { ...base, notes: null })).toBeUndefined()
     })
 })
 
@@ -362,6 +402,31 @@ describe("mergePulled when what the account holds is not known for sure", () => 
         expect(kept).toEqual(["notes"])
     })
 
+    it("still counts a change in a field a restore or import left alone as an edit here", () => {
+        const known = { ...base, outdated: "rewritten" as const, intact: ["rating" as const] }
+        const mine = { ...base, rating: 5, notes: "from the file" }
+        const { changes, kept } = mergePulled(mine, known, account({ clientUpdatedAt: 9000 }), 6000)
+        expect(kept).toEqual(["rating"])
+        expect(changes).toMatchObject({ notes: "note" })
+        const theirs = account({ rating: 4, clientUpdatedAt: 9000 })
+        expect(mergePulled(mine, known, theirs, 6000).kept).toEqual(["rating"])
+        // Made while signed out, it may be the older of the two.
+        expect(mergePulled(mine, { ...known, relinked: true }, theirs, 6000).changes.rating).toBe(4)
+    })
+
+    it("keeps a note or tags the account cannot take, however new its own are", () => {
+        const known = { ...base, outdated: "rewritten" as const }
+        const theirs = account({ notes: "theirs", categories: ["theirs"], status: null, clientUpdatedAt: 9000 })
+        const pull = (mine: Partial<SyncItem>, shown = known) =>
+            mergePulled({ ...base, status: null, ...mine }, shown, theirs, 6000).kept
+        const [note, tag, many] = ["n".repeat(5000), "g".repeat(100), Array.from({ length: 100 }, (_, i) => `tag ${i}`)]
+        expect(pull({ notes: note, categories: [tag] })).toEqual([])
+        expect(pull({ notes: note, categories: many })).toEqual([])
+        expect(pull({ notes: `${note}n`, categories: ["fits", `${tag}g`] })).toEqual(["notes", "categories"])
+        expect(pull({ notes: `${note}n`, categories: [...many, "tag"] })).toEqual(["notes", "categories"])
+        // One it showed before it did take.
+        expect(pull({ notes: `${note}n` }, { ...known, notes: `${note}n` })).toEqual([])
+    })
     it("lets the newer row decide between two values when nothing is known", () => {
         const other = { ...base, rating: 5 }
         expect(mergePulled(base, undefined, other, 6000).kept).toEqual(["rating"])

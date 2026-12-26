@@ -565,13 +565,36 @@ describe("applyRemoteItem", () => {
         expect(onB?.mangaUrl).toBeUndefined()
     })
 
-    it("keeps a Work-keyed title on its catalog sentinel whatever source a pulled copy names", async () => {
+    it("puts a Work-keyed title on the site another device found for it", async () => {
+        await applyRemoteItem({
+            clientId: "weeb:work:w1",
+            title: "Found Work",
+            normalizedTitle: "found work",
+            sourceId: "demo",
+            sourceMangaId: "x",
+            mangaUrl: "https://demo.example/manga/x",
+            clientUpdatedAt: 10
+        })
+        const row = await db.manga.get("weeb:work:w1")
+        expect(row).toMatchObject({
+            sourceId: "demo",
+            sourceMangaId: "x",
+            sourceUrl: "https://demo.example/manga/x",
+            workId: "w1"
+        })
+        expect(row!.manualTracking).toBeUndefined()
+        expect(await db.sourceLinks.get("weeb:work:w1")).toMatchObject({ url: "https://demo.example/manga/x" })
+    })
+
+    it.each([
+        ["no address", { sourceId: "demo", mangaUrl: null }],
+        ["a catalog", { sourceId: "anilist.co", mangaUrl: "https://anilist.co/manga/2" }]
+    ])("keeps a Work-keyed title on its catalog sentinel when the pulled copy names %s", async (_name, address) => {
         await applyRemoteItem({
             clientId: "weeb:work:w2",
             title: "Pulled Work",
             normalizedTitle: "pulled work",
-            sourceId: "mangadex",
-            mangaUrl: "https://mangadex.org/title/x",
+            ...address,
             workId: "w2",
             clientUpdatedAt: 10
         })
@@ -1673,12 +1696,12 @@ describe("shared sync rules (ext/1)", () => {
         expect(pushes()).toEqual([])
     })
 
-    it("sends a clear as null, so it reaches other devices", async () => {
-        await synced({ notes: "old" })
+    it("sends a clear as null and one of the note as an empty text, so it reaches other devices", async () => {
+        await synced({ notes: "old", rating: 4 })
         server()
-        await db.table("manga").update("r1", { notes: undefined })
+        await db.table("manga").update("r1", { notes: undefined, rating: undefined })
         await runAccountSync()
-        expect(pushes()[0]![0]).toMatchObject({ patch: true, notes: null })
+        expect(pushes()[0]![0]).toMatchObject({ patch: true, notes: "", rating: null })
     })
 
     it("takes a clear made on another device, without losing a local edit", async () => {
@@ -1940,10 +1963,13 @@ describe("restores and failures after the pull", () => {
     it("a restored older row takes the account's newer value instead of pushing its own", async () => {
         const { resetSyncBaseline } = await import("./account-handlers")
         const restored = manga({ id: "r1", title: "R1", updatedAt: 100, notes: "older" })
-        await db.manga.put(restored)
+        await db.manga.put({ ...restored, notes: "newer", updatedAt: 500 })
         await db.syncShadow.put({ ...toSyncItem(restored), notes: "newer", clientUpdatedAt: 500 })
         await linkedShadow({ pullCursor: "c9" })
-        await resetSyncBaseline(async () => ({ undone: [], placed: [] }))
+        await resetSyncBaseline(async () => {
+            await db.manga.put(restored)
+            return { undone: [], placed: [] }
+        })
         const pullUrls: string[] = []
         fetchMock.mockImplementation(async (input, init) => {
             const url = String(input)

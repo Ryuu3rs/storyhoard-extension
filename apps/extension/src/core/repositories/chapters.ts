@@ -24,6 +24,7 @@ import {
     openedUnder,
     takeListEnd
 } from "./titles"
+import { touchedMark } from "./title-fields"
 import {
     isVisitRow,
     chapterAddressKey,
@@ -499,7 +500,12 @@ export async function linkMangaToUrl(
         [mangaId],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, async () => {
-                await db.manga.update(mangaId, { ...mangaPatch, latestWas: undefined })
+                const imported = (await db.manga.get(mangaId))?.imported
+                await db.manga.update(mangaId, {
+                    ...mangaPatch,
+                    latestWas: undefined,
+                    ...(imported ? { imported: touchedMark(imported) } : {})
+                })
                 await db.sourceLinks.put(sourceLink)
             }),
         ["sourceLinks"]

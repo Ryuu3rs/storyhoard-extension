@@ -58,3 +58,14 @@ export function workIdOfRowId(id: string): string | undefined {
     const workId = id.slice(WORK_ROW_PREFIX.length)
     return isWorkId(workId) ? workId : undefined
 }
+
+// A title added from Discover or a search, keyed by its AniList id or, when AniList lacks it, its Work id.
+export function isCatalogAdd(manga: { sourceId: string }): boolean {
+    return manga.sourceId === "anilist.co" || manga.sourceId === WORK_SOURCE_ID
+}
+
+// A title kept only as catalog data (added from Discover or a search, or imported from a tracker), not yet on
+// any of the user's sites. Its manualTracking flag only keeps update checks off it: the user never chose it.
+export function hasNoSite(manga: { sourceId: string }): boolean {
+    return isCatalogAdd(manga) || manga.sourceId === "import"
+}
