@@ -8,7 +8,7 @@ import { setTimesBack } from "../../core/repositories/shadows"
 import type { ActTimes } from "../../core/repositories/act-times"
 import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
-import { detectedNamesOf, isDetectedSourceId, isNamedByFolder, olderIdsOf } from "../sources"
+import { canHaveOlderName, detectedNamesOf, isDetectedSourceId, isNamedByFolder, olderIdsOf } from "../sources"
 import { same } from "./sync-merge"
 
 const TOMBSTONES_KEY = "accountTombstones"
@@ -370,10 +370,10 @@ export async function movedIds(
     return now
 }
 
-// Whether a title can get a new id by itself: a detected one when its site is added, and one that 0.35.3 named after a
-// folder when its site is added again.
+// Whether a title can get a new id by itself: a detected one when its site is added, one that 0.35.3 named after a
+// folder when its site is added again, and a season when another device has it under such a name.
 export function canGetNewId(id: string, title?: Pick<LibraryManga, "title" | "mangaUrl">): boolean {
-    return isDetectedSourceId(id) || (!!title && isNamedByFolder({ ...title, id }))
+    return isDetectedSourceId(id) || (!!title && (isNamedByFolder({ ...title, id }) || canHaveOlderName(title)))
 }
 
 // The id such a title has on a device that only detected its site.

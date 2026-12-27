@@ -27,13 +27,25 @@ type SavedStore = {
     rows: unknown[]
 }
 type Message = { type: string } & Record<string, unknown>
+type Injection = { args?: unknown[]; world?: string; target?: { tabId: number } }
 type SavedDatabase = { name: string; version: number; stores: SavedStore[] }
 export type SavedDevice = { at: number; databases: SavedDatabase[]; storage: Record<string, unknown> }
 
-// A page of the fake web. A `reader` page looks like a chapter to the extension's page check.
-export type WebPage = { title: string; links: { href: string; text: string }[]; reader?: boolean }
+// A page of the fake web. A `reader` page looks like a chapter to the extension's page check. `script` is what else its
+// HTML holds, which nobody sees on the page. With another `status` than 200 it is an error page.
+export type WebPage = {
+    title: string
+    heading?: string
+    cover?: string
+    links: { href: string; text: string }[]
+    reader?: boolean
+    script?: string
+    status?: number
+}
 export type Web = {
     page: (url: string) => WebPage | undefined
+    // What a page shows once its scripts have run. Only with this does the browser open tabs in the background.
+    rendered?: (url: string) => WebPage | undefined
     // A page that never answers. Saved while the background waits for it, a device is as the browser leaves it when it
     // stops the background there.
     hangs?: (url: string) => boolean
@@ -156,6 +168,8 @@ export async function startWorker(
     await fakeBrowser.storage.local.set(structuredClone(device?.storage ?? {}))
 
     const notices: string[] = []
+    const openedPages: string[] = []
+    const inBackground = new Map<number, string>()
     let open: { id: number; url: string; status: string } | undefined
     let panel: { url: string; detected: boolean } | undefined
     const listeners = installBrowser({
@@ -168,11 +182,24 @@ export async function startWorker(
         "permissions.getAll": async () => ({ origins: ["https://*/*"] }),
         "runtime.getURL": (path = "") => `chrome-extension://storyhoard/${path.replace(/^\//, "")}`,
         "runtime.getManifest": () => ({ version: "0.0.0", host_permissions: [] }),
-        "tabs.get": async () => open,
+        "tabs.get": async (id: number) =>
+            inBackground.has(id) ? { id, url: inBackground.get(id), status: "complete" } : open,
         "tabs.query": async () => (open ? [open] : []),
-        "tabs.create": async () => Promise.reject(new Error("this browser opens no tabs")),
+        "tabs.create": async ({ url }: { url: string }) => {
+            if (!web.rendered) throw new Error("this browser opens no tabs")
+            const id = 100 + openedPages.push(url)
+            inBackground.set(id, url)
+            return { id, url, status: "loading" }
+        },
+        "tabs.remove": async (id: number) => void inBackground.delete(id),
         "notifications.create": async (_id: string, { message }: { message: string }) => void notices.push(message),
-        "scripting.executeScript": async ({ args, world }: { args?: unknown[]; world?: string }) => {
+        "scripting.executeScript": async ({ args, world, target }: Injection) => {
+            const rendering = inBackground.get(target?.tabId ?? -1)
+            if (rendering !== undefined) {
+                if (web.hangs?.(rendering)) return new Promise(() => {})
+                const page = web.rendered?.(rendering)
+                return [{ result: page ? htmlOf(page) : "" }]
+            }
             // A new version takes the panel of the one before off an open page, and asks whether one stood there.
             if (args?.[0] === "__amr-chapter-prompt__" && world !== "MAIN") {
                 const stood = panel !== undefined
@@ -198,7 +225,7 @@ export async function startWorker(
         if (web.hangs?.(url.href)) return new Promise(() => {})
         const page = web.page(url.href)
         const response = page
-            ? new Response(htmlOf(page), { status: 200, headers: { "content-type": "text/html" } })
+            ? new Response(htmlOf(page), { status: page.status ?? 200, headers: { "content-type": "text/html" } })
             : new Response("gone", { status: 404 })
         return Object.defineProperty(response, "url", { value: url.href })
     })
@@ -235,11 +262,26 @@ export async function startWorker(
         databases: await saveDatabases(factory)
     })
 
+    // Until the check for new chapters that was just started has ended, and what is stored then.
+    async function checkEnds() {
+        for (;;) {
+            await quiet()
+            const stored = (await fakeBrowser.storage.local.get()) as {
+                updateProgress?: { running: boolean }
+                updateStatus?: Record<string, unknown>
+            }
+            if (!stored.updateProgress?.running) return stored
+        }
+    }
+
     return {
         ask,
         copy,
         // What the browser showed the reader.
         notices,
+        // The addresses of the tabs the extension opened by itself, and how many of them are still open.
+        openedPages,
+        stillOpen: () => inBackground.size,
         // Something the browser tells the worker, and all the work that starts.
         async tell(event: string, ...args: unknown[]): Promise<void> {
             emit(event, ...args)
@@ -288,26 +330,28 @@ export async function startWorker(
             await quiet()
             return answer
         },
-        // A full check for new chapters, what it says of itself, the titles it found one for and how many of them the
-        // browser told the reader of.
-        async check(): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
+        // A check for new chapters some time later, what it says of itself, the titles it found one for and how many of
+        // them the browser told the reader of. Of the whole library, or of the `sites` named.
+        async check(
+            minutes = 360,
+            sites?: string[]
+        ): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
             announced = []
             const before = notices.length
-            moveClockTo(Date.now() + 360 * MINUTE)
-            await ask({ type: "updates:check" })
-            for (;;) {
-                await quiet()
-                const stored = (await fakeBrowser.storage.local.get()) as {
-                    updateProgress?: { running: boolean }
-                    updateStatus?: Record<string, unknown>
-                }
-                if (stored.updateProgress?.running) continue
-                const told = notices.slice(before).map(notice => {
-                    const [names, more] = notice.split(/, and (?=\d+ more$)/)
-                    return names!.split(", ").length + Number.parseInt(more ?? "0")
-                })
-                return { status: stored.updateStatus ?? {}, announced, told: told.reduce((a, b) => a + b, 0) }
-            }
+            moveClockTo(Date.now() + minutes * MINUTE)
+            await ask({ type: "updates:check", ...(sites ? { sourceIds: sites } : {}) })
+            const { updateStatus = {} } = await checkEnds()
+            const told = notices.slice(before).map(notice => {
+                const [names, more] = notice.split(/, and (?=\d+ more$)/)
+                return names!.split(", ").length + Number.parseInt(more ?? "0")
+            })
+            return { status: updateStatus, announced, told: told.reduce((a, b) => a + b, 0) }
+        },
+        // The check on the schedule, started by the browser at this time.
+        async checkOnSchedule(at: number): Promise<void> {
+            moveClockTo(at)
+            emit("alarms.onAlarm", { name: "check-manga-updates" })
+            await checkEnds()
         },
         async save(): Promise<SavedDevice> {
             await quiet()
@@ -318,15 +362,18 @@ export async function startWorker(
 export type WholeWorker = Awaited<ReturnType<typeof startWorker>>
 
 const escaped = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
-const htmlOf = ({ title, links }: WebPage) =>
-    `<html><head><title>${escaped(title)}</title><meta property="og:title" content="${escaped(title)}"></head><body>${links
-        .map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`)
-        .join("")}</body></html>`
+const htmlOf = ({ title, heading, cover, links, script = "" }: WebPage) =>
+    `<html><head><title>${escaped(title)}</title><meta property="og:title" content="${escaped(title)}">${
+        cover === undefined ? "" : `<meta property="og:image" content="${escaped(cover)}">`
+    }</head><body>${
+        heading === undefined ? "" : `<h1>${escaped(heading)}</h1>`
+    }${links.map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`).join("")}${script}</body></html>`
 
-const signalsOf = (url: string, { title, links, reader }: WebPage) => ({
+const signalsOf = (url: string, { title, heading, links, reader }: WebPage) => ({
     url,
     ogTitle: title,
     docTitle: title,
+    ...(heading === undefined ? {} : { heading }),
     links,
     images: [],
     largeImages: reader ? 5 : 0,

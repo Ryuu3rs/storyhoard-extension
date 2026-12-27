@@ -423,6 +423,18 @@ const INTENT_CASES: IntentCase[] = [
         changes: ["title", "normalizedTitle", "pageName"]
     },
     {
+        name: "takeCleanName",
+        write: id =>
+            intents.takeCleanName(
+                id,
+                { title: "Night Walker", displayTitle: "Shown A" },
+                { title: "Night", normalizedTitle: "night" }
+            ),
+        changes: ["title", "normalizedTitle", "pageName", "displayTitle"],
+        // The account's cover for the title stays: the account sets it on its own, whatever the title is called.
+        from: row => without(row, "displayCoverUrl") as LibraryManga
+    },
+    {
         name: "recordMetadataLookup",
         write: id =>
             intents.recordMetadataLookup(

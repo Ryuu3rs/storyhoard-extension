@@ -35,16 +35,48 @@ export function effectiveIntervalMs(item: LibraryManga, intervalMinutes: number,
     return Math.max(intervalMinutes, slow ? SLOW_TITLE_INTERVAL_MINUTES : 0) * MINUTE_MS
 }
 
+// Every ring of the update alarm begins a round, in which each title that is due is read once, however many runs that
+// takes. What counts is when the round began: a title is read some time after the ring, so by the time of its own read
+// it would always be a little too young at the next ring and wait for the one after.
+// Reads from `from` on belong to the round that began at `start`. Those of a check by hand belong to none and count
+// from when they were made.
+export type Rounds = { from: number; start?: number }[]
+export const ROUNDS_KEY = "updateRounds"
+
+// Two rings lie a little less than the interval apart when the background took longer to start for the first one. In
+// Firefox the first round of a session begins a minute after the alarm is set.
+const RING_SLACK_MS = 2 * MINUTE_MS
+
+export function beginRound(rounds: Rounds, now: number, intervalMinutes: number, start?: number): void {
+    const oldest = now - 2 * Math.max(intervalMinutes, SLOW_TITLE_INTERVAL_MINUTES) * MINUTE_MS
+    const kept = rounds.filter(({ from }, i) => from <= now && (rounds[i + 1]?.from ?? now) > oldest)
+    const last = kept.at(-1)
+    if (!last || last.start !== start) kept.push({ from: now, ...(start === undefined ? {} : { start }) })
+    rounds.splice(0, rounds.length, ...kept)
+}
+
+// When the round began that still lasts, or undefined when the next one is due.
+export function runningRound(rounds: Rounds, now: number, intervalMinutes: number): number | undefined {
+    const start = rounds.findLast(round => round.start !== undefined)?.start
+    return start !== undefined && start <= now && now - start < intervalMinutes * MINUTE_MS ? start : undefined
+}
+
 export function selectDueTitles(
     titles: LibraryManga[],
     lastChecked: LastChecked,
     intervalMinutes: number,
     autoPauseDays: number,
-    now: number
+    now: number,
+    rounds: Rounds = []
 ): LibraryManga[] {
+    const round = rounds.at(-1)?.start
     const due = titles.filter(item => {
         const last = checkedAt(lastChecked, item.id, now)
-        return last === undefined || now - last >= effectiveIntervalMs(item, intervalMinutes, autoPauseDays, now)
+        if (last === undefined) return true
+        const every = effectiveIntervalMs(item, intervalMinutes, autoPauseDays, now)
+        const start = rounds.findLast(({ from }) => from <= last)?.start
+        if (start === undefined || round === undefined) return now - last >= every
+        return now - start >= every || round - start >= every - RING_SLACK_MS
     })
     return askOrder(due, { lastChecked, now })
 }

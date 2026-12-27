@@ -1040,7 +1040,7 @@
         <p class="muted">Track and read manga from many sources - everything stays local in your browser.</p>
         <ol class="onboarding-steps">
             <li>Grant access to the manga sites you use.</li>
-            <li>Open a chapter and click “Read in StoryHoard”, or paste a chapter URL below.</li>
+            <li>Open a chapter and click “Read in StoryHoard”, or paste a series or chapter URL under Library.</li>
             <li>Look up a title in the search box, or set up Gist sync under Data.</li>
         </ol>
         <div class="onboarding-actions">

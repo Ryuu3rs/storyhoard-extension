@@ -75,6 +75,10 @@ export function buildPatch(
     { joinedName = false, acts }: { joinedName?: boolean; acts?: SentTimes | undefined } = {}
 ): SyncItem | null {
     const fields = dirtyFields(current, shadow)
+    // Set again to what the account shows, also after another one that it never heard of: only the time is new, and that
+    // decides which device's change is the last one.
+    const isSetAgain = isNewerStamp(current.readingStatusUpdatedAt, shadow.readingStatusUpdatedAt)
+    if (isSetAgain && !fields.includes("readingStatus")) fields.push("readingStatus")
     const changed = new Set(fields.map(actOf).filter(key => key !== undefined))
     const states = (key: ValueAct) => changed.has(key) || (acts?.[key] ?? -1) > (shadow.at?.[key] ?? -1)
     const at = acts && timesToSend(acts, shadow.at, changed, states)
@@ -181,16 +185,18 @@ function notesWrittenApart(
 
 // The note of a title that moved to another id here, once the account shows its old id again, or the new one from a
 // device that moved it too: a change on either side since the account last showed the old one (`was`) stands, and of two
-// changes neither is lost. Of two that are too long together `first` stands.
+// changes neither is lost. Of two that are too long together `mine` stands while the account holds the other. When both
+// are only `here`, the account may hold neither, so they are joined all the same and stay on this device.
 export function noteAfterMove(
     mine: string | null = null,
     was: KnownAccount | undefined,
     theirs: string | null = null,
-    first = mine
+    { here = false } = {}
 ): string | null {
     if (same(theirs, was?.notes) || wasSent(was, "notes", theirs)) return mine
     if (same(mine, was?.notes)) return theirs
-    return notesWrittenApart({ notes: mine }, undefined, { notes: theirs }, noteLimit(was)) ?? (first || mine || theirs)
+    if (here && mine && theirs) return joinNotes(...([mine, theirs].sort() as [string, string]))
+    return notesWrittenApart({ notes: mine }, undefined, { notes: theirs }, noteLimit(was)) ?? (mine || theirs)
 }
 
 // Fields a reader sets by hand on a title.
@@ -301,8 +307,7 @@ export function movedCopyValues(
         else out[field] = field in changes ? changes[field] : mine
     }
     if (!moved.fromFile) {
-        const [there, note] = [moved.values.notes, here.values.notes]
-        out["notes"] = noteAfterMove(there, moved.known, note, isOnlyHere("notes", there, moved.known) ? there : note)
+        out["notes"] = noteAfterMove(moved.values.notes, moved.known, here.values.notes, { here: true })
     }
     const { readingStatusUpdatedAt } = kept.includes("readingStatus") ? moved.values : here.values
     return { ...out, readingStatusUpdatedAt } as SyncValues
@@ -385,8 +390,14 @@ const STAMPS = {
 // What else tells where the values here come from. `fromFile`: a library file or restore point gave the note, so it may be
 // an earlier version of the account's. `before`: the account's note under the id this title moved from here. `apart`: the
 // two are copies of one title that had different ids, and `known` is what the account last showed of the one that moved.
-// Where both changed after that, the later value stands.
-export type ValueHistory = { fromFile?: boolean; before?: string | null | undefined; apart?: boolean }
+// Where both changed after that, the later value stands. `isOlder`: a file or restore point brought the title, or it came
+// here from another id, so its tags may be earlier ones of the account's too.
+export type ValueHistory = {
+    fromFile?: boolean
+    before?: string | null | undefined
+    apart?: boolean
+    isOlder?: boolean
+}
 
 // Merges a pulled row into the local one.
 export function mergePulled(
@@ -394,7 +405,7 @@ export function mergePulled(
     shown: KnownAccount | undefined,
     pulled: SyncValues,
     localUpdatedAt: number,
-    { fromFile = false, before, apart = false }: ValueHistory = {}
+    { fromFile = false, before, apart = false, isOlder = false }: ValueHistory = {}
 ): PullMerge {
     const known = apart && shown ? { ...shown, outdated: shown.outdated ?? ("relinked" as const) } : shown
     // A stamp that has not come yet would beat every edit made here until it has. For a value the account showed
@@ -432,7 +443,9 @@ export function mergePulled(
           : notesWrittenApart(local, known, remote, noteLimit(remote))
     if (notes === local.notes && notes !== undefined) keep(changes, kept, "notes")
     else if (notes !== undefined) take(changes, kept, "notes", notes)
-    if (apart) applyTagRule(local, known, remote, changes, kept)
+    // Tags put on before either device saw the other's are no change of them, as with notes.
+    const isUntagged = blank(known?.categories) === null && !known?.sent?.categories && known?.outdated !== "rewritten"
+    if (apart || (isUntagged && !fromFile && !isOlder)) applyTagRule(local, known, remote, changes, kept)
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)

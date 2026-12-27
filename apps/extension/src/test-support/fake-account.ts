@@ -162,6 +162,8 @@ export function mergeFullRow(cur: Row | null, raw: Item, latest: number): Merged
     }
     for (const key of ROW_CLOCK) if (item[key] !== undefined) columns[key] = item[key]
     for (const key of NULL_KEEPS) if (item[key] != null) columns[key] = item[key]
+    // A display title describes the title it was cleaned from.
+    if (stored && item["title"] !== stored["title"]) columns["displayTitle"] = null
     const changes = differing(cur, columns)
     const adjusted = notTaken(raw, cur, columns)
     if (clock === storedClock)
@@ -185,6 +187,7 @@ export function mergePatchRow(cur: Row | null, raw: Item, latest: number): Merge
     }
     for (const key of [...ROW_CLOCK, ...NULL_KEEPS, "title", "normalizedTitle"])
         if (item[key] !== undefined) columns[key] = item[key]
+    if (item["title"] !== undefined && item["title"] !== cur["title"]) columns["displayTitle"] = null
     const changes = differing(cur, columns)
     const adjusted = notTaken(raw, cur, columns)
     if (Object.keys(changes).length === 0 && adjusted.length > 0) return { kind: "reject", reason: "held" }

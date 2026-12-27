@@ -219,18 +219,20 @@ export async function storeReprobedSiteProfile(
 
 // Rewrite a profile row's chapter-list recipe, holding back each title's first list from counting as new
 // chapters. `change` sees the row as it is inside the transaction and returns undefined to refuse, so a profile
-// imported or restored since the caller began is never overwritten.
+// imported or restored since the caller began is never overwritten. A recipe that comes out as it was (`isSame`) lists
+// what it always did, so whatever is new in it is news.
 export async function replaceArchProfileRecipe(
     id: string,
-    change: (row: StoredArchProfile) => StoredArchProfile | undefined
+    change: (row: StoredArchProfile) => StoredArchProfile | undefined,
+    isSame: (before: StoredArchProfile, next: StoredArchProfile) => boolean = () => false
 ): Promise<boolean> {
     const stored = await trackKeys("archProfiles", [id], () =>
         db.transaction("rw", db.archProfiles, db.manga, async () => {
             const row = await db.archProfiles.get(id)
             const next = row ? change(row) : undefined
-            if (!next || next.id !== id) return false
+            if (!row || !next || next.id !== id) return false
             await db.archProfiles.put(next)
-            await holdBackFirstLists(id)
+            if (!isSame(row, next)) await holdBackFirstLists(id)
             return true
         })
     )
