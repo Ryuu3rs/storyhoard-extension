@@ -150,6 +150,43 @@ describe("a file with a title the library has under another id by now", () => {
         expect(Object.keys(await reading()).sort()).toEqual([A, `${THREE}:manga:g`, B])
     })
 
+    // Two devices without an account, which pass a library file on to each other.
+    it("is about that title too when the file has the later id: it moves there with what was read since", async () => {
+        const before = await exported()
+        await linkTo(A, TWO, "garden")
+        await db.sourceLinks.update(B, { addedAt: Date.now(), updatedAt: Date.now() })
+        await capture(chapterOf(TWO, "garden", 9))
+        const after = await exported()
+        await Promise.all(db.tables.map(table => table.clear()))
+        await imported(before)
+        await db.manga.update(A, { rating: 4 })
+
+        expect(await preview(after)).toMatchObject([{ mangaId: A }])
+        for (const _ of ["first", "again"]) {
+            await imported(after)
+            expect(await reading()).toEqual({ [A]: 9 })
+            expect(await db.manga.get(A)).toMatchObject({ sourceId: TWO, sourceMangaId: "garden", rating: 4 })
+            expect(await owners()).toEqual(new Set([A]))
+        }
+        for (const host of [ONE, TWO]) addSite(host)
+        await capture(chapterOf(ONE, "quiet-garden", 10))
+        await capture(chapterOf(TWO, "garden", 11))
+        expect(await reading()).toEqual({ [A]: 11 })
+        expect((await db.manga.get(A))?.sourceId).toBe(TWO)
+    })
+
+    it("adds a series of another name that has left the place of a title here", async () => {
+        const iron = { title: "Iron Harbor", normalizedTitle: "iron harbor" }
+        const before = await exported()
+        const id = await linkTo(A, TWO, "garden")
+        await db.manga.update(id, iron)
+        const after = await exported()
+        await Promise.all(db.tables.map(table => table.clear()))
+        await imported(before)
+        await imported(after)
+        expect(Object.keys(await reading()).sort()).toEqual([A, B])
+    })
+
     it("does not change a restore point, which brings back what was there", async () => {
         const point = await createBackup("auto")
         await linkTo(A, TWO, "garden")
