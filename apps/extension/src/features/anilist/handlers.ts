@@ -51,6 +51,7 @@ import {
     setAnilistId,
     setReadingStatus
 } from "../../core/repositories/titles"
+import { replacedStatusOf, type ReplacedStatus } from "../../core/repositories/shadows"
 import { isDefaultStatus } from "../../core/repositories/title-fields"
 
 let anilistSyncRunning = false
@@ -405,6 +406,15 @@ function statusSince(
     return isNumber && isUnchosen(status) && manga.readingStatusUpdatedAt !== at ? 0 : at
 }
 
+// Whether AniList got its status from another device that had not heard yet of the change that replaced it here: the
+// reader set it after this device last looked there, and it came there before the account knew of the later one. It is as
+// old as the reader's change then, not as the sending of it.
+const isLateSending = (entry: EntryOnAniList, seen: number | undefined, replaced: ReplacedStatus): boolean =>
+    seen !== undefined &&
+    replaced.at > seen &&
+    changedAt(entry) <= replaced.until &&
+    entry?.status === (replaced.status?.toUpperCase() ?? "CURRENT")
+
 // The status a title has here, and since when. Explicit = the RESOLVED kind is a user choice (paused/dropped/planning),
 // not the raw readingStatus field: a title marked "planning" that has since been read resolves to a DERIVED "reading",
 // which must not be treated as explicit. An explicit status stamps readingStatusUpdatedAt; a derived one is as old as the
@@ -426,18 +436,21 @@ type StatusDecision = StatusSyncDecision & {
 }
 
 // Which side's status goes over: with both directions on, the more recently changed one (last-writer). `lastSeen` is
-// what the last sync saw or left on AniList.
+// what the last sync saw or left on AniList, `replaced` the status the account had before the one set here.
 function decideStatus(
     manga: LibraryManga,
     entry: EntryOnAniList,
     config: AniListConfig,
-    lastSeen: StatusThere | undefined
+    lastSeen: StatusThere | undefined,
+    replaced: ReplacedStatus | undefined
 ): StatusDecision {
     // Which status it had in between is not known, only that this one was chosen again after it.
     const before = lastSeen && isSetBack(entry, lastSeen) ? { ...lastSeen, status: "" } : lastSeen
     const { kind, setAt, explicit, at } = statusHere(manga)
     const status = entry?.status
-    const since = status ? statusSince(manga, entry, status, before, config) : 0
+    const seenSince = status ? statusSince(manga, entry, status, before, config) : 0
+    const isLate = replaced !== undefined && isLateSending(entry, lastSeen?.seen, replaced)
+    const since = isLate ? Math.min(seenSince, replaced.at) : seenSince
     const sent = before && before.status === status ? before.sent : undefined
     const there = status ? { status, at: since, ...(sent ? { sent } : {}) } : undefined
     if (kind === "unread") return { action: "none", since, leaves: there }
@@ -616,7 +629,8 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
         if (manga.readingStatus === "dropped" || (!read && config.offList?.includes(anilistId))) return done
     }
 
-    const decide = (as: LibraryManga) => decideStatus(as, entry, config, config.statuses?.[anilistId])
+    const replaced = reconcile ? await replacedStatusOf(manga) : undefined
+    const decide = (as: LibraryManga) => decideStatus(as, entry, config, config.statuses?.[anilistId], replaced)
     let decision = reconcile ? decide(manga) : undefined
     // A pause or drop there that this copy does not have may be that of another copy, from before this one was read. With
     // pull on this copy takes it over, and the next chapter read takes it back.
@@ -647,7 +661,7 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
     }
     if (progress.length > 0) result.pushed++
     if (adds) result.added++
-    return { ...done, onList: anilistId, status: decision?.leaves && { ...decision.leaves, look } }
+    return { ...done, onList: anilistId, status: decision?.leaves && { ...decision.leaves, look, seen: Date.now() } }
 }
 
 // AniList allows ~90 requests/min, and a title mostly takes two: what is there, and the change.

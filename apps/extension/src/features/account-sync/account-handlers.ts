@@ -26,7 +26,7 @@ import {
     saveSyncShadow,
     saveSyncShadows,
     noteBeforeMove,
-    withEarlierNotes,
+    withEarlier,
     type SyncShadow
 } from "../../core/repositories/shadows"
 import { isDefaultStatus } from "../../core/repositories/title-fields"
@@ -469,7 +469,7 @@ async function takeForMoved(item: SyncItem): Promise<boolean> {
     const known = await db.syncShadow.get(item.clientId)
     const values = normalizeRemote(item)
     const shown = { ...values, notes: item.notes ?? null } as SyncShadow
-    await mergeSyncedManga(own.id, withEarlierNotes(shown, known), local => {
+    await mergeSyncedManga(own.id, withEarlier(shown, known), local => {
         const { changes } = mergeShown(local, known, values, { apart: true })
         const taken = Object.fromEntries(Object.entries(changes).filter(([field]) => !SERIES_FIELDS.has(field)))
         const patch = { ...toLocalPatch(taken), ...serverValues(local, item) }
@@ -561,7 +561,7 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
     const was = await db.syncShadow.get(item.clientId)
     const shown = { ...values, ...(item.sourceId ? { accountSourceId: item.sourceId } : {}) } as SyncShadow
     let notes = values.notes ?? null
-    const changed = await mergeSyncedManga(there.id, withEarlierNotes(shown, was), local => {
+    const changed = await mergeSyncedManga(there.id, withEarlier(shown, was), local => {
         notes = noteAfterMove(ownNote(local.notes, was), was, values.notes)
         if (same(notes, local.notes)) return {}
         return { notes: notes ?? undefined }
@@ -671,7 +671,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
     const earlier = apart ? shownBefore[detectedAt] : undefined
     const known = earlier ? { ...earlier, notes: before ?? null, ...(held?.sent ? { sent: held.sent } : {}) } : held
     // Saved as the new shadow once merged; its address fields are set below.
-    const saved = withEarlierNotes({ ...values, notes: item.notes ?? null } as SyncShadow, stored)
+    const saved = withEarlier({ ...values, notes: item.notes ?? null } as SyncShadow, stored)
     return mergeSyncedManga(item.clientId, saved, local => {
         const { mine, changes } = mergeShown(local, known, values, { before, apart }, held ?? was)
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
@@ -1171,15 +1171,18 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const shadow = liveShadow(await db.syncShadow.get(clientId))
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
                     const times = believable(row)
+                    const { readingStatus: status = null, readingStatusUpdatedAt: at } = shadow ?? {}
+                    const isReplaced = "readingStatus" in row && !same(row.readingStatus, status)
                     const shown = {
                         ...shadow,
                         ...withoutFlags(row),
                         ...times,
                         ...(row.patch ? { accountClocks: { ...shadow?.accountClocks, ...times.accountClocks } } : {}),
                         ...("lastReadAt" in row ? { lastReadAt: builtFrom.get(clientId)?.lastReadAt ?? null } : {}),
-                        ...sentSource
+                        ...sentSource,
+                        ...(isReplaced ? { replacedStatus: at ? { status, at, until: Date.now() } : undefined } : {})
                     } as SyncShadow
-                    await saveSyncShadow(withEarlierNotes(shown, shadow))
+                    await saveSyncShadow(withEarlier(shown, shadow))
                 }
                 for (const held of result.adjusted ?? []) {
                     if (!sent.has(held.clientId) || held.server?.clientId !== held.clientId) continue

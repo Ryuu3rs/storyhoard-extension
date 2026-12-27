@@ -4153,6 +4153,94 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             }
         )
 
+        // What another device sends to AniList is as old as the reader's change, not as the sending of it.
+        const OTHERS: [how: string, sync: AniListSync][] = [
+            ["does both", syncing(BOTH)],
+            ["only sends", syncing(PUSH)],
+            ["still has 0.35.3", oldVersionSync]
+        ]
+        it.each(OTHERS.flatMap(([how, syncA]) => (["paused", "dropped"] as const).map(put => ({ how, syncA, put }))))(
+            "$put by mistake on B and taken back, but A, which $how, sends it in between: it is not $put",
+            async ({ syncA, put }) => {
+                const { a, b, list, threeHours } = await open(undefined)
+                const syncB = syncing(BOTH)
+                for (let i = 0; i < 2; i++) await threeHours(syncA, syncB)
+                await on(b, () => titles.setReadingStatus("t", put))
+                await sync(b)
+                later(5)
+                await on(b, () => titles.setReadingStatus("t", undefined))
+                later(5)
+                await sync(a)
+                await syncA(a)
+                expect(list.get(7)?.status).toBe(thereAs(put))
+                later(15)
+                await sync(b)
+                for (let i = 0; i < 2; i++) await threeHours(syncA, syncB)
+                for (let i = 0; i < 3; i++) {
+                    expect(await threeHours(syncA, syncB)).toEqual([undefined, undefined, "CURRENT"])
+                }
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        // 0.35.3 never sends that a pause was taken back.
+        it.each(OTHERS.slice(0, 2))(
+            "paused on A, which was offline, after B took its own pause back, and B %s: the pause stays",
+            async (_, syncB) => {
+                const { a, b, list, threeHours } = await open(undefined)
+                const syncA = syncing(BOTH)
+                for (let i = 0; i < 2; i++) await threeHours(syncA, syncB)
+                await on(b, () => titles.setReadingStatus("t", "paused"))
+                await sync(b)
+                later(120)
+                await syncB(b)
+                expect(list.get(7)?.status).toBe("PAUSED")
+                later(60)
+                await on(b, () => titles.setReadingStatus("t", undefined))
+                await sync(b)
+                later(60)
+                await on(a, () => titles.setReadingStatus("t", "paused"))
+                later(150)
+                await syncB(b)
+                expect(list.get(7)?.status).toBe("CURRENT")
+                later(60)
+                await sync(a)
+                await syncA(a)
+                for (let i = 0; i < 3; i++) {
+                    expect(await threeHours(syncA, syncB)).toEqual(["paused", "paused", "PAUSED"])
+                }
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        it.each(["paused", "dropped"] as const)(
+            "%s and taken back here, and set on AniList once every device knew: it stays",
+            async put => {
+                const { a, b, list, threeHours } = await open(undefined)
+                const toAniList = syncing(BOTH)
+                for (let i = 0; i < 2; i++) await threeHours(toAniList, toAniList)
+                await on(b, () => titles.setReadingStatus("t", put))
+                await converge(a, b)
+                later(5)
+                await on(b, () => titles.setReadingStatus("t", undefined))
+                await converge(a, b)
+                later(60)
+                server.change(list, 7, { status: thereAs(put) })
+                later(60)
+                for (const [first, second] of [
+                    [b, a],
+                    [a, b]
+                ] as const) {
+                    await toAniList(first)
+                    await toAniList(second)
+                }
+                for (let i = 0; i < 3; i++) {
+                    expect(await threeHours(toAniList, toAniList)).toEqual([put, put, thereAs(put)])
+                }
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
         // The same series from two sites, not merged: two titles on each device, one entry on AniList.
         const TWICE: [how: string, a: AniListSync, b: AniListSync][] = [
             ["both only send", syncing(PUSH), syncing(PUSH)],
