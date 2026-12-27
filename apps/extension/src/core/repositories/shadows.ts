@@ -105,6 +105,15 @@ export async function forgetGoneShadows(): Promise<void> {
     await db.syncShadow.filter(shadow => Boolean(shadow.gone)).delete()
 }
 
+// The account no longer keeps the times of the values it showed.
+export async function forgetShownTimes(): Promise<void> {
+    await db.syncShadow
+        .filter(shadow => shadow.at !== undefined)
+        .modify(shadow => {
+            delete shadow.at
+        })
+}
+
 export async function readSyncShadows(): Promise<SyncShadow[]> {
     return db.syncShadow.toArray()
 }

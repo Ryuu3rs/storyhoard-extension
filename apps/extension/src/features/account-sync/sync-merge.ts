@@ -1,5 +1,7 @@
 import { isDefaultStatus } from "../../core/repositories/title-fields"
-import type { AccountClocks, SyncItem } from "./account"
+import { ACT_FIELDS, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
+import type { AccountClocks, SentTimes, SyncItem } from "./account"
+import { actOf, laterSide, timesToSend } from "./act-rules"
 
 // Three-way sync: `shadow` is the row as the server last showed it. A field that differs from the shadow
 // is a local edit, so it needs no tracking at each write, a pull never overwrites it, and an empty value
@@ -64,14 +66,19 @@ const FOUND_FIELDS: ReadonlySet<MergedField> = new Set<MergedField>(["coverUrl",
 // stamp, and a status change carries its own clock. The row clock must beat the server's or the whole
 // row is refused, so it is never older than the shadow's.
 // `joinedName`: the name was cut here to match another title of the series (see joinCutNames), which counts as found.
+// `acts`: when the reader gave each value, for an account that keeps those times. It gets the time of a value it shows
+// already too, when that was given here again since.
 export function buildPatch(
     current: SyncItem,
     shadow: SyncValues,
     now: number,
-    { joinedName = false } = {}
+    { joinedName = false, acts }: { joinedName?: boolean; acts?: SentTimes | undefined } = {}
 ): SyncItem | null {
     const fields = dirtyFields(current, shadow)
-    if (fields.length === 0) return null
+    const changed = new Set(fields.map(actOf).filter(key => key !== undefined))
+    const states = (key: ValueAct) => changed.has(key) || (acts?.[key] ?? -1) > (shadow.at?.[key] ?? -1)
+    const at = acts && timesToSend(acts, shadow.at, changed, states)
+    if (fields.length === 0 && !at) return null
     // Later than what the account holds for that clock, or it counts for nothing there.
     const after = (at: number, clock: keyof AccountClocks) =>
         Math.max(at, (shadow[clock] ?? 0) + 1, (shadow.accountClocks?.[clock] ?? 0) + 1)
@@ -85,6 +92,11 @@ export function buildPatch(
         clientUpdatedAt: after(found ? 0 : now, "clientUpdatedAt")
     }
     for (const field of fields) patch[field] = current[field] ?? null
+    if (at) {
+        patch["at"] = at
+        const dated = VALUE_ACTS.filter(key => at[key] !== undefined)
+        for (const field of dated.flatMap(key => [...ACT_FIELDS[key]])) patch[field] = current[field] ?? null
+    }
     // The account takes a name only together with its plain form, which a change of capitals leaves as it was.
     if (fields.includes("title") || fields.includes("normalizedTitle")) {
         patch["title"] = current.title
@@ -133,8 +145,11 @@ export function joinNotes(first: string, second: string): string {
     return [first, ...second.split("\n\n").filter(part => !held.includes(part))].join("\n\n")
 }
 
-// The longest note and tag the account takes, and how many tags of one title.
+// The longest note and tag the account takes, and how many tags of one title. One that keeps the time of every value
+// takes a longer note.
 const NOTE_LIMIT = 5000
+const DATED_NOTE_LIMIT = 20_000
+const noteLimit = (values: SyncValues | undefined): number => (values?.at ? DATED_NOTE_LIMIT : NOTE_LIMIT)
 const TAG_LIMIT = 100
 
 // The account refuses such a note, or all the tags, so the reader has them on this device only: whatever it shows
@@ -142,7 +157,7 @@ const TAG_LIMIT = 100
 function isOnlyHere(field: MergedField, value: unknown, known: KnownAccount | undefined): boolean {
     const isTooLong =
         field === "notes"
-            ? typeof value === "string" && value.length > NOTE_LIMIT
+            ? typeof value === "string" && value.length > noteLimit(known)
             : field === "categories" &&
               Array.isArray(value) &&
               (value.length > TAG_LIMIT || value.some(tag => tag.length > TAG_LIMIT))
@@ -155,12 +170,13 @@ function isOnlyHere(field: MergedField, value: unknown, known: KnownAccount | un
 function notesWrittenApart(
     { notes: mine }: SyncValues,
     known: KnownAccount | undefined,
-    { notes: theirs }: SyncValues
+    { notes: theirs }: SyncValues,
+    limit = noteLimit(known)
 ): string | undefined {
     if (!mine || !theirs || mine === theirs || known?.notes || known?.sent?.notes) return undefined
     const [first, second] = [mine, theirs].sort() as [string, string]
     const joined = joinNotes(first, second)
-    return joined.length <= NOTE_LIMIT ? joined : undefined
+    return joined.length <= limit ? joined : undefined
 }
 
 // The note of a title that moved to another id here, once the account shows its old id again, or the new one from a
@@ -174,7 +190,7 @@ export function noteAfterMove(
 ): string | null {
     if (same(theirs, was?.notes) || wasSent(was, "notes", theirs)) return mine
     if (same(mine, was?.notes)) return theirs
-    return notesWrittenApart({ notes: mine }, undefined, { notes: theirs }) ?? (first || mine || theirs)
+    return notesWrittenApart({ notes: mine }, undefined, { notes: theirs }, noteLimit(was)) ?? (first || mine || theirs)
 }
 
 // Fields a reader sets by hand on a title.
@@ -212,7 +228,13 @@ export function laterCopyValues(
         if (field === "notes") continue
         const mine = here[field]
         const theirs = copy[field]
-        if (blank(theirs) === null || same(mine, theirs)) continue
+        if (same(mine, theirs)) continue
+        const side = copy.at && field !== "readingStatus" ? laterSide(field, here, undefined, copy) : undefined
+        if (side) {
+            out[field] = (side === "mine" ? mine : theirs) ?? undefined
+            continue
+        }
+        if (blank(theirs) === null) continue
         if (field === "readingStatus") {
             const myStamp = here.readingStatusUpdatedAt ?? 0
             const theirStamp = copy.readingStatusUpdatedAt ?? 0
@@ -271,7 +293,7 @@ export function movedCopyValues(
     for (const field of [...READER_FIELDS, "categories"] as const) {
         const [theirs, mine] = [moved.values[field], here.values[field]]
         // A status has its own clock, and tags and notes are told apart by more, which has decided already.
-        const isDecided = field === "readingStatus" || field === "categories" || field === "notes"
+        const isDecided = field === "readingStatus" || field === "categories" || field === "notes" || !!pulled.at
         const editedHere = !isDecided && here.shown !== undefined && !same(mine, here.shown[field])
         const gives = kept.includes(field) && !(nowhere && field === "manualTracking")
         if (editedHere) out[field] = mine
@@ -395,7 +417,11 @@ export function mergePulled(
     for (const field of MERGED_FIELDS) {
         if (!(field in remote) || same(local[field], remote[field])) continue
         const held = field === "notes" ? (movedNote ?? known) : known
-        if (isLocalEdit(field, local, held, remote, localUpdatedAt, remoteIsNewer)) kept.push(field)
+        const key = remote.at && !isOnlyHere(field, local[field], { ...held, at: remote.at }) ? actOf(field) : undefined
+        const side = key && laterSide(key, local, held, remote)
+        if (side === "mine") kept.push(field)
+        else if (side === "theirs") changes[field] = remote[field] ?? null
+        else if (isLocalEdit(field, local, held, remote, localUpdatedAt, remoteIsNewer)) kept.push(field)
         else changes[field] = remote[field] ?? null
     }
 
@@ -403,7 +429,7 @@ export function mergePulled(
         ? undefined
         : movedNote
           ? noteAfterMove(local.notes, movedNote, remote.notes)
-          : notesWrittenApart(local, known, remote)
+          : notesWrittenApart(local, known, remote, noteLimit(remote))
     if (notes === local.notes && notes !== undefined) keep(changes, kept, "notes")
     else if (notes !== undefined) take(changes, kept, "notes", notes)
     if (apart) applyTagRule(local, known, remote, changes, kept)

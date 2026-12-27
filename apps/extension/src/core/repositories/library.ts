@@ -697,13 +697,18 @@ async function promoteRow(
     const here = await db.manga.get(nextId)
     if (here) {
         const [held, shown] = await db.syncShadow.bulkGet([row.id, nextId])
+        const isDated = held?.at !== undefined || shown?.at !== undefined
         // A copy pulled from the account keeps a value it changed later than the title here did. One left here by a pull
         // that stopped halfway gives only what the account has not seen: the title here is what became of it elsewhere.
         const values = fromSync
             ? laterCopyValues(
-                  here as unknown as SyncValues,
+                  { ...here, ...(isDated ? { at: here.actedAt } : {}) } as unknown as SyncValues,
                   liveShadow(shown),
-                  { ...row, clientUpdatedAt: row.updatedAt } as unknown as SyncValues,
+                  {
+                      ...row,
+                      clientUpdatedAt: row.updatedAt,
+                      ...(isDated ? { at: row.actedAt ?? {} } : {})
+                  } as unknown as SyncValues,
                   here.updatedAt
               )
             : liveShadow(shown) && !isRenamed
@@ -770,15 +775,17 @@ type FoldedSide = { row: LibraryManga; held: SyncShadow | undefined }
 // The values of the reader's that stand when `from`, a copy of the title under an old id, goes into `to`.
 function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }: FoldedSide): Partial<LibraryManga> {
     const known = held && !held.gone ? { ...held, notes: noteBeforeMove(held, shown?.notes) ?? null } : undefined
+    const isDated = held?.at !== undefined || shown?.at !== undefined
+    const timesOf = ({ actedAt }: LibraryManga) => (isDated ? { at: actedAt ?? {} } : {})
     const standing = movedCopyValues(
         {
-            values: { ...from, notes: ownNote(from.notes, held) } as unknown as SyncValues,
+            values: { ...from, notes: ownNote(from.notes, held), ...timesOf(from) } as unknown as SyncValues,
             known,
             updatedAt: from.updatedAt,
             fromFile: !!from.notes && from.notes === from.fileNote
         },
         {
-            values: { ...to, notes: ownNote(to.notes, shown) } as unknown as SyncValues,
+            values: { ...to, notes: ownNote(to.notes, shown), ...timesOf(to) } as unknown as SyncValues,
             shown: liveShadow(shown),
             updatedAt: to.updatedAt
         },
@@ -791,8 +798,10 @@ function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }:
 
 // On the account the title `fromId` is `toId` now. The one there keeps its id, its address and what the account showed
 // of it. The other gives it all the reader has on this device. Nothing changes when one of the two is gone. Otherwise it
-// happens at once, so a worker stopped in between leaves both.
-export async function foldMovedTitle(fromId: string, toId: string): Promise<void> {
+// happens at once, so a worker stopped in between leaves both. `isSameSeries` unless the reader of another device merged it
+// into another title or moved it to another site: then the chapters stay apart, and only what was read here since the
+// account last showed it takes the title there further.
+export async function foldMovedTitle(fromId: string, toId: string, isSameSeries = true): Promise<void> {
     const [fromSourceId = ""] = fromId.split(":manga:")
     // A visit being recorded on the old id finishes first, or it would write the title there again.
     await holdPromotion(fromSourceId, () =>
@@ -803,12 +812,25 @@ export async function foldMovedTitle(fromId: string, toId: string): Promise<void
                     const [from, to] = await db.manga.bulkGet([fromId, toId])
                     if (!from || !to) return
                     const [held, shown] = await db.syncShadow.bulkGet([fromId, toId])
-                    if (from.sourceId === to.sourceId && to.sourceMangaId)
+                    if (isSameSeries && from.sourceId === to.sourceId && to.sourceMangaId)
                         await renameListedChapters(from, to.sourceMangaId)
                     const values = foldedValues({ row: from, held }, { row: to, held: shown })
+                    const read = from.lastReadChapterNumber ?? -1
+                    const isFurther = read > Math.max(to.lastReadChapterNumber ?? -1, held?.lastReadChapterNumber ?? -1)
+                    if (isFurther && !isSameSeries && from.sourceId !== to.sourceId) {
+                        const { lastReadChapterNumber, lastReadChapterUrl } = from
+                        const lastReadAt = maxDefined(from.lastReadAt, to.lastReadAt)
+                        const lastReadChapterId = undefined
+                        Object.assign(values, {
+                            lastReadChapterNumber,
+                            lastReadChapterUrl,
+                            lastReadAt,
+                            lastReadChapterId
+                        })
+                    }
                     // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
-                    const sameSite = from.sourceId === fromSourceId
-                    await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
+                    const sameSite = isSameSeries && from.sourceId === fromSourceId
+                    if (isSameSeries) await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
                     const merged = { ...(await mergeMangaRecords(toId, [fromId], { sameSite })), ...values }
                     const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(
                         field => !same(merged[field], to[field])
