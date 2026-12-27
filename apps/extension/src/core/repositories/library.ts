@@ -36,6 +36,7 @@ import {
     remapExternalChapterProgress,
     canonicalChapterIn,
     fixupDanglingChapterIds,
+    foldIdRows,
     foldMisreadList,
     foldVisitRows,
     followRenumbered,
@@ -43,6 +44,7 @@ import {
     dropRenumberedRows,
     filedUnder,
     partsFiledWhole,
+    putIdsRight,
     isReadOnSeries,
     isStillListedFrom,
     replaceList,
@@ -51,7 +53,7 @@ import {
     CHAPTER_STORES,
     CHAPTER_TABLES
 } from "./chapters"
-import { chapterAddressKey, MAX_GAP, sameHostSlug, type SeriesMatchers } from "../chapter-urls"
+import { chapterAddressKey, isVisitRow, MAX_GAP, sameHostSlug, type SeriesMatchers } from "../chapter-urls"
 import { isNumberedChapter } from "@amr/source-sdk"
 import { afterCommit } from "../events"
 import { isStillSample } from "../sample-rows"
@@ -1520,6 +1522,8 @@ export async function applyUpdateCheckResult(input: {
                     ? await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                     : []
                 const chapters = underTheirHalves(await filedUnder(input.mangaId, input.chapters), stored)
+                if (input.profileListed) await putIdsRight(current, stored, chapters)
+                else await foldIdRows(current, chapters)
                 const parts = partsFiledWhole(stored, chapters)
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
                 if (input.profileListed) await foldMisreadList(current, stored, chapters)
@@ -1544,6 +1548,28 @@ export async function applyUpdateCheckResult(input: {
                 const isShortOf = (known: number | undefined): known is number =>
                     isBelow(known) && misreadFrom(latest!.url, known, latest!.sortKey) === undefined
                 stoppedShort = isShortOf(shown) || isShortOf(read)
+                // The site once listed this chapter far above the others and does not any more: it was taken down, and
+                // what comes out below it is news. A list cut short lacks the chapters right behind its end.
+                const isTakenDown = (number: number | undefined) =>
+                    latest !== undefined &&
+                    number !== undefined &&
+                    number - latest.sortKey > 1 &&
+                    held.some(row => row.sortKey === number && !isVisitRow(row.id)) &&
+                    !held.some(row => row.sortKey > latest.sortKey && row.sortKey < number) &&
+                    !chapters.some(row => row.sortKey >= number)
+                // The latest went below the chapter that was read after that reading.
+                const isLowered = (title.latestResetAt ?? 0) > (title.lastReadAt ?? 0) && isTakenDown(read)
+                // Gone and followed by a new chapter in one list: the latest that was none held that one back. On an
+                // added site the reader takes such a number back himself (see useListedLatest), unless it was read.
+                const isReplaced =
+                    latest !== undefined &&
+                    isTakenDown(shown) &&
+                    (!input.profileListed || read === shown) &&
+                    goesOn(chapters, latest, held, [shownId, title.latestWas?.id])
+                const isReadGone =
+                    isLowered ||
+                    (isReplaced && read === shown) ||
+                    (still === undefined && (under?.number ?? Infinity) < (read ?? -1) && isTakenDown(read))
                 // The check began before the account gave the number shown: the chapter is news here all the same.
                 const isGivenSince =
                     !input.profileListed &&
@@ -1559,7 +1585,11 @@ export async function applyUpdateCheckResult(input: {
                     shownId !== idBefore &&
                     latest !== undefined &&
                     (latest.id === idBefore || (shownId !== undefined && latest.sortKey < shown!))
-                if (isShortOf(read) && (shown === undefined || (read > shown && read - shown <= MAX_GAP))) {
+                if (
+                    !isLowered &&
+                    isShortOf(read) &&
+                    (shown === undefined || (read > shown && read - shown <= MAX_GAP))
+                ) {
                     // The latest starts at, or goes back up to, the chapter that was opened: by the step a visit may
                     // raise it (see trackExternalChapter).
                     const now = Date.now()
@@ -1571,20 +1601,21 @@ export async function applyUpdateCheckResult(input: {
                 } else if (isKnownEnd || isOlder) {
                     const kept = still ?? (latest && isTakenAway(title, latest) && { latestWas: undefined })
                     if (kept) await db.manga.update(input.mangaId, kept)
-                } else if (latest && !isBelow(from)) {
+                } else if (latest && (isReplaced || !isBelow(from))) {
                     // What the first list of a title holds was there before it was added.
                     const { latestChapterId: opened } = current
                     const isFirst =
                         lastListEnd(current, stored) === undefined && (!opened || stored.some(row => row.id === opened))
+                    const isPastLinks = async (linksEndAt: number) =>
+                        latest.sortKey > linksEndAt && !(await hasListedPast(stored, linksEndAt))
                     const isBaseline =
-                        input.profileListed === true &&
-                        (current.listBaselinePending === true ||
-                            isFirst ||
-                            (latest.sortKey > (input.linksEndAt ?? Infinity) &&
-                                !(await hasListedPast(stored, input.linksEndAt!))))
-                    const knownTo = Math.max(read ?? -1, ...parts.map(part => part.sortKey))
+                        current.listBaselinePending === true ||
+                        (input.profileListed === true &&
+                            (isFirst || (input.linksEndAt !== undefined && (await isPastLinks(input.linksEndAt)))))
+                    const knownTo = Math.max(isReadGone ? -1 : (read ?? -1), ...parts.map(part => part.sortKey))
                     const isPast =
                         latest.sortKey > from ||
+                        isReplaced ||
                         (!input.profileListed && goesOn(chapters, latest, held, [shownId, title.latestWas?.id]))
                     // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
                     // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
@@ -1600,10 +1631,10 @@ export async function applyUpdateCheckResult(input: {
                     latest &&
                     !under &&
                     isShortOf(shown) &&
-                    !held.some(row => row.id === shownId || row.sortKey === shown)
+                    (isTakenDown(shown) || !held.some(row => row.id === shownId || row.sortKey === shown))
                 ) {
-                    // The number is the account's or one that 0.35.3 left, and no chapter seen here: from now on it is
-                    // known where the list ends.
+                    // The number is the account's or one that 0.35.3 left, and no chapter seen here, or its chapter was
+                    // taken down: from now on it is known where the list ends.
                     const latestWas = {
                         ...endAt(latest.id, latest.sortKey, chapters),
                         left: shown,

@@ -45,6 +45,10 @@ export function chapterNumberKey(written: string): string {
 // reaches 100_000 chapters. Mirrors the MangaHub internal-id floor used when tracking external chapters.
 export const OPAQUE_ID_MIN = 100_000
 
+// An address alone is not taken for a chapter number from here up: a site that counts all its chapters in one row has
+// ids of this size too ("/chapter/57004" for chapter 116). A page can still name a chapter this high.
+export const ADDRESS_ID_MIN = 10_000
+
 // The words that stand in front of a chapter's number in an address, as regex source for a pattern that ignores case.
 export const CHAPTER_WORDS = "chapter|chap|ch|episode|ep|issue"
 
@@ -108,10 +112,14 @@ export const ADDRESS_DATE = /(?<!\d)(?:19|20)\d\d([-_])\d\d\1\d\d(?!\d)/g
 // and starts once in a row of slashes: a page can list thousands of long addresses.
 export const pathToChapter = (path: string) => path.replace(/(?<!\/)\/+$/, "").replace(PAGE_BEHIND_CHAPTER, "")
 
+// The id a site puts behind the number of every chapter ("/chapter-7-98104", "/chapter-7-5-98105") is as good as a word
+// that ends each of them.
+const ID_BEHIND_NUMBER = /(?<=\d)[-_]\d{5,}(?=(?:\.[a-z]{3,5})?$)/i
+
 const chapterPathOf = (address: string) =>
     address.length > MAX_ADDRESS_LENGTH || (address.match(/\d+/g) ?? []).length > MAX_ADDRESS_NUMBERS
         ? ""
-        : pathToChapter(address.split(/[?#]/)[0]!.replace(ADDRESS_DATE, ""))
+        : pathToChapter(address.split(/[?#]/)[0]!.replace(ADDRESS_DATE, "")).replace(ID_BEHIND_NUMBER, "-id")
 
 // Reads the half chapters of a site that puts the same words after every number ("chapter-12-vf", "chapter-12-5-vf"),
 // given the addresses known of one title. Two whole chapters with the same words around the number show that those words

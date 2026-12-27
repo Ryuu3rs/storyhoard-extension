@@ -2381,9 +2381,12 @@ describe("trackExternalChapter", () => {
         expect(small.chapterNumber).toBe(87)
 
         // A bad override falls back to the url parse and never poisons the row.
-        for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 9475194]) {
-            const fallback = await trackExternalChapter({ url, sourceId: "reader.example", mangaInfo, number: bad })
-            expect(fallback.chapterNumber).toBeNull()
+        const next = "https://reader.example/title/demo/chapter/9475197"
+        for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 9475197]) {
+            const input = { sourceId: "reader.example", mangaInfo, number: bad }
+            expect((await trackExternalChapter({ url: next, ...input })).chapterNumber).toBeNull()
+            // A chapter the title has under its number keeps it.
+            expect((await trackExternalChapter({ url, ...input })).chapterNumber).toBe(86)
         }
     })
 

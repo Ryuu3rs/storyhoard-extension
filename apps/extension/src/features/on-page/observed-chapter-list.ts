@@ -3,11 +3,12 @@
 // a reader site the user has not followed (a detected page, which has no registered source at all).
 // The page is untrusted, so nothing it reports is stored as given: every link must be a chapter of this
 // site on one of its own origins, the number is the one its address spells out (the link's visible text
-// only when the address names none, or can be read both ways, see halfNamedBy), one address is one chapter,
+// only when the address names none, has one as high as an id, or can be read both ways, see halfNamedBy), one address is one chapter,
 // the batch is bounded, and a lone link far past everything else cannot move the latest chapter.
 
 import type { ChapterRecord } from "@amr/contracts"
 import {
+    ADDRESS_ID_MIN,
     OPAQUE_ID_MIN,
     createOriginAllowlist,
     halvesByEnding,
@@ -25,10 +26,12 @@ import {
     dropRenumberedRows,
     foldVisitRows,
     partsFiledWhole,
+    putIdsRight,
     underTheirHalves
 } from "../../core/repositories/chapters"
 import { chapterNumberInAddress, halfNamedBy } from "../../core/chapter-number"
 import { MAX_GAP, chapterPage, isVisitRow } from "../../core/chapter-urls"
+import { isProfileSource } from "../sources"
 import { tellOf } from "../updates"
 import { sanitizePageText } from "../../core/page-text"
 
@@ -101,7 +104,8 @@ export function chaptersFromObservedList(
         if (owner !== undefined && owner !== sourceMangaId) return []
         const address = url.toString()
         const label = sanitizePageText(sanitizeScrapedText(item.text), MAX_TITLE_LENGTH)
-        const read = input.numberFromUrl ? (input.numberOf ?? chapterNumberInAddress)(url) : undefined
+        const inUrl = input.numberFromUrl ? (input.numberOf ?? chapterNumberInAddress)(url) : undefined
+        const read = inUrl !== undefined && inUrl >= ADDRESS_ID_MIN ? undefined : inUrl
         const page = chapterPage(address)
         const half = usableNumber(read) ? halfNamedBy(label, address, read) : undefined
         if (half !== undefined && !named.has(page)) named.set(page, { half: String(half), name: label })
@@ -184,6 +188,7 @@ export async function recordObservedChapters(input: {
                 if (!before) return
                 const held = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                 const shown = underTheirHalves(input.chapters, held)
+                await putIdsRight(before, held, shown, { isPage: true })
                 await dropRenumberedRows(before, held, shown)
                 const manga = (await db.manga.get(input.mangaId)) ?? before
                 const stored = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
@@ -211,9 +216,15 @@ export async function recordObservedChapters(input: {
                 const title = (await db.manga.get(input.mangaId)) ?? manga
                 const { still, from } = compareListEnd(title, latest, stored)
                 const advanced = latest !== undefined && !still && latest.sortKey > from
+                // No list has been read yet: all the title has are chapters that were opened, the last one maybe just now.
+                const marks = before.listBaselinePending
+                    ? await db.progress.bulkGet(held.map(row => row.id))
+                    : undefined
+                const isFirst = marks?.every((mark, at) => mark || held[at]!.id === before.latestChapterId) === true
                 if (advanced) {
                     // A part already held under the whole number, and the parts before it, are no new chapters.
                     const mayBeNew =
+                        !isFirst &&
                         lastListEnd(before, held) !== undefined &&
                         partsFiledWhole(held, chapters).every(part => latest.sortKey > part.sortKey)
                     const { isNew, patch } = takeListEnd(title, latest, stored, { mayBeNew, part: chapters })
@@ -221,6 +232,9 @@ export async function recordObservedChapters(input: {
                     if (isNew) news = title
                 } else if (latest && isTakenAway(title, latest))
                     await db.manga.update(input.mangaId, { latestWas: undefined })
+                // The full list of a site that was added after its chapters were read is still to come.
+                if (latest && isFirst && (before.latestChapterId || !isProfileSource(before.sourceId)))
+                    await db.manga.update(input.mangaId, { listBaselinePending: undefined } as never)
                 result = { recorded: chapters.filter(chapter => !existing.has(chapter.id)).length, advanced }
             }),
         ["chapters"]
