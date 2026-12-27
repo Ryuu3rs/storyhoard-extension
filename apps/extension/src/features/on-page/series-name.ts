@@ -264,6 +264,19 @@ export function seriesNameFromTitle(raw: string | undefined, context: NameContex
     )
 }
 
+// What a site writes around a name on the page of a series: "Read <name> Manga Online for Free".
+const PAGE_TAIL =
+    /(?:\s+(?:manga|manhwa|manhua|webtoons?|comics?|novels?))?\s+online\s+(?:for\s+)?free\b|\s+(?:manga|manhwa|manhua|webtoons?|comics?|novels?)\s+online\b/i
+
+// The name a series page gave, without that wording. A name without it, or one the address spells, stays as it is.
+export function withoutPageWords(name: string, context: NameContext): string {
+    const spelled = hintedSeriesTitle(name, { slug: context.slug })
+    const isWrapped = PAGE_TAIL.test(name) || (READING_LEAD.test(name) && /\s(?:online|free)\b/i.test(name))
+    if (spelled || !isWrapped) return spelled ?? name
+    const bare = name.replace(PAGE_TAIL, "").replace(READING_LEAD, "").trim()
+    return (seriesNameFromTitle(bare, context) ?? bare) || name
+}
+
 // The series name the page shows: og:title first, then the document title, then the main heading. A title
 // sharing a word with the slug is preferred over a CJK name read from any of them. The series name the heading
 // shows, read as written, is what tells a share title's padding ("[Manga]: Manga <name> Read") from its name.

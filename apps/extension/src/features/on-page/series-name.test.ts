@@ -1,9 +1,34 @@
 import { describe, expect, it } from "vitest"
-import { nameAsOnceCut, seriesNameFromPage, seriesNameFromTitle } from "./series-name"
+import { nameAsOnceCut, seriesNameFromPage, seriesNameFromTitle, withoutPageWords } from "./series-name"
 
 const HOST = "reader-demo.net"
 const SLUG = "lantern-keeper-3f9c2b71"
 const at = { slug: SLUG, host: HOST }
+
+describe("withoutPageWords", () => {
+    it.each([
+        ["Read Lantern Keeper Manga Online for Free", SLUG, "Lantern Keeper"],
+        ["Read Lantern Keeper Manga Online for Free", "48213", "Lantern Keeper"],
+        ["Lantern Keeper Manhwa Online Free", "48213", "Lantern Keeper"],
+        ["Read Lantern Keeper Online", "48213", "Lantern Keeper"],
+        ["Read Lantern Keeper Manga Online for Free", "the-lamp-story", "Lantern Keeper"],
+        ["Read Lantern Keeper Manga Online for Free | Paper Lamp", "48213", "Lantern Keeper"]
+    ])("takes %s at %s for %s", (shown, slug, name) => {
+        expect(withoutPageWords(shown, { slug, host: HOST })).toBe(name)
+    })
+
+    it.each([
+        ["Sword World Online - Second Song", "48213"],
+        ["Sword World Online", "sword-world-online"],
+        ["Read or Dream", "48213"],
+        ["Read Me Later", "48213"],
+        ["Free Lantern", "48213"],
+        ["Lantern Keeper: The Long Night - Part 2", "lantern-keeper-the-long-night-part-2"],
+        ["Manga Fair Trade", "48213"]
+    ])("leaves %s at %s", (shown, slug) => {
+        expect(withoutPageWords(shown, { slug, host: HOST })).toBe(shown)
+    })
+})
 
 describe("seriesNameFromTitle", () => {
     it("takes the chapter label off", () => {
