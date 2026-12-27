@@ -161,6 +161,27 @@ describe("adding a title by its series page", { timeout: 60_000 }, () => {
         }
         expect(await titles(worker)).toHaveLength(1)
     })
+    // The profile of the site, as one whose list only a tab shows, or that has none.
+    type Profile = { list?: unknown; listSource?: string }
+    it.each<[string, (profile: Profile) => Profile]>([
+        ["only a tab shows", profile => ({ ...profile, listSource: "tab" })],
+        ["is not known", ({ list: _, ...profile }) => profile]
+    ])("tells a series from an overview by the address where the list %s", async (_name, changed) => {
+        const first = await start()
+        const { db } = await import("../core/db/database")
+        const [row] = await db.archProfiles.toArray()
+        await db.archProfiles.put({ ...row!, profile: changed(row!.profile as Profile) } as typeof row & object)
+        const worker = await start(await first.save())
+        for (const name of ["popular", "new-releases", "romance", "completed-manga"]) {
+            pages[`/manga/${name}`] = { title: "Lantern Keeper and more", links: [] }
+            await expect(addSeries(worker, `${SITE}/manga/${name}`)).rejects.toThrow("no chapters of one title")
+        }
+        expect(await titles(worker)).toEqual([])
+        pages["/manga/old-mill"] = { title: "Old Mill", links: [] }
+        expect(await addSeries(worker, `${SITE}/manga/old-mill`)).toMatchObject({ added: true, title: "Old Mill" })
+        expect(await titles(worker)).toHaveLength(1)
+    })
+
     it("asks for access to a site the reader took it from", async () => {
         let hasAccess = true
         const worker = await start(undefined, {

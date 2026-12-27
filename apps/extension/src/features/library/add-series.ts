@@ -1,4 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
+import { isPageOfOneSeries, type SiteAdapter } from "@amr/source-engine"
 import { SourceError, UNNUMBERED_SORT_KEY, type SourceAdapter } from "@amr/source-sdk"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { isPublicCoverUrl } from "../../core/cover-url"
@@ -89,12 +90,18 @@ const NOT_READ =
 const NO_SERIES =
     "StoryHoard found no chapters of one title on this page, so nothing was added. Paste the address of a title's series page or of one of its chapters."
 
-// Whether a page of a site the user added is no page of one series. Such a site is known by the form of its addresses
-// alone, which a genre or a "popular" page can have too: it lists nothing, or only chapters of several other series.
-function listsNoSeries(source: SourceAdapter, seriesId: string, chapters: readonly ChapterRecord[]): boolean {
+// Whether a page of a site the user added is the page of one series. Such a site is known by the form of its addresses
+// alone, which a genre or a "popular" page can have too: that lists nothing, or only chapters of several other series.
+// Where the list cannot be read here (`list` undefined, or only a tab shows it) the address itself has to say it.
+function isOneSeries(source: SourceAdapter, series: SeriesAddress, url: URL, list?: readonly ChapterRecord[]): boolean {
+    const { id } = source.manifest
     const { seriesIdOf } = seriesMatchers(source)
-    const named = new Set(chapters.map(chapter => seriesIdOf?.(chapter.url)))
-    return chapters.length === 0 || (named.size > 1 && !named.has(seriesId) && !named.has(undefined))
+    const named = new Set(list?.map(chapter => seriesIdOf?.(chapter.url)))
+    if (named.has(series.sourceMangaId)) return true
+    if (named.size > 1 && !named.has(undefined)) return false
+    if (list && !isTrackingOnlySource(id) && !isTabListSource(id)) return list.length > 0
+    const isSure = (source as SiteAdapter).elsewhere?.(url) !== "unsure"
+    return isSure && isPageOfOneSeries(series.sourceMangaId, series.mangaUrl)
 }
 
 export type AddedSeries = { supported: false } | { supported: true; added: boolean; mangaId: string; title: string }
@@ -124,10 +131,7 @@ export async function addBySeriesPage(pasted: URL): Promise<AddedSeries> {
     const { sourceMangaId, mangaUrl } = series
     const isAdded = isProfileSource(sourceId)
     const list = await listChaptersBySource(sourceId, sourceMangaId, mangaUrl).catch(() => undefined)
-    const isListRead = !isTrackingOnlySource(sourceId) && !isTabListSource(sourceId)
-    if (isAdded && isListRead && list && listsNoSeries(source, sourceMangaId, list)) {
-        throw new SourceError("invalid-response", NO_SERIES)
-    }
+    if (isAdded && !isOneSeries(source, series, url, list)) throw new SourceError("invalid-response", NO_SERIES)
 
     // The site can have been removed, or the title added, while the pages were read.
     if (findSource(url)?.manifest.id !== sourceId) return { supported: false }
