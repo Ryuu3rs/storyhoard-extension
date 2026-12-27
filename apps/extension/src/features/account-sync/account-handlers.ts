@@ -1233,10 +1233,11 @@ function removalParts(
     const to = moves[clientId]
     if (to !== undefined) {
         const { accountClocks, clientUpdatedAt = 0, at: times } = shown.get(clientId) ?? {}
-        const after = removals[to]
+        // One removed before that is back: this one went into it.
+        const removedAt = parked[to] ?? 0
+        const after = removedAt >= at ? removals[to] : undefined
         if (after && !removals[clientId]) {
-            const since = Math.max(at, parked[to] ?? 0)
-            return { removed: { at: since, why: after.why, seenJoined: times?.joined ?? 0 } }
+            return { removed: { at: removedAt, why: after.why, seenJoined: times?.joined ?? 0 } }
         }
         return { removed: { at, why: "moved", to, seen: accountClocks?.clientUpdatedAt ?? clientUpdatedAt } }
     }

@@ -653,6 +653,18 @@ describe("a detected title B removes while A, which has not heard of it, adds it
 })
 
 describe("a detected title moves under its site", () => {
+    scenario("removed on A, read again there and moved before A syncs starts over everywhere", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 8))) as [Device, Device]
+        await addSite(b)
+        const syncB = () => withSiteAdded(() => sync(b))
+        for (const step of [syncB, () => sync(a), syncB]) await step()
+        await remove(a, HARBOR)
+        await openHarbor(a, false, 2)
+        await addSite(a)
+        const syncA = () => withSiteAdded(() => sync(a))
+        for (const step of [...shuffled([syncA, syncB], random), syncA, syncB, syncA, syncB]) await step()
+        return ends(everywhere(HARBOR, "lastReadChapterNumber", a, b), 2)
+    })
     for (const start of ["never synced", "synced before"]) {
         for (const both of [false, true]) {
             scenario(
