@@ -184,6 +184,26 @@ describe("a site that starts to show a bot check", () => {
     }, 120_000)
 })
 
+describe("a site that lists every title but two", () => {
+    it.each(["empty", "short"])(
+        "has the others read at every check on the schedule while those two are %s",
+        async kind => {
+            const { shelf, web, device, all } = await library({ big: 12 }, { out: 10, linked: 10 })
+            const worker = await startWorker(ENTRY, web, device)
+            const [broken, others] = [all.slice(0, 2), all.slice(2)]
+            for (const name of broken) shelf[name]!.linked = kind === "empty" ? 0 : 5
+            const behind = []
+            for (let chapter = 11; chapter < 19; chapter++) {
+                for (const name of others) Object.assign(shelf[name]!, { out: chapter, linked: chapter })
+                await worker.checkOnSchedule(Date.now() + 12 * HOUR)
+                behind.push(others.length - (await upToDate(worker, others, chapter)))
+            }
+            expect(behind).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
+        },
+        120_000
+    )
+})
+
 describe("titles that wait for their page", () => {
     it("are not counted as checked when the reader starts the check, and come first in the next", async () => {
         const { shelf, web, device, all } = await library({ big: 30 })

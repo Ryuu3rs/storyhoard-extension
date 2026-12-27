@@ -778,9 +778,10 @@ async function runUpdateCheck(
         const listTitles: ListRow[] = []
         // Per profile source: titles whose list was read this run, and how many came back empty or short.
         const profileRuns = new Map<string, ProfileRunObservation>()
-        const noteProfileRun = (sourceId: string, outcome: "ok" | "empty" | "short") => {
+        const noteProfileRun = (sourceId: string, mangaId: string, outcome: "ok" | "empty" | "short") => {
             const run = profileRuns.get(sourceId) ?? { checked: 0, empty: 0, short: 0 }
             run.checked += 1
+            ;(run.isBad ??= {})[mangaId] = outcome !== "ok"
             if (outcome === "empty") run.empty += 1
             if (outcome === "short") run.short += 1
             profileRuns.set(sourceId, run)
@@ -1065,7 +1066,7 @@ async function runUpdateCheck(
                         emptyListCounts.set(item.sourceId, (emptyListCounts.get(item.sourceId) ?? 0) + 1)
                         bumpCause(item.sourceId, "empty")
                         listTitles.push({ mangaId: item.id, sourceId: item.sourceId, kind: "empty" })
-                        noteProfileRun(link.sourceId, "empty")
+                        noteProfileRun(link.sourceId, item.id, "empty")
                         diag.warn("update-check", `empty chapter list from ${item.sourceId}`, { mangaId: item.id })
                         done += 1
                         continue
@@ -1152,7 +1153,7 @@ async function runUpdateCheck(
                     if (look && !seenLimit && isBehind && address !== "unasked") look.site.isAsked = true
                     // A list that is whole without that address was read well, whatever became of it.
                     if (profileListed && (silence ? !stoppedShort : !isWaiting))
-                        noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
+                        noteProfileRun(link.sourceId, item.id, stoppedShort ? "short" : "ok")
                     // As good as not checked, so it is asked for first in the next check, whoever starts that.
                     if (silence === "new") isLeftOut = isWaiting = true
                     if (stoppedShort && isWaiting) {

@@ -13,7 +13,7 @@ const T0 = Date.parse("2026-01-01T12:00:00Z")
 
 const run = (checked: number, empty = 0, short = 0) => ({ checked, empty, short })
 
-function after(observations: Array<ReturnType<typeof run>>, start?: ProfileHealth, step = 60_000) {
+function after(observations: ProfileRunObservation[], start?: ProfileHealth, step = 60_000) {
     let record = start
     let now = T0
     for (const observation of observations) {
@@ -185,6 +185,28 @@ describe("a site whose lists end early while the addresses it names for them do 
     })
 })
 
+describe("the titles whose list was bad", () => {
+    const lists = (isBad: Record<string, boolean>): ProfileRunObservation => {
+        const all = Object.values(isBad)
+        return { checked: all.length, empty: all.filter(Boolean).length, short: 0, isBad }
+    }
+
+    it("are kept by name over bad runs, until their list is read well or a run speaks for the site", () => {
+        const first = nextProfileHealth(undefined, lists({ a: true, b: true, c: false }), T0)
+        expect(first).toMatchObject({ state: "healthy", bad: ["a", "b"] })
+        const second = nextProfileHealth(first, lists({ a: false, d: true, e: true }), T0 + DAY)
+        expect(second).toMatchObject({ state: "degraded", bad: ["b", "d", "e"] })
+        const third = nextProfileHealth(second, lists({ c: false }), T0 + 2 * DAY)
+        expect(third).toMatchObject({ state: "healthy" })
+        expect(third).not.toHaveProperty("bad")
+    })
+
+    it("are named when one title was checked by itself", () => {
+        const record = after([lists({ a: true }), lists({ a: true })])
+        expect(record).toMatchObject({ state: "degraded", bad: ["a"] })
+    })
+})
+
 describe("the titles a scheduled run leaves alone", () => {
     const HOUR = DAY / 24
     // The site was last read an hour ago, the title before that.
@@ -198,6 +220,9 @@ describe("the titles a scheduled run leaves alone", () => {
         ["not one behind that was never read", { behind: ["a", "b"] }, "a", undefined, false],
         ["not one behind that was read by a clock ahead", { behind: ["a", "b"] }, "a", -2, false],
         ["not the others", { behind: ["a", "b"] }, "c", 1, false],
+        ["one with a bad list that was read today", { bad: ["a"] }, "a", 22.9, true],
+        ["not one with a bad list that was read yesterday", { bad: ["a"] }, "a", 23.1, false],
+        ["not the others of a site with one bad list", { bad: ["a"], behind: ["b"] }, "c", 1, false],
         ["not the others of a broken site", { state: "broken", behind: ["a", "b"] }, "c", 1, false]
     ])("%s", (_, change, id, hoursAgo, expected) => {
         const record = change && { state: "degraded" as const, badRuns: 2, lastRunAt: T0 - HOUR, ...change }
@@ -243,6 +268,7 @@ describe("sanitizeProfileHealth", () => {
                 lastRunAt: 5,
                 degradedSince: 4,
                 behind: ["a", 7, "b"],
+                bad: ["c", null],
                 heal: { at: 3, ok: false, message: "x" }
             },
             badState: { state: "on-fire", badRuns: 0, lastRunAt: 1 },
@@ -254,6 +280,7 @@ describe("sanitizeProfileHealth", () => {
         expect(kept["good"]).toMatchObject({
             state: "degraded",
             behind: ["a", "b"],
+            bad: ["c"],
             heal: { ok: false, message: "x" }
         })
         expect(kept["badHeal"]).not.toHaveProperty("heal")
