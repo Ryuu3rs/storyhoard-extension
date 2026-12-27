@@ -87,6 +87,13 @@ function comparedTimes(row: Row | null): Times {
     return Object.fromEntries(Object.entries(timesOf(row)).map(([key, time]) => [key, Math.min(time, latest)]))
 }
 
+// A stored time later than the last write of its row counts as that write.
+function inItsTime(row: Stored | null): Stored | null {
+    if (row?.updatedAt === undefined) return row
+    const late = CLOCKS.slice(1).filter(key => (num(row[key]) ?? 0) > row.updatedAt!)
+    return { ...row, ...Object.fromEntries(late.map(key => [key, row.updatedAt])) } as Stored
+}
+
 function readTimes(item: Item): Times {
     if (!isRecord(item["at"])) return {}
     return Object.fromEntries(
@@ -169,7 +176,7 @@ export class RulesTwo {
 
     private takeDated(sent: Item): Outcome {
         const { item, at, removed, changed } = this.inTime(sent)
-        const cur = (this.rows.get(sent.clientId) ?? null) as Stored | null
+        const cur = inItsTime((this.rows.get(sent.clientId) ?? null) as Stored | null)
         const answer = (outcome: Outcome): Outcome =>
             outcome.kind === "accept" ? { ...outcome, adjusted: [...changed, ...outcome.adjusted] } : outcome
         if (item["deleted"] === true) return answer(this.remove(cur, item, removed))
