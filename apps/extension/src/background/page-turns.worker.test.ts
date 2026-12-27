@@ -228,7 +228,7 @@ describe("titles that wait for their page", () => {
     it("leave the check on the schedule nothing to do over again", async () => {
         const { web, device } = await library({ big: 30 })
         const worker = await startWorker(ENTRY, web, device)
-        await worker.tell("alarms.onAlarm", { name: "check-manga-updates" })
+        await worker.checkOnSchedule(Date.now())
         const { storage } = await worker.save()
         const { done, total } = storage["updateProgress"] as { done: number; total: number }
         expect([done, total]).toEqual([24, 24])

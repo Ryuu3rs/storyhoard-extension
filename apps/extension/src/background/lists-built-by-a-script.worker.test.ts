@@ -304,14 +304,13 @@ describe("a site whose list only an opened page shows", () => {
 
     it("opens no page in the background on Android", async () => {
         const { web, device } = await many(5)
-        const alarm = { name: "check-manga-updates" }
         const onDesktop = await startWorker(ENTRY, web, device)
-        await onDesktop.tell("alarms.onAlarm", alarm)
+        await onDesktop.checkOnSchedule(Date.now())
         expect(onDesktop.openedPages.length).toBeGreaterThan(0)
         const worker = await startWorker(ENTRY, web, device, {
             "runtime.getPlatformInfo": async () => ({ os: "android" })
         })
-        await worker.tell("alarms.onAlarm", alarm)
+        await worker.checkOnSchedule(Date.now())
         expect(worker.openedPages).toEqual([])
         expect(rowsOf(await worker.save(), "chapters").length).toBeGreaterThan(6)
     }, 60_000)
