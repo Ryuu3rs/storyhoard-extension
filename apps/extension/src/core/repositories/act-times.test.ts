@@ -113,6 +113,19 @@ describe("when the reader gave a title its values", () => {
         expect(await actsOf("x")).toEqual({ rating: T0 })
     })
 
+    it("goes with a value that a file adds to", async () => {
+        const file = await exportDatabase()
+        const inFile = title("x", { notes: "in the file", categories: ["file"] })
+        await library.setMangaNote("x", "mine")
+        await titles.setCategories("x", ["mine"])
+        vi.setSystemTime(T0 + 50)
+        await importDatabase({ ...file, data: { ...file.data, manga: [inFile] } })
+        expect(await db.manga.get("x")).toMatchObject({
+            notes: "mine\n\nin the file",
+            actedAt: { notes: T0 + 1, categories: T0 + 1 }
+        })
+    })
+
     it("sets times back that have not come yet", async () => {
         await db.manga.put(title("x", { rating: 4, updatedAt: T0 + 9e6, actedAt: { rating: T0 + 9e6 } }))
         await setTimesBack(9e6, {}, 0)
