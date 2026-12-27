@@ -1072,13 +1072,15 @@ async function moveTitles(
     identify: PromotedIdentity,
     options: PromoteOptions
 ): Promise<number> {
-    const moves: Array<[string, string]> = []
-    try {
-        await promoteDetectedManga(from, to, identify, (old, id) => moves.push([old, id]), options)
-    } finally {
-        for (const [old, id] of moves) await recordTombstone(old, id).catch(() => undefined)
+    let moved = 0
+    // Each old id is noted before the next title moves: the browser can stop the background in between, and without the
+    // note the sync takes what the account still has under it for a copy of its own.
+    const note = async (old: string, id: string) => {
+        moved++
+        await recordTombstone(old, id).catch(() => undefined)
     }
-    return moves.length
+    await promoteDetectedManga(from, to, identify, note, options)
+    return moved
 }
 
 async function movedChapterOnScreen(sourceId: string, pageUrl: string): Promise<boolean> {

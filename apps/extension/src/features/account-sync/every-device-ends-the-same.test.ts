@@ -38,6 +38,7 @@ const { libraryHandlers } = await import("../library/handlers")
 const { readerHandlers } = await import("../on-page/handlers")
 const { backgroundWorkSettled } = await import("../on-page/capture")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+const { moveTitlesUnder } = await import("../sources")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../sources/sources")
 
 const START = 1_800_000_000_000
@@ -1440,6 +1441,43 @@ describe("a detected title moves under its site", () => {
             }
         })
     }
+
+    it("a rating given on A after the browser stopped it while it moved the titles of the site stands", async () => {
+        await startOver()
+        const kite = { ...harbor(DETECTED, 1), id: `${DETECTED}:manga:kite`, sourceMangaId: "kite", title: "Kite" }
+        const held = { ...kite, normalizedTitle: "kite", mangaUrl: `https://${SITE}/manga/kite` }
+        const rated = { ...harbor(DETECTED, 1), rating: 3 }
+        const [a, b] = (await sharing(["A", "B"], title("y"), rated, held)) as [Device, Device]
+        await syncTimes(1, a, b)
+
+        // Nothing is written any more from the moment the second title starts to move.
+        const atSecond = db.manga.get.bind(db.manga)
+        let isStopped = false
+        const reads = vi.spyOn(db.manga, "get").mockImplementation(((id: string) => {
+            isStopped ||= id === held.id
+            if (isStopped) throw new Error("stopped")
+            return atSecond(id)
+        }) as typeof db.manga.get)
+        const store = fakeBrowser.storage.local.set.bind(fakeBrowser.storage.local)
+        const writes = vi.spyOn(fakeBrowser.storage.local, "set").mockImplementation(async items => {
+            if (isStopped) throw new Error("stopped")
+            return store(items)
+        })
+        await on(a, async () => {
+            await expect(withSiteAdded(() => moveTitlesUnder(DETECTED, SITE))).rejects.toThrow("stopped")
+            reads.mockRestore()
+            writes.mockRestore()
+        })
+        expect(titlesOf(a).map(({ id }) => id)).toContain(HARBOR)
+
+        const syncA = () => withSiteAdded(() => sync(a))
+        await on(a, () => withSiteAdded(() => moveTitlesUnder(DETECTED, SITE)))
+        await rate(a, HARBOR, 4)
+        await openHarbor(b, false, 6)
+        for (const step of [() => sync(b), syncA, () => sync(b), syncA]) await step()
+        expect(everywhere(HARBOR, "rating", a, b)).toEqual([4, 4, 4])
+        expect(everywhere(HARBOR, "lastReadChapterNumber", a, b)).toEqual([6, 6, 6])
+    })
 
     scenario("on a device whose clock is a day behind, it is one title that all read on", async (random, seed) => {
         const names = seed % 2 ? ["A", "B"] : ["A", "B", "C"]

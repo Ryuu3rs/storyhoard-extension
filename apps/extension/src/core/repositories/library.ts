@@ -497,7 +497,7 @@ export async function promoteDetectedManga(
     fromSourceId: string,
     toSourceId: string,
     identify?: PromotedIdentity,
-    onMoved?: (fromId: string, toId: string) => void,
+    onMoved?: (fromId: string, toId: string) => unknown,
     options: PromoteOptions = {}
 ): Promise<number> {
     return holdPromotion(fromSourceId, async () => {
@@ -514,7 +514,7 @@ export async function promoteDetectedManga(
                 const toId = await promoteOne(row.id, toSourceId, identify, options)
                 if (toId === undefined) continue
                 moved += 1
-                if (toId !== row.id) onMoved?.(row.id, toId)
+                if (toId !== row.id) await onMoved?.(row.id, toId)
             }
         }
         if (fromSourceId !== toSourceId) await retireEmptiedSource(fromSourceId, toSourceId)
