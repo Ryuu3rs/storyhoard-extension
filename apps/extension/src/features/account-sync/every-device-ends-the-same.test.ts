@@ -543,6 +543,52 @@ describe("a removal on B and another act on A", () => {
     )
 })
 
+// All devices are synced before each step, so nothing but the clock can be in the way.
+describe("a title on A, whose clock is hours behind, that another device used a moment ago", () => {
+    const startSynced = async (random: () => number, seed: number) => {
+        const names = seed % 2 ? ["A", "B"] : ["A", "B", "C"]
+        const devices = await sharing(names, title("y"), title("x", { lastReadChapterNumber: 2 }))
+        const [a, b] = devices as [Device, Device]
+        const onA = (act: () => Promise<unknown>) => {
+            const behind = -HOUR * (2 + Math.floor(random() * 5))
+            return anHourLater(behind, act)
+        }
+        const syncs = (device: Device) => (device === a ? onA(() => sync(a)) : sync(device))
+        const settle = async () => {
+            for (let i = 0; i < 2; i++) for (const device of shuffled(devices, random)) await syncs(device)
+        }
+        return { a, b, devices, onA, settle }
+    }
+
+    scenario(
+        "is gone everywhere once A removes it",
+        async (random, seed) => {
+            const { a, b, devices, onA, settle } = await startSynced(random, seed)
+            await readTo(b, "x", 5)
+            await sync(b)
+            await onA(() => sync(a))
+            await onA(() => remove(a, "x"))
+            await settle()
+            return ends(titlesEverywhere(...devices), [])
+        },
+        { open: "no ticket yet" }
+    )
+
+    scenario(
+        "stays when A adds it again after B removed it",
+        async (random, seed) => {
+            const { a, b, devices, onA, settle } = await startSynced(random, seed)
+            await remove(b, "x")
+            await sync(b)
+            await onA(() => sync(a))
+            await onA(() => on(a, () => db.manga.put(title("x", { lastReadChapterNumber: 1 }))))
+            await settle()
+            return ends(titlesEverywhere(...devices), ["x"])
+        },
+        { open: "no ticket yet" }
+    )
+})
+
 describe("a detected title B removes while A, which has not heard of it, adds its site", () => {
     const removedThenAdded = async (random: () => number, seed: number, onA?: (a: Device) => Promise<unknown>) => {
         const set = { rating: 2, notes: "ours", categories: ["shelf"] }
@@ -1394,6 +1440,27 @@ describe("a detected title moves under its site", () => {
             }
         })
     }
+
+    scenario("on a device whose clock is a day behind, it is one title that all read on", async (random, seed) => {
+        const names = seed % 2 ? ["A", "B"] : ["A", "B", "C"]
+        const devices = await sharing(names, title("y"), harbor(DETECTED, 1))
+        const [a, ...others] = devices as [Device, ...Device[]]
+        const at = (device: Device, run: () => Promise<unknown>) => anHourLater(device === a ? -DAY : 0, run)
+        const syncs = (device: Device) =>
+            at(device, () => (device === a ? withSiteAdded(() => sync(device)) : sync(device)))
+        const reading = (n: number) => () => {
+            const device = others[n % others.length]!
+            return at(device, () => openHarbor(device, false, n))
+        }
+        const steps = [...[2, 3, 4].map(reading), () => at(a, () => addSite(a)), ...others.map(d => () => syncs(d))]
+        for (const step of shuffled(steps, random)) await step()
+        for (let i = 0; i < 4; i++) for (const device of shuffled(devices, random)) await syncs(device)
+        const { seq } = account
+        for (const device of devices) await syncs(device)
+        const ended = [titlesEverywhere(...devices), everywhere(HARBOR, "lastReadChapterNumber", ...devices)]
+        const right = all(ended[0]!, [HARBOR]) && all(ended[1]!, 4) && account.seq === seq
+        return { right, ended: [ended, account.seq - seq] }
+    })
 
     scenario("B adds the site later: its marks and history stay", async random => {
         const { b, syncA, settle, isOneTitle } = await movedWhileBReads(random)

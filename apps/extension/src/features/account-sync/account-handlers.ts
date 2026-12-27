@@ -1412,6 +1412,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     manga ? [manga.id] : []
                 )
             )
+            // What the account showed of a title that moved here went along to its new id, so the old one goes after that,
+            // also where this device's clock is behind the account's time for it.
+            const shown = new Map((await readSyncShadows()).map(shadow => [shadow.clientId, clockOnAccount(shadow)]))
             const isUnsent = (id: string) => refused.has(id) || (stillHere.has(id) && !localIds.has(id))
             const outOfDate: Record<string, number> = {}
             const outgoing: SyncItem[] = []
@@ -1423,7 +1426,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         title: clientId,
                         normalizedTitle: clientId,
                         deleted: true,
-                        clientUpdatedAt: at
+                        clientUpdatedAt: Math.max(at, (shown.get(clientId) ?? 0) + 1)
                     })
                 }
             }
