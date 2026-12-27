@@ -67,12 +67,16 @@ const FOUND_FIELDS: ReadonlySet<MergedField> = new Set<MergedField>(["coverUrl",
 // row is refused, so it is never older than the shadow's.
 // `joinedName`: the name was cut here to match another title of the series (see joinCutNames), which counts as found.
 // `acts`: when the reader gave each value, for an account that keeps those times. It gets the time of a value it shows
-// already too, when that was given here again since.
+// already too, when that was given here again since. `isBehind`: the clock here is, by more than a minute.
 export function buildPatch(
     current: SyncItem,
     shadow: KnownAccount,
     now: number,
-    { joinedName = false, acts }: { joinedName?: boolean; acts?: SentTimes | undefined } = {}
+    {
+        joinedName = false,
+        acts,
+        isBehind = false
+    }: { joinedName?: boolean; acts?: SentTimes | undefined; isBehind?: boolean } = {}
 ): SyncItem | null {
     const fields = dirtyFields(current, shadow)
     // Set again to what the account shows, also after another one that it never heard of: only the time is new, and that
@@ -86,6 +90,10 @@ export function buildPatch(
     // Later than what the account holds for that clock, or it counts for nothing there.
     const after = (at: number, clock: keyof AccountClocks) =>
         Math.max(at, (shadow[clock] ?? 0) + 1, (shadow.accountClocks?.[clock] ?? 0) + 1)
+    // An account that keeps those times takes any reset later than when it got the one it holds, and that a clock here that
+    // is not behind gives. A time that has not come yet it would cut to its own, to a new one each time it is sent.
+    const resetSince = (at: number, clock: (typeof STAMPS)["lastReadChapterNumber" | "latestChapterNumber"]) =>
+        acts && !isBehind ? at : after(at, clock)
     const shown = shadow.clientUpdatedAt ?? 0
     const isFound = (field: MergedField): boolean =>
         FOUND_FIELDS.has(field) || (joinedName && (field === "title" || field === "normalizedTitle"))
@@ -130,10 +138,10 @@ export function buildPatch(
         patch["readingStatusUpdatedAt"] = isDefaultStatus(current) ? 0 : changedAt
     }
     if (fields.includes("lastReadChapterNumber") && isNewerStamp(current.progressResetAt, shadow.progressResetAt)) {
-        patch["progressResetAt"] = after(current.progressResetAt!, "progressResetAt")
+        patch["progressResetAt"] = resetSince(current.progressResetAt!, "progressResetAt")
     }
     if (fields.includes("latestChapterNumber") && isNewerStamp(current.latestResetAt, shadow.latestResetAt)) {
-        patch["latestResetAt"] = after(current.latestResetAt!, "latestResetAt")
+        patch["latestResetAt"] = resetSince(current.latestResetAt!, "latestResetAt")
     }
     return patch as unknown as SyncItem
 }

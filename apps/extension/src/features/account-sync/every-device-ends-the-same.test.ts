@@ -654,6 +654,69 @@ describe("a chapter set back right after another device with a clock ahead did s
         }
     scenario("ends where it was set last", setsBack("lastReadChapterNumber"), { orders: MANY })
     scenario("lists what was set last", setsBack("latestChapterNumber"), { orders: MANY })
+
+    // An older version left the account with resets of a day from now, which it takes for the time of their last write.
+    const onLateRow =
+        (typed: "lastReadChapterNumber" | "latestChapterNumber"): Act =>
+        async random => {
+            const [a, b] = (await sharing(["A", "B"], title("x", { [typed]: 9 }))) as [Device, Device]
+            await syncTimes(1, a, b)
+            const late = Date.now() + DAY
+            const held = {
+                ...account.rows.get("x")!,
+                progressResetAt: late,
+                latestResetAt: late,
+                clientUpdatedAt: late
+            }
+            account.rows.set("x", { ...held, ...{ updatedAt: Date.now() }, seq: ++account.seq })
+            await syncTimes(1, ...shuffled([a, b], random))
+            for (const number of [7, 5, 3]) {
+                const device = random() < 0.5 ? a : b
+                await on(device, () => (tick(), setChapterNumbers("x", { [typed]: number })))
+                await syncTimes(1, device, ...shuffled([a, b], random))
+            }
+            return ends(everywhere("x", typed, a, b), 3)
+        }
+    // C sets it back and gets no answer. A hears of it, goes on, and then C sends its message again.
+    const goesOnAfterLostAnswer =
+        (typed: "lastReadChapterNumber" | "latestChapterNumber"): Act =>
+        async (random, seed) => {
+            const devices = await sharing(["A", "B", "C"], title("x", { [typed]: 9 }))
+            const [a, , c] = devices as [Device, Device, Device]
+            await syncTimes(1, ...devices)
+            // Not C hours behind on such a row as well: what it sends is cut to a new time each time.
+            const isLate = seed % 2 === 1
+            const off = [0, 30, 7200, isLate ? 0 : -7200][Math.floor(random() * 4)]! * 1000
+            if (isLate) {
+                const late = Date.now() + DAY
+                const held = { ...account.rows.get("x")!, progressResetAt: late, latestResetAt: late }
+                account.rows.set("x", { ...held, ...{ updatedAt: Date.now() }, seq: ++account.seq })
+                await syncTimes(1, ...shuffled(devices, random))
+            }
+            const between = [1000, 20_000, 200_000][seed % 3]!
+            const at = (device: Device, act: () => Promise<unknown>) => later(between, device === c ? off : 0, act)
+            await at(c, async () => {
+                await on(c, () => setChapterNumbers("x", { [typed]: 5 }))
+                losePush = true
+                await on(c, runAccountSync)
+                losePush = false
+            })
+            await at(a, () => sync(a))
+            await at(a, () => on(a, () => setChapterNumbers("x", { [typed]: 6 })))
+            await at(a, () => sync(a))
+            for (let i = 0; i < 2; i++)
+                for (const device of [c, ...shuffled(devices, random)]) await at(device, () => sync(device))
+            return ends(everywhere("x", typed, ...devices), 6)
+        }
+    play("what was read after it stays when it is sent again", goesOnAfterLostAnswer("lastReadChapterNumber"), 2, {
+        orders: MANY
+    })
+    play("what was listed after it stays when it is sent again", goesOnAfterLostAnswer("latestChapterNumber"), 2, {
+        orders: MANY
+    })
+
+    scenario("ends where it was set last on a row of the day after", onLateRow("lastReadChapterNumber"))
+    scenario("lists what was set last on a row of the day after", onLateRow("latestChapterNumber"))
 })
 
 // All devices are synced before each step, so nothing but the clock can be in the way.
