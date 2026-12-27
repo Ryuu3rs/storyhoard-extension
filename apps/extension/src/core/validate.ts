@@ -49,6 +49,15 @@ export const libraryMangaSchema = mangaRecordSchema
         listBaselinePending: z.boolean().optional(),
         sourceRestoredAt: z.number().int().nonnegative().optional(),
         autoAddedAt: z.number().int().nonnegative().optional(),
+        formerIds: z
+            .array(
+                z
+                    .string()
+                    .regex(/^.+?:manga:./)
+                    .max(1000)
+            )
+            .max(20)
+            .optional(),
         placedAt: z.number().int().nonnegative().optional(),
         restoredAt: z.number().int().nonnegative().optional(),
         pageName: z.string().optional(),

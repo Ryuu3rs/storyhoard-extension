@@ -51,6 +51,7 @@ import { DETECTED_SOURCE_PREFIX } from "../config"
 import { chapterNumberInAddress, chapterTextInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
 import { atNewAddress, linkAfterVisit } from "./title-site"
+import { formerIdsAfterChange, formerIdsReadAt } from "./former-ids"
 import { recordFirstTitleAdded } from "./analytics"
 
 const chaptersOf = (mangaId: string) => db.chapters.where("mangaId").equals(mangaId).toArray()
@@ -496,9 +497,11 @@ export async function linkMangaToUrl(
         [mangaId],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, async () => {
-                const imported = (await db.manga.get(mangaId))?.imported
+                const title = await db.manga.get(mangaId)
+                const imported = title?.imported
                 await db.manga.update(mangaId, {
                     ...mangaPatch,
+                    ...(title ? { formerIds: formerIdsAfterChange(title, mangaPatch) } : {}),
                     latestWas: undefined,
                     ...(imported ? { imported: touchedMark(imported) } : {})
                 })
@@ -1724,6 +1727,13 @@ export async function trackExternalChapter(input: {
                     )
                 )
             }
+        }
+
+        // It is read here, so its pages here stay its own once it moves on.
+        const formerIds = input.mangaInfo && formerIdsReadAt(manga, input.sourceId, input.matchers?.normalizeSlug)
+        if (formerIds && manga.sourceMangaId === input.mangaInfo?.sourceMangaId) {
+            const { id } = manga
+            await trackTitles([id], () => db.manga.update(id, { formerIds }))
         }
 
         // A number read from the page's text is the page's word, not the site's list: one far past everything

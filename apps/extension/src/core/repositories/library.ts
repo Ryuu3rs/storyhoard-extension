@@ -24,6 +24,7 @@ import {
 } from "./titles"
 import { liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
+import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
 import { holdPromotion } from "../promotion-lock"
 import {
     laterCopyValues,
@@ -401,12 +402,13 @@ async function rekeyRows(
             if (relinked && next.imported) next = { ...next, imported: touchedMark(next.imported) }
             if (next.id === oldId) {
                 // Same ID - plain update, no migration needed
-                await db.manga.put(next)
+                await db.manga.put({ ...next, formerIds: formerIdsUnder(next.id, await db.manga.get(oldId)) })
                 await db.sourceLinks.put(newSourceLink)
                 return
             }
             // Check if canonical new ID already exists (duplicate created by a prior capture)
-            const existing = await db.manga.get(next.id)
+            const [left, existing] = await db.manga.bulkGet([oldId, next.id])
+            const formerIds = formerIdsUnder(next.id, existing, left)
             // Both copies are at the new id now, so they share a source: the moving copy is the primary and
             // the one already there fills and advances it. A title relinked from another site numbers its
             // chapters that site's way, so the copy already there keeps its own positions.
@@ -415,7 +417,7 @@ async function rekeyRows(
                     ? mergeRelinkedTitle(next, existing)
                     : mergeTitleRows(next, existing, { sameSource: true })
             }
-            await db.manga.put(next)
+            await db.manga.put({ ...next, formerIds })
             await db.manga.delete(oldId)
             // Delete old-source chapters - URLs are stale by definition after relink
             await db.chapters.where("mangaId").equals(oldId).delete()
@@ -679,7 +681,8 @@ async function promoteRow(
         sourceId: toSourceId,
         sourceMangaId,
         ...(mangaUrl !== undefined ? { mangaUrl } : {}),
-        listBaselinePending: true
+        listBaselinePending: true,
+        formerIds: formerIdsUnder(nextId, row)
     }
     const address = { mangaId: nextId, sourceId: toSourceId, url: mangaUrl ?? link.url, sourceMangaId, title }
     const siteLink = atNewAddress({ ...link, ...address }, now)
@@ -1424,7 +1427,8 @@ export async function switchMangaSource(input: {
                 if (input.onlyIf && (!input.onlyIf(current) || (await seriesHasTitle(input.sourceLink)))) return
                 const old = (await rowsOfTitle(current)).filter(c => c.sourceId !== input.sourceId)
                 await replaceList(current, old, input.chapters)
-                await db.manga.update(input.mangaId, input.mangaPatch)
+                const formerIds = formerIdsAfterChange(current, input.mangaPatch)
+                await db.manga.update(input.mangaId, { ...input.mangaPatch, formerIds })
                 await db.manga.update(input.mangaId, {
                     manualTracking: undefined,
                     latestWas: undefined

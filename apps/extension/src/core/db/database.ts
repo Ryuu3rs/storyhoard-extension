@@ -6,6 +6,7 @@ import type { SourcePref } from "../source-labels"
 import { trackRowWrites } from "../repositories/row-changes"
 import type { SyncShadow } from "../repositories/shadows"
 import { exportDatabase } from "../repositories/backups"
+import { withPlacesRead } from "../repositories/former-ids"
 
 export interface CoverCacheRecord {
     mangaId: string
@@ -116,6 +117,9 @@ export type LibraryManga = MangaRecord & {
     // auto-add caps (features/on-page/handlers.ts), so titles synced, imported or added by hand never use them up.
     // Local to this device: dropped on every export (file, gist, backup) and import, never in the account sync.
     autoAddedAt?: number
+    // The places this title was read at before it moved, as the ids of titles added there (see former-ids.ts). A visit to
+    // one is reading of this title, unless another title lives there. Not in the account sync; a library file has it.
+    formerIds?: string[] | undefined
     // When the user put this title under its id again: a relink to another site, a merge into it, or a restore or
     // import that brought it back. A removal of this id the account holds from before then does not take the title;
     // the push re-adds it. Local to this device like autoAddedAt.
@@ -500,6 +504,18 @@ export class AmrDatabase extends Dexie {
         this.version(15).stores({
             syncShadow: "clientId"
         })
+        // The places a title was read at before it moved (see LibraryManga.formerIds). Version 0.35.3 kept them only in the
+        // ids of what was read, and the first change of source takes those along, so this cannot wait. Three reads and one
+        // write, back to back (see version 8).
+        this.version(16)
+            .stores({ manga: "id, normalizedTitle, sourceId, addedAt, updatedAt, *formerIds" })
+            .upgrade(async tx => {
+                const titles = await tx.table("manga").toArray()
+                const progress = await tx.table("progress").toArray()
+                const history = await tx.table("historyEvents").toArray()
+                const moved = withPlacesRead(titles, [...progress, ...history])
+                if (moved.length > 0) await tx.table("manga").bulkPut(moved)
+            })
         // Choke-point tripwire for the same leak class: a future unguarded aggregation
         // site now fails loudly (throws, so a unit test catches it) instead of silently
         // persisting a sentinel that corrupts backups. Deleting the field (undefined)

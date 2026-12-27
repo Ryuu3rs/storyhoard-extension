@@ -116,6 +116,7 @@ export const TITLE_FIELD_KIND = {
     listBaselinePending: "row-state",
     sourceRestoredAt: "row-state",
     autoAddedAt: "row-state",
+    formerIds: "row-state",
     placedAt: "row-state",
     restoredAt: "row-state",
     imported: "row-state",

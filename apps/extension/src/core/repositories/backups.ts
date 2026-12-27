@@ -50,6 +50,7 @@ import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
 import { impliedSourceLink, isLaterMove, linkToKeep, onSourceOf, settledCopy } from "./title-site"
 import { sanitizeVersion } from "./versions"
+import { formerIdsAfterUndo, withPlacesRead } from "./former-ids"
 
 const CLAMPED_MANGA_TIMESTAMPS = [
     "addedAt",
@@ -188,7 +189,11 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
         version: 1,
         exportedAt,
         data: {
-            manga: manga.map(m => stripNonFiniteLatestChapterNumber(withoutLocalOnlyFields(m))),
+            // A row without the list was written by version 0.35.3, which had none (see parseImportData).
+            manga: manga.map(m => ({
+                ...stripNonFiniteLatestChapterNumber(withoutLocalOnlyFields(m)),
+                formerIds: m.formerIds ?? []
+            })),
             sourceLinks,
             chapters,
             progress,
@@ -516,14 +521,21 @@ function parseImportData(value: unknown): {
     const mangaById = new Map<string, LibraryManga>()
     for (const p of mangaParsed) mangaById.set(p.value.id, p.value as LibraryManga)
 
+    const progress = dropOrphans("progress", progressParsed) as ReadingProgress[]
+    const historyEvents = dropOrphans("historyEvents", historyEventsParsed) as HistoryEvent[]
+    const unlisted = [...mangaById.values()].filter(title => title.formerIds === undefined)
+    for (const title of unlisted.length > 0 ? withPlacesRead(unlisted, [...progress, ...historyEvents]) : [])
+        mangaById.get(title.id)!.formerIds = title.formerIds
+    for (const title of mangaById.values()) if (title.formerIds?.length === 0) delete title.formerIds
+
     return {
         exportedAt: structure.data.exportedAt,
         leftOutOfFile,
         manga: [...mangaById.values()],
         sourceLinks: dropOrphans("sourceLinks", sourceLinksParsed) as SourceLinkRecord[],
         chapters: dropOrphans("chapters", chaptersParsed) as ChapterRecord[],
-        progress: dropOrphans("progress", progressParsed) as ReadingProgress[],
-        historyEvents: dropOrphans("historyEvents", historyEventsParsed) as HistoryEvent[],
+        progress,
+        historyEvents,
         pageBookmarks: dropOrphans("pageBookmarks", pageBookmarksParsed) as PageBookmark[],
         archProfiles: archProfilesParsed,
         versions: versionsParsed,
@@ -1240,6 +1252,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                 }
                 const readBefore = chapters.filter(c => c.id === manga.lastReadChapterId)
                 const restored = { ...onSourceOf(manga, current, [...readBefore, ...chapters]), sourceRestoredAt: now }
+                restored.formerIds = formerIdsAfterUndo(current, manga)
                 if (current.imported) restored.imported = touchedMark(current.imported)
                 // The undone source counts its own chapters, so a lower latest is a deliberate reset that sync must carry.
                 const restoredLatest = restored.latestChapterNumber

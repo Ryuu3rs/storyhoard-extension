@@ -1,0 +1,117 @@
+import { isBehindSeries, isPieceOfSeries } from "@amr/source-engine"
+import { DETECTED_SOURCE_PREFIX } from "../config"
+import type { LibraryManga } from "../db/database"
+
+// The places a title was read at before it moved (`formerIds`). A place is a series on a site, written as the id a title
+// added there gets. The title's own id is among them once the reader took the title away from there.
+type Placed = Pick<LibraryManga, "id" | "sourceId" | "sourceMangaId" | "formerIds">
+
+const MAX_FORMER_IDS = 20
+const PLACE = /^.+?:manga:(.+)$/
+
+export const placeAt = (sourceId: string, seriesId: string): string => `${sourceId}:manga:${seriesId}`
+// A site is the same one before and after it was added. Takes a source id or a place.
+export const siteOf = (sourceId: string): string =>
+    sourceId.startsWith(DETECTED_SOURCE_PREFIX) ? sourceId.slice(DETECTED_SOURCE_PREFIX.length) : sourceId
+const isSamePlace = (a: string, b: string | undefined): boolean => b !== undefined && siteOf(a) === siteOf(b)
+
+// A title that never moved has no list.
+function newest(places: Iterable<string>): string[] | undefined {
+    const list = [...new Set(places)].slice(-MAX_FORMER_IDS)
+    return list.length > 0 ? list : undefined
+}
+
+// Releases up to 0.35.3 could name a title after the folder behind its series ("en", "season-2"), which other series of
+// the site have too.
+function namesSeries(place: string): boolean {
+    const series = PLACE.exec(place)?.[1]
+    return (
+        series !== undefined &&
+        !/:(?:pending|chapter:)/.test(place) &&
+        !isBehindSeries(series) &&
+        !isPieceOfSeries(series)
+    )
+}
+
+function placeOf({ id, sourceId, sourceMangaId }: Placed): string | undefined {
+    if (sourceMangaId) return placeAt(sourceId, sourceMangaId)
+    return id.startsWith(placeAt(sourceId, "")) ? id : undefined
+}
+
+// The list of a title that has the id `id` from now on, by the rows it is made of. It lives where its new id says.
+export const formerIdsUnder = (id: string, ...rows: (Placed | undefined)[]): string[] | undefined =>
+    newest(
+        rows
+            .flatMap(row => (row ? [...(row.formerIds ?? []), row.id] : []))
+            .filter(place => place !== id && namesSeries(place))
+    )
+
+// The list of `primary` with all another copy of the title knew. A copy that was read where `primary` is named after
+// does not say that `primary` left that place.
+export function joinedFormerIds(primary: Placed, other: Placed): string[] | undefined {
+    const own = [primary, other].some(row => row.id === primary.id && row.formerIds?.includes(primary.id))
+    return newest([...(formerIdsUnder(primary.id, other, primary) ?? []), ...(own ? [primary.id] : [])])
+}
+
+// The list of a title that keeps its id when the reader changes its source. The place it leaves is in it already if it
+// was read there. Another series of the same site is picked because this one was wrong, so this one goes from the list.
+export function formerIdsAfterChange(title: Placed, to: Partial<Placed>): string[] | undefined {
+    const { id, formerIds = [] } = title
+    const left = placeOf(title)
+    if (left && isSamePlace(left, placeOf({ ...title, ...to }))) return newest(formerIds)
+    if (isSamePlace(id, left)) return newest([...formerIds.filter(place => place !== id), id])
+    const isWrongPick = to.sourceId !== undefined && siteOf(to.sourceId) === siteOf(title.sourceId)
+    return newest(isWrongPick ? formerIds.filter(place => !isSamePlace(place, left)) : formerIds)
+}
+
+// The list once a source change is undone: `before` is the title as it was before that change.
+export const formerIdsAfterUndo = (title: Placed, before: Placed): string[] | undefined =>
+    newest([
+        ...(before.formerIds ?? []),
+        ...(title.formerIds ?? []).filter(place => place !== title.id && !isSamePlace(place, placeOf(title)))
+    ])
+
+// The list of a title that is read where it lives, on a page of the source `sourceId`. Undefined when nothing is new. A
+// hash the site gives its series now takes the place of the one before.
+export function formerIdsReadAt(
+    title: Placed,
+    sourceId: string,
+    normalizeSlug = (slug: string) => slug
+): string[] | undefined {
+    const { id, sourceMangaId, formerIds = [] } = title
+    if (!sourceMangaId || siteOf(sourceId) !== siteOf(title.sourceId)) return undefined
+    const here = placeAt(sourceId, sourceMangaId)
+    if (isSamePlace(here, id) || formerIds.some(place => isSamePlace(place, here)) || !namesSeries(here))
+        return undefined
+    const site = placeAt(siteOf(sourceId), "")
+    const base = normalizeSlug(sourceMangaId)
+    const isOlderHash = (place: string) =>
+        place !== id && siteOf(place).startsWith(site) && normalizeSlug(siteOf(place).slice(site.length)) === base
+    return newest([...formerIds.filter(place => !isOlderHash(place)), here])
+}
+
+const placeOfChapter = (chapterId: string): string =>
+    /^(.+?):ext:/.exec(chapterId)?.[1] ?? chapterId.replace(/^(.+?):chapter:(.+):[^:]+$/, "$1:manga:$2")
+
+// Version 0.35.3 kept no list, but what was read elsewhere still has the ids of the site it was read on. The titles of
+// `titles` that have such a place, with it. On the site a title is on, another series can be one filed there by mistake.
+export function withPlacesRead<T extends Placed>(
+    titles: readonly T[],
+    reading: Iterable<{ mangaId: string; chapterId: string }>
+): T[] {
+    const places = new Map<string, Set<string>>()
+    for (const { mangaId, chapterId } of reading) {
+        if (typeof chapterId !== "string") continue
+        const read = places.get(mangaId) ?? new Set()
+        places.set(mangaId, read.add(placeOfChapter(chapterId)))
+    }
+    return titles.flatMap(title => {
+        const site = placeAt(siteOf(title.sourceId ?? ""), "")
+        const known = Array.isArray(title.formerIds) ? title.formerIds : []
+        const read = [...(places.get(title.id) ?? [])].filter(
+            place =>
+                place !== title.id && !known.includes(place) && !siteOf(place).startsWith(site) && namesSeries(place)
+        )
+        return read.length > 0 ? [{ ...title, formerIds: newest([...known, ...read]) }] : []
+    })
+}

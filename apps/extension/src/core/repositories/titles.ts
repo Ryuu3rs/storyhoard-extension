@@ -17,6 +17,7 @@ import {
 } from "./title-fields"
 import { MAX_GAP } from "../chapter-urls"
 import { hasNoSite } from "../work-identity"
+import { joinedFormerIds } from "./former-ids"
 
 type Fields = Record<string, unknown>
 
@@ -296,6 +297,7 @@ export function mergeTitleRows(
     )
     if (!primary.notes) setValue(row, "fileNote", other.fileNote)
     row["addedAt"] = firstAdded([primary, other])
+    setValue(row, "formerIds", joinedFormerIds(primary, other))
     // What the reader did to an imported copy stays with the title, also when that import is undone.
     const marks = [primary, other].flatMap(copy => (copy.imported && !isAsImported(copy) ? copy.imported : []))
     const mark = marks.sort((a, b) => b.point - a.point)[0]

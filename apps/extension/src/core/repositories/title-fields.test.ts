@@ -92,6 +92,7 @@ const A_VALUES: Values = {
     listBaselinePending: true,
     sourceRestoredAt: 300,
     autoAddedAt: 200,
+    formerIds: ["other.example.invalid:manga:night-walker"],
     placedAt: 220,
     restoredAt: 220,
     imported: { point: 1, at: 220, as: "[]" },
@@ -141,6 +142,7 @@ const B_VALUES: Values = {
     listBaselinePending: false,
     sourceRestoredAt: 310,
     autoAddedAt: 210,
+    formerIds: ["third.example.invalid:manga:night-walker"],
     placedAt: 230,
     restoredAt: 230,
     imported: { point: 2, at: 230, as: "[]" },
@@ -720,8 +722,10 @@ describe("following a detected site (promoteDetectedManga)", () => {
         await db.manga.put(before)
         await library.promoteDetectedManga(DETECTED, FOLLOWED)
         const after = await db.manga.get(TO)
-        expectNone(keepProblems(after, before, ["listBaselinePending"]))
+        expectNone(keepProblems(after, before, ["listBaselinePending", "formerIds"]))
         expectNone(groupProblems(after!, [before]))
+        // Both are the same series, so a visit under the id it had finds it.
+        expect(after!.formerIds).toEqual([...A_VALUES.formerIds!, FROM])
     })
 
     it("a title the followed site already has is merged whole", async () => {
@@ -751,9 +755,11 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
                 "chapterNumberingUnreliable",
                 "sourceRestoredAt",
                 "lastReadChapterId",
-                "imported"
+                "imported",
+                "formerIds"
             ])
         )
+        expect(after!.formerIds).toEqual([...B_VALUES.formerIds!, ...A_VALUES.formerIds!])
         // The read chapter's id belongs to the source being undone, so it may go while the number stays.
         // Only the source and its latest chapter come from the restore point.
         const restored: Row = {
@@ -860,7 +866,8 @@ describe("changing a title's source (library:switch)", () => {
         expect(after).toMatchObject({
             sourceId: "other",
             latestChapterNumber: 22,
-            lastReadChapterId: "other:chapter:9"
+            lastReadChapterId: "other:chapter:9",
+            formerIds: [...A_VALUES.formerIds!, ID]
         })
         expectNone([
             ...keepProblems(after, before, [
@@ -868,7 +875,8 @@ describe("changing a title's source (library:switch)", () => {
                 "latestWas",
                 "manualTracking",
                 "chapterNumberingUnreliable",
-                "imported"
+                "imported",
+                "formerIds"
             ]),
             ...groupProblems(after, [
                 before,
