@@ -625,10 +625,9 @@
                 url: parsed.toString()
             })
             if (result.supported === false) {
-                const series =
-                    known && result.seriesPage
-                        ? await sendRuntimeMessage<AddedSeries>({ type: "library:add-series", url: parsed.toString() })
-                        : undefined
+                const series = result.seriesPage
+                    ? await sendRuntimeMessage<AddedSeries>({ type: "library:add-series", url: parsed.toString() })
+                    : undefined
                 if (series?.supported) {
                     addMessage = series.added
                         ? `Added “${series.title}” to your library. No chapter is marked read.`

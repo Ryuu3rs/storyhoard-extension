@@ -1,7 +1,15 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../core/db/database"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
-import { rowsOf, startWorker, type SavedDevice, type WebPage, type WholeWorker } from "../test-support/whole-worker"
+import { FakeAniList } from "../test-support/fake-anilist"
+import {
+    quiet,
+    rowsOf,
+    startWorker,
+    type SavedDevice,
+    type WebPage,
+    type WholeWorker
+} from "../test-support/whole-worker"
 
 // The reader pastes the address of a title's series page into the add field. Run on the real background, on a made-up
 // site the reader added.
@@ -18,10 +26,11 @@ const links = (last: number, series?: string) =>
 let account: FakeAccount
 let out: number
 let pages: Record<string, WebPage>
+let site: string
 const web = {
     page: (url: string): WebPage | undefined => {
         const { origin, pathname: path } = new URL(url)
-        if (origin !== SITE) return undefined
+        if (origin !== site) return undefined
         const pathname = path.replace(/\/$/, "")
         if (pathname === "/manga/lantern-keeper")
             return { title: "Read Lantern Keeper Manga Online for Free", links: links(out) }
@@ -43,14 +52,16 @@ beforeEach(() => {
     account = new FakeAccount()
     out = 9
     pages = {}
+    site = SITE
 })
 
 // The site was added from another title of it, which is then taken out again.
 async function start(device?: SavedDevice, apis: Record<string, unknown> = {}): Promise<WholeWorker> {
     const worker = await startWorker(ENTRY, web, device, apis)
     if (device) return worker
-    await worker.visit(chapter(1, "iron-harbor"))
-    expect(await worker.add(chapter(1, "iron-harbor"))).toMatchObject({ ok: true })
+    const from = chapter(1, "iron-harbor").replace(SITE, site)
+    await worker.visit(from)
+    expect(await worker.add(from)).toMatchObject({ ok: true })
     await worker.ask({ type: "library:clear" })
     await worker.ask({ type: "library:clear-history" })
     await worker.save()
@@ -142,6 +153,43 @@ describe("adding a title by its series page", { timeout: 60_000 }, () => {
         expect(await titles(worker)).toEqual([])
     })
 
+    it("files a series page on the www twin of the site under the site, as its chapters are", async () => {
+        site = `https://www.${HOST}`
+        const worker = await start()
+        expect(await worker.ask({ type: "chapter:track", url: SERIES })).toEqual({ supported: false, seriesPage: true })
+        expect(await addSeries(worker)).toMatchObject({ added: true, mangaId: ID, title: "Lantern Keeper" })
+        const [title] = await titles(worker)
+        expect(title).toMatchObject({ id: ID, mangaUrl: SERIES.replace(SITE, site) })
+        expect(readingOf(title)).toEqual([])
+        expect(await readChapter(worker, 4)).toMatchObject({ created: false, mangaId: ID })
+        expect(await addSeries(worker)).toMatchObject({ added: false, mangaId: ID })
+        for (const url of [`${SITE}/about/us`, `https://old.${HOST}/manga/iron-harbor`]) {
+            expect(await worker.ask({ type: "chapter:track", url })).toEqual({ supported: false })
+            expect(await addSeries(worker, url)).toEqual({ supported: false })
+        }
+        expect(await titles(worker)).toHaveLength(1)
+    })
+    // The profile of the site, as one whose list only a tab shows, or that has none.
+    type Profile = { list?: unknown; listSource?: string }
+    it.each<[string, (profile: Profile) => Profile]>([
+        ["only a tab shows", profile => ({ ...profile, listSource: "tab" })],
+        ["is not known", ({ list: _, ...profile }) => profile]
+    ])("tells a series from an overview by the address where the list %s", async (_name, changed) => {
+        const first = await start()
+        const { db } = await import("../core/db/database")
+        const [row] = await db.archProfiles.toArray()
+        await db.archProfiles.put({ ...row!, profile: changed(row!.profile as Profile) } as typeof row & object)
+        const worker = await start(await first.save())
+        for (const name of ["popular", "new-releases", "romance", "completed-manga"]) {
+            pages[`/manga/${name}`] = { title: "Lantern Keeper and more", links: [] }
+            await expect(addSeries(worker, `${SITE}/manga/${name}`)).rejects.toThrow("no chapters of one title")
+        }
+        expect(await titles(worker)).toEqual([])
+        pages["/manga/old-mill"] = { title: "Old Mill", links: [] }
+        expect(await addSeries(worker, `${SITE}/manga/old-mill`)).toMatchObject({ added: true, title: "Old Mill" })
+        expect(await titles(worker)).toHaveLength(1)
+    })
+
     it("asks for access to a site the reader took it from", async () => {
         let hasAccess = true
         const worker = await start(undefined, {
@@ -154,6 +202,37 @@ describe("adding a title by its series page", { timeout: 60_000 }, () => {
     })
 })
 
+// "Sync library membership" puts every title of the library on the reader's list, so there it is one still to be read.
+it.each([
+    [false, []],
+    [true, [[7, "PLANNING", 0]]]
+])(
+    "AniList gets no reading of a title added by its series page (membership synced: %s)",
+    { timeout: 60_000 },
+    async (syncMembership, entries) => {
+        const aniList = new FakeAniList()
+        const list = aniList.account("reader")
+        const worker = await start()
+        const others = globalThis.fetch
+        vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) =>
+            String(input).includes("graphql.anilist.co") ? aniList.answer(init) : others(input as string, init)
+        )
+        await worker.ask({ type: "anilist:config", config: { token: "reader", autoSync: true, syncMembership } })
+        await addSeries(worker)
+        const { db } = await import("../core/db/database")
+        await db.manga.update(ID, { anilistId: 7 })
+        const syncAniList = async () => {
+            await worker.ask({ type: "anilist:sync" })
+            await quiet()
+            return [...list].map(([id, { status, progress }]) => [id, status, progress])
+        }
+        expect(await syncAniList()).toEqual(entries)
+        expect(aniList.requests.some(({ kind }) => kind === "save")).toBe(syncMembership)
+        // The same title once a chapter of it is read, so the silence is not that of a sync that never ran.
+        await readChapter(worker, 4)
+        expect(await syncAniList()).toMatchObject([[7, expect.anything(), 4]])
+    }
+)
 describe("a title added by its series page, on two devices of one account", { timeout: 120_000 }, () => {
     it("goes to the account as not started, which is all a device on 0.35.3 gets", async () => {
         const worker = await start()

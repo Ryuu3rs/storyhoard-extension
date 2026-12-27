@@ -3,7 +3,7 @@ import { access, openApp, titleRow, wait } from "./test-support/mounted-app"
 import { press } from "./test-support/mounted-page"
 
 // Loading the whole page is no part of a test's time.
-beforeAll(() => import("../entrypoints/app/App.svelte"), 600_000)
+beforeAll(async () => void (await openApp()), 600_000)
 afterEach(() => void vi.useRealTimers())
 
 const SERIES = "https://reader.example/manga/lantern-keeper"
@@ -42,6 +42,13 @@ it.each([
     }
 )
 
+it("the series page of an added site on its www twin is added too", async () => {
+    const answer = { supported: true, added: true, mangaId: "m", title: "Lantern Keeper" }
+    const { notice, asked } = await add(SERIES.replace("//", "//www."), UNREAD, answer)
+    expect(notice).toContain("Added “Lantern Keeper” to your library.")
+    expect(asked).toEqual(["chapter:track", "library:add-series"])
+})
+
 it("the address of a chapter is added as before", async () => {
     expect(await add(`${SERIES}/chapter-3`, { supported: true, tracked: true, created: true })).toEqual({
         notice: "Added to your library. This chapter is marked read.",
@@ -50,7 +57,7 @@ it("the address of a chapter is added as before", async () => {
 })
 
 it("a series page of a site that was not added is not asked for", async () => {
-    const { notice, asked } = await add("https://unknown.example/manga/a", UNREAD)
+    const { notice, asked } = await add("https://unknown.example/manga/a", { supported: false })
     expect(notice).toContain("StoryHoard does not know this site yet.")
     expect(asked).toEqual(["chapter:track"])
 })

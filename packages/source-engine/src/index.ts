@@ -61,6 +61,7 @@ export {
     isNonReaderHost,
     isNamedLikeAFolder,
     isNonReaderSeries,
+    isPageOfOneSeries,
     isPieceOfSeries,
     nameOfPiece,
     looksLikeChapterUrl,
