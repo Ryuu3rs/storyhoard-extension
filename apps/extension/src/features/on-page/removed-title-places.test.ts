@@ -22,6 +22,7 @@ const { libraryHandlers } = await import("../library/handlers")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
 const { createBackup, exportDatabase, importTitleFromBackup } = await import("../../core/repositories/backups")
 const { addSyncedManga } = await import("../../core/repositories/shadows")
+const { givePlacesToLaterTitle, noteRemovedPlaces } = await import("../../core/repositories/removed-places")
 const { updatesSourcesHandlers } = await import("../updates/handlers")
 const { noteVisit, takeVisit } = await import("./unrecorded-visits")
 const { forgetPendingForOtherAccount } = await import("../account-sync/account")
@@ -256,6 +257,35 @@ describe("two titles that were removed", () => {
             [NOVEL_AT, 11],
             [idOf(SECOND), 6]
         ])
+    })
+})
+
+describe("a title added after one that the account removed", () => {
+    const gone = `${ONE}:manga:harbor`
+    const isRemovedThere = async (at: number) => {
+        await putTitle(gone, ONE, "harbor", 2, { formerIds: [`${THREE}:manga:harbor`] })
+        const row = (await db.manga.get(gone))!
+        await noteRemovedPlaces([row])
+        await db.manga.delete(gone)
+        await givePlacesToLaterTitle(row, at)
+    }
+
+    it.each([
+        [50, [gone]],
+        [150, undefined]
+    ])("is that one at one of its places, only when it is the later (removed at %i)", async (at, places) => {
+        await putTitle(`${THREE}:manga:harbor`, THREE, "harbor", 3, { addedAt: 100 })
+        await isRemovedThere(at)
+        expect((await db.manga.get(`${THREE}:manga:harbor`))?.formerIds).toEqual(places)
+    })
+
+    it("stays apart from another one the reader removed while both were here", async () => {
+        await putTitle(idOf(THIRD), THREE, "g", 3, { addedAt: 100 })
+        await remove()
+        await isRemovedThere(50)
+        expect((await db.manga.get(idOf(THIRD)))?.formerIds).toBeUndefined()
+        await read(HOME, 8)
+        expect(await db.manga.get(A)).toMatchObject({ lastReadChapterNumber: 8 })
     })
 })
 

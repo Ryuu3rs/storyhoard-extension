@@ -1,6 +1,7 @@
 import Dexie from "dexie"
+import { DETECTED_SOURCE_PREFIX } from "../config"
 import { db, trackTitles, type LibraryManga } from "../db/database"
-import { allPlacesOf, formerIdsWhenBack, placesWhenRemoved, removedTitlesLike } from "./former-ids"
+import { allPlacesOf, formerIdsWhenBack, placesWhenRemoved, removedTitlesLike, siteOf } from "./former-ids"
 
 // The places of titles that were removed here, by the id each had, so that one read again at any of them is one title at
 // all of them. Only for this device: the account is never told.
@@ -55,9 +56,10 @@ export async function forgetRemovedPlaces(ids: Iterable<string>): Promise<void> 
 // What was removed here, for a write that adds titles. It is read before the transaction, as a wait for the browser's
 // storage would end it. `giveTo` gives the added titles that were removed their places back, in the transaction and after
 // they are stored; `settled` drops their notes after it. Inside a transaction already, as when a restore point is put back
-// whole, titles are left as they are.
-export async function removedPlaces() {
+// whole, titles are left as they are. With `only`, it is about the removed title that had this id.
+export async function removedPlaces(only?: string) {
     const held: Notes = Dexie.currentTransaction ? new Map() : await notes().catch(() => new Map())
+    if (only !== undefined) for (const id of [...held.keys()]) if (id !== only) held.delete(id)
     const used = new Set<string>()
     return {
         async giveTo(added: readonly string[]): Promise<void> {
@@ -100,11 +102,15 @@ export async function removedPlaces() {
 
 // The account can tell of a title that was read again elsewhere before it tells that the old one was removed.
 export async function givePlacesToLaterTitle(gone: LibraryManga, removedAt: number): Promise<void> {
-    if (!placesWhenRemoved(gone)) return
+    const places = placesWhenRemoved(gone)
+    if (!places) return
+    const sites = new Set([gone.id, ...places].map(place => siteOf(place).replace(/:manga:.*$/s, "")))
+    const sourceIds = [...sites].flatMap(site => [site, DETECTED_SOURCE_PREFIX + site])
     const isLater = ({ addedAt, placedAt = 0 }: LibraryManga) => Math.max(addedAt, placedAt) >= removedAt
-    const removed = await removedPlaces()
+    const removed = await removedPlaces(gone.id)
     await db.transaction("rw", db.manga, async () => {
-        const later = await db.manga.filter(isLater).toArray()
+        const onItsSites = await Promise.all(sourceIds.map(id => db.manga.where("sourceId").equals(id).toArray()))
+        const later = onItsSites.flat().filter(isLater)
         await removed.giveTo(later.map(title => title.id))
     })
     await removed.settled()
