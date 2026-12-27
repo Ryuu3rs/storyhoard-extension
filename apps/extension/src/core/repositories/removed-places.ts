@@ -42,6 +42,11 @@ export async function noteRemovedPlaces(titles: readonly LibraryManga[]): Promis
     if (removed.length === 0) return
     await change(held => {
         for (const [id, places] of removed) {
+            // One that is still there from an earlier removal of the same title, as when the browser was closed before
+            // it went, would make that look like two titles.
+            const own = new Set([id, ...places].map(siteOf))
+            for (const earlier of [...own].flatMap(place => [place, DETECTED_SOURCE_PREFIX + place]))
+                if (held.get(earlier)?.every(place => own.has(siteOf(place)))) held.delete(earlier)
             held.delete(id)
             held.set(id, places)
         }

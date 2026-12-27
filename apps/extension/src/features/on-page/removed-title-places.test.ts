@@ -202,6 +202,16 @@ describe("a title that was read at three places and is removed", () => {
         })
     })
 
+    it("is one title when the browser was closed before its note went, and it is removed again", async () => {
+        await remove()
+        const note = stored.get(NOTES)
+        await read(SECOND, 8)
+        stored.set(NOTES, note)
+        await remove(idOf(SECOND))
+        await read(THIRD, 9)
+        await readsOnEverywhere()
+    })
+
     it("does not take a place that is another title's by now", async () => {
         await remove()
         const other = `${THREE}:manga:harbor`
