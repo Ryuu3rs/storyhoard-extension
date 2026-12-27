@@ -435,6 +435,7 @@ const ULID_SEGMENT = /^[0-9A-HJKMNP-TV-Z]{26}$/
 const HEX_TOKEN_ID = "[0-9a-fA-F-]{12,40}"
 const ULID_ID = "[0-9A-Z]{26}"
 const VOLUME_SEGMENT = /^(?:v|vol|volume)[-_.]?\d{1,4}$/i
+export const isVolumeFolder = (folder: string): boolean => VOLUME_SEGMENT.test(folder)
 const SEASON_SEGMENT = /^s(?:eason)?[-_.]?\d{1,3}$/i
 // A title's chapters can sit under a volume directory or not, even on one site.
 export const OPTIONAL_VOLUME = "(?:[vV](?:[oO][lL](?:[uU][mM][eE])?)?[-_.]?\\d{1,4}/)?"

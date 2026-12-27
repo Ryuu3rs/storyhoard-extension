@@ -11,6 +11,7 @@ import {
     isNamedLikeAFolder,
     isNameOfSeries,
     isPieceOfSeries,
+    isVolumeFolder,
     languageBehindSeries,
     seriesFolderKind,
     volumeTitleOf,
@@ -262,7 +263,9 @@ export function createSiteAdapter(
         const without = new URL(url)
         without.pathname = `/${segments.toSpliced(at, 1).join("/")}`
         const read = inSiteLanguage(without)
-        const isItsName = read?.reader.parseMangaUrl!(read.url)?.sourceMangaId === segments[at - 1]
+        // The volume can stand in front of the language too.
+        const name = segments.slice(0, at).findLast(folder => !isVolumeFolder(folder))
+        const isItsName = read?.reader.parseMangaUrl!(read.url)?.sourceMangaId === name
         return isItsName ? { ...read!, language: segments[at]! } : behindSeries(url)
     }
     const match = (url: URL): SourcePageMatch => {
