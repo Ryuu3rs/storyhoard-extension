@@ -395,7 +395,8 @@ async function promotePulled(detectedSourceId: string, place: string): Promise<b
 // there on this device too. Where that one counts another series by now it is placed again, as no reader removed it.
 async function afterJoin({ clientId, clientUpdatedAt }: SyncItem): Promise<LibraryManga | undefined> {
     const local = await db.manga.get(clientId)
-    if (!local || placedHereAt(local) > clientUpdatedAt || !(await isJoinedOnAccount(local))) return local
+    if (!local || placedHereAt(local) > clientUpdatedAt || !(await isJoinedOnAccount(local, clientUpdatedAt)))
+        return local
     const options = { fromSync: true, removedHere: await getTombstones() }
     await joinOlderNames(local.sourceId, options, clientId)
     await placeAgain(clientId, clientUpdatedAt)
@@ -668,9 +669,20 @@ const clockOnAccount = (shown: KnownAccount | undefined): number =>
 const READER_VALUES = [...READER_FIELDS, "categories", "lastReadChapterNumber"] as const
 const USED_FIELDS = [...READER_VALUES, "lastReadAt"] as const
 
+// Whether the title is also here under the name 0.35.3 gave it, detected or on its added site.
+async function hasOlderCopy(own: LibraryManga, movedFrom: string): Promise<boolean> {
+    const older = olderIdsOf(own.mangaUrl, [own.lastReadChapterUrl]).flatMap(id => [
+        id,
+        `${own.sourceId}${id.slice(id.indexOf(":manga:"))}`
+    ])
+    const others = older.filter(id => id !== own.id && id !== movedFrom)
+    return (await db.manga.where("id").anyOf(others).count()) > 0
+}
+
 // Titles another device removed before it could hear that they moved under their added site here. The account has not
-// shown them under the new id, so the removal is meant for that one, unless the reader used the title since. `gone` is
-// everything the account removed, without what only moved. An account that names the reason has meetRemoval do this.
+// shown them under the new id, so the removal is meant for that one, unless the reader used the title since, or the other
+// device only put it into its older copy. `gone` is everything the account removed, without what only moved. An account
+// that names the reason has meetRemoval do this.
 async function removeMoved(gone: ReadonlyMap<string, SyncItem>, tabs = tabListing()): Promise<void> {
     const moves = await getTombstoneMoves()
     for (const [from, { clientUpdatedAt, removed }] of gone) {
@@ -688,6 +700,7 @@ async function removeMoved(gone: ReadonlyMap<string, SyncItem>, tabs = tabListin
         const mine = { ...toSyncItem(own), notes: ownNote(own.notes, known) }
         if (placedHereAt(own) > clientUpdatedAt || !USED_FIELDS.every(field => same(mine[field], known[field])))
             continue
+        if (await hasOlderCopy(own, from)) continue
         await backupBeforePulledDelete()
         if (!(await removePulled(own, own.updatedAt, tabs))) continue
         await forgetTombstones([from])
@@ -1891,7 +1904,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         title: clientId,
                         normalizedTitle: clientId,
                         deleted: true,
-                        clientUpdatedAt: at,
+                        // What the account showed of a title that moved here went along to its new id, so the old one
+                        // goes after that, also where this device's clock is behind the account's time for it.
+                        clientUpdatedAt: Math.max(at, clockOnAccount(shown.get(clientId)) + 1),
                         ...removalParts(clientId, tombstones, moves, removals, shown)
                     })
                 }

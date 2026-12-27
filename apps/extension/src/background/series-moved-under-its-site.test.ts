@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { addFrom } from "../test-support/folder-sites"
-import { HOSTS, seasonWeb, seriesOn, type Host } from "../test-support/season-sites"
+import { folderOf, HOSTS, seasonWeb, seriesOn, type Host } from "../test-support/season-sites"
 import { seriesWeb, upTo } from "../test-support/series-web"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
@@ -22,7 +22,7 @@ const released = JSON.parse(
 ) as SavedDevice
 const SITES = HOSTS.filter(host => host !== "mixed.example")
 
-type Device = "A" | "B"
+type Device = "A" | "B" | "C"
 type Fields = Record<string, any>
 type Run = (worker: WholeWorker, titles: Fields[]) => Promise<unknown>
 
@@ -36,6 +36,7 @@ const syncs: Run = async worker => {
     await worker.ask({ type: "account:link", token: "made-up-token" })
     await worker.ask({ type: "account:sync" })
 }
+const syncsAgain: Run = worker => worker.ask({ type: "account:sync" })
 const reads =
     (n: number, title?: string): Run =>
     async worker => {
@@ -205,6 +206,49 @@ describe.each([
             ).toEqual([])
     }, 60_000)
 })
+
+// B takes its own title for the older one of the series and tells the account that its own is gone. A has that one under
+// the site by then, and no reader removed it.
+it("what A read stays when it adds the sites while B joins its title into the one 0.35.3 has on C", async () => {
+    const { on, saved } = devices({ C: leftBy0353() })
+    await on("A", reads(2), syncs)
+    await on("B", syncs)
+    await on("A", syncsAgain, async worker => {
+        for (const host of SITES) await addFrom(worker, addressOf(host, 2, "Iron Harbor"))
+    })
+    await on("C", syncs)
+    for (const device of ["B", "A", "C", "B", "A"] as const) await on(device, syncsAgain)
+    for (const host of SITES) {
+        for (const device of ["A", "B", "C"] as const) {
+            const titles = titlesOf(saved[device], host).filter(title => title["mangaUrl"] === pageOnSite(host))
+            expect(
+                titles.map(title => title["lastReadChapterNumber"]),
+                `${device} ${host}`
+            ).toEqual([3])
+        }
+        expect(readOn(saved.A, host).history, host).toContain(addressOf(host, 2))
+        expect(readOn(saved.A, host).progress, host).toContain(addressOf(host, 2))
+    }
+}, 60_000)
+
+it("what A read stays when C puts the title into the one of 0.35.3, in which another series is read since", async () => {
+    const { account, on, saved } = devices({ C: leftBy0353() })
+    await on("A", reads(2), syncs, syncsAgain, reads(6))
+    await on("C", syncs)
+    // Another device on 0.35.3 counts the season of the other series in that title.
+    for (const host of SITES) {
+        const row = account.rows.get(`detected:${host}:manga:${folderOf(host)}`)!
+        const read = { lastReadChapterUrl: addressOf(host, 9, "Iron Harbor"), lastReadChapterNumber: 9 }
+        const clientUpdatedAt = row.clientUpdatedAt + 86_400_000
+        account.rows.set(row.clientId, { ...row, ...read, clientUpdatedAt, seq: ++account.seq })
+    }
+    for (const device of ["A", "C", "A"] as const) await on(device, syncsAgain)
+    for (const host of SITES) {
+        expect(readOn(saved.A, host).history, host).toEqual(expect.arrayContaining(all(host, 2, 6).history))
+        expect(readOn(saved.A, host).progress, host).toEqual(expect.arrayContaining(all(host, 2, 6).progress))
+    }
+}, 60_000)
+
 it("a title of 0.35.3 that counts another series on B stays when A moves the one of its own under the site", async () => {
     const { on, saved } = devices({ A: leftBy0353(), B: leftBy0353InHarbor() })
     await on("A", syncs, addsSites, syncs)

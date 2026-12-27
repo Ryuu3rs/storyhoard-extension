@@ -1175,7 +1175,7 @@ export async function putIdsRight(
     if (latest || chapterOf(latestWas?.number)) patch.latestWas = undefined
     const [read, isReadGone] = [chapterOf(readTo), isUnlisted(readTo)]
     // Another device can have put the position right as of the reading it knew of, without a chapter read here since. What
-    // was read before the reader set the position back does not count: no such mark is later (see setChapterNumbers).
+    // was read before the reader set the position back does not count: no such mark is later (see endMarksBefore).
     if (read || isReadGone || progressResetAt > 0) {
         const marks = await db.progress.bulkGet(stored.map(row => row.id))
         // The list can show an id too short to tell by itself: it is higher than the number of its chapter.

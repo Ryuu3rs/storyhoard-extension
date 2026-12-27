@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { db } from "../../core/db/database"
+import { changeCategories } from "../../core/repositories/titles"
 import { migrateLegacyImport } from "../imports/legacy-import"
 
 vi.stubGlobal("browser", fakeBrowser)
@@ -73,10 +74,32 @@ describe("a file of the old app", () => {
     })
 
     // The old app writes no time of a reading, so the time of the site's last update stands for it.
-    it.fails("counts a chapter once when a later file of the same library names it again", async () => {
+    it("counts a chapter once when a later file of the same library names it again", async () => {
         await bring([entry(3, { ut: 1000 })])
         await bring([entry(3, { ut: 2000 })])
         expect(await db.historyEvents.count()).toBe(1)
+        await bring([entry(4, { ut: 2000 })])
+        expect(await db.historyEvents.count()).toBe(2)
+    })
+
+    it("counts a chapter once that was read here, under an id of its own", async () => {
+        await bring([entry(3, { ut: 1000 })])
+        const [row] = await db.manga.toArray()
+        await db.chapters.clear()
+        await db.historyEvents.clear()
+        const chapter = { id: "own:3", mangaId: row!.id, sourceId: row!.sourceId, title: "3", sortKey: 3 }
+        await db.chapters.put({ ...chapter, url: `${PAGE}chapter-3/` })
+        await db.historyEvents.put({ mangaId: row!.id, chapterId: "own:3", type: "completed", occurredAt: 9000 })
+        await bring([entry(3, { ut: 2000 })])
+        expect(await db.historyEvents.toArray()).toMatchObject([{ chapterId: "own:3", occurredAt: 9000 }])
+    })
+
+    it("leaves a tag off that was taken off here", async () => {
+        await bring([entry(3, { c: ["Weekly", "Kites"] })])
+        const [row] = await db.manga.toArray()
+        await changeCategories(row!.id, { remove: ["Weekly"] })
+        await bring([entry(3, { c: ["Weekly", "Kites"] })])
+        expect((await db.manga.get(row!.id))!.categories).toEqual(["Kites"])
     })
 
     describe("with titles whose addresses differ only in a part the import does not go by", () => {

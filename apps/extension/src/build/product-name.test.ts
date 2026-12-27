@@ -8,9 +8,6 @@ const FORMER_NAMES = /\bAMR\b|\bAll Mangas Reader\b/
 
 const EXTENSION = join(__dirname, "../..")
 const REPOSITORY = join(EXTENSION, "../..")
-// This one still writes it into the console: another change has it in hand.
-const LEFT = ["src/core/log.ts"]
-
 function sourceFiles(dir: string): string[] {
     return readdirSync(join(EXTENSION, dir), { withFileTypes: true }).flatMap(entry => {
         const path = `${dir}/${entry.name}`
@@ -32,7 +29,7 @@ describe("the former names of the product", () => {
         const files = ["entrypoints", "src"].flatMap(sourceFiles)
         expect(files.length).toBeGreaterThan(200)
         const named = files.filter(file => linesWithFormerName(join(EXTENSION, file)).length > 0)
-        expect(named.sort()).toEqual(LEFT)
+        expect(named).toEqual([])
     })
 
     it("are not what the repository calls itself", () => {
