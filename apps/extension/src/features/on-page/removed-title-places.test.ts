@@ -22,6 +22,7 @@ const { libraryHandlers } = await import("../library/handlers")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
 const { createBackup, exportDatabase, importTitleFromBackup } = await import("../../core/repositories/backups")
 const { addSyncedManga } = await import("../../core/repositories/shadows")
+const { givePlacesToLaterTitle, noteRemovedPlaces } = await import("../../core/repositories/removed-places")
 const { updatesSourcesHandlers } = await import("../updates/handlers")
 const { noteVisit, takeVisit } = await import("./unrecorded-visits")
 const { forgetPendingForOtherAccount } = await import("../account-sync/account")
@@ -80,8 +81,26 @@ describe("a title that was read at three places and is removed", () => {
         await readsOnEverywhere()
     })
 
-    it("is one title when nothing was read where it was last", async () => {
+    it.each([
+        ["before", true],
+        ["after", false]
+    ])("is not a series that was only picked for it, read %s the title itself", async (_when, isFirst) => {
+        const other: Place = [TWO, "iron-harbor"]
+        await changeSource(A, ...other)
+        await remove()
+        if (isFirst) await read(other, 30)
+        await read(HOME, 8)
+        await read(other, 31)
+        await read(THIRD, 9)
+        expect((await titles()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([
+            [A, 9],
+            [idOf(other), 31]
+        ])
+    })
+
+    it("is one title when only its last read chapter says that it was read where it was last", async () => {
         await changeSource(A, THREE, "g-2")
+        await db.manga.update(A, { lastReadChapterUrl: chapterOf(THREE, "g-2", 7) })
         await remove()
         await read([THREE, "g-2"], 8)
         await read(HOME, 9)
@@ -183,6 +202,16 @@ describe("a title that was read at three places and is removed", () => {
         })
     })
 
+    it("is one title when the browser was closed before its note went, and it is removed again", async () => {
+        await remove()
+        const note = stored.get(NOTES)
+        await read(SECOND, 8)
+        stored.set(NOTES, note)
+        await remove(idOf(SECOND))
+        await read(THIRD, 9)
+        await readsOnEverywhere()
+    })
+
     it("does not take a place that is another title's by now", async () => {
         await remove()
         const other = `${THREE}:manga:harbor`
@@ -204,6 +233,69 @@ describe("a title that was read at three places and is removed", () => {
         await putTitle(other, THREE, "harbor", 1, { formerIds: [idOf(SECOND)] })
         await read(HOME, 8)
         expect((await db.manga.get(A))?.formerIds).toEqual([idOf(THIRD)])
+    })
+})
+
+describe("two titles that were removed", () => {
+    const [NOVEL_AT, COMIC_AT] = [`${ONE}:manga:garden-novel`, `${ONE}:manga:garden-comic`]
+    const removeBoth = async (novelAt: Place, comicAt: Place) => {
+        await db.manga.clear()
+        await putTitle(NOVEL_AT, ONE, "garden-novel", 5, { formerIds: [idOf(novelAt)] })
+        await putTitle(COMIC_AT, ONE, "garden-comic", 9, { formerIds: [idOf(comicAt)] })
+        await remove(NOVEL_AT)
+        await remove(COMIC_AT)
+    }
+
+    it("have one name on a site: the address says which one is back", async () => {
+        const novelAt: Place = [TWO, "garden-a1b2c3d4"]
+        await removeBoth(novelAt, [TWO, "garden-f6e5d4c3"])
+        await read(novelAt, 6)
+        await read([ONE, "garden-comic"], 10)
+        expect((await titles()).map(row => [row.id, row.lastReadChapterNumber, row.formerIds])).toEqual([
+            [COMIC_AT, 10, [`${TWO}:manga:garden-f6e5d4c3`]],
+            [idOf(novelAt), 6, [NOVEL_AT]]
+        ])
+    })
+
+    it("were both read at one place: nothing says which one is back there", async () => {
+        await removeBoth(SECOND, SECOND)
+        await read(SECOND, 6)
+        await read([ONE, "garden-comic"], 10)
+        await read([ONE, "garden-novel"], 11)
+        expect((await titles()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([
+            [COMIC_AT, 10],
+            [NOVEL_AT, 11],
+            [idOf(SECOND), 6]
+        ])
+    })
+})
+
+describe("a title added after one that the account removed", () => {
+    const gone = `${ONE}:manga:harbor`
+    const isRemovedThere = async (at: number) => {
+        await putTitle(gone, ONE, "harbor", 2, { formerIds: [`${THREE}:manga:harbor`] })
+        const row = (await db.manga.get(gone))!
+        await noteRemovedPlaces([row])
+        await db.manga.delete(gone)
+        await givePlacesToLaterTitle(row, at)
+    }
+
+    it.each([
+        [50, [gone]],
+        [150, undefined]
+    ])("is that one at one of its places, only when it is the later (removed at %i)", async (at, places) => {
+        await putTitle(`${THREE}:manga:harbor`, THREE, "harbor", 3, { addedAt: 100 })
+        await isRemovedThere(at)
+        expect((await db.manga.get(`${THREE}:manga:harbor`))?.formerIds).toEqual(places)
+    })
+
+    it("stays apart from another one the reader removed while both were here", async () => {
+        await putTitle(idOf(THIRD), THREE, "g", 3, { addedAt: 100 })
+        await remove()
+        await isRemovedThere(50)
+        expect((await db.manga.get(idOf(THIRD)))?.formerIds).toBeUndefined()
+        await read(HOME, 8)
+        expect(await db.manga.get(A)).toMatchObject({ lastReadChapterNumber: 8 })
     })
 })
 
