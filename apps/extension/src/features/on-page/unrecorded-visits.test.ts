@@ -79,6 +79,16 @@ describe("visits nothing has recorded yet", () => {
         expect(mayAdd?.()).toBe(false)
     })
 
+    it("learn of the removal of a title that was read there before it moved", async () => {
+        const { noteTitlesRemoved, noteVisit, takeVisit } = await freshWorker()
+        await noteVisit(1, PAGE, false)
+        await noteVisit(2, OTHER, false)
+        const moved = { sourceMangaId: "g", mangaUrl: "https://new.example/manga/g", formerIds: [TITLE.id] }
+        await noteTitlesRemoved([{ id: "new.example:manga:g", sourceId: "new.example", ...moved }])
+        expect((await takeVisit(1, PAGE))?.()).toBe(false)
+        expect((await takeVisit(2, OTHER))?.()).toBe(true)
+    })
+
     it("are forgotten with their tab", async () => {
         const { forgetVisit, noteVisit, takeVisit } = await freshWorker()
         await noteVisit(1, PAGE, false)

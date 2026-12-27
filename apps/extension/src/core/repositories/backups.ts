@@ -28,6 +28,7 @@ import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
 import { isNumberedChapter } from "@amr/source-sdk"
+import { isSeasonOfSeries, nameOfPiece, titleForms } from "@amr/source-engine"
 import { isDistinctiveName } from "../name-key"
 import { hasNoSite, isDifferentWork, titleKey, workKeyOf } from "../work-identity"
 import {
@@ -41,7 +42,7 @@ import {
     pageBookmarkSchema,
     readRecord
 } from "../validate"
-import { FIELD_GROUPS, RESET_STAMPS, isAsImported, markImported, touchedMark } from "./title-fields"
+import { FIELD_GROUPS, RESET_STAMPS, hasReaderValues, isAsImported, markImported, touchedMark } from "./title-fields"
 import { type ValueAct, givenByFile, standingTimes, timesTakenOff, withTimes } from "./act-times"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
@@ -51,6 +52,7 @@ import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
 import { impliedSourceLink, isLaterMove, linkToKeep, onSourceOf, settledCopy } from "./title-site"
 import { sanitizeVersion } from "./versions"
+import { formerIdsAfterUndo, withPlacesRead } from "./former-ids"
 
 const CLAMPED_MANGA_TIMESTAMPS = [
     "addedAt",
@@ -189,7 +191,11 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
         version: 1,
         exportedAt,
         data: {
-            manga: manga.map(m => stripNonFiniteLatestChapterNumber(withoutLocalOnlyFields(m))),
+            // A row without the list was written by version 0.35.3, which had none (see parseImportData).
+            manga: manga.map(m => ({
+                ...stripNonFiniteLatestChapterNumber(withoutLocalOnlyFields(m)),
+                formerIds: m.formerIds ?? []
+            })),
             sourceLinks,
             chapters,
             progress,
@@ -406,6 +412,7 @@ function parseImportData(value: unknown): {
     exportedAt: number | undefined
     fromOldApp: boolean
     leftOutOfFile: number
+    oldIds: Readonly<Record<string, string>>
     manga: LibraryManga[]
     sourceLinks: SourceLinkRecord[]
     chapters: ChapterRecord[]
@@ -527,15 +534,23 @@ function parseImportData(value: unknown): {
     const mangaById = new Map<string, LibraryManga>()
     for (const p of mangaParsed) mangaById.set(p.value.id, p.value as LibraryManga)
 
+    const progress = dropOrphans("progress", progressParsed) as ReadingProgress[]
+    const historyEvents = dropOrphans("historyEvents", historyEventsParsed) as HistoryEvent[]
+    const unlisted = [...mangaById.values()].filter(title => title.formerIds === undefined)
+    for (const title of unlisted.length > 0 ? withPlacesRead(unlisted, [...progress, ...historyEvents]) : [])
+        mangaById.get(title.id)!.formerIds = title.formerIds
+    for (const title of mangaById.values()) if (title.formerIds?.length === 0) delete title.formerIds
+
     return {
         exportedAt: structure.data.exportedAt,
         fromOldApp: data["fromOldApp"] === true,
         leftOutOfFile,
+        oldIds: (data["oldIds"] ?? {}) as Record<string, string>,
         manga: [...mangaById.values()],
         sourceLinks: dropOrphans("sourceLinks", sourceLinksParsed) as SourceLinkRecord[],
         chapters: dropOrphans("chapters", chaptersParsed) as ChapterRecord[],
-        progress: dropOrphans("progress", progressParsed) as ReadingProgress[],
-        historyEvents: dropOrphans("historyEvents", historyEventsParsed) as HistoryEvent[],
+        progress,
+        historyEvents,
         pageBookmarks: dropOrphans("pageBookmarks", pageBookmarksParsed) as PageBookmark[],
         archProfiles: archProfilesParsed,
         versions: versionsParsed,
@@ -600,6 +615,53 @@ async function chaptersByTitle({ manga, chapters, progress, historyEvents }: Ret
     return { rows, lists: Map.groupBy(chapters, ofTitle), elsewhere: Map.groupBy(read.values(), ofTitle) }
 }
 
+// Whether two titles have the same name, and nothing that says they are different works.
+const isSameWork = (a: LibraryManga, b: LibraryManga): boolean => {
+    if (isDifferentWork(a, b)) return false
+    if ((a.workId ?? a.anilistId) !== undefined && a.workId === b.workId && a.anilistId === b.anilistId) return true
+    return sharesName(a, b)
+}
+
+// The titles that were read at a place before they moved, by that place.
+function titlesByFormerId(titles: readonly LibraryManga[]): Map<string, LibraryManga[]> {
+    const byPlace = new Map<string, LibraryManga[]>()
+    for (const title of titles)
+        for (const place of title.formerIds ?? []) byPlace.set(place, [...(byPlace.get(place) ?? []), title])
+    return byPlace
+}
+
+// Reads a file that is added to the library `held`. A title that got another id here since takes that one with all its
+// rows, or it would be here twice. One of another name can be a series that was only opened there. So does one of the old
+// app's file, whose title here has the id releases up to 0.35.3 gave its address (`oldIds` of the file).
+function parseAddedData(
+    value: unknown,
+    held: ReadonlyMap<string, LibraryManga>
+): ReturnType<typeof parseImportData> & { wasId: ReadonlyMap<string, string> } {
+    const data = parseImportData(value)
+    const inFile = new Set(data.manga.map(title => title.id))
+    const others = [...held.values()].filter(own => !inFile.has(own.id))
+    const readAt = titlesByFormerId(others)
+    const now = new Map<string, string>()
+    const wasId = new Map<string, string>()
+    for (const title of data.manga) {
+        if (held.has(title.id)) continue
+        const [first, second] = (readAt.get(title.id) ?? []).filter(own => isSameWork(own, title))
+        const filed = held.get(data.oldIds[title.id] ?? "")
+        const isFiled = filed && !inFile.has(filed.id) && !!filed.mangaUrl && filed.mangaUrl === title.mangaUrl
+        const own = first ? (second ? undefined : first) : isFiled ? filed : undefined
+        if (!own || wasId.has(own.id)) continue
+        now.set(title.id, own.id)
+        wasId.set(own.id, title.id)
+        title.id = own.id
+    }
+    if (now.size === 0) return { ...data, wasId }
+    const { sourceLinks, chapters, progress, historyEvents, pageBookmarks } = data
+    for (const row of [sourceLinks, chapters, progress, historyEvents, pageBookmarks].flat())
+        row.mangaId = now.get(row.mangaId) ?? row.mangaId
+    for (const override of data.workOverrides) override.members = override.members.map(id => now.get(id) ?? id)
+    return { ...data, wasId }
+}
+
 // Two titles can share the chapters of a series, and the one they are listed under can have left it. A chapter that went
 // with its list stays for the other title that read it.
 async function keepReadRows(rows: readonly ChapterRecord[]): Promise<void> {
@@ -619,14 +681,10 @@ const findsItsSite = (existing: LibraryManga, imported: LibraryManga): boolean =
     hasNoSite(existing) && !hasNoSite(imported)
 
 export async function previewImport(value: unknown): Promise<ImportConflict[]> {
-    const data = parseImportData(value)
-    if (data.manga.length === 0) return []
-    const ids = data.manga.map(m => m.id)
-    const existing = await db.manga.bulkGet(ids)
+    const held = byId(await db.manga.toArray())
     const conflicts: ImportConflict[] = []
-    for (let i = 0; i < data.manga.length; i++) {
-        const ex = existing[i]
-        const im = data.manga[i]!
+    for (const im of parseAddedData(value, held).manga) {
+        const ex = held.get(im.id)
         if (ex) {
             conflicts.push({
                 mangaId: im.id,
@@ -709,10 +767,30 @@ function undoneRemovals(
     return new Set(undone.map(([mangaId]) => mangaId))
 }
 
-type Named = Pick<LibraryManga, "title" | "normalizedTitle" | "anilistId" | "workId">
+type Named = Pick<LibraryManga, "title" | "normalizedTitle" | "anilistId" | "workId" | "mangaUrl">
 
 const nameKeysOf = (title: Named): string[] =>
     [titleKey(title.title), titleKey(title.normalizedTitle)].filter(key => key !== "")
+
+// Every name the title can have elsewhere: a site's words are taken off a saved name, and the season or part its address
+// names is put behind it, on each device in its own time.
+const possibleKeysOf = (title: Named): string[] => {
+    const named = [title.title, title.normalizedTitle].flatMap(name => [name, nameOfPiece(name, title.mangaUrl)])
+    return [...new Set([...nameKeysOf(title), ...named.flatMap(titleForms).map(titleKey)])].filter(key => key !== "")
+}
+
+// For two titles that were read at one place. That any other two are one takes the very same name.
+const sharesName = (a: Named, b: Named): boolean => {
+    const has = (one: Named, other: Named) => {
+        const names = possibleKeysOf(other)
+        return nameKeysOf(one).some(name => names.includes(name))
+    }
+    // "Season 2" is the name a site gives it on its page, until the series' name is put before it.
+    const endsIn = (one: Named, other: Named) =>
+        isSeasonOfSeries(one.title.trim().replace(/\s+/g, "-")) &&
+        titleKey(other.title).endsWith(` ${titleKey(one.title)}`)
+    return has(a, b) || has(b, a) || endsIn(a, b) || endsIn(b, a)
+}
 
 // Answers whether a title is followed under another id by now: moved to another site since, here or on another device,
 // or added there. Bringing the old id back for good would leave the series in the library twice. Only titles the
@@ -742,6 +820,7 @@ async function followedElsewhere(
         for (const key of new Set(nameKeysOf(title))) byKey.set(key, [...(byKey.get(key) ?? []), title])
     }
     const others = [...onAccount.keys()].filter(mangaId => !inFile.has(mangaId))
+    const readAt = titlesByFormerId(others.flatMap(mangaId => held.get(mangaId) ?? []))
     const works = new Set(others.flatMap(mangaId => held.get(mangaId)?.workId ?? []))
     const anilistIds = new Set(
         others.flatMap(mangaId => held.get(mangaId)?.anilistId ?? onAccount.get(mangaId)?.anilistId ?? [])
@@ -751,7 +830,8 @@ async function followedElsewhere(
         (title.anilistId !== undefined && anilistIds.has(title.anilistId)) ||
         [...movesOf(title.id, moved)].some(to => onAccount.has(to) && !inFile.has(to)) ||
         (isDistinctiveName(title.title) &&
-            nameKeysOf(title).some(key => byKey.get(key)?.some(other => !isDifferentWork(title, other))))
+            nameKeysOf(title).some(key => byKey.get(key)?.some(other => !isDifferentWork(title, other)))) ||
+        (readAt.get(title.id) ?? []).some(other => isSameWork(other, title))
 }
 
 // `before` is the library a restore emptied before this. A title that was not in the library is marked as placed
@@ -762,7 +842,8 @@ export async function importDatabase(
     resolutions: Record<string, ImportResolution> = {},
     { before, account = NO_ACCOUNT, point }: { before?: LibraryBefore; account?: AccountSide; point?: number } = {}
 ): Promise<ImportResult> {
-    const data = parseImportData(value)
+    const held = byId(before?.titles ?? (await db.manga.toArray()))
+    const { wasId, ...data } = before ? { ...parseImportData(value), wasId: undefined } : parseAddedData(value, held)
     const { rows: rowsInFile, lists: listsInFile, elsewhere } = await chaptersByTitle(data)
     const placed: string[] = []
 
@@ -779,7 +860,6 @@ export async function importDatabase(
 
     const ids = data.manga.map(m => m.id)
     const inFile = new Set(ids)
-    const held = new Map((before?.titles ?? (await db.manga.toArray())).map(title => [title.id, title]))
     const after = before ? inFile : new Set([...held.keys(), ...ids])
     const written = new Map(data.manga.filter(m => resolutions[m.id] !== "skip").map(m => [m.id, m]))
     const undone = undoneRemovals(account, held, after, written, before?.since, before?.since ?? data.exportedAt)
@@ -824,7 +904,12 @@ export async function importDatabase(
         // An older add time from the file must not hide when the title was last put here. One added again by hand that
         // the file puts back to before its removal goes on from what it held instead of starting over.
         const keepPlacement = (row: LibraryManga, was: LibraryManga): LibraryManga => {
-            if (undone.has(row.id)) return { ...row, placedAt: now, restoredAt: now }
+            if (undone.has(row.id)) {
+                // All it holds comes from the file then, so it is as old as that.
+                const isBare = !hasReaderValues(was) && was.lastReadChapterNumber === undefined
+                const updatedAt = isBare ? written.get(row.id)!.updatedAt : row.updatedAt
+                return { ...row, updatedAt, placedAt: now, restoredAt: now }
+            }
             const placedAt = Math.max(was.addedAt, was.placedAt ?? 0)
             if (placedAt <= row.addedAt) return row
             return { ...row, placedAt, ...(was.restoredAt !== undefined ? { restoredAt: was.restoredAt } : {}) }
@@ -857,7 +942,7 @@ export async function importDatabase(
                         linkedHere.add(im.id)
                     }
                     unlisted.set(im.id, others)
-                } else if (findsItsSite(ex, copy) || isLaterMove(ex, links[i], copy, link)) {
+                } else if (findsItsSite(ex, copy) || isLaterMove(ex, links[i], copy, link, wasId?.get(im.id))) {
                     movedByFile.add(im.id)
                     unlisted.set(im.id, others)
                     site = { of: copy, list: listed }
@@ -1247,28 +1332,69 @@ async function returnToReadChapters(
     )
 }
 
-// Puts one title's source back the way a backup had it: the source fields, source link and chapter list.
+// The restore point with a title, and the id the title had then, when it is asked for by the one it has now.
+async function pointWithTitle(backupId: number, mangaId: string) {
+    const backup = await db.backups.get(backupId)
+    if (!backup) throw new Error("That restore point is no longer available")
+    const inPoint = new Set(backup.envelope.data.manga.map(title => title.id))
+    const own = await db.manga.get(mangaId)
+    const id = [mangaId, ...(own?.formerIds ?? [])].find(place => inPoint.has(place))
+    if (id === undefined) throw new Error("That title was not in the restore point")
+    return { envelope: backup.envelope, id, isHere: own !== undefined && id === mangaId }
+}
+
+// Brings one title of a restore point back with all it had there, like from a file: it was removed since, or it has
+// another id now and gets what it lacks.
+export async function importTitleFromBackup(
+    backupId: number,
+    mangaId: string,
+    account?: AccountSide
+): Promise<ImportResult> {
+    const { envelope, id } = await pointWithTitle(backupId, mangaId)
+    const { data } = envelope
+    const ofTitle = <T extends { mangaId: string }>(rows: readonly T[]) => rows.filter(row => row.mangaId === id)
+    const manga = data.manga.filter(title => title.id === id)
+    const [progress, historyEvents] = [ofTitle(data.progress), ofTitle(data.historyEvents)]
+    const pageBookmarks = ofTitle(data.pageBookmarks)
+    // Its chapters can also be rows of the series it is on, or of another title there (see chaptersByTitle).
+    const titles = new Set(data.manga.map(title => title.id))
+    const series = new Set([id, ...manga.map(ownSeriesId).filter(own => !titles.has(own))])
+    const used = new Set([...progress, ...historyEvents, ...pageBookmarks].map(row => row.chapterId))
+    const own = {
+        manga,
+        sourceLinks: ofTitle(data.sourceLinks),
+        chapters: data.chapters.filter(row => series.has(row.mangaId) || used.has(row.id)),
+        progress,
+        historyEvents,
+        pageBookmarks
+    }
+    return importDatabase({ ...envelope, data: own }, {}, account ? { account } : {})
+}
+
+// Puts one title's source back the way a backup had it: the source fields, source link and chapter list. Answers false,
+// with nothing done, for a title that is not in the library any more under the id it had then.
 // Reading progress, status, rating and every other edit made since stay as they are now. updatedAt is left
 // alone, so progress pulled from the account that is newer than the row still applies; sourceRestoredAt
 // keeps an older account copy from bringing back the undone source's chapter count.
-export async function restoreTitleFromBackup(backupId: number, mangaId: string): Promise<void> {
-    const backup = await db.backups.get(backupId)
-    if (!backup) throw new Error("That restore point is no longer available")
-    const data = parseImportData(backup.envelope)
+export async function restoreTitleFromBackup(backupId: number, mangaId: string): Promise<boolean> {
+    const { envelope, isHere } = await pointWithTitle(backupId, mangaId)
+    if (!isHere) return false
+    const data = parseImportData(envelope)
     const manga = data.manga.find(m => m.id === mangaId)
     if (!manga) throw new Error("That title was not in the restore point")
     const link = data.sourceLinks.find(l => l.mangaId === mangaId)
     const chapters = (await chaptersByTitle(data)).lists.get(mangaId) ?? []
-    await trackTitles(
+    return trackTitles(
         [mangaId],
         () =>
             db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks, db.versions], async () => {
                 const now = Date.now()
                 const current = await db.manga.get(mangaId)
+                if (!current) return false
                 // The source being undone stays one of the title's other sources only if it already was one at the
                 // restore point; one it was moved to from a search or a pasted address goes with the undo.
                 // The row as it stands now is put back, not the restore point's copy, so a newer count or grouping key stays.
-                const leftId = current?.sourceMangaId ? `${current.sourceId}:${current.sourceMangaId}` : undefined
+                const leftId = current.sourceMangaId ? `${current.sourceId}:${current.sourceMangaId}` : undefined
                 const restoredId = manga.sourceMangaId ? `${manga.sourceId}:${manga.sourceMangaId}` : manga.id
                 const leftBefore =
                     leftId && leftId !== restoredId ? data.versions.find(v => v.id === leftId) : undefined
@@ -1284,16 +1410,13 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                         db.versions.put({ ...back, observedVia: "own-source" })
                     )
                 }
-                await replaceList(current ?? manga, await rowsOfTitle(current ?? manga), chapters)
+                await replaceList(current, await rowsOfTitle(current), chapters)
                 await returnToReadChapters(chapters, data)
                 await db.sourceLinks.delete(mangaId)
                 if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
-                if (!current) {
-                    await db.manga.put({ ...manga, updatedAt: now })
-                    return
-                }
                 const readBefore = chapters.filter(c => c.id === manga.lastReadChapterId)
                 const restored = { ...onSourceOf(manga, current, [...readBefore, ...chapters]), sourceRestoredAt: now }
+                restored.formerIds = formerIdsAfterUndo(current, manga)
                 if (current.imported) restored.imported = touchedMark(current.imported)
                 restored.actedAt = { ...standingTimes(restored, [current]), source: now, manualTracking: now }
                 // The undone source counts its own chapters, so a lower latest is a deliberate reset that sync must carry.
@@ -1305,6 +1428,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                     restored.latestResetAt = now
                 }
                 await db.manga.put(restored)
+                return true
             }),
         [...CHAPTER_STORES, "sourceLinks"]
     )
@@ -1329,13 +1453,17 @@ async function withOtherTitles(
     const inPoint = new Set(data.manga.map(title => title.id))
     const others = held.filter(title => !inPoint.has(title.id))
     const here = new Set(held.map(title => title.id))
-    const comingBack = new Set(data.manga.filter(title => !here.has(title.id)).flatMap(nameKeysOf))
+    const back = new Map(data.manga.flatMap(title => (here.has(title.id) ? [] : [[title.id, title] as const])))
+    const comingBack = new Set([...back.values()].flatMap(nameKeysOf))
+    const wasOne = (title: LibraryManga) =>
+        nameKeysOf(title).some(key => comingBack.has(key)) ||
+        (title.formerIds ?? []).some(place => back.has(place) && isSameWork(title, back.get(place)!))
     const uses = await storedUses()
     const untouched = untouchedImports(others, uses)
     const isAdded = ({ imported }: LibraryManga) => imported !== undefined && imported.point >= point
     const manga = others.filter(title => {
         if (!isAdded(title)) {
-            return !nameKeysOf(title).some(key => comingBack.has(key))
+            return !wasOne(title)
         }
         return !untouched.has(title.id) || !(title.imported!.from ?? []).every(id => inPoint.has(id))
     })

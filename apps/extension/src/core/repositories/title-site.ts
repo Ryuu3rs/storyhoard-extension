@@ -52,18 +52,22 @@ export function impliedSourceLink(row: LibraryManga): SourceLinkRecord | undefin
 }
 
 // Whether the reader moved the title to where the copy in a file has it after it came to where the library has it. A
-// time far ahead comes from a wrong clock and cannot be compared: it would win again each time the copy is taken.
+// time far ahead comes from a wrong clock and cannot be compared: it would win again each time the copy is taken. A copy
+// that had another id then, `oldId`, is from before the title got the one it has, by a move or where it was.
 export function isLaterMove(
     here: LibraryManga,
     link: SourceLinkRecord | undefined,
     inFile: LibraryManga,
-    fileLink: SourceLinkRecord | undefined
+    fileLink: SourceLinkRecord | undefined,
+    oldId = inFile.id
 ): boolean {
     if (hasNoSite(inFile) || fileLink?.sourceId !== inFile.sourceId) return false
     const page = here.sourceId === inFile.sourceId
-    const own = Math.max(movedAt(link ?? impliedSourceLink(here), page), here.sourceRestoredAt ?? 0)
-    const theirs = movedAt(fileLink, page)
-    return theirs > own && (own === 0 || theirs < Date.now() + DAY)
+    const own = link ?? impliedSourceLink(here)
+    const isRenamed = oldId !== here.id
+    const cameAt = Math.max((isRenamed ? own?.updatedAt : movedAt(own, page)) ?? 0, here.sourceRestoredAt ?? 0)
+    const theirs = movedAt({ ...fileLink, mangaId: oldId }, page)
+    return theirs > cameAt && (cameAt === 0 || theirs < Date.now() + DAY)
 }
 
 // A link from a file as the library keeps it. With a time far ahead no later move could win over it here, so the move

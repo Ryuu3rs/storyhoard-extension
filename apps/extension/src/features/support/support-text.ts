@@ -2,6 +2,7 @@ import { DETECTED_SOURCE_PREFIX } from "../../core/config"
 import type { CheckedTitle } from "../../core/check-trace"
 import type { LibraryManga, LogEntry } from "../../core/db/database"
 import { orPlaceholder } from "../../core/one-line"
+import { siteOf } from "../../core/repositories/former-ids"
 import { numberedLabel, UNLISTED_SOURCE_LABEL } from "../../core/source-labels"
 import { addressShape } from "./address-shape"
 import type { SupportFacts, Switch } from "./facts"
@@ -69,6 +70,9 @@ const parsed = (detail: string | undefined): Record<string, unknown> => {
         return {}
     }
 }
+// The sites a title was on before, which no label may be left of. An id can also begin with where its catalog entry is.
+const formerSitesOf = ({ id, formerIds = [] }: LibraryManga) =>
+    [id, ...formerIds].flatMap(place => /^(?!(?:anilist|import|weeb):)(.+?):manga:/.exec(place)?.[1] ?? [])
 const hostOf = (address: string | undefined) => {
     try {
         return new URL(address ?? "").hostname.replace(/^www\./, "")
@@ -83,8 +87,13 @@ function readerOf(facts: SupportFacts) {
     const source = (id: string) => labelOf.get(id) ?? UNLISTED_SOURCE_LABEL
     const known = new Map(labelOf)
     const hosts = new Set<string>()
-    for (const { sourceId, sourceUrl, mangaUrl, lastReadChapterUrl } of facts.library) {
-        if (!known.has(sourceId)) known.set(sourceId, UNLISTED_SOURCE_LABEL)
+    for (const title of facts.library) {
+        const { sourceId, sourceUrl, mangaUrl, lastReadChapterUrl } = title
+        for (const site of [sourceId, ...formerSitesOf(title)]) {
+            const bare = siteOf(site)
+            for (const id of [site, bare]) if (!known.has(id)) known.set(id, labelOf.get(site) ?? UNLISTED_SOURCE_LABEL)
+            hosts.add(bare.replace(/^www\./, ""))
+        }
         for (const address of [sourceUrl, mangaUrl, lastReadChapterUrl]) hosts.add(hostOf(address))
     }
     for (const { host, domains, name, suggestion } of facts.labels)

@@ -24,7 +24,7 @@ import {
     saveLinkedChapters,
     saveResolvedChapter,
     startListReading,
-    titleOnSite
+    titleAtAddress
 } from "../../core/repositories/chapters"
 import { humanizeSlug, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
@@ -925,7 +925,7 @@ export const libraryHandlers: HandlerMap = {
     "library:add": async request => {
         const { sourceId, sourceMangaId, mangaUrl } = request
         const source = sourceRegistry.get(sourceId)
-        const held = await titleOnSite({
+        const held = await titleAtAddress({
             sourceId,
             url: mangaUrl,
             mangaInfo: { sourceMangaId, mangaUrl },

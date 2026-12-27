@@ -27,7 +27,7 @@ vi.mock("../../core/repositories/backups", () => ({ createBackup: vi.fn() }))
 
 vi.mock("../../core/repositories/chapters", () => ({
     saveResolvedChapter: mocks.saveResolvedChapter,
-    titleOnSite: vi.fn(async () => undefined),
+    titleAtAddress: vi.fn(async () => undefined),
     trackExternalChapter: mocks.trackExternalChapter
 }))
 

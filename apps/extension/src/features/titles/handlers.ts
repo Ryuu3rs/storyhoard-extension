@@ -1,6 +1,6 @@
 import { SourceError } from "@amr/source-sdk"
 import { db, type LibraryManga } from "../../core/db/database"
-import { createBackup, restoreTitleFromBackup } from "../../core/repositories/backups"
+import { createBackup, importTitleFromBackup, restoreTitleFromBackup } from "../../core/repositories/backups"
 import { putVersions } from "../../core/repositories/versions"
 import { cancelFind, findAvailability, findTitlesOnSource } from "./find-on-source"
 import { diag } from "../../core/log"
@@ -17,6 +17,7 @@ import {
 import { storedSitesOf } from "./stored-sites"
 import { keptSourceVersion, recordMirrorVersions } from "./work-versions"
 import { switchSource } from "../library"
+import { resetSyncBaseline } from "../account-sync"
 import type { HandlerMap } from "../../background/handler-types"
 
 async function alreadyOnSite(manga: LibraryManga, sourceId: string): Promise<boolean> {
@@ -112,7 +113,9 @@ export const titleSourcesHandlers: HandlerMap = {
     },
 
     "title:source-undo": async request => {
-        await restoreTitleFromBackup(request.backupId, request.mangaId)
+        const { backupId, mangaId } = request
+        if (!(await restoreTitleFromBackup(backupId, mangaId)))
+            await resetSyncBaseline(account => importTitleFromBackup(backupId, mangaId, account))
         return { restored: true }
     }
 }

@@ -18,6 +18,7 @@ import {
 } from "./title-fields"
 import { MAX_GAP } from "../chapter-urls"
 import { hasNoSite, workKeyOf } from "../work-identity"
+import { joinedFormerIds, withFormerId } from "./former-ids"
 import { putVersions } from "./versions"
 
 type Fields = Record<string, unknown>
@@ -299,6 +300,7 @@ export function mergeTitleRows(
     )
     if (!primary.notes) setValue(row, "fileNote", other.fileNote)
     row["addedAt"] = firstAdded([primary, other])
+    setValue(row, "formerIds", joinedFormerIds(primary, other))
     // What the reader did to an imported copy stays with the title, also when that import is undone.
     const marks = [primary, other].flatMap(copy => (copy.imported && !isAsImported(copy) ? copy.imported : []))
     const mark = marks.sort((a, b) => b.point - a.point)[0]
@@ -735,6 +737,16 @@ const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({
     ...actedAt(actsIn(patch), at),
     updatedAt: at
 })
+
+// The site gave the series the title was read at another id, `place`, after the title had left.
+export async function addFormerId(mangaId: string, place: string): Promise<void> {
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const title = await db.manga.get(mangaId)
+            if (title) await db.manga.update(mangaId, { formerIds: withFormerId(title, place) })
+        })
+    )
+}
 
 // The reader gave the title something its own fields do not hold.
 export async function markTouched(mangaId: string): Promise<void> {

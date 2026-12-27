@@ -3,7 +3,9 @@ import type { SourceLinkRecord } from "@amr/contracts"
 import { removeEverywhere } from "../account-sync"
 import { db, type LibraryManga } from "../../core/db/database"
 import { moveMangaToNewAddress } from "../../core/repositories/library"
+import { hasLeft, placeAt } from "../../core/repositories/former-ids"
 import { atNewAddress } from "../../core/repositories/title-site"
+import { addFormerId } from "../../core/repositories/titles"
 import { diag } from "../../core/log"
 import { findMovedSeriesFor, listMangaChapters, type UpdateCheckRequest } from "./sources"
 import { chaptersOfOwnSite } from "./title-on-site"
@@ -81,11 +83,16 @@ export async function followMovedSeries(
 }
 
 // A chapter page named a series other than the one its address suggests, so an older entry may sit under
-// that guess. Move it across, or the next visit would start a second entry for the same series.
+// that guess. Move it across, or the next visit would start a second entry for the same series. One the reader took to
+// another series or site stays there, and is read here under the new id as well.
 export async function adoptFormerSeriesEntries(resolved: SourceManga): Promise<void> {
     for (const former of resolved.formerSourceMangaIds ?? []) {
-        const oldId = `${resolved.sourceId}:manga:${former}`
+        const oldId = placeAt(resolved.sourceId, former)
         const item = await db.manga.get(oldId)
+        if (item && (item.sourceId !== resolved.sourceId || hasLeft(item, oldId))) {
+            await addFormerId(oldId, placeAt(resolved.sourceId, resolved.sourceMangaId))
+            continue
+        }
         const link = await db.sourceLinks.get(oldId)
         if (!item || !link) continue
         await moveTitle(item, link, {
