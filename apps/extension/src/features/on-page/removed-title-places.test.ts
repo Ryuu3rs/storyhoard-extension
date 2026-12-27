@@ -225,6 +225,40 @@ describe("a title that was read at three places and is removed", () => {
     })
 })
 
+describe("two titles that were removed", () => {
+    const [NOVEL_AT, COMIC_AT] = [`${ONE}:manga:garden-novel`, `${ONE}:manga:garden-comic`]
+    const removeBoth = async (novelAt: Place, comicAt: Place) => {
+        await db.manga.clear()
+        await putTitle(NOVEL_AT, ONE, "garden-novel", 5, { formerIds: [idOf(novelAt)] })
+        await putTitle(COMIC_AT, ONE, "garden-comic", 9, { formerIds: [idOf(comicAt)] })
+        await remove(NOVEL_AT)
+        await remove(COMIC_AT)
+    }
+
+    it("have one name on a site: the address says which one is back", async () => {
+        const novelAt: Place = [TWO, "garden-a1b2c3d4"]
+        await removeBoth(novelAt, [TWO, "garden-f6e5d4c3"])
+        await read(novelAt, 6)
+        await read([ONE, "garden-comic"], 10)
+        expect((await titles()).map(row => [row.id, row.lastReadChapterNumber, row.formerIds])).toEqual([
+            [COMIC_AT, 10, [`${TWO}:manga:garden-f6e5d4c3`]],
+            [idOf(novelAt), 6, [NOVEL_AT]]
+        ])
+    })
+
+    it("were both read at one place: nothing says which one is back there", async () => {
+        await removeBoth(SECOND, SECOND)
+        await read(SECOND, 6)
+        await read([ONE, "garden-comic"], 10)
+        await read([ONE, "garden-novel"], 11)
+        expect((await titles()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([
+            [COMIC_AT, 10],
+            [NOVEL_AT, 11],
+            [idOf(SECOND), 6]
+        ])
+    })
+})
+
 describe("the note of a removed title's places", () => {
     it("is kept for a title that has any, and goes once that is back", async () => {
         await putTitle(`${ONE}:manga:harbor`, ONE, "harbor", 1)

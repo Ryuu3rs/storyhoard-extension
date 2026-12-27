@@ -1,6 +1,6 @@
 import Dexie from "dexie"
 import { db, trackTitles, type LibraryManga } from "../db/database"
-import { formerIdsWhenBack, isBackFrom, placesWhenRemoved } from "./former-ids"
+import { allPlacesOf, formerIdsWhenBack, placesWhenRemoved, removedTitlesLike } from "./former-ids"
 
 // The places of titles that were removed here, by the id each had, so that one read again at any of them is one title at
 // all of them. Only for this device: the account is never told.
@@ -62,25 +62,35 @@ export async function removedPlaces() {
     return {
         async giveTo(added: readonly string[]): Promise<void> {
             if (held.size === 0 || added.length === 0) return
-            const newestFirst = [...held].reverse()
-            const back = (await db.manga.bulkGet([...added])).flatMap(title =>
-                title && newestFirst.some(([id, places]) => isBackFrom(title, id, places)) ? title : []
-            )
+            const removedLike = removedTitlesLike(held)
+            const back = (await db.manga.bulkGet([...added])).flatMap(title => {
+                const like = title ? removedLike(title) : []
+                return title && like.length > 0 ? [{ title, like }] : []
+            })
             if (back.length === 0) return
-            const library = new Map((await db.manga.toArray()).map(title => [title.id, title]))
+            const library = await db.manga.toArray()
+            const ids = new Set(library.map(title => title.id))
+            const owners = new Map<string, Set<string>>()
+            const owns = (title: LibraryManga) => {
+                for (const place of allPlacesOf(title))
+                    owners.set(place, (owners.get(place) ?? new Set()).add(title.id))
+            }
+            library.forEach(owns)
             // The one that has its id again is it, before one that is where it was.
-            for (const title of back.sort((a, b) => Number(held.has(b.id)) - Number(held.has(a.id)))) {
-                const isLeft = ([id, places]: [string, string[]]) =>
-                    !used.has(id) && !library.has(id) && isBackFrom(title, id, places)
-                const id = held.has(title.id) ? title.id : newestFirst.find(isLeft)?.[0]
-                if (id === undefined) continue
+            for (const { title, like } of back.sort(
+                (a, b) => Number(held.has(b.title.id)) - Number(held.has(a.title.id))
+            )) {
+                const isLeft = (id: string) => id === title.id || (!used.has(id) && !ids.has(id))
+                const [id, another] = like.map(those => those.filter(isLeft)).find(those => those.length > 0) ?? []
+                // Of two nothing says which one it is.
+                if (id === undefined || another !== undefined) continue
                 used.add(id)
-                const others = [...library.values()].filter(other => other.id !== title.id)
-                const formerIds = formerIdsWhenBack(title, id, held.get(id)!, others)
-                library.set(title.id, { ...title, formerIds })
+                const isTaken = (place: string) => [...(owners.get(place) ?? [])].some(owner => owner !== title.id)
+                const formerIds = formerIdsWhenBack(title, id, held.get(id)!, isTaken)
+                owns({ ...title, formerIds } as LibraryManga)
                 await trackTitles([title.id], () => db.manga.update(title.id, { formerIds }))
             }
-            for (const id of held.keys()) if (library.has(id)) used.add(id)
+            for (const id of held.keys()) if (ids.has(id)) used.add(id)
         },
         async settled(): Promise<void> {
             if (used.size > 0) await forgetRemovedPlaces(used).catch(() => undefined)

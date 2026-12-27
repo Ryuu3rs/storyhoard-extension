@@ -90,28 +90,41 @@ export function placesWhenRemoved(title: Placed & Pick<LibraryManga, "lastReadCh
     return places.some(place => !isSamePlace(place, title.id)) ? newest(places) : undefined
 }
 
-// Whether a title that is new here is the removed one `id` that was at `places`. An added site can have changed the hash
-// behind the name of its series since.
-export function isBackFrom(title: Placed, id: string, places: readonly string[]): boolean {
-    const home = placeOf(title)
-    if (!home || title.id === id) return title.id === id
-    const isAlike = (place: string) =>
-        !home.startsWith(DETECTED_SOURCE_PREFIX) && withoutHash(place) === withoutHash(home)
-    return [id, ...places].some(place => isSamePlace(place, home) || isAlike(place))
+// Which removed titles one that is new here can be, out of the places each was at (`held`, by the id it had). The first
+// list with any says it: the one with its id, those that were where it is, then the same without the hash an added site
+// puts behind a series, which can have changed since.
+export function removedTitlesLike(held: ReadonlyMap<string, readonly string[]>): (title: Placed) => string[][] {
+    const [at, alike] = [new Map<string, Set<string>>(), new Map<string, Set<string>>()]
+    const add = (to: typeof at, place: string, id: string) => to.set(place, (to.get(place) ?? new Set()).add(id))
+    for (const [id, places] of held)
+        for (const place of [id, ...places]) {
+            add(at, siteOf(place), id)
+            add(alike, withoutHash(place), id)
+        }
+    return title => {
+        const home = placeOf(title)
+        if (held.has(title.id)) return [[title.id]]
+        if (!home) return []
+        const isAdded = !home.startsWith(DETECTED_SOURCE_PREFIX)
+        return [at.get(siteOf(home)), isAdded ? alike.get(withoutHash(home)) : undefined].flatMap(ids =>
+            ids ? [[...ids]] : []
+        )
+    }
 }
 
-// The list of such a title: what it has, and the places of the removed one that are no place of a title in `others`.
+// Every place of a title, also the one it is named after.
+export const allPlacesOf = (title: Placed): string[] =>
+    [title.id, placeOf(title) ?? title.id, ...(title.formerIds ?? [])].map(siteOf)
+
+// The list of a title that is the removed one `id`: what it has, and the places of that one that no other title has.
 export function formerIdsWhenBack(
     title: Placed,
     id: string,
     places: readonly string[],
-    others: readonly Placed[]
+    isTaken: (place: string) => boolean
 ): string[] | undefined {
-    const taken = new Set(
-        others.flatMap(other => [other.id, placeOf(other) ?? other.id, ...(other.formerIds ?? [])].map(siteOf))
-    )
     const back = [...(title.id === id ? [] : [id]), ...places].filter(
-        place => namesSeries(place) && !isSamePlace(place, placeOf(title)) && !taken.has(siteOf(place))
+        place => namesSeries(place) && !isSamePlace(place, placeOf(title)) && !isTaken(siteOf(place))
     )
     return newest([...back, ...(title.formerIds ?? [])])
 }
