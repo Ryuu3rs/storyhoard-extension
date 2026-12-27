@@ -20,6 +20,7 @@ const { addSite, capture, changeSource, chapterOf, db, linkTo, putTitle, reading
 const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
 const { titleSourcesHandlers } = await import("../titles/handlers")
 const { createBackup, exportDatabase } = await import("../../core/repositories/backups")
+const { migrateLegacyImport } = await import("../imports/legacy-import")
 const { removeManga } = await import("../../core/repositories/library")
 const ctx = { sender: {} as never }
 
@@ -122,6 +123,48 @@ describe("a file with a title the library has under another id by now", () => {
         await linkTo(A, TWO, "garden")
         await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id: point }, ctx)
         expect(await reading()).toEqual({ [A]: 6 })
+    })
+})
+
+// Releases up to 0.35.3 filed every title of a site under the first folder of its addresses.
+describe("a file of the old app that 0.35.3 imported before", () => {
+    const FOLDER = "reader.example:manga:novel"
+    const page = (series: string) => `https://reader.example/novel/${series}`
+    const entry = (n: string, series: string, read: number) => ({
+        n,
+        u: page(series),
+        l: `${page(series)}/chapter-${read}`,
+        ut: 1
+    })
+    const old = {
+        mangas: [entry("Quiet Garden", "quiet-garden", 4), entry("Iron Harbor", "iron-harbor", 6)],
+        bookmarks: [{ u: page("iron-harbor"), c: `${page("iron-harbor")}/chapter-3`, a: "2", n: "Iron Harbor" }]
+    }
+    const IRON = {
+        ...{ title: "Iron Harbor", normalizedTitle: "iron harbor", rating: 5, manualTracking: true },
+        ...{ sourceMangaId: "novel", mangaUrl: page("iron-harbor"), sourceUrl: `${page("iron-harbor")}/chapter-9` }
+    }
+
+    it("adds the titles it lost, and no second one beside the one it kept", async () => {
+        await reset()
+        await putTitle(FOLDER, "reader.example", "novel", 9, IRON)
+        for (const _ of ["first", "again"]) {
+            await imported(migrateLegacyImport(old).envelope)
+            expect(await reading()).toEqual({ [FOLDER]: 9, "reader.example:manga:quiet-garden": 4 })
+            expect(await db.manga.get(FOLDER)).toMatchObject(IRON)
+            expect((await db.pageBookmarks.toArray()).map(row => row.mangaId)).toEqual([FOLDER])
+        }
+    })
+
+    it("leaves the one it kept alone when that is at another address by now", async () => {
+        await reset()
+        await putTitle(FOLDER, "reader.example", "novel", 9, { ...IRON, mangaUrl: page("old-castle") })
+        await imported(migrateLegacyImport(old).envelope)
+        expect(await reading()).toEqual({
+            [FOLDER]: 9,
+            "reader.example:manga:quiet-garden": 4,
+            "reader.example:manga:iron-harbor": 6
+        })
     })
 })
 

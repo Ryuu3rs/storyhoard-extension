@@ -1,4 +1,5 @@
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
+import { deriveChapterShape, isLanguageFolder } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { ADDRESS_DECIMAL, addressDecimalText, UNNUMBERED_SORT_KEY } from "@amr/source-sdk"
 import { LAB_BUILD } from "../../build-flavor"
@@ -35,6 +36,8 @@ type LegacyExport = { mangas: LegacyManga[]; bookmarks?: LegacyBookmark[] }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
+const SECTION_FOLDER = /^(?:novels?|webtoons?|books?|chapters?|episodes?|viewer|reader)$/i
+const isMarker = (segment: string) => MANGA_PATH_MARKERS.includes(segment.toLowerCase())
 
 // Old AMR stored URLs on domains that have since changed or that the new registry lists under a different canonical hostname.
 //
@@ -91,9 +94,29 @@ function adapterIdFor(url: URL): string | undefined {
     return LEGACY_DOMAIN_ALIASES[url.hostname.toLowerCase()]
 }
 
-function deriveSlug(u: URL): string {
-    const segments = u.pathname.split("/").filter(Boolean)
-    const markerIndex = segments.findIndex(s => MANGA_PATH_MARKERS.includes(s.toLowerCase()))
+const segmentsOf = (u: URL) => u.pathname.split("/").filter(Boolean)
+
+// The series an address names: the folder behind "manga" or the like, unless the engine reads one further on.
+function seriesIn(u: URL): string | undefined {
+    const segments = segmentsOf(u)
+    const markerIndex = segments.findIndex(isMarker)
+    const afterMarker = markerIndex >= 0 ? segments[markerIndex + 1] : undefined
+    const asPage = `/${segments.join("/").replace(/\.html?$/i, "")}/chapter-1`
+    const read = (deriveChapterShape(u.pathname) ?? deriveChapterShape(asPage))?.slug
+    if (afterMarker) {
+        const isFurther = read && !isLanguageFolder(read) && segments.indexOf(read) > markerIndex + 1
+        return isFurther ? read : afterMarker
+    }
+    const isFolder = (segment: string) => isMarker(segment) || SECTION_FOLDER.test(segment)
+    const series = /^(.+?)-chapter[-_](?=\d)/i.exec(segments.at(-1) ?? "")?.[1] ?? read
+    if (series && !isFolder(series)) return series
+    return segments.find(segment => !isFolder(segment) && !isLanguageFolder(segment))
+}
+
+// What releases up to 0.35.3 took for it: the first folder, where nothing else told.
+function seriesUpTo0353(u: URL): string {
+    const segments = segmentsOf(u)
+    const markerIndex = segments.findIndex(isMarker)
     const afterMarker = markerIndex >= 0 ? segments[markerIndex + 1] : undefined
     if (afterMarker) return afterMarker
     const last = segments[segments.length - 1] ?? ""
@@ -151,6 +174,8 @@ function deriveMangaIdentity(
     chapterUrl: string | undefined
 ): {
     id: string
+    // Its id as releases up to 0.35.3 made it.
+    oldId: string
     resolvedSourceId: string
     known: boolean
     sourceMangaId: string | undefined
@@ -169,21 +194,23 @@ function deriveMangaIdentity(
 
     const isMangaDex = resolvedSourceId === "mangadex"
     const isWebtoons = resolvedSourceId === "webtoons"
-    const sourceMangaId = isMangaDex
-        ? mangaUrlParsed
-            ? mangadexId(mangaUrlParsed, "title")
-            : undefined
-        : isWebtoons
-          ? ((mangaUrlParsed ?? primary).searchParams.get("title_no") ?? undefined)
-          : deriveSlug(mangaUrlParsed ?? primary) || undefined
-
-    const idKey = sourceMangaId ?? sanitizeKey(mangaUrlParsed ?? primary)
-    const id = `${resolvedSourceId}:manga:${idKey}`
-    return { id, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary }
+    const seriesOf = (slugOf: typeof seriesIn) =>
+        isMangaDex
+            ? mangaUrlParsed
+                ? mangadexId(mangaUrlParsed, "title")
+                : undefined
+            : isWebtoons
+              ? (primary.searchParams.get("title_no") ?? undefined)
+              : slugOf(primary) || undefined
+    const sourceMangaId = seriesOf(seriesIn)
+    const idOf = (series: string | undefined) => `${resolvedSourceId}:manga:${series ?? sanitizeKey(primary)}`
+    const [id, oldId] = [idOf(sourceMangaId), idOf(seriesOf(seriesUpTo0353))]
+    return { id, oldId, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary }
 }
 
 function convertEntry(entry: LegacyManga): {
     manga: LibraryManga
+    oldId: string
     sourceLink?: SourceLinkRecord
     chapter?: ChapterRecord
     history?: HistoryEvent
@@ -193,7 +220,7 @@ function convertEntry(entry: LegacyManga): {
 
     const identity = deriveMangaIdentity(entry.u, entry.l)
     if (!identity) return null
-    const { id, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary } = identity
+    const { id, oldId, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary } = identity
     const isMangaDex = resolvedSourceId === "mangadex"
     const now = typeof entry.ut === "number" && Number.isInteger(entry.ut) && entry.ut >= 0 ? entry.ut : Date.now()
     const sourceUrl = (chapterUrlParsed ?? mangaUrlParsed ?? primary).toString()
@@ -277,6 +304,7 @@ function convertEntry(entry: LegacyManga): {
 
     return {
         manga,
+        oldId,
         ...(sourceLink ? { sourceLink } : {}),
         ...(chapter ? { chapter } : {}),
         ...(history ? { history } : {})
@@ -373,6 +401,9 @@ export function migrateLegacyImport(raw: unknown): {
             exportedAt: Date.now(),
             data: {
                 manga,
+                oldIds: Object.fromEntries(
+                    entries.flatMap(({ manga: { id }, oldId }) => (id === oldId ? [] : [[id, oldId]]))
+                ),
                 sourceLinks: entries.flatMap(entry => entry.sourceLink ?? []),
                 chapters: entries.flatMap(entry => entry.chapter ?? []),
                 progress: [],

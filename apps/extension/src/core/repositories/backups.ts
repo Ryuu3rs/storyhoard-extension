@@ -400,6 +400,7 @@ function parseTable<T>(
 function parseImportData(value: unknown): {
     exportedAt: number | undefined
     leftOutOfFile: number
+    oldIds: Readonly<Record<string, string>>
     manga: LibraryManga[]
     sourceLinks: SourceLinkRecord[]
     chapters: ChapterRecord[]
@@ -531,6 +532,7 @@ function parseImportData(value: unknown): {
     return {
         exportedAt: structure.data.exportedAt,
         leftOutOfFile,
+        oldIds: (data["oldIds"] ?? {}) as Record<string, string>,
         manga: [...mangaById.values()],
         sourceLinks: dropOrphans("sourceLinks", sourceLinksParsed) as SourceLinkRecord[],
         chapters: dropOrphans("chapters", chaptersParsed) as ChapterRecord[],
@@ -609,11 +611,12 @@ const isSameWork = (a: LibraryManga, b: LibraryManga): boolean => {
 }
 
 // Reads a file that is added to the library `held`. A title that got another id here since takes that one with all its
-// rows, or it would be here twice. One of another name can be a series that was only opened there.
+// rows, or it would be here twice. One of another name can be a series that was only opened there. So does one of the old
+// app's file, whose title here has the id releases up to 0.35.3 gave its address (`oldIds` of the file).
 function parseAddedData(
     value: unknown,
     held: ReadonlyMap<string, LibraryManga>
-): ReturnType<typeof parseImportData> & { oldIds: ReadonlyMap<string, string> } {
+): ReturnType<typeof parseImportData> & { wasId: ReadonlyMap<string, string> } {
     const data = parseImportData(value)
     const inFile = new Set(data.manga.map(title => title.id))
     const others = [...held.values()].filter(own => !inFile.has(own.id))
@@ -622,21 +625,24 @@ function parseAddedData(
         ({ place }) => place
     )
     const now = new Map<string, string>()
-    const oldIds = new Map<string, string>()
+    const wasId = new Map<string, string>()
     for (const title of data.manga) {
         if (held.has(title.id)) continue
-        const [first, second] = readAt.get(title.id) ?? []
-        if (!first || second || oldIds.has(first.own.id) || !isSameWork(first.own, title)) continue
-        now.set(title.id, first.own.id)
-        oldIds.set(first.own.id, title.id)
-        title.id = first.own.id
+        const [first, second] = (readAt.get(title.id) ?? []).filter(({ own }) => isSameWork(own, title))
+        const filed = held.get(data.oldIds[title.id] ?? "")
+        const isFiled = filed && !inFile.has(filed.id) && !!filed.mangaUrl && filed.mangaUrl === title.mangaUrl
+        const own = first ? (second ? undefined : first.own) : isFiled ? filed : undefined
+        if (!own || wasId.has(own.id)) continue
+        now.set(title.id, own.id)
+        wasId.set(own.id, title.id)
+        title.id = own.id
     }
-    if (now.size === 0) return { ...data, oldIds }
+    if (now.size === 0) return { ...data, wasId }
     const { sourceLinks, chapters, progress, historyEvents, pageBookmarks } = data
     for (const row of [sourceLinks, chapters, progress, historyEvents, pageBookmarks].flat())
         row.mangaId = now.get(row.mangaId) ?? row.mangaId
     for (const override of data.workOverrides) override.members = override.members.map(id => now.get(id) ?? id)
-    return { ...data, oldIds }
+    return { ...data, wasId }
 }
 
 const isOnOtherPage = (a: LibraryManga, b: LibraryManga): boolean =>
@@ -782,7 +788,7 @@ export async function importDatabase(
     { before, account = NO_ACCOUNT, point }: { before?: LibraryBefore; account?: AccountSide; point?: number } = {}
 ): Promise<ImportResult> {
     const held = byId(before?.titles ?? (await db.manga.toArray()))
-    const { oldIds, ...data } = before ? { ...parseImportData(value), oldIds: undefined } : parseAddedData(value, held)
+    const { wasId, ...data } = before ? { ...parseImportData(value), wasId: undefined } : parseAddedData(value, held)
     const { rows: rowsInFile, lists: listsInFile, elsewhere } = await chaptersByTitle(data)
     const placed: string[] = []
 
@@ -863,7 +869,7 @@ export async function importDatabase(
                         linkedHere.add(im.id)
                     }
                     unlisted.set(im.id, others)
-                } else if (findsItsSite(ex, copy) || isLaterMove(ex, links[i], copy, link, oldIds?.get(im.id))) {
+                } else if (findsItsSite(ex, copy) || isLaterMove(ex, links[i], copy, link, wasId?.get(im.id))) {
                     movedByFile.add(im.id)
                     unlisted.set(im.id, others)
                     site = { of: copy, list: listed }

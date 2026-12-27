@@ -380,6 +380,56 @@ describe("migrateLegacyImport - a chapter title that starts with a number", () =
     })
 })
 
+describe("migrateLegacyImport - the series an address names", () => {
+    const SITE = "https://reader.example"
+    const entry = (n: string, path: string, chapter = `${path}/chapter-2`) => ({
+        n,
+        u: `${SITE}${path}`,
+        l: `${SITE}${chapter}`
+    })
+    const idsOf = (...mangas: object[]) =>
+        (migrateLegacyImport({ mangas }).envelope as any).data.manga.map((row: { id: string }) => row.id)
+
+    it.each(["/novel", "/en", "/en/novel", "/novels", "/comics/action", "/reader/en", "/title/123", "/webtoon"])(
+        "keeps every title of a site with its series under %s",
+        folder => {
+            const names = ["quiet-garden", "iron-harbor", "the-last-chapter"]
+            expect(idsOf(...names.map(name => entry(name, `${folder}/${name}`)))).toEqual(
+                names.map(name => `reader.example:manga:${name}`)
+            )
+        }
+    )
+
+    it.each([
+        ["/manga/quiet-garden", "quiet-garden"],
+        ["/manga/quiet-garden/", "quiet-garden"],
+        ["/quiet-garden/", "quiet-garden"],
+        ["/read/quiet-garden/en", "quiet-garden"],
+        ["/novels/quiet-garden.html", "quiet-garden"],
+        ["/quiet-garden-chapter-12", "quiet-garden"],
+        ["/quiet-garden-chapter-50-recap-of-chapter-3/", "quiet-garden"],
+        ["/the-last-chapter/", "the-last-chapter"],
+        ["/manga/chapter-7", "chapter-7"]
+    ])("reads %s as %s", (path, series) => {
+        expect(idsOf({ n: "x", u: `${SITE}${path}` })).toEqual([`reader.example:manga:${series}`])
+    })
+
+    it("puts a bookmark on its title there", () => {
+        const { data } = migrateLegacyImport({
+            mangas: [entry("Quiet Garden", "/novel/quiet-garden")],
+            bookmarks: [
+                {
+                    u: `${SITE}/novel/quiet-garden`,
+                    c: `${SITE}/novel/quiet-garden/chapter-2`,
+                    a: "3",
+                    n: "Quiet Garden"
+                }
+            ]
+        }).envelope as any
+        expect(data.pageBookmarks).toMatchObject([{ mangaId: data.manga[0].id }])
+    })
+})
+
 describe("migrateLegacyImport - bookmarks", () => {
     const sampleBookmark = {
         m: "MangaDex V5",
