@@ -662,7 +662,9 @@ export async function refreshExternalMangaMetadata(
             mangaUrl: mangaInfo.mangaUrl
         })
         if (!meta) return
-        const name = meta.title ? await nameBesideOthers(named, mangaInfo.sourceMangaId, meta.title) : ""
+        const { sourceMangaId: slug } = mangaInfo
+        const shown = nameInSiteWords(meta.title ?? "", { slug, host: "" }) ?? meta.title
+        const name = shown ? await nameBesideOthers(named, slug, shown) : ""
         const details: SeriesDetails = {}
         // Only replace the title trackExternalChapter already humanized (dashes/underscores
         // -> spaced, title-cased) when resolveManga returned a REAL title, not an adapter's

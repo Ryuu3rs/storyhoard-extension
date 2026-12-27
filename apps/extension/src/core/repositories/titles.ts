@@ -1036,7 +1036,9 @@ export async function takeCleanName(
     return db.transaction("rw", [db.manga, db.versions, db.workOverrides], async () => {
         const row = await db.manga.get(mangaId)
         if (!row || row.title !== saved.title || row.displayTitle !== saved.displayTitle) return false
-        await writeTitle(mangaId, { ...name, pageName: name.title, displayTitle: undefined })
+        // No catalog knew the old name, so one that has a cover may be asked again without the usual wait.
+        const lookup = row.coverUrl ? {} : { metadataUpdatedAt: undefined }
+        await writeTitle(mangaId, { ...name, ...lookup, pageName: name.title, displayTitle: undefined })
         await refile(row.title, name.title)
         return true
     })

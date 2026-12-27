@@ -389,10 +389,11 @@ async function recordOnSite(
         // trackExternalChapter titles a fresh record from the chapter URL slug, which is a
         // placeholder at best ("Chapter", "Title No:95") - upgrade it to the real title and
         // cover so the new entry is recognizable in the library. Use the metadata the
-        // resolve above already returned when we have it, otherwise best-effort pull it by
-        // series id, mirroring the auto-capture external-track path (capture.ts).
+        // resolve above already returned, and best-effort pull what it has not by series id, mirroring
+        // the auto-capture external-track path (capture.ts). A site the user added never has the cover there,
+        // and names the series after its address.
+        const details: SeriesDetails = {}
         if (resolvedManga) {
-            const details: SeriesDetails = {}
             if (resolvedManga.manga.title && !isSlugLikeTitle(resolvedManga.manga.title)) {
                 details.name = {
                     title: resolvedManga.manga.title,
@@ -402,8 +403,10 @@ async function recordOnSite(
             const { coverUrl } = resolvedManga.manga
             if (isPublicCoverUrl(coverUrl)) details.coverUrl = coverUrl
             if (Object.keys(details).length > 0) await setSeriesDetails(tracked.mangaId, details)
-        } else if (mangaInfo) {
-            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId, tracked.title))
+        }
+        if (mangaInfo && !details.coverUrl) {
+            const name = details.name?.title ?? tracked.title
+            inBackground(refreshExternalMangaMetadata(source.manifest.id, mangaInfo, tracked.mangaId, name))
         }
     } else if (mangaInfo && !tracked.onAnotherSite && isPlaceholderTitle(tracked.title, mangaInfo.sourceMangaId)) {
         // Not first creation, but the title is still a slug placeholder - the manga page was
