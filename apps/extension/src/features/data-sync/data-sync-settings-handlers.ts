@@ -135,7 +135,8 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     "settings:search": ({ ids, on }) => updateSettings(now => withSearch(now, ids, on))
 }
 
-export async function autoPush() {
+// A job of an alarm answers false when it failed, so that the next start of the browser tries it again.
+export async function autoPush(): Promise<void | false> {
     await userSourcesReady()
     const config = await getSyncConfig()
     if (!config.autoSync || !config.token) return
@@ -150,6 +151,7 @@ export async function autoPush() {
         await pushToGist(envelope)
     } catch (error) {
         console.warn("[StoryHoard] Auto sync push failed", error)
+        return false
     }
 }
 
@@ -157,7 +159,7 @@ export async function autoPush() {
 // setting is off, the library is empty, or nothing has changed since the last auto
 // snapshot (so idle days add no churn to the bounded backups table). Never throws -
 // an alarm listener has no caller to catch a rejection.
-export async function runAutoBackup() {
+export async function runAutoBackup(): Promise<void | false> {
     try {
         const settings = await getSettings()
         if (!settings.autoBackup) return
@@ -169,5 +171,6 @@ export async function runAutoBackup() {
         await browser.storage.local.set({ [autoBackupSigKey]: signature })
     } catch (error) {
         console.warn("[StoryHoard] Auto backup failed", error)
+        return false
     }
 }
