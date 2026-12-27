@@ -1694,8 +1694,7 @@ describe("a title is merged into another one, or moved onto it, on A", () => {
     const setOnB = { rating: 5, notes: "from B", categories: ["one", "two"], readingStatus: "dropped" }
     const cameBack = {
         "merged and added again": { id: "l", leaves: (a: Device) => merge(a, "p", "l") },
-        "relinked and added again": { id: "l", leaves: (a: Device) => relink(a, "l") },
-        "merged and read again": { id: HARBOR_DETECTED, leaves: (a: Device) => merge(a, "p", HARBOR_DETECTED) }
+        "relinked and added again": { id: "l", leaves: (a: Device) => relink(a, "l") }
     }
     for (const [how, { id, leaves }] of Object.entries(cameBack)) {
         for (const had of ["nothing", "other values"] as const) {
@@ -1703,14 +1702,13 @@ describe("a title is merged into another one, or moved onto it, on A", () => {
                 `${how}, a title that had ${had} takes what B set on it meanwhile`,
                 async random => {
                     const before = { rating: 2, notes: "old", categories: ["one"], readingStatus: "paused" as const }
-                    const held = id === "l" ? title("l") : harbor(DETECTED, 3)
-                    const titles = [title("p"), { ...held, ...(had === "nothing" ? {} : before) }]
+                    const titles = [title("p"), title("l", had === "nothing" ? {} : before)]
                     const [a, b] = (await sharing(["A", "B"], ...titles)) as [Device, Device]
                     const onB = (message: { type: string } & Row) =>
                         on(b, () => (tick(), send(libraryHandlers, { ...message, mangaId: id })))
                     await leaves(a)
                     const steps = [
-                        () => (id === "l" ? on(a, () => (tick(), db.manga.put(title("l")))) : openHarbor(a, false, 4)),
+                        () => on(a, () => (tick(), db.manga.put(title("l")))),
                         () => onB({ type: "library:rate", rating: setOnB.rating }),
                         () => onB({ type: "library:note", note: setOnB.notes }),
                         () => onB({ type: "library:categories", categories: setOnB.categories })
@@ -1727,6 +1725,33 @@ describe("a title is merged into another one, or moved onto it, on A", () => {
             )
         }
     }
+
+    // Its page is read on in the title it is part of now, so it does not come back under its own id.
+    const mergedAndRead = async (random: () => number) => {
+        const [a, b] = (await sharing(["A", "B"], title("p"), harbor(DETECTED, 3))) as [Device, Device]
+        await merge(a, "p", HARBOR_DETECTED)
+        await openHarbor(a, false, 4)
+        await rate(b, HARBOR_DETECTED, 5)
+        await note(b, HARBOR_DETECTED, "from B")
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return [a, b] as const
+    }
+    scenario("merged and read again it goes on in the title it went into", async random => {
+        const devices = await mergedAndRead(random)
+        return ends(everywhere("p", "lastReadChapterNumber", ...devices), 4)
+    })
+    scenario(
+        "merged and read again, what B set on it meanwhile stays",
+        async random => {
+            const devices = await mergedAndRead(random)
+            const ended = ["p", HARBOR_DETECTED].map(id =>
+                ["rating", "notes"].map(field => everywhere(id, field, ...devices))
+            )
+            return { right: ended.some(([rating, notes]) => all(rating!, 5) && all(notes!, "from B")), ended }
+        },
+        { open: "WEEB-142", orders: Array.from({ length: 16 }, (_, i) => i) }
+    )
 
     scenario("its note and one B wrote for the title both added are joined", async random => {
         const [a, b] = (await sharing(["A", "B"], title("l", { notes: "of l" }))) as [Device, Device]

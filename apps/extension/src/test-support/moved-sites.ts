@@ -49,7 +49,7 @@ export async function movedSites() {
         Object.defineProperty(response, "url", { value: String(input) })
         return response
     })
-    const { db } = await import("../core/db/database")
+    const { db, trackTitles } = await import("../core/db/database")
     const { readerHandlers } = await import("../features/on-page/handlers")
     const { backgroundWorkSettled, captureChapter } = await import("../features/on-page/capture")
     const { registerProfile } = await import("../features/sources/arch-sources")
@@ -96,21 +96,23 @@ export async function movedSites() {
         },
         // A title that lives at a series of a site, by any id.
         putTitle: (id: string, host: string, series: string, read: number, more: Partial<LibraryManga> = {}) =>
-            db.manga.put({
-                id,
-                title: id,
-                normalizedTitle: id,
-                authors: [],
-                status: "ongoing",
-                addedAt: 1,
-                updatedAt: 1,
-                sourceId: host,
-                sourceMangaId: series,
-                mangaUrl: pageOf(host, series),
-                sourceUrl: chapterOf(host, series, 3),
-                lastReadChapterNumber: read,
-                ...more
-            }),
+            trackTitles([id], () =>
+                db.manga.put({
+                    id,
+                    title: id,
+                    normalizedTitle: id,
+                    authors: [],
+                    status: "ongoing",
+                    addedAt: 1,
+                    updatedAt: 1,
+                    sourceId: host,
+                    sourceMangaId: series,
+                    mangaUrl: pageOf(host, series),
+                    sourceUrl: chapterOf(host, series, 3),
+                    lastReadChapterNumber: read,
+                    ...more
+                })
+            ),
         capture: captureChapter,
         // "Mark read" on the page or in the popup.
         markRead: (url: string) =>

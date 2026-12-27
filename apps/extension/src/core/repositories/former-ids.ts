@@ -64,12 +64,22 @@ export function formerIdsAfterChange(title: Placed, to: Partial<Placed>): string
     return newest(isWrongPick ? formerIds.filter(place => !isSamePlace(place, left)) : formerIds)
 }
 
+// Whether the title was read at a place that is another series than the one it lives at. There a visit is reading only.
+export function hasLeft(title: Placed, place: string): boolean {
+    const isListed = title.formerIds?.some(former => isSamePlace(former, place)) ?? false
+    return isListed && !isSamePlace(place, placeOf(title))
+}
+
 // The list once a source change is undone: `before` is the title as it was before that change.
 export const formerIdsAfterUndo = (title: Placed, before: Placed): string[] | undefined =>
     newest([
         ...(before.formerIds ?? []),
         ...(title.formerIds ?? []).filter(place => place !== title.id && !isSamePlace(place, placeOf(title)))
     ])
+
+// The list with a place that is a new name of one the title was read at.
+export const withFormerId = ({ formerIds = [] }: Placed, place: string): string[] | undefined =>
+    newest([...formerIds, place])
 
 // The list of a title that is read where it lives, on a page of the source `sourceId`. Undefined when nothing is new. A
 // hash the site gives its series now takes the place of the one before.

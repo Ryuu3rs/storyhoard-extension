@@ -56,7 +56,8 @@ const browserStarts = (device: SavedDevice | undefined, day: number, ...events: 
     )
 const copiesOf = (device: SavedDevice) =>
     rowsOf<LibraryBackup>(device, "backups").filter(({ reason }) => reason === "pre-update")
-const copied = (backup: LibraryBackup) => titles(backup.envelope.data.manga)
+// Opening the database fills in where each title was read before it moved (see database.former-ids.test.ts).
+const copied = (backup: LibraryBackup) => titles(backup.envelope.data.manga).map(({ formerIds: _, ...title }) => title)
 const holdsSample = (device: SavedDevice) => rowsOf<LibraryManga>(device, "manga").some(({ id }) => id === sample.id)
 const metadataLooked = (device: SavedDevice) =>
     rowsOf<LibraryManga>(device, "manga").filter(({ metadataUpdatedAt }) => metadataUpdatedAt !== undefined).length

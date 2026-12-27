@@ -308,7 +308,7 @@ export const onVisit = async <T>(
 ): Promise<T> => whileRecording((await visitMayAdd(tabId, url)).visit, record)
 
 export type RemovedTitle = { id: string } & {
-    [field in "sourceId" | "sourceMangaId" | "mangaUrl" | "sourceUrl" | "lastReadChapterUrl"]?:
+    [field in "sourceId" | "sourceMangaId" | "mangaUrl" | "sourceUrl" | "lastReadChapterUrl" | "formerIds"]?:
         | LibraryManga[field]
         | null
         | undefined
@@ -468,13 +468,16 @@ const addressesOf = (title: RemovedTitle): URL[] =>
         address && URL.canParse(address) ? [new URL(address)] : []
     )
 
+// Where the title was read, by its id and by the sites it has moved from since.
+const placesOf = ({ id, formerIds }: RemovedTitle): string[] => [id, ...(formerIds ?? [])]
+
 // Whatever the title's id says, any address it had can name the series: a site can change the id it gives one. The
 // address of a season or part does not name the series in front of it, which is a title of its own.
 function titlesBySlug(titles: readonly RemovedTitle[]): Map<string, RemovedTitle[]> {
     const bySlug = new Map<string, RemovedTitle[]>()
     for (const title of titles) {
         const names = [
-            title.id.split(":manga:")[1],
+            ...placesOf(title).map(place => place.split(":manga:")[1]),
             title.sourceMangaId,
             ...addressesOf(title).flatMap(address => {
                 const folders = address.pathname.split("/")
@@ -494,7 +497,10 @@ function titlesBySlug(titles: readonly RemovedTitle[]): Map<string, RemovedTitle
 // site at all counts as on this one: losing a visit is better than bringing a removed title back.
 async function isOnSite(title: RemovedTitle, host: string): Promise<boolean> {
     const hosts = addressesOf(title).map(address => address.hostname)
-    for (const sourceId of new Set([title.id.split(":manga:")[0]!, title.sourceId ?? ""])) {
+    for (const sourceId of new Set([
+        ...placesOf(title).map(place => place.split(":manga:")[0]!),
+        title.sourceId ?? ""
+    ])) {
         const named = isDetectedSourceId(sourceId) ? sourceId.slice(DETECTED_SOURCE_PREFIX.length) : sourceId
         if (named.includes(".")) hosts.push(named)
         const profile = (await db.archProfiles.get(sourceId))?.profile as { domains?: unknown } | undefined

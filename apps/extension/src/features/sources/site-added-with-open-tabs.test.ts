@@ -990,7 +990,8 @@ describe("a title removed while a chapter of it stays open", () => {
 })
 
 // The rule for every visit: what the reader takes out of the library stays out for as long as the tab stays on the
-// page, whatever the page or the browser does with it, and a chapter opened after that adds the title again.
+// page, whatever the page or the browser does with it, and a chapter opened after that adds the title again. One that
+// was merged is read on in the title it is part of now.
 describe("a title that left the library while its chapter is on screen", () => {
     const ELSEWHERE = "elsewhere.example:manga:another-name"
     const DETECTED = `detected:${HOST}:manga:other-title`
@@ -1079,6 +1080,8 @@ describe("a title that left the library while its chapter is on screen", () => {
             await Promise.all([replaceTab(THIRD_TAB, SECOND_TAB), handleTabUpdated(THIRD_TAB, { url }, { url })])
         }
     }
+    const MERGED = "was merged into another title"
+    const readFurther = async () => (await db.manga.get(ELSEWHERE))?.lastReadChapterNumber
     const pairs = (speaks: string[]) =>
         Object.keys(LEAVES).flatMap(how => speaks.map(what => ({ how, what, leave: LEAVES[how]! })))
 
@@ -1101,7 +1104,8 @@ describe("a title that left the library while its chapter is on screen", () => {
 
         await openIn(THIRD_TAB, NEXT_URL)
         await settle()
-        expect(await siteTitles()).toEqual([SECOND_TITLE])
+        expect(await siteTitles()).toEqual(at.how === MERGED ? [] : [SECOND_TITLE])
+        if (at.how === MERGED) expect(await readFurther()).toBe(10)
     })
 
     it.each(
@@ -1122,7 +1126,9 @@ describe("a title that left the library while its chapter is on screen", () => {
         const kept = await db.manga.toCollection().primaryKeys()
         await SPEAKS[at.what]!()
         for (const report of [{}, { markRead: true }]) {
-            expect(await panelReport(report)).toMatchObject({ supported: true, tracked: false, reason: "not-kept" })
+            const answer =
+                at.how === MERGED ? { tracked: true, mangaId: ELSEWHERE } : { tracked: false, reason: "not-kept" }
+            expect(await panelReport(report)).toMatchObject({ supported: true, ...answer })
         }
         await settle()
         expect(await db.manga.toCollection().primaryKeys()).toEqual(kept)
@@ -1130,7 +1136,8 @@ describe("a title that left the library while its chapter is on screen", () => {
         const type = "work:track-detected" as const
         await openIn(SECOND_TAB, NEXT_URL)
         await readerHandlers[type]!({ type, url: NEXT_URL }, fromPage(SECOND_TAB, NEXT_URL))
-        expect(await siteTitles()).toEqual([DETECTED])
+        expect(await siteTitles()).toEqual(at.how === MERGED ? [] : [DETECTED])
+        if (at.how === MERGED) expect(await readFurther()).toBe(10)
     })
 
     describe("on a site whose addresses name the chapter and not the series", () => {

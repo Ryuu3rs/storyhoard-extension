@@ -17,7 +17,7 @@ import {
 } from "./title-fields"
 import { MAX_GAP } from "../chapter-urls"
 import { hasNoSite } from "../work-identity"
-import { joinedFormerIds } from "./former-ids"
+import { joinedFormerIds, withFormerId } from "./former-ids"
 
 type Fields = Record<string, unknown>
 
@@ -726,6 +726,16 @@ async function writeTitle(mangaId: string, patch: TitlePatch): Promise<void> {
 
 // The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy.
 const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({ ...patch, updatedAt: at })
+
+// The site gave the series the title was read at another id, `place`, after the title had left.
+export async function addFormerId(mangaId: string, place: string): Promise<void> {
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const title = await db.manga.get(mangaId)
+            if (title) await db.manga.update(mangaId, { formerIds: withFormerId(title, place) })
+        })
+    )
+}
 
 // The reader gave the title something its own fields do not hold.
 export async function markTouched(mangaId: string): Promise<void> {
