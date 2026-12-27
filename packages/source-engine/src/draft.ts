@@ -603,7 +603,12 @@ export function nameOfPiece(name: string, mangaUrl = ""): string {
     const piece = folders.at(-1) ?? ""
     const number = /\d+$/.exec(piece)?.[0]
     if (!number || !(isPieceOfSeries(piece) || endsInVolume(folders))) return name
-    if (new RegExp(`(?<!\\d)0*${Number(number)}(?!\\d)`).test(name)) return name
+    if (new RegExp(`\\b(?:s(?:eason)?|p(?:ar)?t|v(?:ol(?:ume)?)?)[-_. ]*0*${Number(number)}(?!\\d)`, "i").test(name))
+        return name
+    // A number of the series itself, as in "7 Seeds", does not say which one it is.
+    const series = folders.slice(0, -1).findLast(folder => !isBehindSeries(folder)) ?? ""
+    const timesIn = (text: string) => text.split(new RegExp(`(?<!\\d)0*${Number(number)}(?!\\d)`)).length - 1
+    if (timesIn(name) > (/[a-z]/i.test(series) ? timesIn(series) : 0)) return name
     return `${name} ${seriesNameFromSlug(piece === number ? `volume-${piece}` : piece)}`
 }
 

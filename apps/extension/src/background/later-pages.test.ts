@@ -51,9 +51,8 @@ const PAGES = 40
 
 let form: Form
 const idOf = (series: string) => (form.piece ? `${series}-${form.piece}` : series)
-// What a season is called is not told here.
 const nameOf = (series: string) => {
-    if (form.piece?.startsWith("season")) return expect.any(String)
+    if (form.piece?.startsWith("season")) return `${series} Season 2`
     return form.piece ? `${series} Volume 2` : series
 }
 let out = 88

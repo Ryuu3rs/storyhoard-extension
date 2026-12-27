@@ -3,6 +3,7 @@ import {
     hasTitlePadding,
     hintedSeriesTitle,
     isBehindSeries,
+    isSeasonOfSeries,
     nameOfPiece,
     seriesSlugKey,
     stripSlugHash,
@@ -629,6 +630,8 @@ export function isPlaceholderTitle(title: string, sourceMangaId: string): boolea
     if (own === slug || own === loose(stripSlugHash(decodedSlug(sourceMangaId)))) return true
     // Releases up to 0.35.3 named a series after the volume or language behind it: "Volume 4", "En".
     if (isBehindSeries(own.replaceAll(" ", "-"))) return true
+    // And a season or part after its own folder, which its address has the series in front of by now: "Season 2".
+    if (isSeasonOfSeries(own.replaceAll(" ", "-")) && slug.endsWith(` ${own}`)) return true
     // Older Webtoons rows were named from the title_no key: "Title No:5656".
     const squash = (value: string): string => value.toLocaleLowerCase("en").replace(/[^\p{L}\p{N}]+/gu, "")
     return squash(title) === `titleno${squash(sourceMangaId)}`
