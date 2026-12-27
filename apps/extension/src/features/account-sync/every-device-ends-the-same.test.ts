@@ -2819,6 +2819,36 @@ describe("an account that begins to date every value, or stops", () => {
         }
     )
 
+    it.each([1, 2] as const)(
+        "keeps a note not sent yet when the import that joined it is undone (rules %i)",
+        async rules => {
+            const [a, b] = await pairOf(title("t", { notes: "old" }), title("y"))
+            account.rules = rules
+            await syncTimes(1, a, b)
+            const file = await fileWith(a, title("t", { notes: "in the file" }))
+            await note(b, "t", "from B")
+            await sync(b)
+            await note(a, "t", "from A")
+            await importFile(a, file)
+            await goBack(a, "pre-import")
+            await syncTimes(2, a, b)
+            expect(everywhere("t", "notes", a, b)).toEqual(["from A", "from A", "from A"])
+        }
+    )
+
+    it("lets a note from another device stand over the older one that a restore point puts back", async () => {
+        const [a, b] = await pairOf(title("t", { notes: "old" }), title("y"))
+        account.rules = 2
+        await note(a, "t", "from A")
+        await syncTimes(1, a, b)
+        const file = await fileWith(a, title("t", { notes: "in the file" }))
+        await note(b, "t", "from B")
+        await importFile(a, file)
+        await goBack(a, "pre-import")
+        await syncTimes(2, b, a)
+        expect(everywhere("t", "notes", a, b)).toEqual(["from B", "from B", "from B"])
+    })
+
     // What was done while the account still went by the title goes out with the time it was done at.
     it.each(["A", "B"])("counts what was done before by when it was done, %s first", async first => {
         const [a, b] = await pairOf(title("t", { rating: 1, notes: "old" }), title("y"))

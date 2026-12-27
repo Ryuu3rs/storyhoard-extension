@@ -117,6 +117,25 @@ export function timesTakenOff(row: LibraryManga): TakenOff | undefined {
     return Object.keys(off).length > 0 ? off : undefined
 }
 
+// The times of a title that a restore point made at `since` puts back over `was`. A value that is another one now, but was
+// not given since the point, got that from the import that is undone: the one put back is what the last act gave. Not one
+// that came from the account since, as it last showed: that is later than what is put back.
+export function timesPutBack(
+    row: LibraryManga,
+    was: LibraryManga,
+    since: number,
+    shown: { readonly at?: { readonly [key in ActKey]?: number } } | undefined
+): ActTimes | undefined {
+    const times: { [key in ActKey]?: number } = { ...standingTimes(row, [was]) }
+    for (const key of TAKEN_OFF) {
+        const last = was.actedAt?.[key]
+        if (last === undefined || last > since || isSame(key, row, was)) continue
+        if (shown?.at?.[key] === last && isSame(key, shown, was)) continue
+        times[key] = isEmptyAct(key, row) ? (was.takenOff?.[key] ?? last) : last
+    }
+    return Object.keys(times).length > 0 ? times : undefined
+}
+
 // What the copy of a title in a file gives the one that is `here`. A value taken off here since the file was made stays
 // off, also when nothing tells when that was (`madeAt`). The acts whose values were taken off before that are `back`.
 export function givenByFile(

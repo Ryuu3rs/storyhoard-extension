@@ -43,7 +43,7 @@ import {
     readRecord
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS, hasReaderValues, isAsImported, markImported, touchedMark } from "./title-fields"
-import { type ValueAct, givenByFile, standingTimes, timesTakenOff, withTimes } from "./act-times"
+import { type ValueAct, givenByFile, standingTimes, timesPutBack, timesTakenOff, withTimes } from "./act-times"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
 import { CHAPTER_STORES, CHAPTER_TABLES, foldRowsOnto, replaceList, rowsOfTitle, ownSeriesId } from "./chapters"
@@ -881,6 +881,11 @@ export async function importDatabase(
         }
         const existing = await db.manga.bulkGet(ids)
         const links = await db.sourceLinks.bulkGet(ids)
+        const shown = new Map(
+            (before ? await db.syncShadow.bulkGet(ids) : []).flatMap(shadow =>
+                shadow ? [[shadow.clientId, shadow] as const] : []
+            )
+        )
         const isFollowedElsewhere = await followedElsewhere(account, held, inFile, undone)
         const now = Date.now()
         const changed =
@@ -904,15 +909,18 @@ export async function importDatabase(
             const was = held.get(row.id)
             if (!was) return marked
             const takenOff = timesTakenOff(was)
+            const times = before
+                ? timesPutBack(marked, was, before.since, shown.get(row.id))
+                : standingTimes(marked, copy ? [was, copy] : [was])
             const timed = {
-                ...withTimes(marked, standingTimes(marked, copy ? [was, copy] : [was])),
+                ...withTimes(marked, times),
                 ...(takenOff ? { takenOff } : {})
             }
             if (back.length === 0) return timed
-            const times = Object.fromEntries(back.map(key => [key, madeAt!]))
+            const givenBack = Object.fromEntries(back.map(key => [key, madeAt!]))
             return {
                 ...timed,
-                actedAt: { ...timed.actedAt, ...times },
+                actedAt: { ...timed.actedAt, ...givenBack },
                 updatedAt: Math.max(timed.updatedAt, madeAt!)
             }
         }
