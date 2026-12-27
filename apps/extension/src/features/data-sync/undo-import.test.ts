@@ -405,6 +405,54 @@ describe("undoing an import", () => {
         expect(await ids()).toEqual(["before"])
     })
 
+    // A source files its chapters under its own id of the series, which need not be that of the title moved there.
+    describe("the chapters of a title that stays, filed under the id of the series it was moved to", () => {
+        const SERIES = "reader-two:manga:moved"
+        const onSeries = { sourceId: "reader-two", sourceMangaId: "moved", mangaUrl: `${HOST}/series/moved` }
+        const seriesChapter = (sortKey: number): ChapterRecord => ({
+            ...chapter(SERIES),
+            id: `${SERIES}:${sortKey}`,
+            sourceId: "reader-two",
+            sortKey
+        })
+        const readThere = async (mangaId: string, sortKey: number) => {
+            const mark = { pageIndex: 0, pageCount: 1, completed: true, updatedAt: Date.now() + 5 }
+            await saveProgress({ chapterId: seriesChapter(sortKey).id, mangaId, ...mark })
+        }
+        const readNumbers = async () => {
+            const events = (await libraryHandlers["history:list"]!({ type: "history:list" }, ctx)) as {
+                mangaId: string
+                type: string
+                chapterNumber: number | null
+            }[]
+            return events.flatMap(event => (event.type === "completed" ? [[event.mangaId, event.chapterNumber]] : []))
+        }
+
+        it("stay, as version 0.35.3 left them", async () => {
+            const point = await importTitles(title("added"))
+            await db.manga.put(title("moved", onSeries))
+            await db.chapters.bulkPut([1, 2, 3].map(seriesChapter))
+            await readThere("moved", 2)
+            await undo(point)
+            expect(await ids()).toEqual(["before", "moved"])
+            expect(await readNumbers()).toEqual([["moved", 2]])
+            expect((await db.chapters.toArray()).map(row => [row.mangaId, row.sortKey])).toEqual(
+                [1, 2, 3].map(n => ["moved", n])
+            )
+        })
+
+        it("stay when the import added the title of that series, which goes", async () => {
+            const chapters = [1, 2, 3].map(seriesChapter)
+            const point = await importWith({ chapters }, title(SERIES, onSeries))
+            await db.manga.put(title("moved", onSeries))
+            await readThere("moved", 2)
+            await undo(point)
+            expect(await ids()).toEqual(["before", "moved"])
+            expect(await readNumbers()).toEqual([["moved", 2]])
+            expect(new Set((await db.chapters.toArray()).map(row => row.mangaId))).toEqual(new Set(["moved"]))
+        })
+    })
+
     it("leaves no mark in a file made of the library", async () => {
         await importTitles(title("added"))
         expect((await db.manga.get("added"))!.imported).toBeDefined()

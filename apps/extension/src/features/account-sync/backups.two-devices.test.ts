@@ -49,17 +49,15 @@ const manga = (n: number): LibraryManga => ({
 
 type Kept = { id: number; createdAt: number; reason: LibraryBackup["reason"] }
 
-// The rule itself, worked out from whole rows: newest first, so many automatic ones and so many others.
-function newestFirst(rows: Kept[]): Kept[] {
-    return [...rows].sort((a, b) => b.createdAt - a.createdAt || b.id - a.id)
-}
+// The rule itself, worked out from whole rows: the last made ones stay and come first, whatever the clock said, so many
+// automatic ones and so many others.
 function kept(rows: Kept[]): Kept[] {
-    const sorted = newestFirst(rows)
+    const lastMadeFirst = [...rows].sort((a, b) => b.id - a.id)
     const stale = new Set([
-        ...sorted.filter(b => b.reason === "auto").slice(AUTO_MAX),
-        ...sorted.filter(b => b.reason !== "auto").slice(SAFETY_MAX)
+        ...lastMadeFirst.filter(b => b.reason === "auto").slice(AUTO_MAX),
+        ...lastMadeFirst.filter(b => b.reason !== "auto").slice(SAFETY_MAX)
     ])
-    return sorted.filter(b => !stale.has(b))
+    return lastMadeFirst.filter(b => !stale.has(b))
 }
 const storedBackups = async (): Promise<Kept[]> =>
     (await db.backups.toArray()).map(({ id, createdAt, reason }) => ({ id: id!, createdAt, reason }))
@@ -92,6 +90,7 @@ describe("backups on two devices that share titles", () => {
             const back = async (reason: LibraryBackup["reason"]) => {
                 const before = await storedBackups()
                 const id = await createBackup(reason)
+                expect(await db.backups.get(id)).toBeDefined()
                 expect(await listBackups()).toEqual(kept([...before, { id, createdAt: Date.now(), reason }]))
             }
             for (let step = 0; step < 40; step++) {
@@ -130,7 +129,7 @@ describe("backups on two devices that share titles", () => {
                 } else {
                     await db.manga.update("s:manga:2", { notes: `edit ${step}`, updatedAt: Date.now() })
                 }
-                expect(await listBackups()).toEqual(newestFirst(await storedBackups()))
+                expect(await listBackups()).toEqual((await storedBackups()).sort((a, b) => b.id - a.id))
                 for (const name of TABLES) mine[name] = await db.table(name).toArray()
             }
             expect(restored).toBeGreaterThan(0)

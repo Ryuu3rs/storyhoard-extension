@@ -23,9 +23,10 @@ import {
     relinkMangaWithChapter,
     saveLinkedChapters,
     saveResolvedChapter,
-    startListReading
+    startListReading,
+    titleOnSite
 } from "../../core/repositories/chapters"
-import { humanizeSlug } from "../../core/chapter-urls"
+import { humanizeSlug, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { clearHistory } from "../../core/repositories/history"
@@ -33,6 +34,7 @@ import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/re
 import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
+    chaptersOfOwnSite,
     fetchChapterHtmlViaTab,
     findSource,
     isProfileSource,
@@ -92,7 +94,6 @@ import {
     changeCategories,
     dropPlaceholderChapter,
     isOnAnotherSite,
-    isTakenBack,
     moveToManualSource,
     relinkTitle,
     setCategories,
@@ -671,16 +672,6 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
     return false
 }
 
-// A title's chapters on the site it is on. One read elsewhere, before a change of source or on the old site since,
-// only counts when its own site has none. One above a latest that was taken back never does.
-function chaptersOfOwnSite(manga: LibraryManga, stored: ChapterRecord[]): ChapterRecord[] {
-    const chapters = stored.filter(row => !isTakenBack(manga, row))
-    const own = chapters.filter(
-        ({ sourceId, url }) => !isOnAnotherSite(manga, { sourceId, url, isSource: isReadSource })
-    )
-    return own.length > 0 ? own : chapters
-}
-
 const QUICK_ADD_READ_CHAPTER = "quick-add:read"
 
 // The title a change is for. The page that asks shows the change as made, so one that is gone is an error.
@@ -756,11 +747,10 @@ export async function switchSource(
         request.sourceId === "mangahub" &&
         existing.sourceId !== "mangahub" &&
         existing.lastReadChapterNumber !== undefined
-    // The old lastReadChapterId points at a chapter row that switchMangaSource is
-    // about to delete. Re-point it at the equivalent chapter in the new mirror by
-    // the source-independent read number, so a caught-up title stays caught up
-    // instead of resetting to unread. Skipped when the numbering may not be
-    // comparable across the two mirrors (mangahub).
+    // The old lastReadChapterId points at a chapter of the site the title leaves. Re-point
+    // it at the equivalent chapter in the new mirror by the source-independent read number,
+    // so a caught-up title stays caught up instead of resetting to unread. Skipped when the
+    // numbering may not be comparable across the two mirrors (mangahub).
     const remappedReadChapterId = numberingMayMismatch
         ? undefined
         : matchReadChapterId(chapters, existing.lastReadChapterNumber)
@@ -773,18 +763,17 @@ export async function switchSource(
         !remappedReadChapterId && existing.lastReadChapterNumber === undefined && existing.lastReadChapterId
             ? matchReadChapterByUrl(chapters, (await db.chapters.get(existing.lastReadChapterId))?.url)
             : undefined
-    // The old lastReadChapterId points at a row switchMangaSource is about to delete.
-    // When we couldn't remap OR recover it onto the new mirror (e.g. the new mirror's
-    // lowest chapter is above the read position, or a mangahub switch skips the remap),
-    // leaving it in place would dangle the id at a deleted row and break chapter:resume.
-    // Explicitly clear it so it never points at a dead row - lastReadChapterNumber (the
-    // source-independent read position) is deliberately left untouched.
+    // When we couldn't remap OR recover the old lastReadChapterId onto the new mirror (e.g.
+    // the new mirror's lowest chapter is above the read position, or a mangahub switch skips
+    // the remap), clear it so it never points at a chapter of the former site -
+    // lastReadChapterNumber (the source-independent read position) is deliberately left
+    // untouched.
     const clearDanglingReadId =
         existing.lastReadChapterId !== undefined && !remappedReadChapterId && !recoveredReadChapter
     // Old mirror's chapters are stale by definition after switching source -
-    // switchMangaSource drops them (any row whose sourceId isn't the new one)
-    // before writing the new mirror's, so chapter:siblings never interleaves
-    // dead and live URLs in prev/next.
+    // switchMangaSource drops them (any row whose sourceId isn't the new one). Only
+    // those that were read and that the new mirror lacks stay, for their numbers in
+    // Activity; prev/next and the chapter lists leave them out (see chaptersOfOwnSite).
     const switched = await switchMangaSource({
         mangaId: request.mangaId,
         sourceId: request.sourceId,
@@ -929,12 +918,20 @@ export const libraryHandlers: HandlerMap = {
 
     // Add a series to the library in an UNREAD state from a search result's series-level
     // info. Works for every source (unlike page:capture, which needs a capturable CHAPTER
-    // URL a search result doesn't carry). Deduped by the stable source-scoped id; a title
-    // already present is a no-op that reports added:false rather than a duplicate.
+    // URL a search result doesn't carry). A series the library follows already, also under the id
+    // of the site the title was on before, is a no-op that reports added:false rather than a duplicate.
     "library:add": async request => {
-        const mangaId = `${request.sourceId}:manga:${request.sourceMangaId}`
-        if (await db.manga.get(mangaId)) return { added: false, mangaId }
+        const { sourceId, sourceMangaId, mangaUrl } = request
+        const source = sourceRegistry.get(sourceId)
+        const held = await titleOnSite({
+            sourceId,
+            url: mangaUrl,
+            mangaInfo: { sourceMangaId, mangaUrl },
+            ...(source ? { matchers: seriesMatchers(source) } : {})
+        })
+        if (held) return { added: false, mangaId: held.id }
 
+        const mangaId = `${sourceId}:manga:${sourceMangaId}`
         const now = Date.now()
         const manga: MangaRecord = {
             id: mangaId,

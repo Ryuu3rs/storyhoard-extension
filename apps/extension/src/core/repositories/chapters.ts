@@ -10,7 +10,7 @@ import {
     pathToChapter,
     sanitizePageText
 } from "@amr/source-sdk"
-import { trackTitles, db, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
+import { trackTitles, db, type HistoryEvent, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { rekeyManga } from "./library"
 import {
     captureTitle,
@@ -49,20 +49,15 @@ import {
 import { DETECTED_SOURCE_PREFIX } from "../config"
 import { chapterNumberInAddress, chapterTextInPath, misreadFrom, realHalfOf } from "../chapter-number"
 import { saveProgress } from "./progress"
+import { atNewAddress, linkAfterVisit } from "./title-site"
 import { recordFirstTitleAdded } from "./analytics"
 
 const chaptersOf = (mangaId: string) => db.chapters.where("mangaId").equals(mangaId).toArray()
 
-// A title and all that hangs on its chapters: what a transaction needs in which a chapter's row can move.
-export const CHAPTER_TABLES = [
-    db.manga,
-    db.chapters,
-    db.progress,
-    db.historyEvents,
-    db.downloads,
-    db.pageBookmarks
-] as const
-const CHAPTER_STORES = ["chapters", "progress", "historyEvents", "downloads", "pageBookmarks"] as const
+// A title and all that hangs on its chapters: what a transaction needs in which a chapter's row can move. By name, as
+// the database loads this file before its tables are there (it takes a restore point when it is upgraded).
+export const CHAPTER_STORES = ["chapters", "progress", "historyEvents", "downloads", "pageBookmarks"] as const
+export const CHAPTER_TABLES = ["manga", ...CHAPTER_STORES] as const
 
 // Re-points one fallback-created "loser" manga's read progress/history onto the
 // canonical chapter list, per CHAPTER rather than blindly re-pointing everything to a
@@ -219,7 +214,7 @@ export async function fixupDanglingChapterIds(
 // opening chapter 12 never opens the other page.
 async function withPlainAddress(visited: ChapterRecord): Promise<ChapterRecord> {
     const stored = await db.chapters.get(visited.id)
-    return stored && isPlainerAddress(stored.url, visited.url, visited.sortKey)
+    return stored?.sourceId === visited.sourceId && isPlainerAddress(stored.url, visited.url, visited.sortKey)
         ? { ...visited, url: stored.url }
         : visited
 }
@@ -320,7 +315,7 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const moves = new Map(rowsRenumberedTo(chapter, stored).map(row => [row.id, chapter]))
                 const title = held && { ...held, ...followLatest(held, moves, stored) }
                 await db.manga.put(captureTitle(title, { ...input, chapter }, stored))
-                await db.sourceLinks.put(input.sourceLink)
+                await db.sourceLinks.put(linkAfterVisit(await db.sourceLinks.get(mangaId), input.sourceLink))
                 await db.chapters.bulkPut(
                     input.chapters ? underTheirHalves(input.chapters, stored) : [await withPlainAddress(chapter)]
                 )
@@ -546,7 +541,8 @@ export async function saveLinkedChapters(
 // who follows it in their own language: the stored chapters in that language stand in, which also brings back down
 // a count other languages already raised. A title never seen in the language keeps the fallback, so one followed
 // only in another language still updates. A site the reader set up lists one language, so chapters left from another
-// source say nothing about its list.
+// source say nothing about its list. Neither do the few that Change source leaves, all of them used (see replaceList):
+// chapters of another source only stand in where they are a whole list, that of a title this one was merged with.
 export async function chaptersForUpdateCheck(
     mangaId: string,
     chapters: ChapterRecord[],
@@ -556,12 +552,51 @@ export async function chaptersForUpdateCheck(
     if (!language) return chapters
     const matched = chapters.filter(c => !c.language || c.language === language)
     if (matched.length > 0) return matched
-    const stored = await db.chapters
-        .where("mangaId")
-        .equals(mangaId)
-        .filter(c => c.language === language && (!oneLanguageSite || c.sourceId === chapters[0]?.sourceId))
-        .toArray()
-    return stored.length > 0 ? stored : chapters
+    const stored = (await chaptersOf(mangaId)).filter(c => c.language === language)
+    const own = stored.filter(c => c.sourceId === chapters[0]?.sourceId)
+    const isWholeList = async () => {
+        const { latestChapterId, lastReadChapterNumber = -1 } = (await db.manga.get(mangaId)) ?? {}
+        if (stored.some(c => c.id === latestChapterId)) return true
+        const marked = await markedChapters(mangaId)
+        const ahead = stored.filter(c => c.sortKey > lastReadChapterNumber && !marked.has(c.id))
+        return (await db.progress.bulkGet(ahead.map(c => c.id))).includes(undefined)
+    }
+    const standIn = !oneLanguageSite && own.length < stored.length && (await isWholeList()) ? stored : own
+    return standIn.length > 0 ? standIn : chapters
+}
+
+// The list of a site as the rows of a title that is on it. Some sources file a chapter under their own id of the series,
+// which is not that of a title that was moved there. When the library has the title with that id too, the chapters stay
+// with it: a chapter is one row, and a visit there is read under that title.
+export async function filedUnder(mangaId: string, listed: readonly ChapterRecord[]): Promise<ChapterRecord[]> {
+    const own = listed[0]?.mangaId
+    if (own !== undefined && own !== mangaId && (await db.manga.get(own))) return [...listed]
+    return listed.map(chapter => ({ ...chapter, mangaId }))
+}
+
+// The id a source files the chapters of the series under that a title is on.
+export const ownSeriesId = (title: LibraryManga): string => `${title.sourceId}:manga:${title.sourceMangaId}`
+
+// The rows of a title, also those that up to version 0.35.3 stayed under the source's own id of the series.
+export async function rowsOfTitle(title: LibraryManga): Promise<ChapterRecord[]> {
+    const own = ownSeriesId(title)
+    const rows = await chaptersOf(title.id)
+    return own === title.id || (await db.manga.get(own)) ? rows : [...rows, ...(await chaptersOf(own))]
+}
+
+// Of the titles these marks and readings are of, the ones in the library besides this one. Two titles can be on one
+// series and so on one row for each chapter; what the other one read there stays its own.
+async function otherTitles(mangaId: string, read: readonly { mangaId: string }[]): Promise<Set<string>> {
+    const ids = new Set(read.map(row => row.mangaId))
+    ids.delete(mangaId)
+    return new Set((await db.manga.bulkGet([...ids])).flatMap(title => title?.id ?? []))
+}
+
+// Which of these chapters are in the library as rows of another title: this one leaves them there.
+async function rowsOfOthers(mangaId: string, ids: readonly string[]): Promise<Set<string>> {
+    const rows = (await db.chapters.bulkGet([...ids])).flatMap(row => row ?? [])
+    const others = await otherTitles(mangaId, rows)
+    return new Set(rows.filter(row => others.has(row.mangaId)).map(row => row.id))
 }
 
 // MangaHub stale-chapter repair - like applyUpdateCheckResult but gated on the
@@ -759,32 +794,121 @@ async function moveReadRows(title: ReadTitle, moves: ReadonlyMap<ChapterRecord, 
     )
 }
 
-// Linking a title to another site by hand leaves the rows of its old one. Each moves onto the listed row of the same
-// number with its progress and history. One the list lacks goes, as with Change source, unless it was read. Must run
+// The chapters of a title with a page the reader bookmarked or a saved copy.
+async function markedChapters(mangaId: string): Promise<Set<string>> {
+    const marks = await db.pageBookmarks.where("mangaId").equals(mangaId).toArray()
+    const saved = await db.downloads.where("mangaId").equals(mangaId).primaryKeys()
+    return new Set([...marks.map(mark => mark.chapterId), ...saved])
+}
+
+// Rows of a title that do not belong to its list (`listed`): each moves onto the listed row of the same number, in its
+// language if the site has it in several, with its progress and history, and one the list lacks goes unless it was read
+// or holds a bookmark or a saved copy.
+// A listed row that another title of the library has read is not one to move onto: a chapter holds one title's progress.
+// `isRead` says which count as read without progress or history of their own. Returns the rows that stay. Must run
+// inside a transaction over CHAPTER_TABLES.
+export async function foldRowsOnto(
+    title: LibraryManga,
+    old: readonly ChapterRecord[],
+    listed: readonly ChapterRecord[],
+    isRead: (row: ChapterRecord) => boolean = () => false
+): Promise<ChapterRecord[]> {
+    if (old.length === 0) return []
+    const marks = (await db.progress.bulkGet(listed.map(c => c.id))).flatMap(mark => mark ?? [])
+    const others = await otherTitles(title.id, marks)
+    const taken = new Set(marks.filter(mark => others.has(mark.mangaId)).map(mark => mark.chapterId))
+    const numbered = listed.filter(c => isNumberedChapter(c.sortKey) && !taken.has(c.id))
+    const listedByNumber = new Map(numbered.map(c => [c.sortKey, c]))
+    const inLanguage = new Map(numbered.map(c => [`${c.sortKey} ${c.language}`, c]))
+    const moves = new Map<string, ChapterRecord>()
+    const unlisted: ChapterRecord[] = []
+    for (const row of old) {
+        const target = inLanguage.get(`${row.sortKey} ${row.language}`) ?? listedByNumber.get(row.sortKey)
+        if (target === undefined) unlisted.push(row)
+        else moves.set(row.id, target)
+    }
+    const progress = await db.progress.bulkGet(unlisted.map(row => row.id))
+    const used = await markedChapters(title.id)
+    const events = await db.historyEvents.where("mangaId").equals(title.id).toArray()
+    for (const row of [...progress, ...events]) if (row) used.add(row.chapterId)
+    const theirs = await rowsOfOthers(
+        title.id,
+        unlisted.map(row => row.id)
+    )
+    const [stay, go] = [[], []] as [ChapterRecord[], ChapterRecord[]]
+    for (const row of unlisted) if (!theirs.has(row.id)) (used.has(row.id) || isRead(row) ? stay : go).push(row)
+    await trackTitles(
+        [title.id],
+        async () => {
+            await db.chapters.bulkDelete(go.map(row => row.id))
+            await db.historyEvents.bulkDelete(readingsHeldTwice(events, moves, [...old, ...listed]))
+            await moveChapterRows(title.id, moves)
+        },
+        CHAPTER_STORES
+    )
+    return stay
+}
+
+// The readings to drop when rows move onto others (`moves`). Up to version 0.35.3 a reading was known by its chapter
+// alone, so a library took it once more from a copy that names the chapter of the site the title had moved to. Readings
+// of one moment that end up at one chapter are the same one, but only across sites: two chapters of one site were two.
+function readingsHeldTwice(
+    events: readonly HistoryEvent[],
+    moves: ReadonlyMap<string, ChapterRecord>,
+    rows: readonly ChapterRecord[]
+): number[] {
+    const siteOf = new Map(rows.map(row => [row.id, row.sourceId]))
+    const counts = new Map<string, number>()
+    return events.flatMap(({ id, chapterId, type, occurredAt }) => {
+        const reading = `${type}|${occurredAt}|${moves.get(chapterId)?.id ?? chapterId}`
+        const onSite = `${siteOf.get(chapterId)}|${reading}`
+        const count = (counts.get(onSite) ?? 0) + 1
+        counts.set(onSite, count)
+        if (count <= (counts.get(reading) ?? 0)) return id!
+        counts.set(reading, count)
+        return []
+    })
+}
+
+// Puts a site's list in the place of `old`, rows of the title that go because its site changes. What was read of them
+// goes to the chapter of the same number, so it still says which chapter it was, there and after a change back. One the
+// new list lacks stays: without its row nothing would say its number to the next list. Must run inside a transaction
+// over CHAPTER_TABLES.
+export async function replaceList(
+    title: LibraryManga,
+    old: readonly ChapterRecord[],
+    listed: readonly ChapterRecord[]
+): Promise<void> {
+    const rows = await filedUnder(title.id, listed)
+    const ids = new Set(rows.map(row => row.id))
+    const gone = old.filter(row => !ids.has(row.id))
+    await trackTitles(
+        [title.id],
+        async () => {
+            await db.chapters.bulkPut(rows)
+            await foldRowsOnto(
+                title,
+                gone,
+                rows.filter(row => row.mangaId === title.id)
+            )
+        },
+        ["chapters"]
+    )
+}
+
+// Linking a title to another site by hand leaves the rows of its old one. They go as with Change source. Must run
 // inside a transaction over CHAPTER_TABLES.
 async function dropOldSiteRows(
     title: LibraryManga,
     stored: readonly ChapterRecord[],
     listed: readonly ChapterRecord[]
 ): Promise<void> {
-    const old = stored.filter(row => isOnAnotherSite(title, row))
-    if (old.length === 0) return
-    const listedByNumber = new Map(listed.filter(c => isNumberedChapter(c.sortKey)).map(c => [c.sortKey, c]))
-    const moves = new Map<string, ChapterRecord>()
-    const unread: string[] = []
-    for (const { id, sortKey } of old) {
-        const target = listedByNumber.get(sortKey)
-        if (target !== undefined) moves.set(id, target)
-        else if (
-            id !== title.lastReadChapterId &&
-            sortKey > (title.lastReadChapterNumber ?? -1) &&
-            !(await db.progress.get(id)) &&
-            !(await db.historyEvents.where("chapterId").equals(id).count())
-        )
-            unread.push(id)
-    }
-    await db.chapters.bulkDelete(unread)
-    await trackTitles([title.id], () => moveChapterRows(title.id, moves), CHAPTER_STORES)
+    await foldRowsOnto(
+        title,
+        stored.filter(row => isOnAnotherSite(title, row)),
+        listed,
+        row => row.id === title.lastReadChapterId || row.sortKey <= (title.lastReadChapterNumber ?? -1)
+    )
 }
 
 // The listed chapters a title holds already: parts of one it has under the whole number, and one that was opened at an
@@ -1053,20 +1177,42 @@ function isOtherPart({ url: own, sortKey }: ChapterRecord, url: string): boolean
 
 // Move each chapter row's progress, history, bookmarked pages, download, the title's read pointer and its latest (see
 // followLatest) onto another row, then delete the old one. Moves can chain (A to B while B moves to C), so all that is
-// keyed by a moving row is read before anything changes, and a row that another move lands on is kept. Must run inside a
-// transaction over CHAPTER_TABLES.
+// keyed by a moving row is read before anything changes, and a row that another move lands on is kept. What another title
+// of the library has on a row stays its own (see otherTitles): the row stays then, and none moves onto a chapter that
+// holds its read mark. Must run inside a transaction over CHAPTER_TABLES.
 async function moveChapterRows(
     mangaId: string,
-    moves: ReadonlyMap<string, Pick<ChapterRecord, "id" | "url" | "sortKey">>
+    wanted: ReadonlyMap<string, Pick<ChapterRecord, "id" | "url" | "sortKey">>
 ): Promise<void> {
-    if (moves.size === 0) return
-    const [fromIds, targets] = [[...moves.keys()], new Set([...moves.values()].map(row => row.id))]
-    const [title, held] = [await db.manga.get(mangaId), await chaptersOf(mangaId)]
+    if (wanted.size === 0) return
     const progressOf = async (ids: string[]) =>
         new Map((await db.progress.bulkGet(ids)).flatMap(row => (row ? [[row.chapterId, row]] : [])))
+    const there = await progressOf([...new Set([...wanted.values()].map(row => row.id))])
+    const theirs = await otherTitles(mangaId, [...there.values()])
+    const moves = new Map([...wanted].filter(([, { id }]) => !theirs.has(there.get(id)?.mangaId ?? mangaId)))
+    const [fromIds, targets] = [[...moves.keys()], new Set([...moves.values()].map(row => row.id))]
+    const [title, held] = [await db.manga.get(mangaId), await chaptersOf(mangaId)]
     const carried = await progressOf(fromIds)
-    await db.progress.bulkDelete(fromIds)
-    await db.chapters.bulkDelete(fromIds.filter(id => !targets.has(id)))
+    const events = await db.historyEvents
+        .where("chapterId")
+        .anyOf([...fromIds, ...targets])
+        .sortBy("occurredAt")
+    const marks = await db.pageBookmarks.where("chapterId").anyOf(fromIds).toArray()
+    const saved = await db.downloads.where("chapterId").anyOf(fromIds).toArray()
+    const onRows = [...carried.values(), ...events.filter(event => moves.has(event.chapterId)), ...marks, ...saved]
+    const others = await otherTitles(mangaId, [...onRows, ...events])
+    const isOwn = (row: { mangaId: string }) => !others.has(row.mangaId)
+    for (const [id, mark] of carried) if (!isOwn(mark)) carried.delete(id)
+    await db.progress.bulkDelete([...carried.keys()])
+    const kept = await rowsOfOthers(mangaId, fromIds)
+    // A chapter that another title has read goes to that one.
+    for (const row of onRows) {
+        const { chapterId: id, mangaId } = row
+        if (isOwn(row) || kept.has(id)) continue
+        await trackKeys("chapters", [id], () => db.chapters.update(id, { mangaId }))
+        kept.add(id)
+    }
+    await db.chapters.bulkDelete(fromIds.filter(id => !targets.has(id) && !kept.has(id)))
     const landed = await progressOf(carried.size > 0 ? [...targets] : [])
     for (const [fromId, { id: toId }] of moves) {
         const progress = carried.get(fromId)
@@ -1088,33 +1234,28 @@ async function moveChapterRows(
     await db.progress.bulkPut([...landed.values()])
     // A chapter that was read and is then opened again under its other row was read once. An earlier reading stays beside
     // the one the row has, as an imported file can bring one.
-    const events = await db.historyEvents
-        .where("chapterId")
-        .anyOf([...fromIds, ...targets])
-        .sortBy("occurredAt")
     const known = new Set<string>()
     const again: number[] = []
-    for (const { id, chapterId, type } of events) {
-        const toId = moves.get(chapterId)?.id
-        if (toId === undefined) known.add(`${type} ${chapterId}`)
-        else if (known.has(`${type} ${toId}`)) again.push(id!)
+    const moved: HistoryEvent[] = []
+    for (const event of events.filter(isOwn)) {
+        const toId = moves.get(event.chapterId)?.id
+        if (toId === undefined) known.add(`${event.type} ${event.chapterId}`)
+        else if (known.has(`${event.type} ${toId}`)) again.push(event.id!)
+        else moved.push({ ...event, chapterId: toId })
     }
     await db.historyEvents.bulkDelete(again)
-    await db.historyEvents
-        .where("chapterId")
-        .anyOf(fromIds)
-        .modify(event => void (event.chapterId = moves.get(event.chapterId)!.id))
-    const marks = await db.pageBookmarks.where("chapterId").anyOf(fromIds).toArray()
-    await db.pageBookmarks.bulkDelete(marks.map(mark => mark.id))
+    await db.historyEvents.bulkPut(moved)
+    const ownMarks = marks.filter(isOwn)
+    await db.pageBookmarks.bulkDelete(ownMarks.map(mark => mark.id))
     await db.pageBookmarks.bulkPut(
-        marks.map(mark => {
+        ownMarks.map(mark => {
             const chapterId = moves.get(mark.chapterId)!.id
             return { ...mark, id: `${chapterId}:${mark.pageIndex}`, chapterId }
         })
     )
-    const saved = await db.downloads.where("chapterId").anyOf(fromIds).toArray()
-    await db.downloads.bulkDelete(fromIds)
-    await db.downloads.bulkPut(saved.map(copy => ({ ...copy, chapterId: moves.get(copy.chapterId)!.id })))
+    const ownCopies = saved.filter(isOwn)
+    await db.downloads.bulkDelete(ownCopies.map(copy => copy.chapterId))
+    await db.downloads.bulkPut(ownCopies.map(copy => ({ ...copy, chapterId: moves.get(copy.chapterId)!.id })))
     const readTo = title?.lastReadChapterId !== undefined && moves.get(title.lastReadChapterId)
     const patch = {
         ...(readTo ? { lastReadChapterId: readTo.id } : {}),
@@ -1455,14 +1596,9 @@ export async function trackExternalChapter(input: {
         if (isNamed) manga ??= namesake
 
         const created = !manga
-        const otherSite =
-            manga !== undefined &&
-            isOnAnotherSite(manga, {
-                sourceId: input.sourceId,
-                url,
-                domains: input.domains,
-                isSource: input.isSource
-            })
+        const { sourceId, domains, isSource } = input
+        const page = { sourceId, url, domains, isSource }
+        const otherSite = manga !== undefined && isOnAnotherSite(manga, page)
         // Nothing here says which title this is, so it cannot be said whether the library keeps it. A
         // placeholder would be named after the site, and every later chapter on that site would land on it.
         if (!manga && !input.mangaInfo && (!slug || !isNamed)) {
@@ -1568,14 +1704,12 @@ export async function trackExternalChapter(input: {
             )
             manga.sourceMangaId = sourceMangaId
             const link = await db.sourceLinks.get(manga.id)
-            if (link) {
+            // Version 0.35.3 could leave the link on another site than the row. That one has no new address.
+            if (link && !isOnAnotherSite({ ...link, sourceUrl: link.url }, page)) {
                 await trackKeys("sourceLinks", [link.mangaId], () =>
-                    db.sourceLinks.put({
-                        ...link,
-                        sourceMangaId,
-                        ...(nextMangaUrl ? { url: nextMangaUrl } : {}),
-                        updatedAt: now
-                    })
+                    db.sourceLinks.put(
+                        atNewAddress({ ...link, sourceMangaId, ...(nextMangaUrl ? { url: nextMangaUrl } : {}) })
+                    )
                 )
             }
         }
@@ -1628,14 +1762,16 @@ export async function trackExternalChapter(input: {
             chapterKey = stableParams ? `${lastSegment}?${stableParams}`.slice(0, 200) : lastSegment
         }
         // A chapter the title's list already holds under its own id is that same chapter: record the visit
-        // against it rather than minting a second row for the number. Only when exactly one row has the number.
+        // against it rather than minting a second row for the number. Only when exactly one row has the number. One
+        // left of a site the title was moved from is not the chapter of the site it is on (see replaceList).
         const listed = stored.filter(
             c =>
                 c.sortKey === number &&
                 !isVisitRow(c.id) &&
                 !isPartOnlyOf(c, url) &&
                 !isOtherPart(c, url) &&
-                !isWholeBesidePart(c, { url, sortKey: number }, stored)
+                !isWholeBesidePart(c, { url, sortKey: number }, stored) &&
+                (otherSite || !isOnAnotherSite(manga, { ...c, isSource }))
         )
         // An earlier visit to this page may be filed under the id the title had before it moved.
         const visit = stored.find(c => c.url === url && c.id.endsWith(`:ext:${chapterKey}`))

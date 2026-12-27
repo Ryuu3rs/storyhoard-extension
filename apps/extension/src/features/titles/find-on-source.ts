@@ -21,7 +21,8 @@ import { diag } from "../../core/log"
 import { hasNoSite } from "./find-source"
 import { isStillSample } from "../../core/sample-rows"
 import { nameAsOnceCut, seriesNameFromTitle } from "../on-page"
-import { titleKey, workKeyOf } from "../../core/work-identity"
+import { titleKey } from "../../core/work-identity"
+import { storedKeysIn } from "./stored-sites"
 
 export type FoundTitle = {
     mangaId: string
@@ -120,13 +121,14 @@ async function titlesToCheck(sourceId: string): Promise<Array<{ manga: LibraryMa
         slugsByWork.set(version.workKey, list)
     }
     const library = await db.manga.toArray()
+    const keysOf = storedKeysIn(library)
     return library
         .filter(manga => manga.sourceId !== sourceId && !isStillSample(manga))
-        .filter(manga => !onThisSite.has(workKeyOf(manga, manga.id)))
+        .filter(manga => !keysOf(manga).some(key => onThisSite.has(key)))
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map(manga => {
             const own = !hasNoSite(manga) && manga.sourceMangaId ? [manga.sourceMangaId] : []
-            return { manga, knownSlugs: [...own, ...(slugsByWork.get(workKeyOf(manga, manga.id)) ?? [])] }
+            return { manga, knownSlugs: [...own, ...keysOf(manga).flatMap(key => slugsByWork.get(key) ?? [])] }
         })
 }
 

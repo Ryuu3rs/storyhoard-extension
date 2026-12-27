@@ -3,8 +3,10 @@ import type { SourceLinkRecord } from "@amr/contracts"
 import { removeEverywhere } from "../account-sync"
 import { db, type LibraryManga } from "../../core/db/database"
 import { moveMangaToNewAddress } from "../../core/repositories/library"
+import { atNewAddress } from "../../core/repositories/title-site"
 import { diag } from "../../core/log"
 import { findMovedSeriesFor, listMangaChapters, type UpdateCheckRequest } from "./sources"
+import { chaptersOfOwnSite } from "./title-on-site"
 
 const CHAPTERS_TO_ASK = 3
 
@@ -30,14 +32,8 @@ async function moveTitle(
         // disappear from the account until something else changed it.
         updatedAt: Date.now()
     }
-    const nextLink: SourceLinkRecord = {
-        ...link,
-        mangaId: id,
-        sourceMangaId: series.sourceMangaId,
-        url: series.mangaUrl,
-        title,
-        updatedAt: Date.now()
-    }
+    const { sourceMangaId, mangaUrl: url } = series
+    const nextLink = atNewAddress({ ...link, mangaId: id, sourceMangaId, url, title })
     // The old address leaves the account too, or the next account sync would bring it back as its own title.
     await removeEverywhere(
         async () => [item.id],
@@ -64,7 +60,7 @@ export async function followMovedSeries(
     check?: UpdateCheckRequest
 ) {
     const rows = await db.chapters.where("mangaId").equals(item.id).toArray()
-    const chapterUrls = rows
+    const chapterUrls = chaptersOfOwnSite(item, rows)
         .filter(row => Number.isFinite(row.sortKey))
         .sort((a, b) => b.sortKey - a.sortKey)
         .slice(0, CHAPTERS_TO_ASK)

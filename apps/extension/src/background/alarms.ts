@@ -26,14 +26,16 @@ export const GITHUB_RELEASES_URL = "https://api.github.com/repos/Ryuu3rs/storyho
 // alarm's period) would let a browser restarted more often than the period run the
 // long alarms forever without them ever firing. Skipping a healthy same-period alarm
 // preserves its pending fire time, while still recovering a lost one and still
-// re-applying a genuine interval change from a settings save. A new one first fires after `delayInMinutes`, or
-// after a whole period.
+// re-applying a genuine interval change from a settings save. One planned while the
+// clock was ahead lies more than a period away once the clock is right, and is made again. A new one first fires
+// after `delayInMinutes`, or after a whole period.
 async function ensureAlarm(name: string, periodInMinutes: number, delayInMinutes?: number): Promise<void> {
     // browser.alarms.get lets us avoid resetting a healthy same-period alarm's next
     // fire time on every startup. It's absent in some contexts (unit-test mock, older
     // polyfills); there we fall back to create (the prior always-recreate behaviour).
     const existing = await browser.alarms.get?.(name)
-    if (existing && existing.periodInMinutes === periodInMinutes) return
+    const latest = Date.now() + (periodInMinutes + 1) * 60_000
+    if (existing && existing.periodInMinutes === periodInMinutes && !(existing.scheduledTime > latest)) return
     await browser.alarms.create(name, {
         periodInMinutes,
         ...(delayInMinutes === undefined ? {} : { delayInMinutes })

@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import type { SourceAdapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HandlerContext } from "../../background/handler-types"
 import { db } from "../../core/db/database"
 import { invalidateAllViews } from "../../core/views/keyed-view"
@@ -68,6 +68,9 @@ const { readerHandlers } = await import("../on-page/handlers")
 const { captureChapter } = await import("../on-page/capture")
 const { backfillMangaGenres, checkScheduledUpdates, checkUpdates } = await import("./handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { toggleBookmark } = await import("../../core/repositories/bookmarks")
+const { saveProgress } = await import("../../core/repositories/progress")
+const { libraryHandlers } = await import("../library/handlers")
 const { titleCheckLine } = await import("../sources/title-check-line")
 const { updateModeOf } = await import("../sources/arch-sources")
 const { setSiteSession } = await import("../sources/site-session")
@@ -242,16 +245,22 @@ describe("a source in many languages", () => {
     const rows = (sourceId: string, to: number, language: string) =>
         Array.from({ length: to }, (_, i) => row(sourceId, i + 1, language))
 
-    // A title at chapter 50 in the reader's language, 50 chapters of it left by the source it was merged from.
-    async function mergedTitle(ownChapters: number) {
+    let listedTo = 80
+    beforeEach(() => {
+        listedTo = 80
         sourceRegistry.unregister(MANY)
         sourceRegistry.register({
             manifest: { id: MANY, name: "Many", domains: [MANY], languages: ["en", "es"], capabilities: ["chapters"] },
             match: () => "none",
             parseMangaUrl: () => null,
             listChapters: async () =>
-                rows(MANY, 80, "es").map(chapter => ({ ...chapter, sourceChapterId: `${chapter.sortKey}:es` }))
+                rows(MANY, listedTo, "es").map(chapter => ({ ...chapter, sourceChapterId: `${chapter.sortKey}:es` }))
         } as never)
+    })
+    afterEach(() => sourceRegistry.unregister(MANY))
+
+    // A title at chapter 50 in the reader's language, 50 chapters of it left by the source it was merged from.
+    async function mergedTitle(ownChapters: number, over: Record<string, unknown> = {}) {
         const left = rows("other.example", 50, "en")
         await db.chapters.bulkPut([...rows(MANY, ownChapters, "en"), ...left])
         const link = { sourceId: MANY, sourceMangaId: "lantern", title: "Lantern", addedAt: 1, updatedAt: 1 }
@@ -265,11 +274,11 @@ describe("a source in many languages", () => {
             sourceUrl: `https://${MANY}/lantern`,
             latestChapterId: left.at(-1)!.id,
             latestChapterNumber: 50,
-            lastReadChapterNumber: 50
+            lastReadChapterNumber: 50,
+            ...over
         } as never)
         await db.sourceLinks.put({ ...link, mangaId: ID, url: `https://${MANY}/lantern` })
         await checkLater()
-        sourceRegistry.unregister(MANY)
     }
 
     it("announces no chapter 80 in another language over 50 in the reader's", async () => {
@@ -285,6 +294,74 @@ describe("a source in many languages", () => {
         expect(await latest(ID)).toBe(50)
         expect(announcedTitles()).toEqual([])
     })
+
+    it("brings a count of 80 back to 50 when the title read less far was merged with one in the reader's", async () => {
+        await mergedTitle(0, {
+            latestChapterId: row(MANY, 80, "es").id,
+            latestChapterNumber: 80,
+            lastReadChapterNumber: 12
+        })
+
+        expect(await latest(ID)).toBe(50)
+    })
+
+    // Change source leaves chapter 10.5 of the former site, which this one lacks: it was used there.
+    it.each(["finished", "started", "bookmarked"])(
+        "goes on with a title moved to it with a chapter that was %s elsewhere",
+        async used => {
+            const OLD = "other.example:manga:lantern"
+            const there = {
+                sourceId: "other.example",
+                sourceMangaId: "lantern",
+                title: "Lantern",
+                addedAt: 1,
+                updatedAt: 1
+            }
+            const former = [...rows("other.example", 12, "en"), row("other.example", 10.5, "en")]
+            await db.chapters.bulkPut(former.map(chapter => ({ ...chapter, mangaId: OLD })))
+            await db.manga.put({
+                ...there,
+                id: OLD,
+                normalizedTitle: "lantern",
+                authors: [],
+                status: "ongoing",
+                mangaUrl: "https://other.example/lantern",
+                sourceUrl: "https://other.example/lantern",
+                latestChapterId: row("other.example", 12, "en").id,
+                latestChapterNumber: 12
+            } as never)
+            await db.sourceLinks.put({ ...there, mangaId: OLD, url: "https://other.example/lantern" })
+            const page = { mangaId: OLD, pageIndex: 1, pageCount: 9 }
+            await saveProgress({
+                ...page,
+                chapterId: row("other.example", 9, "en").id,
+                completed: true,
+                updatedAt: now
+            })
+            const { id: chapterId, url: page10 } = row("other.example", 10.5, "en")
+            const labels = { mangaTitle: "Lantern", chapterTitle: "Chapter 10.5", chapterUrl: page10 }
+            if (used === "bookmarked") await toggleBookmark({ mangaId: OLD, pageIndex: 1, chapterId, ...labels })
+            else await saveProgress({ ...page, chapterId, completed: used === "finished", updatedAt: now + 1 })
+
+            listedTo = 30
+            const target = { sourceId: MANY, sourceMangaId: "lantern", mangaUrl: `https://${MANY}/lantern` }
+            await libraryHandlers["library:switch"]!({ type: "library:switch", mangaId: OLD, ...target }, {
+                sender: {}
+            } as never)
+            await checkLater()
+            expect(await latest(OLD)).toBe(30)
+            expect(announcedTitles()).toEqual([])
+
+            listedTo = 31
+            await checkLater()
+            expect(await latest(OLD)).toBe(31)
+            expect(announcedTitles()).toEqual(["Lantern"])
+            const numbers = (await db.chapters.where("mangaId").equals(OLD).toArray()).map(chapter => chapter.sortKey)
+            expect(numbers.sort((a, b) => a - b)).toEqual(
+                [...Array.from({ length: 31 }, (_, i) => i + 1), 10.5].sort((a, b) => a - b)
+            )
+        }
+    )
 })
 
 describe("a title whose site brings nothing new says so on its page", () => {

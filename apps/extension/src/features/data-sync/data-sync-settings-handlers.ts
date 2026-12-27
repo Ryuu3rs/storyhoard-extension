@@ -39,7 +39,7 @@ const autoBackupSigKey = "autoBackupSig"
 // releases up to 0.35.3 did joins its title here.
 async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<typeof importDatabase>) {
     let sources: Promise<void> | undefined
-    const { manga, chapters, skipped, stayed } = await resetSyncBaseline(async account => {
+    const { manga, chapters, skipped, leftOut, stayed } = await resetSyncBaseline(async account => {
         const result = await rewrite(account)
         sources = reapplyStoredSources()
         return result
@@ -48,7 +48,7 @@ async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<type
     for (const id of await db.manga.orderBy("sourceId").uniqueKeys()) {
         if (isDetectedSourceId(String(id))) await joinOlderNames(String(id)).catch(() => undefined)
     }
-    return { manga, chapters, skipped, ...(stayed ? { stayed } : {}) }
+    return { manga, chapters, skipped, ...(leftOut > 0 ? { leftOut } : {}), ...(stayed ? { stayed } : {}) }
 }
 
 function reapplyStoredSources(): Promise<void> {

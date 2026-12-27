@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("./sources", () => ({
     findMovedSeriesFor: mocks.findMovedSeriesFor,
-    listMangaChapters: mocks.listMangaChapters
+    listMangaChapters: mocks.listMangaChapters,
+    getSourceById: () => undefined
 }))
 vi.mock("../account-sync/account", () => ({
     removeEverywhere: async (
@@ -121,6 +122,23 @@ describe("followMovedSeries", () => {
         expect(await db.chapters.where("mangaId").equals(OLD_ID).count()).toBe(0)
         expect(await db.progress.where("mangaId").equals(NEW_ID).count()).toBe(1)
         expect(mocks.parked).toEqual([{ ids: [OLD_ID], replacedBy: NEW_ID }])
+    })
+
+    it("does not ask the chapters left from the site the title was on before", async () => {
+        await db.chapters.bulkPut(
+            [8, 9, 10].map(n => ({
+                ...chapterRow(n),
+                id: `before:${n}`,
+                sourceId: "before",
+                url: `https://before.example/old-name-chapter-${n}/`
+            }))
+        )
+        mocks.findMovedSeriesFor.mockResolvedValue(undefined)
+
+        await followMovedSeries(item, link, "en")
+
+        const asked = mocks.findMovedSeriesFor.mock.calls[0]![2] as URL[]
+        expect(new Set(asked.map(url => url.host))).toEqual(new Set(["reader.example"]))
     })
 
     it("lists the new address before touching anything, and leaves the title alone if it has no list", async () => {
