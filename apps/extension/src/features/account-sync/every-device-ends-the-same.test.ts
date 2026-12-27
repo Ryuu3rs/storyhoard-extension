@@ -632,6 +632,30 @@ describe("what came after a reset by a clock half a minute ahead", () => {
     })
 })
 
+// B sets a title back by a clock that is ahead, and A by its own right after it heard of that: the later one stands.
+describe("a chapter set back right after another device with a clock ahead did so", () => {
+    const setsBack =
+        (typed: "lastReadChapterNumber" | "latestChapterNumber"): Act =>
+        async (random, seed) => {
+            const devices = await sharing(["A", "B", "C"], title("x", { [typed]: 9 }), title("y"))
+            const [a, b, c] = devices as [Device, Device, Device]
+            const off = [2, 30, 59, 7200][seed % 4]! * 1000
+            const [behind, ahead] = seed % 3 === 0 ? [-off, 0] : [0, off]
+            const at = (device: Device, act: () => Promise<unknown>) =>
+                later(500, device === a ? behind : device === b ? ahead : 0, act)
+            const sets = (device: Device, number: number) =>
+                at(device, () => on(device, () => setChapterNumbers("x", { [typed]: number })))
+            await sets(b, 5)
+            for (const device of [b, a, ...(random() < 0.5 ? [c] : [])]) await at(device, () => sync(device))
+            await sets(a, 3)
+            for (let i = 0; i < 3; i++)
+                for (const device of shuffled(devices, random)) await at(device, () => sync(device))
+            return ends(everywhere("x", typed, ...devices), 3)
+        }
+    scenario("ends where it was set last", setsBack("lastReadChapterNumber"), { orders: MANY })
+    scenario("lists what was set last", setsBack("latestChapterNumber"), { orders: MANY })
+})
+
 // All devices are synced before each step, so nothing but the clock can be in the way.
 describe("a title on A, whose clock is hours behind, that another device used a moment ago", () => {
     const startSynced = async (random: () => number, seed: number) => {

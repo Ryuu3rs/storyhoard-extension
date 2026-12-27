@@ -15,7 +15,7 @@ import {
 } from "@amr/source-sdk"
 import { stripSlugHash } from "@amr/source-engine"
 import { trackTitles, db, type HistoryEvent, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
-import { actedAt } from "./act-times"
+import { actedAt, resetAfter } from "./act-times"
 import { rekeyManga } from "./library"
 import { removedPlaces } from "./removed-places"
 import {
@@ -296,7 +296,7 @@ export async function followRenumbered(
     if (!title) return
     const patch = followLatest(title, moves, held)
     const isLower = patch.latestChapterNumber! < title.latestChapterNumber!
-    if (isLower) patch.latestResetAt = Date.now()
+    if (isLower) patch.latestResetAt = resetAfter(title.latestResetAt)
     // One that was opened before it had a number.
     const opened = held.flatMap(row => (isNumberedChapter(row.sortKey) ? [] : (moves.get(row.id) ?? [])))
     const marks = await db.progress.bulkGet(opened.map(row => row.id))
@@ -661,7 +661,7 @@ export async function repairMangahubChapters(input: {
                         latestChapterId: input.latest.id,
                         sourceUrl: input.latest.url,
                         ...(Number.isFinite(input.latest.sortKey) ? { latestChapterNumber: input.latest.sortKey } : {}),
-                        latestResetAt: Date.now(),
+                        latestResetAt: resetAfter(existing.latestResetAt),
                         updatedAt: Date.now()
                     })
                 }
@@ -675,7 +675,7 @@ export async function repairMangahubChapters(input: {
                         lastReadChapterNumber: undefined,
                         lastReadChapterId: undefined,
                         lastReadAt: undefined,
-                        progressResetAt: Date.now(),
+                        progressResetAt: resetAfter(existing.progressResetAt),
                         updatedAt: Date.now()
                     })
                 }
@@ -730,7 +730,7 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
                 await db.manga.update(mangaId, {
                     latestChapterId: best.id,
                     latestChapterNumber: best.sortKey,
-                    latestResetAt: Date.now(),
+                    latestResetAt: resetAfter(existing.latestResetAt),
                     sourceUrl: best.url,
                     updatedAt: Date.now()
                 })
@@ -738,7 +738,7 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
                 await db.table("manga").update(mangaId, {
                     latestChapterId: undefined,
                     latestChapterNumber: undefined,
-                    latestResetAt: Date.now(),
+                    latestResetAt: resetAfter(existing.latestResetAt),
                     updatedAt: Date.now()
                 })
             }
@@ -757,7 +757,7 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
                 lastReadChapterNumber: readTo?.sortKey,
                 lastReadChapterId: readTo?.id,
                 ...(readTo === undefined ? { lastReadAt: undefined } : {}),
-                progressResetAt: Date.now(),
+                progressResetAt: resetAfter(existing.progressResetAt),
                 updatedAt: Date.now()
             })
         }
@@ -1178,7 +1178,7 @@ export async function putIdsRight(
         Object.assign(patch, {
             latestChapterId: latest.id,
             latestChapterNumber: latest.sortKey,
-            latestResetAt: Date.now(),
+            latestResetAt: resetAfter(title.latestResetAt),
             ...((isPage && isOpened) || (isGone && !goesPast) ? { listBaselinePending: true } : {})
         })
     }

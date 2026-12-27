@@ -1751,7 +1751,10 @@ export async function useListedLatest(mangaId: string, number: number): Promise<
                 const latest = rows.find(row => row.sortKey === number)
                 const now = Date.now()
                 await db.manga.update(mangaId, {
-                    ...applyLatest(title.latestChapterNumber, { chapterId: latest?.id, number }, now, { isNew: false }),
+                    ...applyLatest(title.latestChapterNumber, { chapterId: latest?.id, number }, now, {
+                        isNew: false,
+                        resetAt: title.latestResetAt
+                    }),
                     ...(latest ? { sourceUrl: latest.url } : {}),
                     latestWas: undefined,
                     updatedAt: now

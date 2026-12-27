@@ -43,7 +43,7 @@ import {
     readRecord
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS, hasReaderValues, isAsImported, markImported, touchedMark } from "./title-fields"
-import { type ValueAct, givenByFile, standingTimes, timesTakenOff, withTimes } from "./act-times"
+import { type ValueAct, givenByFile, resetAfter, standingTimes, timesTakenOff, withTimes } from "./act-times"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
 import { CHAPTER_STORES, CHAPTER_TABLES, foldRowsOnto, replaceList, rowsOfTitle, ownSeriesId } from "./chapters"
@@ -1443,7 +1443,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                     current.latestChapterNumber !== undefined &&
                     (restoredLatest === undefined || restoredLatest < current.latestChapterNumber)
                 ) {
-                    restored.latestResetAt = now
+                    restored.latestResetAt = resetAfter(current.latestResetAt, now)
                 }
                 await db.manga.put(restored)
                 return true
