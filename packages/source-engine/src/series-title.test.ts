@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isTitlePadding, tidySeriesTitle } from "./series-title"
+import { hasTitlePadding, isTitlePadding, tidySeriesTitle, titleForms } from "./series-title"
 
 describe("tidySeriesTitle", () => {
     it("drops a leading bracketed type tag and the separator after it", () => {
@@ -112,5 +112,44 @@ describe("isTitlePadding", () => {
         expect(isTitlePadding("Re:Monster")).toBe(false)
         expect(isTitlePadding("Free!")).toBe(false)
         expect(isTitlePadding("Readers")).toBe(false)
+    })
+})
+
+describe("hasTitlePadding", () => {
+    it("is true for a name with a tag in front, or a type or reading word at either end", () => {
+        expect(hasTitlePadding("[Manga]: Lantern Keeper")).toBe(true)
+        expect(hasTitlePadding("Manga Lantern Keeper")).toBe(true)
+        expect(hasTitlePadding("Lantern Keeper Light Novel")).toBe(true)
+        expect(hasTitlePadding("Read Lantern Keeper for Free")).toBe(true)
+    })
+
+    it("is false for a name without them, and for one that is nothing else", () => {
+        expect(hasTitlePadding("Lantern Keeper")).toBe(false)
+        expect(hasTitlePadding("The Manga Shop")).toBe(false)
+        expect(hasTitlePadding("Lantern Keeper (Manga)")).toBe(false)
+        expect(hasTitlePadding("Mangaka of the North")).toBe(false)
+        expect(hasTitlePadding("Manga")).toBe(false)
+        expect(hasTitlePadding("[Manga]")).toBe(false)
+    })
+})
+
+describe("titleForms", () => {
+    it("gives the name whole first, then with ever more of the words around it taken off", () => {
+        expect(titleForms("[Manga]: Read Blade Song Online Manga")).toEqual([
+            "Read Blade Song Online Manga",
+            "Read Blade Song Online",
+            "Blade Song Online Manga",
+            "Read Blade Song",
+            "Blade Song Online",
+            "Blade Song"
+        ])
+        expect(titleForms("Lantern Keeper")).toEqual(["Lantern Keeper"])
+        expect(titleForms("[Manga]")).toEqual([])
+    })
+
+    it("takes the comma that sets such a word off along with it", () => {
+        expect(titleForms("Lantern Keeper, Manga Online").at(-1)).toBe("Lantern Keeper")
+        expect(tidySeriesTitle("Read Lantern Keeper, Manga Online", { slug: "lantern-keeper" })).toBe("Lantern Keeper")
+        expect(tidySeriesTitle("Eat, Read, Dream Online")).toBe("Eat, Read, Dream Online")
     })
 })

@@ -621,13 +621,9 @@ export const readerHandlers: HandlerMap = {
             if (!tracked) return markOnSite(mayCreate)
             const onSite = await recordOnTwinSite()
             if (!tracked.tracked && onSite) return onSite
-            // The page the visit came from names its series better than its address does.
-            if (
-                tracked.tracked &&
-                !tracked.onAnotherSite &&
-                tabId !== undefined &&
-                isPlaceholderTitle(tracked.title, page.sourceMangaId)
-            ) {
+            // The page the visit came from names its series better than its address does, or than a name saved with the
+            // site's words around it.
+            if (tracked.tracked && !tracked.onAnotherSite && tabId !== undefined) {
                 const named = await nameTitleFromPage({
                     tabId,
                     pageUrl: request.url,
