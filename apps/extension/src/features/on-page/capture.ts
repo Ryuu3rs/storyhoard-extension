@@ -38,6 +38,7 @@ import {
     foldMisreadRows,
     foldVisitRows,
     CHAPTER_TABLES,
+    chapterBehindId,
     partsFiledWhole,
     rowsAtChapter,
     saveResolvedChapter,
@@ -50,6 +51,7 @@ import {
     isSiteWideUrl,
     seriesMatchers
 } from "../../core/chapter-urls"
+import { chapterNumberInAddress } from "../../core/chapter-number"
 import { createBackup } from "../../core/repositories/backups"
 import { saveProgress } from "../../core/repositories/progress"
 import { cacheCover, hasFreshCover } from "../../core/repositories/covers"
@@ -289,7 +291,12 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
     await adoptFormerSeriesEntries(resolved.manga)
 
     const owned = await db.manga.get(resolved.manga.manga.id)
-    if (owned && isOnAnotherSite(owned, visitTo(source, url))) {
+    const behindId =
+        resolved.chapter.sortKey === chapterNumberInAddress(parsedUrl)
+            ? chapterBehindId(url, await db.chapters.where("mangaId").equals(resolved.manga.manga.id).toArray())
+            : undefined
+    if (behindId?.row) Object.assign(resolved.chapter, behindId.row)
+    if (owned && (isOnAnotherSite(owned, visitTo(source, url)) || (behindId && !behindId.row))) {
         return await recordOnTrackedTitle(source, resolved, url, markRead)
     }
     // The chapter resolved to a series id the library has no title under, but a title of this source
@@ -434,7 +441,7 @@ async function recordOnTrackedTitle(
         chapter: tracked.chapterNumber
     })
     // The list a new title of the site would have read. A title moved to another site keeps that one's.
-    if (isDetectedSourceId(tracked.mangaId) && !tracked.onAnotherSite) {
+    if ((isDetectedSourceId(tracked.mangaId) || tracked.chapterNumber === null) && !tracked.onAnotherSite) {
         scheduleChapterListRefresh(source, mangaInfo.sourceMangaId, mangaInfo.mangaUrl, tracked.mangaId)
     }
     await flashAddedBadge()

@@ -10,6 +10,8 @@ import type { ChapterRecord } from "@amr/contracts"
 import {
     ADDRESS_ID_MIN,
     OPAQUE_ID_MIN,
+    areChapterIds,
+    chapterNamedFor,
     createOriginAllowlist,
     halvesByEnding,
     isPlainerAddress,
@@ -23,6 +25,7 @@ import { db, trackTitles, type LibraryManga } from "../../core/db/database"
 import { compareListEnd, isTakenAway, lastListEnd, takeListEnd } from "../../core/repositories/titles"
 import {
     CHAPTER_TABLES,
+    chapterBehindId,
     dropRenumberedRows,
     foldVisitRows,
     partsFiledWhole,
@@ -109,9 +112,15 @@ export function chaptersFromObservedList(
         const page = chapterPage(address)
         const half = usableNumber(read) ? halfNamedBy(label, address, read) : undefined
         if (half !== undefined && !named.has(page)) named.set(page, { half: String(half), name: label })
-        return [{ address, label, read, page }]
+        const chapter = read === undefined ? undefined : chapterNamedFor(label, read)
+        return [{ address, label, read, page, chapter }]
     })
-    for (const { address, label, read, page } of links) {
+    const areIds = areChapterIds(
+        links.flatMap(({ read, chapter }) => (chapter === undefined ? [] : [{ inAddress: read, chapter }]))
+    )
+    for (const { address, label, page, chapter, ...link } of links) {
+        const read = areIds ? undefined : link.read
+        if (areIds && link.read !== undefined && chapter === undefined) continue
         if (seenUrls.has(address)) continue
         seenUrls.add(address)
         const { half: namedHalf, name = label } = named.get(page) ?? {}
@@ -187,7 +196,13 @@ export async function recordObservedChapters(input: {
                 // The title may have been removed while the page was being read; never orphan chapter rows.
                 if (!before) return
                 const held = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
-                const shown = underTheirHalves(input.chapters, held)
+                const listed = input.chapters.flatMap(chapter => {
+                    const known =
+                        chapter.sortKey === chapterNumberInAddress(new URL(chapter.url)) &&
+                        chapterBehindId(chapter.url, held)
+                    return known ? (known.row ?? []) : chapter
+                })
+                const shown = underTheirHalves(listed, held)
                 await putIdsRight(before, held, shown, { isPage: true })
                 await dropRenumberedRows(before, held, shown)
                 const manga = (await db.manga.get(input.mangaId)) ?? before

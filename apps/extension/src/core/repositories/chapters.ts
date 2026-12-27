@@ -2,6 +2,8 @@ import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contract
 import {
     ADDRESS_ID_MIN,
     CHAPTER_WORDS,
+    SHORT_ID_MIN,
+    areChapterIds,
     chapterNumberKey,
     halvesByEnding,
     isNumberedChapter,
@@ -1064,6 +1066,28 @@ export async function foldMisreadList(
 // So many chapters of a list show that every address of the site holds an id.
 const MIN_IDS = 3
 
+const numberInAddressOf = ({ url }: Pick<ChapterRecord, "url">) =>
+    URL.canParse(url) ? chapterNumberInAddress(new URL(url)) : undefined
+
+// Whether the site's own list shows that the numbers in its addresses are ids, also the short ones a chapter can have.
+const hasIdsForNumbers = (listed: readonly ChapterRecord[]) =>
+    areChapterIds(listed.map(row => ({ inAddress: numberInAddressOf(row), chapter: row.sortKey })))
+
+// The chapter an address is of by the list stored for its title, when the number in it is an id by that list: the row the
+// list has at that page, or none yet. Undefined when the number can be the chapter's own, or an older release filed the
+// chapter under it: the next list puts that row right with all that was read there.
+export function chapterBehindId(
+    url: string,
+    stored: readonly ChapterRecord[]
+): { row: ChapterRecord | undefined } | undefined {
+    const inAddress = numberInAddressOf({ url }) ?? 0
+    if (inAddress < SHORT_ID_MIN || inAddress >= ADDRESS_ID_MIN) return undefined
+    const listed = stored.filter(row => !isVisitRow(row.id))
+    if (!hasIdsForNumbers(listed)) return undefined
+    const row = numberedRowAt(url, listed)
+    return row || !numberedRowAt(url, stored) ? { row } : undefined
+}
+
 // The ids a site has in the addresses of its chapters where a version up to 0.35.3 read a chapter number, each with the
 // chapter it is the id of: "/chapter/57004", which the site itself lists as chapter 116, is no chapter 57004. None when
 // the list has a chapter that high, as the site counts that far then.
@@ -1076,13 +1100,22 @@ function idsIn(listed: readonly ChapterRecord[]): Map<number, ChapterRecord> {
         for (const [id] of chapter.url.matchAll(/(?<!\d)[1-9]\d{4}(?!\d)/g))
             ids.set(Number(id), ids.has(Number(id)) && ids.get(Number(id)) !== chapter ? undefined : chapter)
     }
+    if (hasIdsForNumbers(listed)) {
+        const numbers = new Set(listed.map(chapter => chapter.sortKey))
+        for (const chapter of listed) {
+            const id = numberInAddressOf(chapter)
+            if (id !== undefined && id < ADDRESS_ID_MIN && !numbers.has(id) && isNumberedChapter(chapter.sortKey))
+                ids.set(id, chapter)
+        }
+    }
     return new Map([...ids].flatMap(([id, chapter]) => (chapter ? [[id, chapter] as const] : [])))
 }
 
 // Puts a title right that was read up to such an id, or has one for its latest chapter: it stands at the chapter the id is
 // of. One read further on, as its read marks say, stands there. An opened chapter says nothing of where the list ended, so
 // that latest becomes the end of this list and is no news, nor is what the next list has beyond the few chapters a page
-// can show (`isPage`). The account takes both numbers, but a reading on another device after this one stays: the read
+// can show (`isPage`). An id that a chapter could have for its number counts only where a row at that very page was filed
+// under it: a number alone can be the reader's own. The account takes both numbers, but a reading on another device after this one stays: the read
 // position is set back as of that reading, not as of now. Runs before the rows of the list are moved and stored. Must run
 // inside a transaction over CHAPTER_TABLES.
 export async function putIdsRight(
@@ -1091,16 +1124,28 @@ export async function putIdsRight(
     listed: readonly ChapterRecord[],
     { isPage = false } = {}
 ): Promise<void> {
-    const ids = idsIn(listed)
+    const [ids, listedAt] = [idsIn(listed), listedAtPage(listed)]
     if (ids.size === 0) return
+    const shortFrom = hasIdsForNumbers(listed) ? SHORT_ID_MIN : ADDRESS_ID_MIN
+    const chapterOf = (id = -1) => {
+        const chapter = ids.get(id)
+        const isSure = id >= ADDRESS_ID_MIN || stored.some(row => row.sortKey === id && listedAt(row) === chapter)
+        return isSure ? chapter : undefined
+    }
+    const isFiledUnderId = (row: ChapterRecord) => row.sortKey >= shortFrom && numberInAddressOf(row) === row.sortKey
     const { latestChapterId, latestWas, lastReadAt = 0, progressResetAt = 0 } = title
     const { latestChapterNumber: shown = -1 } = title
     // A chapter the site has taken down since, at such an address too.
     const isGone = () =>
-        shown >= ADDRESS_ID_MIN &&
+        shown >= shortFrom &&
         ids.size >= MIN_IDS &&
-        stored.some(row => row.sortKey === shown && row.url.includes(String(shown)))
-    const listedAs = ids.get(shown)
+        listed.every(chapter => chapter.sortKey < shown || !isNumberedChapter(chapter.sortKey)) &&
+        stored.some(
+            row =>
+                row.sortKey === shown &&
+                (shown < ADDRESS_ID_MIN ? isFiledUnderId(row) : row.url.includes(String(shown)))
+        )
+    const listedAs = chapterOf(shown)
     const isOpened = latestChapterId !== undefined && isVisitRow(latestChapterId)
     const latest = listedAs && !isOpened ? listedAs : (listedAs || isGone()) && latestNumberedChapter(listed)
     const patch: { [K in keyof LibraryManga]?: LibraryManga[K] | undefined } = {}
@@ -1112,22 +1157,27 @@ export async function putIdsRight(
             ...(isPage && isOpened ? { listBaselinePending: true } : {})
         })
     }
-    if (latest || ids.has(latestWas?.number ?? -1)) patch.latestWas = undefined
-    const read = ids.get(title.lastReadChapterNumber ?? -1)
-    if (read) {
+    if (latest || chapterOf(latestWas?.number)) patch.latestWas = undefined
+    const read = chapterOf(title.lastReadChapterNumber)
+    // A chapter read after the position was set back counts, also when the position was still such an id then.
+    if (read || progressResetAt > 0) {
         const marks = await db.progress.bulkGet(stored.map(row => row.id))
         const done = stored.flatMap((row, at) => {
             const isRead = marks[at]?.completed && marks[at].updatedAt >= progressResetAt
-            const chapter = ids.get(row.sortKey) ?? row
-            return isRead && chapter.sortKey < ADDRESS_ID_MIN ? [chapter] : []
+            const chapter = chapterOf(row.sortKey) ?? row
+            return isRead && chapter.sortKey < ADDRESS_ID_MIN && (chapter !== row || !isFiledUnderId(row))
+                ? [chapter]
+                : []
         })
-        const to = latestNumberedChapter([read, ...done])!
-        Object.assign(patch, {
-            lastReadChapterId: to.id,
-            lastReadChapterNumber: to.sortKey,
-            lastReadChapterUrl: to.url,
-            progressResetAt: Math.max(lastReadAt, progressResetAt) + 1
-        })
+        const to = latestNumberedChapter([...(read ? [read] : []), ...done])
+        if (to && (read || to.sortKey > (title.lastReadChapterNumber ?? -1))) {
+            Object.assign(patch, {
+                lastReadChapterId: to.id,
+                lastReadChapterNumber: to.sortKey,
+                lastReadChapterUrl: to.url,
+                ...(read ? { progressResetAt: Math.max(lastReadAt, progressResetAt) + 1 } : {})
+            })
+        }
     }
     if (Object.keys(patch).length === 0) return
     await trackTitles([title.id], () => db.manga.update(title.id, { ...patch, updatedAt: Date.now() } as never))
@@ -1827,6 +1877,7 @@ export async function trackExternalChapter(input: {
         }
 
         const stored = await chaptersOf(manga.id)
+        if (number === parsedNumber && chapterBehindId(url, stored)) number = undefined
         number ??= numberedRowAt(
             url,
             stored.filter(row => row.sortKey !== parsedNumber)
