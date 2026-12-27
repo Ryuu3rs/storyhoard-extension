@@ -46,7 +46,7 @@ import { type ValueAct, givenByFile, standingTimes, timesTakenOff, withTimes } f
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
 import { CHAPTER_STORES, CHAPTER_TABLES, foldRowsOnto, replaceList, rowsOfTitle, ownSeriesId } from "./chapters"
-import { matchReadings } from "./history"
+import { matchReadings, neverReadHere } from "./history"
 import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
 import { impliedSourceLink, isLaterMove, linkToKeep, onSourceOf, settledCopy } from "./title-site"
@@ -960,7 +960,12 @@ export async function importDatabase(
                     const rowsHere = byId(await db.chapters.bulkGet([...readIds]))
                     const rowInFile = (id: string) => rowsInFile.get(id)
                     const rowHere = (id: string) => rowsHere.get(id)
-                    const { added, gone, sameAs } = matchReadings(historyToWrite, stored, rowInFile, rowHere)
+                    const { added, gone, sameAs } = matchReadings(
+                        data.fromOldApp ? neverReadHere(historyToWrite, stored, rowInFile, rowHere) : historyToWrite,
+                        stored,
+                        rowInFile,
+                        rowHere
+                    )
                     if (movedByFile.size > 0) await db.sourceLinks.bulkDelete([...movedByFile])
                     if (sourceLinksToWrite.length > 0) await db.sourceLinks.bulkPut(sourceLinksToWrite)
                     // A record that lost a value never takes the place of a whole one.
