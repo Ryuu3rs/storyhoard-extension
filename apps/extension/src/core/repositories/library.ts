@@ -1615,7 +1615,12 @@ export async function applyUpdateCheckResult(input: {
                         current.listBaselinePending === true ||
                         (input.profileListed === true &&
                             (isFirst || (input.linksEndAt !== undefined && (await isPastLinks(input.linksEndAt)))))
-                    const knownTo = Math.max(isReadGone ? -1 : (read ?? -1), ...parts.map(part => part.sortKey))
+                    // Below a chapter that was read and is gone, one that was read itself is still no news.
+                    const isReadToo = isReadGone && (await db.progress.get(latest.id))?.completed
+                    const knownTo = Math.max(
+                        isReadGone && !isReadToo ? -1 : (read ?? -1),
+                        ...parts.map(part => part.sortKey)
+                    )
                     const isPast =
                         latest.sortKey > from ||
                         isReplaced ||
