@@ -22,7 +22,7 @@ import {
     moveLatest,
     takeListEnd
 } from "./titles"
-import { liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
+import { joinShadows, liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
 import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
 import { holdPromotion } from "../promotion-lock"
@@ -719,6 +719,7 @@ async function promoteRow(
         await bringChapters(row, nextId, toSourceId, holds)
         await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
         await db.manga.update(nextId, { ...(values as Partial<LibraryManga>), listBaselinePending: true })
+        await joinShadows(row.id, nextId)
         return nextId
     }
     const removedAt = removedHere[nextId]
@@ -817,6 +818,7 @@ export async function foldMovedTitle(fromId: string, toId: string): Promise<void
                         ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
                     })
                     await deleteOwnVersion(from, fromId)
+                    await joinShadows(fromId, toId)
                     await db.syncShadow.delete(fromId)
                 }),
             TITLE_STORES

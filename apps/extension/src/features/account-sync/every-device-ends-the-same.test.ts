@@ -261,19 +261,19 @@ const relink = (device: Device, mangaId: string) =>
     })
 
 // The reader picks another site for the title.
-const pickSite = (device: Device, mangaId: string) =>
+const pickSite = (device: Device, mangaId: string, series = "p") =>
     on(device, () => {
         tick()
-        const url = "https://other.example/manga/p/ch-1"
+        const url = `https://other.example/manga/${series}/ch-1`
         vi.mocked(listChaptersForSource).mockResolvedValueOnce([
-            { id: "other:chapter:p:1", mangaId, sourceId: "other", title: "Ch 1", url, sortKey: 1 }
+            { id: `other:chapter:${series}:1`, mangaId, sourceId: "other", title: "Ch 1", url, sortKey: 1 }
         ] as never)
         return send(libraryHandlers, {
             type: "library:switch",
             mangaId,
             sourceId: "other",
-            sourceMangaId: "p",
-            mangaUrl: "https://other.example/manga/p"
+            sourceMangaId: series,
+            mangaUrl: `https://other.example/manga/${series}`
         })
     })
 
@@ -1630,6 +1630,68 @@ describe("a detected title moves under its site", () => {
         async random =>
             ends(titlesEverywhere(...(await movedOnA(random, b => remove(b, HARBOR_DETECTED), "after"))), []),
         { open: "WEEB-143" }
+    )
+})
+
+describe("a detected title goes to another site on A while B adds the site it was read on", () => {
+    const readAtHarborOn = async (devices: readonly [Device, boolean][], random: () => number, from: number) => {
+        let read = from
+        for (const [device, siteAdded] of shuffled(devices, random)) await openHarbor(device, siteAdded, ++read)
+        await syncTimes(3, ...devices.map(([device]) => device))
+        const all = devices.map(([device]) => device)
+        const [ids, position] = [titlesEverywhere(...all), everywhere(HARBOR, "lastReadChapterNumber", ...all)]
+        return { ids, position, read }
+    }
+
+    scenario("it is one title, read on at the old site by both", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 2))) as [Device, Device]
+        let read = 2
+        await openHarbor(a, false, ++read)
+        await syncTimes(1, a, b)
+        const steps = [
+            // A sync before the pick can have given the title its new id on A as well.
+            () => pickSite(a, titlesOf(a).find(({ id }) => id !== "y")!.id),
+            () => addSite(b),
+            () => openHarbor(b, true, ++read),
+            () => sync(a),
+            () => sync(b)
+        ]
+        const order = shuffled(steps, random)
+        // B opens the page with the site added, so it is added first.
+        const [opened, added] = [order.indexOf(steps[2]!), order.indexOf(steps[1]!)]
+        if (opened < added) [order[opened], order[added]] = [order[added]!, order[opened]!]
+        for (const step of order) await step()
+        await syncTimes(3, a, b)
+        const ended = await readAtHarborOn(
+            [
+                [a, false],
+                [b, true]
+            ],
+            random,
+            read
+        )
+        return { right: all(ended.ids, [HARBOR]) && all(ended.position, ended.read), ended }
+    })
+
+    scenario(
+        "a wrong pick of A that B heard of before it added the site counts no more once it is put right",
+        async random => {
+            const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 2))) as [Device, Device]
+            await pickSite(a, HARBOR_DETECTED)
+            await syncTimes(1, a, b)
+            await addSite(b)
+            if (random() < 0.5) await openHarbor(b, true, 3)
+            await syncTimes(1, ...shuffled([a, b], random))
+            // A hears of the new id first: what it picks under the old one gives way to the site B added.
+            await sync(a)
+            await pickSite(a, HARBOR, "right")
+            await syncTimes(3, a, b)
+            const places = titlesOf(b).find(({ id }) => id === HARBOR)?.formerIds ?? []
+            const ids = titlesEverywhere(a, b)
+            const right =
+                all(ids, [HARBOR]) && places.includes("other:manga:right") && !places.includes("other:manga:p")
+            return { right, ended: { ids, places } }
+        }
     )
 })
 
