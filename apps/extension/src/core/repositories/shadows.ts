@@ -1,7 +1,7 @@
 import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "../db/database"
 import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
-import { actedAt, actsIn } from "./act-times"
+import { actedAt, actsIn, isEmptyAct, VALUE_ACTS } from "./act-times"
 import { CHAPTER_TABLES } from "./chapters"
 import { isAsImported, readerValues } from "./title-fields"
 import { impliedSourceLink, settleSite } from "./title-site"
@@ -133,6 +133,22 @@ export async function forgetShownTimes(): Promise<void> {
         .modify(shadow => {
             delete shadow.at
         })
+}
+
+// When the reader cleared values here. That was said to the account before: the next one still has its own there.
+export async function forgetClearTimes(): Promise<void> {
+    const cleared = (row: LibraryManga) =>
+        VALUE_ACTS.filter(key => row.actedAt?.[key] !== undefined && isEmptyAct(key, row))
+    const ids = await db.manga.filter(row => cleared(row).length > 0).primaryKeys()
+    if (ids.length === 0) return
+    await trackTitles(ids, () =>
+        db.manga
+            .where("id")
+            .anyOf(ids)
+            .modify(row => {
+                for (const key of cleared(row)) delete row.actedAt![key]
+            })
+    )
 }
 
 export async function readSyncShadows(): Promise<SyncShadow[]> {

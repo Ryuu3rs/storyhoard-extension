@@ -331,6 +331,7 @@ export class FakeAccount {
                     deleted:
                         merged.columns["deleted"] === true ||
                         (merged.columns["deleted"] === undefined && !!cur?.deleted),
+                    ...(cur?.["updatedAt"] === undefined ? {} : { updatedAt: this.now() }),
                     seq: ++this.seq
                 } as Row
                 this.rows.set(raw.clientId, row)

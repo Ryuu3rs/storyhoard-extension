@@ -5771,7 +5771,8 @@ describe("a title added on a device that has not pulled it yet", () => {
         expect(everywhere("rating", "t", a, b)).toEqual([2, 2, 2])
     })
 
-    it("nothing the first account showed counts on another account", async () => {
+    it.each([1, 2] as const)("nothing the first account showed counts on another account (rules %i)", async rules => {
+        account.rules = rules
         const a = newDevice("A")
         a.manga = [title("t", { notes: "first" })]
         await sync(a)
@@ -5779,6 +5780,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         await on(a, () => setMangaNote("t", undefined))
         await unlink(a)
         account = new FakeAccount()
+        account.rules = rules
         account.apply([toSyncItem(title("t", { notes: "second", updatedAt: Date.now() - 60_000 })) as unknown as Item])
         const online = fetchMock.getMockImplementation()!
         fetchMock.mockImplementation(async (input, init) =>
