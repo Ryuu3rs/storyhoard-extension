@@ -31,6 +31,8 @@ import {
     withEarlier,
     type SyncShadow
 } from "../../core/repositories/shadows"
+import { placeAt } from "../../core/repositories/former-ids"
+import { forgetRemovedPlaces, givePlacesToLaterTitle, noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { isDefaultStatus, touchedMark } from "../../core/repositories/title-fields"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
@@ -371,9 +373,19 @@ async function backupBeforePulledDelete(): Promise<void> {
     backedUpThisSync = true
 }
 
-async function removePulled(local: LibraryManga, deletedAt: number, tabs = tabListing()): Promise<boolean> {
+// `removedAt` is when the title was removed. One added since at one of its places is that title, read again there.
+async function removePulled(
+    local: LibraryManga,
+    deletedAt: number,
+    tabs = tabListing(),
+    removedAt = deletedAt
+): Promise<boolean> {
     await noteTitlesRemoved([local], tabs).catch(() => undefined)
-    return await removeSyncedMangaUnlessNewer(local.id, deletedAt)
+    await noteRemovedPlaces([local])
+    const isRemoved = await removeSyncedMangaUnlessNewer(local.id, deletedAt)
+    if (isRemoved) await givePlacesToLaterTitle(local, removedAt)
+    else await forgetRemovedPlaces([local.id])
+    return isRemoved
 }
 
 async function followedSiteOf(sourceId: string | null | undefined): Promise<string | undefined> {
@@ -617,7 +629,7 @@ async function removeAsTold(
         await recordTombstones([local.id], undefined, removed.at, why)
     }
     await forgetSyncShadow(local.id)
-    return removePulled(local, Math.max(removed.at, local.updatedAt), tabs)
+    return removePulled(local, Math.max(removed.at, local.updatedAt), tabs, removed.at)
 }
 
 // The reader removed a title on one device that had another id on the other: the removal is about the title `to` too,
@@ -629,7 +641,7 @@ async function removeWhereMoved(to: string, removed: Removed, tabs: ReturnType<t
     if (outlives(latestActs(acts, believableTimes(shown?.at)), toSyncItem(own), removed)) return
     await backupBeforePulledDelete()
     await recordTombstones([own.id], undefined, removed.at, removed.why === "clear" ? "clear" : "reader")
-    await removePulled(own, Math.max(removed.at, own.updatedAt), tabs)
+    await removePulled(own, Math.max(removed.at, own.updatedAt), tabs, removed.at)
 }
 
 // The title that `id` is here now.
@@ -685,6 +697,16 @@ async function hasOlderCopy(own: LibraryManga, movedFrom: string): Promise<boole
     return (await db.manga.where("id").anyOf(others).count()) > 0
 }
 
+// A title the reader removed here and read again at another of its places has a new id. One that another device used
+// since the removal stays on the account under the old id: that goes into the new one, as when the reader merges them.
+async function takeForReadAgain(item: SyncItem): Promise<boolean> {
+    if (!item.at || (await getMovedTitles())[item.clientId] !== "") return false
+    const [title, another] = await db.manga.where("formerIds").equals(item.clientId).toArray()
+    if (!title || another) return false
+    await recordTombstone(item.clientId, title.id)
+    return takeForMoved(item)
+}
+
 // Titles another device removed before it could hear that they moved under their added site here. The account has not
 // shown them under the new id, so the removal is meant for that one, unless the reader used the title since, or the other
 // device only put it into its older copy. `gone` is everything the account removed, without what only moved. An account
@@ -727,27 +749,41 @@ async function takeForMoved(item: SyncItem): Promise<boolean> {
     const known = await db.syncShadow.get(item.clientId)
     const values = normalizeRemote(item)
     const shown = { ...values, notes: item.notes ?? null } as SyncShadow
-    await mergeSyncedManga(own.id, withEarlier(shown, known), local => {
-        const { changes } = mergeShown(local, known, values, { apart: true })
-        const taken = Object.fromEntries(
-            Object.entries(changes).filter(
-                ([field, value]) =>
-                    !SERIES_FIELDS.has(field) && (isSameSeries || isNewsForMoved(field, value, local, known, values))
+    await mergeSyncedManga(
+        own.id,
+        withEarlier(shown, known),
+        local => {
+            const { changes } = mergeShown(local, known, values, { apart: true })
+            const taken = Object.fromEntries(
+                Object.entries(changes).filter(
+                    ([field, value]) =>
+                        !SERIES_FIELDS.has(field) &&
+                        (isSameSeries || isNewsForMoved(field, value, local, known, values))
+                )
             )
-        )
-        const stamps = isSameSeries
-            ? serverValues(local, item)
-            : "readingStatus" in taken
-              ? { readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? undefined }
-              : {}
-        const patch = { ...toLocalPatch(taken), ...stamps, ...timesWith(local, values, taken) }
-        // With the time of a note alone, an older value here would count as the later one.
-        const isLater = Object.keys(taken).some(field => field !== "notes")
-        if (isLater) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
-        return patch
-    })
+            const stamps = isSameSeries
+                ? serverValues(local, item)
+                : "readingStatus" in taken
+                  ? { readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? undefined }
+                  : {}
+            const patch = { ...toLocalPatch(taken), ...stamps, ...timesWith(local, values, taken) }
+            // With the time of a note alone, an older value here would count as the later one.
+            const isLater = Object.keys(taken).some(field => field !== "notes")
+            if (isLater) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
+            return patch
+        },
+        known
+    )
     if ((await getTombstones())[item.clientId]! <= item.clientUpdatedAt) await recordTombstone(item.clientId, own.id)
     return true
+}
+
+// What the account last showed of a title before it got the id it has here now. Kept until the removal of the old id has
+// gone out.
+async function shownBeforeMove(id: string): Promise<SyncShadow | undefined> {
+    const from = Object.entries(await getTombstoneMoves()).flatMap(([old, to]) => (to === id ? old : []))
+    const shown = (await db.syncShadow.bulkGet(from)).map(liveShadow)
+    return shown.find(shadow => shadow?.listedPlace) ?? shown.find(Boolean)
 }
 
 // Whether a value of a title that became another one here was changed since the account showed it before. The other one
@@ -810,6 +846,9 @@ async function foldCatalogRows(isDated: boolean): Promise<void> {
     }
 }
 
+const placeOnAccount = ({ sourceId, sourceMangaId }: SyncItem): string | undefined =>
+    sourceId && sourceMangaId && !hasNoSite({ sourceId }) ? placeAt(sourceId, sourceMangaId) : undefined
+
 // "present" when a title with this id was added here after the caller looked, so nothing was written.
 async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean | "present"> {
     // A title added by its Work id alone has no site until one is found for it: its id says which Work it is, so
@@ -866,11 +905,16 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
     const was = await db.syncShadow.get(item.clientId)
     const shown = { ...values, ...(item.sourceId ? { accountSourceId: item.sourceId } : {}) } as SyncShadow
     let notes = values.notes ?? null
-    const changed = await mergeSyncedManga(there.id, withEarlier(shown, was), local => {
-        notes = noteAfterMove(ownNote(local.notes, was), was, values.notes)
-        if (same(notes, local.notes)) return {}
-        return { notes: notes ?? undefined }
-    })
+    const changed = await mergeSyncedManga(
+        there.id,
+        withEarlier(shown, was),
+        local => {
+            notes = noteAfterMove(ownNote(local.notes, was), was, values.notes)
+            if (same(notes, local.notes)) return {}
+            return { notes: notes ?? undefined }
+        },
+        was
+    )
     return { changed, notes }
 }
 
@@ -927,6 +971,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         if (!removal && stillUndone === undefined && goneAt > clockOnAccount(item)) {
             return (await takeNoteOfMoved(item, values, undefined))?.changed ?? false
         }
+        if (await takeForReadAgain(item)) return true
         const detected = item.sourceId && canHaveOlderName(item) ? item.sourceId : undefined
         const place = detected && (await placeOf(detected))
         const taken = parked !== undefined && place ? await takeNoteOfMoved(item, values, place) : undefined
@@ -983,85 +1028,93 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
     const known = earlier ? { ...earlier, notes: before ?? null, ...(held?.sent ? { sent: held.sent } : {}) } : held
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = withEarlier({ ...values, notes: item.notes ?? null } as SyncShadow, stored)
-    return mergeSyncedManga(item.clientId, saved, local => {
-        const { mine, changes } = mergeShown(
-            local,
-            known,
-            values,
-            { before, apart, isOlder: movedFrom.length > 0 },
-            held ?? was
-        )
-        // A title keeps the address this device reads it from: moving it needs its chapters, source link and
-        // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
-        // shadow keeps the account's address while a local one is pending and this device's otherwise, which
-        // stops two devices on different sources from sending theirs back and forth.
-        const undone =
-            local.sourceRestoredAt !== undefined &&
-            ((local.sourceRestoredAt ?? 0) > item.clientUpdatedAt ||
-                (!!item.sourceId && item.sourceId !== local.sourceId))
-        const remoteIsNewer = item.clientUpdatedAt > local.updatedAt
-        const isElsewhere = !!item.sourceId && item.sourceId !== local.sourceId
-        // A copy on no site decides neither the address nor the manual tracking of one that has a site. It holds no
-        // chapters to move, so here it takes the account's site, unless the reader took the title off that site.
-        const nowhere = hasNoSite(local)
-        const oneSite = !!item.sourceId && nowhere !== hasNoSite({ sourceId: item.sourceId })
-        const pickedAt = item.at && mine.at?.source
-        const pickedThere = believableTimes(item.at).source
-        const isPicked =
-            pickedAt !== undefined
-                ? pickedThere === undefined || isLaterAct("source", mine, pickedAt, values, pickedThere)
-                : pickedThere === undefined && undefined
-        const isEdited = (field: (typeof SITE_FIELDS)[number]) =>
-            isPicked !== undefined
-                ? isPicked
-                : shadow
-                  ? !same(mine[field], shadow[field])
-                  : oneSite
-                    ? !nowhere || undone
-                    : !remoteIsNewer || undone
-        const takesSite = oneSite && nowhere && !!values.mangaUrl && !undone && !ADDRESS_FIELDS.some(isEdited)
-        // Whether a title is left out of the checks goes with the site it is on.
-        for (const field of isElsewhere ? SITE_FIELDS : ADDRESS_FIELDS) {
-            delete changes[field]
-            if (same(mine[field], values[field])) continue
-            if (takesSite) {
-                Object.assign(changes, { [field]: values[field] ?? null })
-                continue
+    return mergeSyncedManga(
+        item.clientId,
+        saved,
+        local => {
+            const { mine, changes } = mergeShown(
+                local,
+                known,
+                values,
+                { before, apart, isOlder: movedFrom.length > 0 },
+                held ?? was
+            )
+            // A title keeps the address this device reads it from: moving it needs its chapters, source link and
+            // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
+            // shadow keeps the account's address while a local one is pending and this device's otherwise, which
+            // stops two devices on different sources from sending theirs back and forth.
+            const undone =
+                local.sourceRestoredAt !== undefined &&
+                ((local.sourceRestoredAt ?? 0) > item.clientUpdatedAt ||
+                    (!!item.sourceId && item.sourceId !== local.sourceId))
+            const remoteIsNewer = item.clientUpdatedAt > local.updatedAt
+            const isElsewhere = !!item.sourceId && item.sourceId !== local.sourceId
+            // A copy on no site decides neither the address nor the manual tracking of one that has a site. It holds no
+            // chapters to move, so here it takes the account's site, unless the reader took the title off that site.
+            const nowhere = hasNoSite(local)
+            const oneSite = !!item.sourceId && nowhere !== hasNoSite({ sourceId: item.sourceId })
+            const pickedAt = item.at && mine.at?.source
+            const pickedThere = believableTimes(item.at).source
+            const isPicked =
+                pickedAt !== undefined
+                    ? pickedThere === undefined || isLaterAct("source", mine, pickedAt, values, pickedThere)
+                    : pickedThere === undefined && undefined
+            const isEdited = (field: (typeof SITE_FIELDS)[number]) =>
+                isPicked !== undefined
+                    ? isPicked
+                    : shadow
+                      ? !same(mine[field], shadow[field])
+                      : oneSite
+                        ? !nowhere || undone
+                        : !remoteIsNewer || undone
+            const takesSite = oneSite && nowhere && !!values.mangaUrl && !undone && !ADDRESS_FIELDS.some(isEdited)
+            // Whether a title is left out of the checks goes with the site it is on.
+            for (const field of isElsewhere ? SITE_FIELDS : ADDRESS_FIELDS) {
+                delete changes[field]
+                if (same(mine[field], values[field])) continue
+                if (takesSite) {
+                    Object.assign(changes, { [field]: values[field] ?? null })
+                    continue
+                }
+                const localEdit = isEdited(field)
+                const kept = localEdit ? (shadow && !isPicked ? shadow[field] : values[field]) : mine[field]
+                if (kept === undefined || kept === null) delete saved[field]
+                else Object.assign(saved, { [field]: kept })
             }
-            const localEdit = isEdited(field)
-            const kept = localEdit ? (shadow && !isPicked ? shadow[field] : values[field]) : mine[field]
-            if (kept === undefined || kept === null) delete saved[field]
-            else Object.assign(saved, { [field]: kept })
-        }
-        // A copy that names another source, or one from before an undo, counts that source's chapters: this
-        // device neither takes that count nor treats its own as an edit to send.
-        if (item.sourceId) saved.accountSourceId = item.sourceId
-        const otherSource = isElsewhere && !takesSite
-        if (otherSource || (!shadow && undone)) {
-            delete changes.latestChapterNumber
-            // A move or undo waiting to go out sends its count with it; otherwise the count stays this device's.
-            if (otherSource && same(saved.sourceId, mine.sourceId)) {
-                saved.latestChapterNumber = mine.latestChapterNumber ?? null
+            // A copy that names another source, or one from before an undo, counts that source's chapters: this
+            // device neither takes that count nor treats its own as an edit to send.
+            if (item.sourceId) saved.accountSourceId = item.sourceId
+            const place = placeOnAccount(item)
+            if (place) saved.accountPlace = place
+            const otherSource = isElsewhere && !takesSite
+            if (otherSource || (!shadow && undone)) {
+                delete changes.latestChapterNumber
+                // A move or undo waiting to go out sends its count with it; otherwise the count stays this device's.
+                if (otherSource && same(saved.sourceId, mine.sourceId)) {
+                    saved.latestChapterNumber = mine.latestChapterNumber ?? null
+                }
             }
-        }
-        // A server from before the read chapter's link sends none, so it holds no link newer than this device's:
-        // the shadow takes the link this row ends up with, or every sync would push it again.
-        if (!("lastReadChapterUrl" in values)) {
-            const number =
-                "lastReadChapterNumber" in changes ? changes.lastReadChapterNumber : mine.lastReadChapterNumber
-            saved.lastReadChapterUrl = number === mine.lastReadChapterNumber ? (mine.lastReadChapterUrl ?? null) : null
-        }
-        const patch: Record<string, unknown> = {
-            ...toLocalPatch(changes),
-            ...serverValues(local, item, known),
-            ...timesWith(local, values, changes, known)
-        }
-        // The account had this title before this device sent it, so undoing the import here does not take it from there.
-        if (!stored && local.imported) patch["imported"] = touchedMark(local.imported)
-        if (takesSite) patch["sourceUrl"] = values.mangaUrl
-        if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
-        return patch
-    })
+            // A server from before the read chapter's link sends none, so it holds no link newer than this device's:
+            // the shadow takes the link this row ends up with, or every sync would push it again.
+            if (!("lastReadChapterUrl" in values)) {
+                const number =
+                    "lastReadChapterNumber" in changes ? changes.lastReadChapterNumber : mine.lastReadChapterNumber
+                saved.lastReadChapterUrl =
+                    number === mine.lastReadChapterNumber ? (mine.lastReadChapterUrl ?? null) : null
+            }
+            const patch: Record<string, unknown> = {
+                ...toLocalPatch(changes),
+                ...serverValues(local, item, known),
+                ...timesWith(local, values, changes, known)
+            }
+            // The account had this title before this device sent it, so undoing the import here does not take it from there.
+            if (!stored && local.imported) patch["imported"] = touchedMark(local.imported)
+            if (takesSite) patch["sourceUrl"] = values.mangaUrl
+            if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
+            return patch
+        },
+        shownBefore.find(earlier => earlier?.listedPlace) ?? shownBefore.find(Boolean)
+    )
 }
 
 // The server took a row but not all of it. Those fields follow the server exactly, without marking the
@@ -1676,7 +1729,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             // The delete wins here on addedAt, so an older edit still goes; only an edit made
             // after this decision, during the backup, keeps the title.
             const decidedAt = Math.max(server.clientUpdatedAt ?? Date.now(), local.updatedAt)
-            await removePulled(local, decidedAt, tabs)
+            await removePulled(local, decidedAt, tabs, server.clientUpdatedAt)
             return []
         }
         // The same when the account says why it is removed.
@@ -1726,10 +1779,18 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const row = sent.get(clientId)
                     if (!row) continue
                     refused.delete(clientId)
-                    const shadow = liveShadow(await db.syncShadow.get(clientId))
+                    const held = await db.syncShadow.get(clientId)
+                    const shadow = liveShadow(held)
+                    const told = held?.title === undefined ? ((await shownBeforeMove(clientId)) ?? held) : held
+                    const isSentHere = ADDRESS_FIELDS.some(field => field in row)
+                    const accountPlace = isSentHere ? placeOnAccount(sentFrom(row)) : told?.accountPlace
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
                     const times = believable(row)
-                    const { readingStatus: status = null, readingStatusUpdatedAt: at } = shadow ?? {}
+                    const {
+                        readingStatus: status = null,
+                        readingStatusUpdatedAt: at,
+                        replacedStatus
+                    } = shadow ?? told ?? {}
                     const isReplaced = "readingStatus" in row && !same(row.readingStatus, status)
                     const shown = {
                         ...shadow,
@@ -1739,7 +1800,13 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         ...(row.patch ? { accountClocks: { ...shadow?.accountClocks, ...times.accountClocks } } : {}),
                         ...("lastReadAt" in row ? { lastReadAt: builtFrom.get(clientId)?.lastReadAt ?? null } : {}),
                         ...sentSource,
-                        ...(isReplaced ? { replacedStatus: at ? { status, at, until: Date.now() } : undefined } : {})
+                        ...(accountPlace ? { accountPlace } : {}),
+                        ...(told?.listedPlace ? { listedPlace: told.listedPlace } : {}),
+                        replacedStatus: isReplaced
+                            ? at
+                                ? { status, at, until: Date.now() }
+                                : undefined
+                            : replacedStatus
                     } as SyncShadow
                     await saveSyncShadow(withEarlier(shown, shadow))
                 }

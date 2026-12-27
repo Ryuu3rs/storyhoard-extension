@@ -7,7 +7,10 @@ import { AmrDatabase } from "./database"
 // The tables of every version of the library, as the released versions wrote them out: from which version on a table
 // has which key and indexes. A library can come from any of them, so each version must keep exactly these.
 const HISTORY: Record<string, [since: number, spec: string][]> = {
-    manga: [[1, "id, normalizedTitle, sourceId, addedAt, updatedAt"]],
+    manga: [
+        [1, "id, normalizedTitle, sourceId, addedAt, updatedAt"],
+        [16, "id, normalizedTitle, sourceId, addedAt, updatedAt, *formerIds"]
+    ],
     chapters: [
         [1, "id, mangaId, sourceId, sortKey"],
         [8, "id, mangaId, sourceId, sortKey, url"]
@@ -27,7 +30,7 @@ const HISTORY: Record<string, [since: number, spec: string][]> = {
     sourcePrefs: [[14, "sourceId, position"]],
     syncShadow: [[15, "clientId"]]
 }
-const NEWEST = 15
+const NEWEST = 16
 const VERSIONS = Array.from({ length: NEWEST }, (_, index) => index + 1)
 const tablesOf = (version: number): Record<string, string> =>
     Object.fromEntries(
@@ -102,14 +105,20 @@ describe("the tables of the library", () => {
         expect(repeated).toEqual([])
     })
 
-    it("are those of a library 0.35.3 wrote", async () => {
+    it("are those of a library 0.35.3 wrote, and the places a title was at", async () => {
         const file = new URL("../../../fixtures/released-0.35.3/library.json", import.meta.url)
         const { databases } = JSON.parse(readFileSync(file, "utf8")) as {
             databases: { name: string; version: number; stores: ({ rows?: unknown } & Record<string, unknown>)[] }[]
         }
         const { version, stores } = databases.find(({ name }) => name === LIBRARY)!
+        expect(version).toBe(150)
         ;(await openedNow()).close()
-        expect(await stored()).toEqual({ version, stores: stores.map(({ rows: _rows, ...store }) => store) })
+        const now = await stored()
+        const titles = now.stores.find(({ name }) => name === "manga")!
+        const isNew = ({ name }: { name: string }) => name === "formerIds"
+        expect(titles.indexes.filter(isNew)).toMatchObject([{ keyPath: "formerIds", multiEntry: true, unique: false }])
+        titles.indexes = titles.indexes.filter(index => !isNew(index))
+        expect(now).toEqual({ version: 160, stores: stores.map(({ rows: _rows, ...store }) => store) })
     })
 
     it.each(VERSIONS)("come out the same for a library of version %i, with every row it had", async version => {

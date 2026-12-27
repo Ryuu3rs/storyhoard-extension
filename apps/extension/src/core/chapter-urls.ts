@@ -106,6 +106,13 @@ export function isSiteWideUrl(url: string): boolean {
     }
 }
 
+// The series in front of the first "-chapter-", which is how releases up to 0.35.3 cut it.
+export const slugBeforeChapter = ({ pathname }: URL): string | undefined =>
+    pathname
+        .split("/")
+        .findLast(Boolean)
+        ?.match(/^(.+?)-chapter[-_]/i)?.[1]
+
 // Returns null when no reliable per-title slug can be derived - callers must treat
 // null as "unknown", never as a value that can match another null (see sameHostSlug).
 export function deriveSlug(u: URL): string | null {
@@ -113,9 +120,10 @@ export function deriveSlug(u: URL): string | null {
     const markerIndex = segments.findIndex(s => MANGA_PATH_MARKERS.includes(s.toLowerCase()))
     const afterMarker = markerIndex >= 0 ? segments[markerIndex + 1] : undefined
     if (afterMarker) return afterMarker
-    const last = segments[segments.length - 1] ?? ""
-    const readerStyle = last.match(/^(.*?)-chapter[-_]/i)
-    if (readerStyle?.[1]) return readerStyle[1]
+    // The series can have the word in its name: "the-last-chapter-chapter-5".
+    const numbered = segments.at(-1)?.match(/^(.+?)-chapter[-_](?=\d)/i)?.[1]
+    const readerStyle = numbered ?? slugBeforeChapter(u)
+    if (readerStyle) return readerStyle
     // Webtoons paths are always /<locale>/<genre>/<slug>/... with no MANGA_PATH_MARKERS
     // segment, so falling back to segments[0] degenerates to the locale token ("en") for
     // EVERY Webtoons URL - making sameHostSlug() spuriously match any two Webtoons titles.

@@ -24,11 +24,12 @@ import {
     saveLinkedChapters,
     saveResolvedChapter,
     startListReading,
-    titleOnSite
+    titleAtAddress
 } from "../../core/repositories/chapters"
 import { humanizeSlug, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
+import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
 import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats"
@@ -130,6 +131,7 @@ async function removeFromLibraryAndAccount<T>(
             const leaving = await ids()
             const titles = (await db.manga.bulkGet([...leaving])).flatMap(row => row ?? [])
             await noteTitlesRemoved(titles).catch(() => undefined)
+            if (replacedBy === undefined) await noteRemovedPlaces(titles)
             return leaving
         },
         replacedBy,
@@ -925,7 +927,7 @@ export const libraryHandlers: HandlerMap = {
     "library:add": async request => {
         const { sourceId, sourceMangaId, mangaUrl } = request
         const source = sourceRegistry.get(sourceId)
-        const held = await titleOnSite({
+        const held = await titleAtAddress({
             sourceId,
             url: mangaUrl,
             mangaInfo: { sourceMangaId, mangaUrl },

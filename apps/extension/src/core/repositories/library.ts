@@ -23,8 +23,10 @@ import {
     takeListEnd
 } from "./titles"
 import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
-import { liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
+import { joinShadows, liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
+import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
+import { removedPlaces } from "./removed-places"
 import { holdPromotion } from "../promotion-lock"
 import {
     laterCopyValues,
@@ -405,12 +407,13 @@ async function rekeyRows(
             if (relinked && next.imported) next = { ...next, imported: touchedMark(next.imported) }
             if (next.id === oldId) {
                 // Same ID - plain update, no migration needed
-                await db.manga.put(next)
+                await db.manga.put({ ...next, formerIds: formerIdsUnder(next.id, await db.manga.get(oldId)) })
                 await db.sourceLinks.put(newSourceLink)
                 return
             }
             // Check if canonical new ID already exists (duplicate created by a prior capture)
-            const existing = await db.manga.get(next.id)
+            const [left, existing] = await db.manga.bulkGet([oldId, next.id])
+            const formerIds = formerIdsUnder(next.id, existing, left)
             // Both copies are at the new id now, so they share a source: the moving copy is the primary and
             // the one already there fills and advances it. A title relinked from another site numbers its
             // chapters that site's way, so the copy already there keeps its own positions.
@@ -419,7 +422,7 @@ async function rekeyRows(
                     ? mergeRelinkedTitle(next, existing)
                     : mergeTitleRows(next, existing, { sameSource: true })
             }
-            await db.manga.put(next)
+            await db.manga.put({ ...next, formerIds })
             await db.manga.delete(oldId)
             // Delete old-source chapters - URLs are stale by definition after relink
             await db.chapters.where("mangaId").equals(oldId).delete()
@@ -683,7 +686,8 @@ async function promoteRow(
         sourceId: toSourceId,
         sourceMangaId,
         ...(mangaUrl !== undefined ? { mangaUrl } : {}),
-        listBaselinePending: true
+        listBaselinePending: true,
+        formerIds: formerIdsUnder(nextId, row)
     }
     const address = { mangaId: nextId, sourceId: toSourceId, url: mangaUrl ?? link.url, sourceMangaId, title }
     const siteLink = atNewAddress({ ...link, ...address }, now)
@@ -728,6 +732,7 @@ async function promoteRow(
             ...(times ? { actedAt: times } : {}),
             listBaselinePending: true
         })
+        await joinShadows(row.id, nextId)
         return nextId
     }
     const removedAt = removedHere[nextId]
@@ -847,6 +852,7 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                         ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
                     })
                     await deleteOwnVersion(from, fromId)
+                    await joinShadows(fromId, toId)
                     await db.syncShadow.delete(fromId)
                 }),
             TITLE_STORES
@@ -1257,7 +1263,8 @@ export async function mergeImportedManga(
 ): Promise<ImportPlan> {
     const { dryRun = false, mergeMatches = false, raiseProgress = false, point } = options
     const stores = [db.manga, db.chapters, db.progress, db.historyEvents, db.pageBookmarks, db.workOverrides]
-    return db.transaction("rw", stores, async () => {
+    const removed = await removedPlaces()
+    const plan = await db.transaction("rw", stores, async () => {
         const all = await db.manga.toArray()
         const byId = new Map(all.map(m => [m.id, m]))
         // A lab sample is not the user's title: it never stands in for one they import, so the import gets its
@@ -1408,9 +1415,12 @@ export async function mergeImportedManga(
                 await db.manga.update(id, update)
             }
             if (toWrite.size > 0) await db.manga.bulkPut([...toWrite.values()].map(row => markImported(row, point)))
+            await removed.giveTo([...toWrite.keys()])
             return { rows, counts }
         })
     })
+    await removed.settled()
+    return plan
 }
 
 // Additive import used by single-title adds and the AniList list import: new rows only, an existing
@@ -1469,7 +1479,8 @@ export async function switchMangaSource(input: {
                 if (input.onlyIf && (!input.onlyIf(current) || (await seriesHasTitle(input.sourceLink)))) return
                 const old = (await rowsOfTitle(current)).filter(c => c.sourceId !== input.sourceId)
                 await replaceList(current, old, input.chapters)
-                await db.manga.update(input.mangaId, input.mangaPatch)
+                const formerIds = formerIdsAfterChange(current, input.mangaPatch)
+                await db.manga.update(input.mangaId, { ...input.mangaPatch, formerIds })
                 await db.manga.update(input.mangaId, {
                     manualTracking: undefined,
                     latestWas: undefined

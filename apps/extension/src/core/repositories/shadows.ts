@@ -1,8 +1,11 @@
 import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "../db/database"
+import { DETECTED_SOURCE_PREFIX } from "../config"
 import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
 import { actedAt, actsIn, isEmptyAct, latestPlaced, takenOffAfter, VALUE_ACTS } from "./act-times"
 import { CHAPTER_TABLES } from "./chapters"
+import { formerIdsFromAccount, placeAt, type AccountPlaces } from "./former-ids"
+import { removedPlaces } from "./removed-places"
 import { isAsImported, readerValues } from "./title-fields"
 import { impliedSourceLink, settleSite } from "./title-site"
 import { keepIdsWithTheirNumbers, keepListEnd } from "./titles"
@@ -16,13 +19,14 @@ import type { SourceLinkRecord } from "@amr/contracts"
 // added here under that id since is not that copy edited.
 // `earlierNotes` are the last few notes the account showed before this one, newest last.
 // `replacedStatus` is the reading status the account held, set at `at`, until this device sent another one at `until`.
-export type SyncShadow = KnownAccount & {
-    clientId: string
-    accountSourceId?: string
-    gone?: true
-    earlierNotes?: string[]
-    replacedStatus?: ReplacedStatus | undefined
-}
+export type SyncShadow = KnownAccount &
+    AccountPlaces & {
+        clientId: string
+        accountSourceId?: string
+        gone?: true
+        earlierNotes?: string[]
+        replacedStatus?: ReplacedStatus | undefined
+    }
 
 export type ReplacedStatus = { status: string | null; at: number; until: number }
 
@@ -45,7 +49,7 @@ export function withEarlier(shadow: SyncShadow, was: SyncShadow | undefined): Sy
 // The status that another device can still have sent on, to AniList, after the reader set another one here: it had heard
 // of that one, and not of the change here.
 export async function replacedStatusOf(manga: LibraryManga): Promise<ReplacedStatus | undefined> {
-    const shadow = await db.syncShadow.get(manga.id)
+    const shadow = (await db.syncShadow.get(manga.id)) ?? (await db.syncShadow.get(DETECTED_SOURCE_PREFIX + manga.id))
     if (!shadow || shadow.gone) return undefined
     const { readingStatus: status = null, readingStatusUpdatedAt: at } = shadow
     if (status === (manga.readingStatus ?? null)) return shadow.replacedStatus
@@ -239,22 +243,57 @@ export async function setTimesBack(
     return { ...back, ...held }
 }
 
+// Version 0.35.3 noted only the source the account named. Where that is this title's own, so was the series.
+const placesTold = (was: SyncShadow | undefined): SyncShadow | undefined =>
+    was && !was.accountPlace && was.sourceId && was.sourceMangaId && was.accountSourceId === was.sourceId
+        ? { ...was, accountPlace: placeAt(was.sourceId, was.sourceMangaId) }
+        : was
+
 // One pulled row: re-reads inside a transaction, because a member's edit can land during a long paged
-// pull, and records what the server showed together with the merge. Returns whether the row changed.
+// pull, and records what the server showed together with the merge. `before` is what it showed of the title under the id
+// it had before it moved, if any. Returns whether the row changed.
 export async function mergeSyncedManga(
     mangaId: string,
     shadow: SyncShadow,
-    merge: (local: LibraryManga) => Record<string, unknown>
+    merge: (local: LibraryManga) => Record<string, unknown>,
+    before?: SyncShadow
 ): Promise<boolean> {
     return trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, db.syncShadow, db.chapters, db.sourceLinks, async () => {
             const local = await db.manga.get(mangaId)
             if (!local) return false
             const patch = merge(local)
-            await db.syncShadow.put(shadow)
-            return writeSyncedValues(local, patch, shadow)
+            const own = placesTold(await db.syncShadow.get(mangaId))
+            const was = own?.accountPlace ? own : (placesTold(before) ?? own)
+            const chapters = was?.listedPlace ? await db.chapters.where("mangaId").equals(mangaId).toArray() : []
+            const at = { ...local, ...patch }
+            const { formerIds, ...places } = formerIdsFromAccount(at, shadow.accountPlace, was, chapters)
+            await db.syncShadow.put({ ...shadow, ...places })
+            const isChanged = await writeSyncedValues(local, patch, shadow)
+            if (formerIds !== local.formerIds) await db.manga.update(mangaId, { formerIds })
+            return isChanged
         })
     )
+}
+
+// One title went into another, which the account shows too. What the shadow of the first tells of its status and its places
+// is told of the other from now on: a place the account has left since goes from the list.
+export async function joinShadows(fromId: string, toId: string): Promise<void> {
+    const [held, shown] = (await db.syncShadow.bulkGet([fromId, toId])).map(shadow =>
+        shadow?.gone ? undefined : placesTold(shadow)
+    )
+    const title = await db.manga.get(toId)
+    if (!held || !shown || !title) return
+    const joined = { ...shown }
+    if (held.replacedStatus && !shown.replacedStatus && (held.readingStatus ?? null) === (shown.readingStatus ?? null))
+        joined.replacedStatus = held.replacedStatus
+    if (held.listedPlace && shown.accountPlace) {
+        const chapters = await db.chapters.where("mangaId").equals(toId).toArray()
+        const { formerIds, listedPlace } = formerIdsFromAccount(title, shown.accountPlace, held, chapters)
+        if (listedPlace) joined.listedPlace ??= listedPlace
+        if (formerIds !== title.formerIds) await trackTitles([toId], () => db.manga.update(toId, { formerIds }))
+    }
+    await db.syncShadow.put(joined)
 }
 
 // A title on no site that takes the account's is checked there from now on, so its link names that site too.
@@ -316,18 +355,22 @@ export async function applySyncAnswer(
 // A pulled title that is not here. Returns false, writing nothing, when a title with its id was added here
 // since the caller looked: that one is merged with the pulled copy instead of replaced by it.
 export async function addSyncedManga(record: LibraryManga): Promise<boolean> {
-    return trackTitles(
+    const removed = await removedPlaces()
+    const isAdded = await trackTitles(
         [record.id],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, async () => {
                 if (await db.manga.get(record.id)) return false
                 await db.manga.put(record)
+                await removed.giveTo([record.id])
                 const link = impliedSourceLink(record)
                 if (link && !(await db.sourceLinks.get(record.id))) await db.sourceLinks.put(link)
                 return true
             }),
         ["sourceLinks"]
     )
+    await removed.settled()
+    return isAdded
 }
 
 // The link of a title that has none, or whose link names another site than its row: titles pulled from the account before

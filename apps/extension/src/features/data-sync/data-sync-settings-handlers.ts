@@ -1,5 +1,6 @@
 import { db } from "../../core/db/database"
 import { seedDatabase } from "../../core/repositories/library"
+import { forgetRemovedPlaces, noteRemovedPlaces } from "../../core/repositories/removed-places"
 import {
     type AccountSide,
     createBackup,
@@ -100,7 +101,10 @@ export const dataSyncSettingsHandlers: HandlerMap = {
             await noteTitlesRemoved(before).catch(() => undefined)
             const result = await restoreBackup(request.id, account)
             const kept = new Set(await db.manga.toCollection().primaryKeys())
-            await noteTitlesRemoved(before.filter(title => !kept.has(title.id))).catch(() => undefined)
+            const removed = before.filter(title => !kept.has(title.id))
+            await noteTitlesRemoved(removed).catch(() => undefined)
+            await forgetRemovedPlaces(kept).catch(() => undefined)
+            await noteRemovedPlaces(removed)
             return result
         })
     },

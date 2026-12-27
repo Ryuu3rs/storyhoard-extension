@@ -40,6 +40,7 @@ const { libraryHandlers } = await import("../library/handlers")
 const { readerHandlers } = await import("../on-page/handlers")
 const { backgroundWorkSettled } = await import("../on-page/capture")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+const { titleSourcesHandlers } = await import("../titles/handlers")
 const { moveTitlesUnder } = await import("../sources")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../sources/sources")
 
@@ -266,19 +267,19 @@ const relink = (device: Device, mangaId: string) =>
     })
 
 // The reader picks another site for the title.
-const pickSite = (device: Device, mangaId: string) =>
+const pickSite = (device: Device, mangaId: string, series = "p") =>
     on(device, () => {
         tick()
-        const url = "https://other.example/manga/p/ch-1"
+        const url = `https://other.example/manga/${series}/ch-1`
         vi.mocked(listChaptersForSource).mockResolvedValueOnce([
-            { id: "other:chapter:p:1", mangaId, sourceId: "other", title: "Ch 1", url, sortKey: 1 }
+            { id: `other:chapter:${series}:1`, mangaId, sourceId: "other", title: "Ch 1", url, sortKey: 1 }
         ] as never)
         return send(libraryHandlers, {
             type: "library:switch",
             mangaId,
             sourceId: "other",
-            sourceMangaId: "p",
-            mangaUrl: "https://other.example/manga/p"
+            sourceMangaId: series,
+            mangaUrl: `https://other.example/manga/${series}`
         })
     })
 
@@ -1820,6 +1821,125 @@ describe("a detected title moves under its site", () => {
     )
 })
 
+describe("a detected title goes to another site on A while B adds the site it was read on", () => {
+    const readAtHarborOn = async (devices: readonly [Device, boolean][], random: () => number, from: number) => {
+        let read = from
+        for (const [device, siteAdded] of shuffled(devices, random)) await openHarbor(device, siteAdded, ++read)
+        await syncTimes(3, ...devices.map(([device]) => device))
+        const all = devices.map(([device]) => device)
+        const [ids, position] = [titlesEverywhere(...all), everywhere(HARBOR, "lastReadChapterNumber", ...all)]
+        return { ids, position, read }
+    }
+
+    scenario("it is one title, read on at the old site by both", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 2))) as [Device, Device]
+        let read = 2
+        await openHarbor(a, false, ++read)
+        await syncTimes(1, a, b)
+        const steps = [
+            // A sync before the pick can have given the title its new id on A as well.
+            () => pickSite(a, titlesOf(a).find(({ id }) => id !== "y")!.id),
+            () => addSite(b),
+            () => openHarbor(b, true, ++read),
+            () => sync(a),
+            () => sync(b)
+        ]
+        const order = shuffled(steps, random)
+        // B opens the page with the site added, so it is added first.
+        const [opened, added] = [order.indexOf(steps[2]!), order.indexOf(steps[1]!)]
+        if (opened < added) [order[opened], order[added]] = [order[added]!, order[opened]!]
+        for (const step of order) await step()
+        await syncTimes(3, a, b)
+        const ended = await readAtHarborOn(
+            [
+                [a, false],
+                [b, true]
+            ],
+            random,
+            read
+        )
+        return { right: all(ended.ids, [HARBOR]) && all(ended.position, ended.read), ended }
+    })
+
+    scenario(
+        "a wrong pick of A that B heard of before it added the site counts no more once it is put right",
+        async random => {
+            const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 2))) as [Device, Device]
+            await pickSite(a, HARBOR_DETECTED)
+            await syncTimes(1, a, b)
+            await addSite(b)
+            if (random() < 0.5) await openHarbor(b, true, 3)
+            await syncTimes(1, ...shuffled([a, b], random))
+            // A hears of the new id first: what it picks under the old one gives way to the site B added.
+            await sync(a)
+            await pickSite(a, HARBOR, "right")
+            await syncTimes(3, a, b)
+            const places = titlesOf(b).find(({ id }) => id === HARBOR)?.formerIds ?? []
+            const ids = titlesEverywhere(a, b)
+            const right =
+                all(ids, [HARBOR]) && places.includes("other:manga:right") && !places.includes("other:manga:p")
+            return { right, ended: { ids, places } }
+        }
+    )
+})
+
+describe("a title moved to another site on A is used at the old one on B", () => {
+    scenario(
+        "the later of a chapter read there and a removal on A stands",
+        async random => {
+            const [a, b] = (await sharing(["A", "B"], title("y"), harbor(SITE, 2))) as [Device, Device]
+            await pickSite(a, HARBOR)
+            await syncTimes(1, a, b)
+            const reads = () => openHarbor(b, true, 3)
+            const steps = shuffled([reads, () => remove(a, HARBOR)], random)
+            for (const step of steps) await step()
+            await syncTimes(1, ...shuffled([a, b], random))
+            await syncTimes(2, a, b)
+            return ends(everywhere(HARBOR, "lastReadChapterNumber", a, b), steps.at(-1) === reads ? 3 : "no title")
+        },
+        { open: "WEEB-142" }
+    )
+
+    scenario(
+        "each value is the one given last, also when B adds the site and moves the title there",
+        async random => {
+            const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 2))) as [Device, Device]
+            let last = 0
+            const idOn = (device: Device) => titlesOf(device).find(({ id }) => id !== "y")!.id
+            const rates = (device: Device, value: number) => () => ((last = value), rate(device, idOn(device), value))
+            const steps = [() => pickSite(a, idOn(a)), () => addSite(b), rates(a, 2), rates(b, 4)]
+            for (const step of shuffled(steps, random)) await step()
+            await syncTimes(1, ...shuffled([a, b], random))
+            await syncTimes(2, a, b)
+            const ids = titlesEverywhere(a, b)
+            const ratings = everywhere(HARBOR, "rating", a, b)
+            return { right: all(ids, [HARBOR]) && all(ratings, last), ended: { ids, ratings, last } }
+        },
+        { open: "WEEB-143" }
+    )
+
+    // The account of today says that one title was removed and another added, not that they are the same one.
+    for (const how of ["linked to another series", "merged into another title"] as const) {
+        const id = how === "merged into another title" ? "p" : RELINKED
+        scenario(
+            `a chapter read there on B, once B has heard that it was ${how}, counts in it`,
+            async random => {
+                const [a, b] = (await sharing(["A", "B"], title("p"), harbor(SITE, 2))) as [Device, Device]
+                await (id === "p" ? merge(a, "p", HARBOR) : relink(a, HARBOR))
+                vi.mocked(findSource).mockReset()
+                await syncTimes(1, a, b)
+                await openHarbor(b, true, 4)
+                await syncTimes(1, ...shuffled([a, b], random))
+                await syncTimes(2, a, b)
+                const ids = titlesEverywhere(a, b)
+                const read = everywhere(id, "lastReadChapterNumber", a, b)
+                return { right: all(ids, id === "p" ? ["p"] : ["p", id].sort()) && all(read, 4), ended: { ids, read } }
+            },
+            { open: "no ticket yet" }
+        )
+    }
+})
+
 describe("the source of a title changes", () => {
     const edits = {
         "an update check": { act: (a: Device) => checkFindsChapter(a, "x", 51), field: undefined, value: undefined },
@@ -1956,8 +2076,7 @@ describe("a title is merged into another one, or moved onto it, on A", () => {
     const setOnB = { rating: 5, notes: "from B", categories: ["one", "two"], readingStatus: "dropped" }
     const cameBack = {
         "merged and added again": { id: "l", leaves: (a: Device) => merge(a, "p", "l") },
-        "relinked and added again": { id: "l", leaves: (a: Device) => relink(a, "l") },
-        "merged and read again": { id: HARBOR_DETECTED, leaves: (a: Device) => merge(a, "p", HARBOR_DETECTED) }
+        "relinked and added again": { id: "l", leaves: (a: Device) => relink(a, "l") }
     }
     for (const [how, { id, leaves }] of Object.entries(cameBack)) {
         for (const had of ["nothing", "other values"] as const) {
@@ -1965,14 +2084,13 @@ describe("a title is merged into another one, or moved onto it, on A", () => {
                 `${how}, a title that had ${had} takes what B set on it meanwhile`,
                 async random => {
                     const before = { rating: 2, notes: "old", categories: ["one"], readingStatus: "paused" as const }
-                    const held = id === "l" ? title("l") : harbor(DETECTED, 3)
-                    const titles = [title("p"), { ...held, ...(had === "nothing" ? {} : before) }]
+                    const titles = [title("p"), title("l", had === "nothing" ? {} : before)]
                     const [a, b] = (await sharing(["A", "B"], ...titles)) as [Device, Device]
                     const onB = (message: { type: string } & Row) =>
                         on(b, () => (tick(), send(libraryHandlers, { ...message, mangaId: id })))
                     await leaves(a)
                     const steps = [
-                        () => (id === "l" ? on(a, () => (tick(), db.manga.put(title("l")))) : openHarbor(a, false, 4)),
+                        () => on(a, () => (tick(), db.manga.put(title("l")))),
                         () => onB({ type: "library:rate", rating: setOnB.rating }),
                         () => onB({ type: "library:note", note: setOnB.notes }),
                         () => onB({ type: "library:categories", categories: setOnB.categories })
@@ -1989,6 +2107,33 @@ describe("a title is merged into another one, or moved onto it, on A", () => {
             )
         }
     }
+
+    // Its page is read on in the title it is part of now, so it does not come back under its own id.
+    const mergedAndRead = async (random: () => number) => {
+        const [a, b] = (await sharing(["A", "B"], title("p"), harbor(DETECTED, 3))) as [Device, Device]
+        await merge(a, "p", HARBOR_DETECTED)
+        await openHarbor(a, false, 4)
+        await rate(b, HARBOR_DETECTED, 5)
+        await note(b, HARBOR_DETECTED, "from B")
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return [a, b] as const
+    }
+    scenario("merged and read again it goes on in the title it went into", async random => {
+        const devices = await mergedAndRead(random)
+        return ends(everywhere("p", "lastReadChapterNumber", ...devices), 4)
+    })
+    scenario(
+        "merged and read again, what B set on it meanwhile stays",
+        async random => {
+            const devices = await mergedAndRead(random)
+            const ended = ["p", HARBOR_DETECTED].map(id =>
+                ["rating", "notes"].map(field => everywhere(id, field, ...devices))
+            )
+            return { right: ended.some(([rating, notes]) => all(rating!, 5) && all(notes!, "from B")), ended }
+        },
+        { open: "WEEB-142", orders: Array.from({ length: 16 }, (_, i) => i) }
+    )
 
     scenario("its note and one B wrote for the title both added are joined", async random => {
         const [a, b] = (await sharing(["A", "B"], title("l", { notes: "of l" }))) as [Device, Device]
@@ -2343,7 +2488,52 @@ describe("one value changed on both devices", () => {
     )
 })
 
+// What B sets on x and sends, at any time while A takes x out and brings it back as it was before.
+describe("a title A removed and brought back before its next sync keeps what B set on it", () => {
+    const old = () => title("x", { rating: 2, notes: "old" })
+    const ends = async (random: () => number, a: Device, b: Device, ...bringBack: (() => Promise<unknown>)[]) => {
+        const onA = [() => remove(a, "x"), ...bringBack]
+        const onB = [() => rate(b, "x", 5), () => note(b, "x", "from B"), () => sync(b)]
+        while (onA.length + onB.length > 0) {
+            const next = random() < onA.length / (onA.length + onB.length) ? onA : onB
+            await next.shift()!()
+        }
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        const ended = [everywhere("x", "rating", a, b), everywhere("x", "notes", a, b), titlesEverywhere(a, b)]
+        return { right: all(ended[0]!, 5) && all(ended[1]!, "from B") && all(ended[2]!, ["x"]), ended }
+    }
+    scenario("by hand and then from a library file", async random => {
+        const [a, b] = (await sharing(["A", "B"], old(), title("y"))) as [Device, Device]
+        const file = await on(a, exportDatabase)
+        const addAgain = () => on(a, () => (tick(), db.manga.put(title("x"))))
+        return ends(random, a, b, addAgain, () => importFile(a, file))
+    })
+    scenario("with the undo of a source change", async random => {
+        const [a, b] = (await sharing(["A", "B"], old(), title("y"))) as [Device, Device]
+        const backupId = await on(a, () => (tick(), createBackup("pre-source-change")))
+        const undo = { type: "title:source-undo", mangaId: "x", backupId }
+        return ends(random, a, b, () => on(a, () => (tick(), send(titleSourcesHandlers, undo))))
+    })
+})
+
 describe("a library file imported on A", () => {
+    scenario("from before A added the site of a title brings no second one", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"), harbor(DETECTED, 3))) as [Device, Device]
+        const file = await on(a, exportDatabase)
+        await readTo(b, HARBOR_DETECTED, 7)
+        await addSite(a)
+        const steps = [
+            () => sync(b),
+            () => withSiteAdded(() => sync(a)),
+            () => withSiteAdded(() => importFile(a, file))
+        ]
+        for (const step of shuffled(steps, random)) await step()
+        const taken = titlesOf(a).map(({ id }) => id)
+        for (const device of [a, b, a, b]) await (device === a ? withSiteAdded(() => sync(a)) : sync(b))
+        const ended = [taken, everywhere(HARBOR, "lastReadChapterNumber", a), titlesEverywhere(a, b)]
+        return { right: !taken.includes(HARBOR_DETECTED) && all(ended[1]!, 7) && all(ended[2]!, [HARBOR, "t"]), ended }
+    })
     const undoImport = (device: Device) => goBack(device, "pre-import")
 
     scenario("keeps a rating that was not sent yet", async random => {

@@ -80,7 +80,7 @@ export function redactor({
         )
     return {
         line: raw => {
-            const read = readable(raw)
+            const read = readable(raw).replace(/[^\s"'(),]+:(?:manga|chapter):[^\s"'(),]+/g, "[title]")
             const text = ids ? read.replace(ids, id => byId.get(id.toLowerCase()) ?? "[site]") : read
             const clean = keys(
                 cleaned(text)

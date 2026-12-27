@@ -27,6 +27,7 @@ import {
     type SeenTitle
 } from "../../core/repositories/library"
 import { hasReaderValues } from "../../core/repositories/title-fields"
+import { hasLeft, placeAt } from "../../core/repositories/former-ids"
 import {
     isOnAnotherSite,
     setSeriesDetails,
@@ -43,6 +44,7 @@ import {
     partsFiledWhole,
     rowsAtChapter,
     saveResolvedChapter,
+    titleAtAddress,
     trackExternalChapter
 } from "../../core/repositories/chapters"
 import {
@@ -292,20 +294,23 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
     if (siteWasRemoved()) return { supported: false as const }
     await adoptFormerSeriesEntries(resolved.manga)
 
-    const owned = await db.manga.get(resolved.manga.manga.id)
+    // The title of this series can have another id (the site moved the series to a new slug since it was added, or the
+    // reader brought the title here from another site), or it was read here and has left. The visit is that title's:
+    // record it there, keeping its id and where it is, instead of starting a second title.
+    const { id } = resolved.manga.manga
+    const holder = await titleAtAddress({
+        ...visitTo(source, url),
+        mangaInfo: { ...resolved.manga, mangaUrl: resolved.manga.url },
+        matchers: seriesMatchers(source)
+    })
+    const hasMoved = holder && (hasLeft(holder, id) || isOnAnotherSite(holder, visitTo(source, url)))
     const { sortKey } = resolved.chapter
     const behindId =
-        sortKey >= SHORT_ID_MIN && sortKey === chapterNumberInAddress(parsedUrl)
-            ? chapterBehindId(url, await db.chapters.where("mangaId").equals(resolved.manga.manga.id).toArray())
+        holder && !hasMoved && sortKey >= SHORT_ID_MIN && sortKey === chapterNumberInAddress(parsedUrl)
+            ? chapterBehindId(url, await db.chapters.where("mangaId").equals(holder.id).toArray())
             : undefined
     if (behindId?.row) Object.assign(resolved.chapter, behindId.row)
-    if (owned && (isOnAnotherSite(owned, visitTo(source, url)) || (behindId && !behindId.row))) {
-        return await recordOnTrackedTitle(source, resolved, url, markRead)
-    }
-    // The chapter resolved to a series id the library has no title under, but a title of this source
-    // already owns the address (the site moved the series to a new slug since it was added). The visit
-    // is that title's: record it there, keeping its id, instead of starting a second title.
-    if (!owned && (await titleAt(source, url, { ...resolved.manga, mangaUrl: resolved.manga.url }))) {
+    if (holder && (holder.id !== id || hasMoved || (behindId && !behindId.row))) {
         return await recordOnTrackedTitle(source, resolved, url, markRead)
     }
 
@@ -965,7 +970,8 @@ export async function nameTitleFromTab(tabId: number, rawUrl: string, firstDelay
         if (wait > 0) await new Promise<void>(resolve => setTimeout(resolve, wait))
         const manga = await titleAt(source, rawUrl, info)
         if (!manga) continue
-        if (isOnAnotherSite(manga, visitTo(source, rawUrl))) {
+        const hasMoved = info && hasLeft(manga, placeAt(source.manifest.id, info.sourceMangaId))
+        if (hasMoved || isOnAnotherSite(manga, visitTo(source, rawUrl))) {
             return
         }
         const sourceMangaId = manga.sourceMangaId ?? info?.sourceMangaId

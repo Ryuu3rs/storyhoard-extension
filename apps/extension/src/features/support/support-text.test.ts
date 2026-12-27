@@ -422,6 +422,46 @@ describe("what a public text never holds", () => {
     })
 })
 
+describe("the places a title was at before it moved", () => {
+    const [GONE, SEEN] = ["gone-reader.example", "seen-reader.example"]
+    const places = [`${GONE}:manga:left-behind-slug`, `detected:${SEEN}:manga:seen-slug`, "shadyscans:manga:old-slug"]
+    const moved = title("moon", {
+        id: places[0]!,
+        title: `Moon | ${GONE}`,
+        formerIds: [...places, "anilist:manga:555"],
+        latestChapterNumber: 900,
+        latestWas: { number: 1, left: 900 }
+    })
+    const lines = [
+        `title moved to another address: Moon - ${SEEN}`,
+        `kept ${places[0]}, listed ${places[1]} and ${places[2]}:x`,
+        "left shadyscans",
+        "AniList sync ended"
+    ]
+    const known = facts({
+        library: [moved],
+        logs: lines.map((message, n) => ({
+            ts: NOW - n,
+            level: "warn",
+            scope: "library",
+            message,
+            detail: JSON.stringify({ mangaId: moved.id, was: places[0], now: places[1], by: places[2] })
+        })),
+        latest: {
+            [moved.id]: { url: `https://${GONE}/manga/left-behind-slug/900`, sourceId: GONE, number: 900, visit: false }
+        }
+    })
+
+    it.each([
+        ["the support log", supportLog(known)],
+        ["the title's info", titleInfo(known, moved.id)!]
+    ])("are in no line of %s", (_, text) => {
+        expect(text).toContain("Moon | [site]")
+        expect(text).toContain("AniList sync ended")
+        expect(text).not.toMatch(/gone-reader|seen-reader|shadyscans|slug|\.example|:manga:/i)
+    })
+})
+
 describe("what the log of failed updates kept out before", () => {
     const status = (more: object) => facts({ status: { checked: 9, updated: 1, failed: 1, checkedAt: NOW, ...more } })
     const event = (message: string, detail: object = {}) => ({
