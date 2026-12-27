@@ -407,6 +407,7 @@ export function migrateLegacyImport(raw: unknown): {
             version: 1,
             exportedAt: Date.now(),
             data: {
+                fromOldApp: true,
                 manga,
                 sourceLinks: entries.flatMap(entry => entry.sourceLink ?? []),
                 chapters: entries.flatMap(entry => entry.chapter ?? []),

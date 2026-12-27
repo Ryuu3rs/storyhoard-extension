@@ -19,6 +19,29 @@ type RowOf = (chapterId: string) => ChapterRecord | undefined
 const siteInId = (chapterId: string): string | undefined =>
     chapterId.includes(":ext:") ? "ext" : /^(?:detected:)?[^:]+(?=:)/.exec(chapterId)?.[0]
 
+const namesOfChapter = (chapterId: string, row: ChapterRecord | undefined): string[] =>
+    [chapterId]
+        .concat((row && chapterPage(row.url)) ?? [])
+        .concat(isNumberedChapter(row?.sortKey) ? String(row!.sortKey) : [])
+
+// The readings of a file of the old app that are news here. It names the chapter a title was read to and not when that
+// was, so one that was read here at any time is the same reading.
+export function neverReadHere(
+    inFile: readonly Reading[],
+    stored: readonly HistoryEvent[],
+    rowInFile: RowOf,
+    rowHere: RowOf
+): Reading[] {
+    const namesOf = ({ mangaId, chapterId }: Reading, row: ChapterRecord | undefined) =>
+        namesOfChapter(chapterId, row).map(name => `${mangaId}|${name}`)
+    const read = new Set(
+        stored
+            .filter(reading => reading.type === "completed")
+            .flatMap(reading => namesOf(reading, rowHere(reading.chapterId)))
+    )
+    return inFile.filter(reading => !namesOf(reading, rowInFile(reading.chapterId)).some(name => read.has(name)))
+}
+
 // Which readings of a file the library does not have yet (`added`). History carries no stable natural key, so taking
 // the same file or cloud copy again would otherwise multiply events and inflate stats.
 //
@@ -41,10 +64,7 @@ export function matchReadings(
 ): { added: Reading[]; gone: HistoryEvent[]; sameAs: Map<string, string> } {
     const momentOf = (reading: Reading) => `${reading.mangaId}|${reading.type}|${reading.occurredAt}`
     const namesOf = (reading: Reading, row?: ChapterRecord) =>
-        [reading.chapterId]
-            .concat((row && chapterPage(row.url)) ?? [])
-            .concat(isNumberedChapter(row?.sortKey) ? String(row!.sortKey) : [])
-            .map(name => `${momentOf(reading)}|${name}`)
+        namesOfChapter(reading.chapterId, row).map(name => `${momentOf(reading)}|${name}`)
     const rowOf = (chapterId: string) => rowInFile(chapterId) ?? rowHere(chapterId)
     const heldRowOf = (chapterId: string) => rowHere(chapterId) ?? rowInFile(chapterId)
 

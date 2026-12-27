@@ -5599,15 +5599,11 @@ describe("a title added on a device that has not pulled it yet", () => {
         Object.keys(EDITED).flatMap(field => [
             { field, by: "A", how: "a backup restored" },
             { field, by: "B", how: "a backup restored" },
-            { field, by: "A", how: "a file imported" }
+            { field, by: "A", how: "a file imported" },
+            { field, by: "B", how: "a file imported" }
         ])
     )("a $field cleared on $by and synced stays cleared after $how on A", ({ field, by, how }) =>
         staysCleared(field, by, how)
-    )
-
-    // Open, on every release so far: the merged row is as new as the account's, and the import filled the empty field.
-    it.fails("a rating cleared on B and synced stays cleared after a file imported on A", () =>
-        staysCleared("rating", "B", "a file imported")
     )
 
     it("a title removed and added again does not get its old note back from a restore", async () => {

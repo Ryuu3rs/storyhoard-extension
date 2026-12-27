@@ -94,6 +94,7 @@ const A_VALUES: Values = {
     autoAddedAt: 200,
     placedAt: 220,
     actedAt: { rating: 220, read: 900 },
+    takenOff: { "tag:Gone A": 220 },
     restoredAt: 220,
     imported: { point: 1, at: 220, as: "[]" },
     fileNote: "Notes A",
@@ -144,6 +145,7 @@ const B_VALUES: Values = {
     autoAddedAt: 210,
     placedAt: 230,
     actedAt: { rating: 230, read: 1500 },
+    takenOff: { "tag:Gone B": 230 },
     restoredAt: 230,
     imported: { point: 2, at: 230, as: "[]" },
     fileNote: "Notes B",
@@ -358,7 +360,7 @@ const INTENT_CASES: IntentCase[] = [
     {
         name: "setCategories",
         write: id => intents.setCategories(id, ["cat-b"]),
-        changes: ["categories", "actedAt", "updatedAt"]
+        changes: ["categories", "actedAt", "takenOff", "updatedAt"]
     },
     {
         name: "changeCategories",
