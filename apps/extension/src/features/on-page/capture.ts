@@ -42,6 +42,7 @@ import {
     partsFiledWhole,
     rowsAtChapter,
     saveResolvedChapter,
+    titleAtAddress,
     trackExternalChapter
 } from "../../core/repositories/chapters"
 import {
@@ -293,7 +294,11 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
     // reader brought the title here from another site), or it was read here and has left. The visit is that title's:
     // record it there, keeping its id and where it is, instead of starting a second title.
     const { id } = resolved.manga.manga
-    const holder = await titleAt(source, url, { ...resolved.manga, mangaUrl: resolved.manga.url })
+    const holder = await titleAtAddress({
+        ...visitTo(source, url),
+        mangaInfo: { ...resolved.manga, mangaUrl: resolved.manga.url },
+        matchers: seriesMatchers(source)
+    })
     if (holder && (holder.id !== id || hasLeft(holder, id) || isOnAnotherSite(holder, visitTo(source, url)))) {
         return await recordOnTrackedTitle(source, resolved, url, markRead)
     }
