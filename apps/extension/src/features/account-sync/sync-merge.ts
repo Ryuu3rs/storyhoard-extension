@@ -1,7 +1,7 @@
 import { isDefaultStatus } from "../../core/repositories/title-fields"
-import { ACT_FIELDS, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
+import { ACT_FIELDS, latestPlaced, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
 import type { AccountClocks, SentTimes, SyncItem } from "./account"
-import { actOf, laterSide, latestPlaced, timesToSend } from "./act-rules"
+import { actOf, laterSide, timesToSend } from "./act-rules"
 
 // Three-way sync: `shadow` is the row as the server last showed it. A field that differs from the shadow
 // is a local edit, so it needs no tracking at each write, a pull never overwrites it, and an empty value

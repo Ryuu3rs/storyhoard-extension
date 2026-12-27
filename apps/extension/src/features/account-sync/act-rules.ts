@@ -1,4 +1,11 @@
-import { ACT_FIELDS, actValue, isEmptyAct, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
+import {
+    ACT_FIELDS,
+    actValue,
+    isEmptyAct,
+    latestPlaced,
+    VALUE_ACTS,
+    type ValueAct
+} from "../../core/repositories/act-times"
 import type { LibraryManga } from "../../core/db/database"
 import type { Removed, SentTimes, SyncItem } from "./account"
 import type { KnownAccount, SyncValues } from "./sync-merge"
@@ -109,12 +116,17 @@ export function unsentActs(row: SyncItem, acts: SentTimes, shown: SyncValues): S
 const READ_TIMES = ["lastReadAt", "readingStatusUpdatedAt", "progressResetAt"] as const
 type ReadTimes = { readonly [time in (typeof READ_TIMES)[number]]?: number | null | undefined }
 
-export const latestPlaced = (known: KnownAccount | undefined): number =>
-    Math.max(known?.placed ?? -1, known?.at?.placed ?? -1)
+// The row clock the account holds, also where it is later than this device can believe.
+export const clockOnAccount = (shown: SyncValues | undefined): number =>
+    shown?.accountClocks?.clientUpdatedAt ?? shown?.clientUpdatedAt ?? 0
 
 // When the reader last did something with a title, as far as the account showed it here.
-export const lastShownAct = (shown: ReadTimes & { at?: SentTimes }): number =>
-    Math.max(0, ...Object.values(shown.at ?? {}), ...READ_TIMES.map(time => shown[time] ?? 0))
+export const lastShownAct = (shown: SyncValues): number =>
+    Math.max(
+        0,
+        ...Object.values(shown.at ?? {}),
+        ...READ_TIMES.map(time => shown.accountClocks?.[time] ?? shown[time] ?? 0)
+    )
 
 // What the reader did here that the account has not heard of. By the rest it judged a removal before it took it, and
 // with times that need not be the ones kept here: it lowers those that had not come yet.

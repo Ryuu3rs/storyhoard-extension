@@ -591,33 +591,63 @@ describe("a title on A, whose clock is hours behind, that another device used a 
         return { a, b, devices, onA, settle }
     }
 
-    scenario(
-        "is gone everywhere once A removes it",
-        async (random, seed) => {
-            const { a, b, devices, onA, settle } = await startSynced(random, seed)
-            await readTo(b, "x", 5)
-            await sync(b)
-            await onA(() => sync(a))
-            await onA(() => remove(a, "x"))
-            await settle()
-            return ends(titlesEverywhere(...devices), [])
-        },
-        { open: "no ticket yet" }
-    )
+    scenario("is gone everywhere once A removes it", async (random, seed) => {
+        const { a, b, devices, onA, settle } = await startSynced(random, seed)
+        await readTo(b, "x", 5)
+        await sync(b)
+        await onA(() => sync(a))
+        await onA(() => remove(a, "x"))
+        await settle()
+        return ends(titlesEverywhere(...devices), [])
+    })
 
-    scenario(
-        "stays when A adds it again after B removed it",
-        async (random, seed) => {
-            const { a, b, devices, onA, settle } = await startSynced(random, seed)
-            await remove(b, "x")
-            await sync(b)
-            await onA(() => sync(a))
-            await onA(() => on(a, () => db.manga.put(title("x", { lastReadChapterNumber: 1 }))))
-            await settle()
-            return ends(titlesEverywhere(...devices), ["x"])
-        },
-        { open: "no ticket yet" }
-    )
+    scenario("stays when A adds it again after B removed it", async (random, seed) => {
+        const { a, b, devices, onA, settle } = await startSynced(random, seed)
+        await remove(b, "x")
+        await sync(b)
+        await onA(() => sync(a))
+        await onA(() => on(a, () => db.manga.put(title("x", { lastReadChapterNumber: 1 }))))
+        await settle()
+        return ends(titlesEverywhere(...devices), ["x"])
+    })
+
+    scenario("is gone everywhere once B removes it", async (random, seed) => {
+        const { a, b, devices, onA, settle } = await startSynced(random, seed)
+        await onA(() => sync(a))
+        await remove(b, "x")
+        await sync(b)
+        await onA(() => sync(a))
+        const { right } = ends(titlesEverywhere(a, b), [])
+        await settle()
+        const { right: isGone, ended } = ends(titlesEverywhere(...devices), [])
+        return { right: right && isGone, ended }
+    })
+
+    scenario("stays with what B read when A removes it without having heard of that", async (random, seed) => {
+        const { a, b, devices, onA, settle } = await startSynced(random, seed)
+        await onA(() => sync(a))
+        await readTo(b, "x", 5)
+        await sync(b)
+        await onA(() => remove(a, "x"))
+        await settle()
+        return ends(everywhere("x", "lastReadChapterNumber", ...devices), 5)
+    })
+
+    scenario("has what A gives it after hearing of what B gave it", async (random, seed) => {
+        const { a, b, devices, onA, settle } = await startSynced(random, seed)
+        await rate(b, "x", 5)
+        await note(b, "x", "theirs")
+        await setStatus(b, "x", "paused")
+        await sync(b)
+        await onA(() => sync(a))
+        await onA(() => rate(a, "x", 2))
+        await onA(() => on(a, () => setMangaNote("x", undefined)))
+        await onA(() => setStatus(a, "x", "dropped"))
+        await settle()
+        const ended = ["rating", "notes", "readingStatus"].map(name => everywhere("x", name, ...devices))
+        const wanted = [2, null, "dropped"]
+        return { right: ended.every((values, i) => values.every(value => (value || null) === wanted[i])), ended }
+    })
 })
 
 describe("a detected title B removes while A, which has not heard of it, adds its site", () => {
@@ -2655,14 +2685,12 @@ describe("an account that begins to date every value, or stops", () => {
 // they have not come yet. What a device heard of came before what the reader does there, whatever the clocks say.
 describe("devices with clocks up to half a minute apart", () => {
     const OFF = [0, 30_000, -30_000]
-    const ADDED = "removed, then added again"
     const pushes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").length
 
-    // `offs`: how far off the clock of the second device can be.
-    async function apart(random: () => number, offs: readonly number[], ...titles: LibraryManga[]) {
+    async function apart(random: () => number, ...titles: LibraryManga[]) {
         const devices = (await sharing(["A", "B", "C"], ...titles)) as [Device, Device, Device]
         const some = (of: readonly number[]) => of[Math.floor(random() * of.length)]!
-        const clocks = new Map(devices.map((device, i) => [device, some(i === 1 ? offs : OFF)]))
+        const clocks = new Map(devices.map(device => [device, some(OFF)]))
         const at = (device: Device, act: () => Promise<unknown>) => later(1000, clocks.get(device)!, act)
         const syncs = async (device: Device) => {
             losePush = random() < 0.3
@@ -2700,7 +2728,7 @@ describe("devices with clocks up to half a minute apart", () => {
             clearLibrary,
             (...devices) => ends(titlesEverywhere(...devices), [])
         ],
-        [ADDED]: [removes, adds, field("rating", 1)],
+        "removed, then added again": [removes, adds, field("rating", 1)],
         "rated, then rated lower": [device => rate(device, "x", 5), device => rate(device, "x", 2), field("rating", 2)],
         "noted, then the note cleared": [
             device => note(device, "x", "a"),
@@ -2715,11 +2743,11 @@ describe("devices with clocks up to half a minute apart", () => {
         ],
         "another joined into it, then removed": [joins, removes, (...devices) => ends(titlesEverywhere(...devices), [])]
     }
-    const secondStands = (name: string, { open, off = OFF }: { open?: string; off?: readonly number[] } = {}) => {
+    const secondStands = (name: string) => {
         const [first, second, ending] = heard[name]!
         const act: Act = async random => {
             const held = [title("x"), title("l"), title("y")]
-            const { devices, clocks, at, syncs, settles } = await apart(random, off, ...held)
+            const { devices, clocks, at, syncs, settles } = await apart(random, ...held)
             const [a, b] = devices
             await at(a, () => first(a))
             await at(a, () => sync(a))
@@ -2730,19 +2758,15 @@ describe("devices with clocks up to half a minute apart", () => {
             const { right, ended } = ending(...devices)
             return { right: right && isQuiet, ended: { clocks, isQuiet, ended } }
         }
-        const orders = open === undefined ? { orders: MANY } : { orders: MANY, open }
-        play(`${name} on a device that had heard of it: the second stands`, act, 2, orders)
+        play(`${name} on a device that had heard of it: the second stands`, act, 2, { orders: MANY })
     }
-    for (const name of Object.keys(heard)) if (name !== ADDED) secondStands(name)
-    secondStands(ADDED, { off: [0, 30_000] })
-    // The account goes by the time the title was added alone, and here that is before its removal.
-    secondStands(ADDED, { off: [-30_000], open: "added with a clock behind the account's" })
+    for (const name of Object.keys(heard)) secondStands(name)
 
     play(
         "a title joined into another after it was joined with a third stays when the remover knew only of the first",
         async random => {
             const held = [title("x"), title("l"), title("m", { lastReadChapterNumber: 9 }), title("y")]
-            const { devices, clocks, at, syncs, settles } = await apart(random, OFF, ...held)
+            const { devices, clocks, at, syncs, settles } = await apart(random, ...held)
             const [a, b, c] = devices
             await at(a, () => joins(a))
             await at(a, () => sync(a))
@@ -2762,7 +2786,7 @@ describe("devices with clocks up to half a minute apart", () => {
     play(
         "whatever the three do without hearing of each other ends the same everywhere, and nobody writes on",
         async random => {
-            const { devices, clocks, at, syncs, settles } = await apart(random, OFF, title("x"), title("l"), title("y"))
+            const { devices, clocks, at, syncs, settles } = await apart(random, title("x"), title("l"), title("y"))
             const some = <T>(of: readonly T[]) => of[Math.floor(random() * of.length)]!
             const acts: Do[] = [
                 device => rate(device, "x", some([3, 4])),
