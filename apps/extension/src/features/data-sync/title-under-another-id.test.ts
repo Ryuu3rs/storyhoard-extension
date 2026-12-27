@@ -104,6 +104,38 @@ describe("a file with a title the library has under another id by now", () => {
         expect(await reading()).toEqual({ [A]: 7, [iron]: 30 })
     })
 
+    it.each([
+        ["the file has the words of a site around it", "Read Quiet Garden Manga Online", "Quiet Garden"],
+        ["the library has them", "Quiet Garden", "Read Quiet Garden Manga Online"],
+        ["the season was put behind it here since", "Quiet Garden", "Quiet Garden Season 2"],
+        ["the series was put before its season here since", "Season 2", "Quiet Garden Season 2"]
+    ])("is about that title when only one of the two names was cleaned: %s", async (_, inFile, here) => {
+        await reset()
+        for (const host of [ONE, TWO]) addSite(host)
+        const at = { mangaUrl: `https://${ONE}/novel/quiet-garden/season-2`, addedAt: 10, updatedAt: 10 }
+        const named = (title: string) => ({ title, normalizedTitle: title.toLowerCase() })
+        await putTitle(A, ONE, "quiet-garden", 5, { ...named(inFile), ...(here.endsWith("2") ? at : {}) })
+        const file = await exported()
+        const id = await linkTo(A, TWO, "garden")
+        await db.manga.update(id, { ...named(here), pageName: here })
+        await imported(file)
+        expect(await reading()).toEqual({ [B]: 5 })
+        expect(await db.manga.get(B)).toMatchObject({ sourceId: TWO, formerIds: [A] })
+    })
+
+    it("comes back alone when an import is undone after it moved and its name was cleaned", async () => {
+        await db.manga.update(A, {
+            title: "Read Quiet Garden Manga Online",
+            normalizedTitle: "read quiet garden manga online"
+        })
+        await imported(await exported())
+        const point = (await db.backups.toArray()).find(({ reason }) => reason === "pre-import")!.id!
+        await linkTo(A, TWO, "garden")
+        await db.manga.update(B, { ...NAME, pageName: NAME.title })
+        await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id: point }, ctx)
+        expect(Object.keys(await reading())).toEqual([A])
+    })
+
     it("adds both titles of a file that has the two, and one that two titles were read at", async () => {
         const before = await exported()
         await linkTo(A, TWO, "garden")

@@ -28,6 +28,7 @@ import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
 import { isNumberedChapter } from "@amr/source-sdk"
+import { isSeasonOfSeries, nameOfPiece, titleForms } from "@amr/source-engine"
 import { isDistinctiveName } from "../name-key"
 import { hasNoSite, isDifferentWork, titleKey, workKeyOf } from "../work-identity"
 import {
@@ -606,8 +607,15 @@ async function chaptersByTitle({ manga, chapters, progress, historyEvents }: Ret
 const isSameWork = (a: LibraryManga, b: LibraryManga): boolean => {
     if (isDifferentWork(a, b)) return false
     if ((a.workId ?? a.anilistId) !== undefined && a.workId === b.workId && a.anilistId === b.anilistId) return true
-    const names = nameKeysOf(b)
-    return nameKeysOf(a).some(name => names.includes(name))
+    return sharesName(a, b)
+}
+
+// The titles that were read at a place before they moved, by that place.
+function titlesByFormerId(titles: readonly LibraryManga[]): Map<string, LibraryManga[]> {
+    const byPlace = new Map<string, LibraryManga[]>()
+    for (const title of titles)
+        for (const place of title.formerIds ?? []) byPlace.set(place, [...(byPlace.get(place) ?? []), title])
+    return byPlace
 }
 
 // Reads a file that is added to the library `held`. A title that got another id here since takes that one with all its
@@ -620,18 +628,15 @@ function parseAddedData(
     const data = parseImportData(value)
     const inFile = new Set(data.manga.map(title => title.id))
     const others = [...held.values()].filter(own => !inFile.has(own.id))
-    const readAt = Map.groupBy(
-        others.flatMap(own => (own.formerIds ?? []).map(place => ({ own, place }))),
-        ({ place }) => place
-    )
+    const readAt = titlesByFormerId(others)
     const now = new Map<string, string>()
     const wasId = new Map<string, string>()
     for (const title of data.manga) {
         if (held.has(title.id)) continue
-        const [first, second] = (readAt.get(title.id) ?? []).filter(({ own }) => isSameWork(own, title))
+        const [first, second] = (readAt.get(title.id) ?? []).filter(own => isSameWork(own, title))
         const filed = held.get(data.oldIds[title.id] ?? "")
         const isFiled = filed && !inFile.has(filed.id) && !!filed.mangaUrl && filed.mangaUrl === title.mangaUrl
-        const own = first ? (second ? undefined : first.own) : isFiled ? filed : undefined
+        const own = first ? (second ? undefined : first) : isFiled ? filed : undefined
         if (!own || wasId.has(own.id)) continue
         now.set(title.id, own.id)
         wasId.set(own.id, title.id)
@@ -746,10 +751,30 @@ function undoneRemovals(
     return new Set(undone.map(([mangaId]) => mangaId))
 }
 
-type Named = Pick<LibraryManga, "title" | "normalizedTitle" | "anilistId" | "workId">
+type Named = Pick<LibraryManga, "title" | "normalizedTitle" | "anilistId" | "workId" | "mangaUrl">
 
 const nameKeysOf = (title: Named): string[] =>
     [titleKey(title.title), titleKey(title.normalizedTitle)].filter(key => key !== "")
+
+// Every name the title can have elsewhere: a site's words are taken off a saved name, and the season or part its address
+// names is put behind it, on each device in its own time.
+const possibleKeysOf = (title: Named): string[] => {
+    const named = [title.title, title.normalizedTitle].flatMap(name => [name, nameOfPiece(name, title.mangaUrl)])
+    return [...new Set([...nameKeysOf(title), ...named.flatMap(titleForms).map(titleKey)])].filter(key => key !== "")
+}
+
+// For two titles that were read at one place. That any other two are one takes the very same name.
+const sharesName = (a: Named, b: Named): boolean => {
+    const has = (one: Named, other: Named) => {
+        const names = possibleKeysOf(other)
+        return nameKeysOf(one).some(name => names.includes(name))
+    }
+    // "Season 2" is the name a site gives it on its page, until the series' name is put before it.
+    const endsIn = (one: Named, other: Named) =>
+        isSeasonOfSeries(one.title.trim().replace(/\s+/g, "-")) &&
+        titleKey(other.title).endsWith(` ${titleKey(one.title)}`)
+    return has(a, b) || has(b, a) || endsIn(a, b) || endsIn(b, a)
+}
 
 // Answers whether a title is followed under another id by now: moved to another site since, here or on another device,
 // or added there. Bringing the old id back for good would leave the series in the library twice. Only titles the
@@ -779,6 +804,7 @@ async function followedElsewhere(
         for (const key of new Set(nameKeysOf(title))) byKey.set(key, [...(byKey.get(key) ?? []), title])
     }
     const others = [...onAccount.keys()].filter(mangaId => !inFile.has(mangaId))
+    const readAt = titlesByFormerId(others.flatMap(mangaId => held.get(mangaId) ?? []))
     const works = new Set(others.flatMap(mangaId => held.get(mangaId)?.workId ?? []))
     const anilistIds = new Set(
         others.flatMap(mangaId => held.get(mangaId)?.anilistId ?? onAccount.get(mangaId)?.anilistId ?? [])
@@ -788,7 +814,8 @@ async function followedElsewhere(
         (title.anilistId !== undefined && anilistIds.has(title.anilistId)) ||
         [...movesOf(title.id, moved)].some(to => onAccount.has(to) && !inFile.has(to)) ||
         (isDistinctiveName(title.title) &&
-            nameKeysOf(title).some(key => byKey.get(key)?.some(other => !isDifferentWork(title, other))))
+            nameKeysOf(title).some(key => byKey.get(key)?.some(other => !isDifferentWork(title, other)))) ||
+        (readAt.get(title.id) ?? []).some(other => isSameWork(other, title))
 }
 
 // `before` is the library a restore emptied before this. A title that was not in the library is marked as placed
@@ -1381,12 +1408,16 @@ async function withOtherTitles(
     const inPoint = new Set(data.manga.map(title => title.id))
     const others = held.filter(title => !inPoint.has(title.id))
     const here = new Set(held.map(title => title.id))
-    const comingBack = new Set(data.manga.filter(title => !here.has(title.id)).flatMap(nameKeysOf))
+    const back = new Map(data.manga.flatMap(title => (here.has(title.id) ? [] : [[title.id, title] as const])))
+    const comingBack = new Set([...back.values()].flatMap(nameKeysOf))
+    const wasOne = (title: LibraryManga) =>
+        nameKeysOf(title).some(key => comingBack.has(key)) ||
+        (title.formerIds ?? []).some(place => back.has(place) && isSameWork(title, back.get(place)!))
     const uses = await storedUses()
     const untouched = untouchedImports(others, uses)
     const manga = others.filter(title => {
         if (title.imported === undefined || title.imported.point < point) {
-            return !nameKeysOf(title).some(key => comingBack.has(key))
+            return !wasOne(title)
         }
         return !untouched.has(title.id) || !(title.imported.from ?? []).every(id => inPoint.has(id))
     })
