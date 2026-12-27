@@ -182,6 +182,18 @@ describe("buildPatch", () => {
         expect(patch).toMatchObject({ readingStatus: "paused", readingStatusUpdatedAt: 7000 })
     })
 
+    it.each(["paused", null])("sends when %s was set again, which is all that is new", readingStatus => {
+        const shown = { ...base, readingStatus, readingStatusUpdatedAt: 3000 }
+        expect(buildPatch({ ...shown, readingStatusUpdatedAt: 7000 }, shown, 9000)).toEqual({
+            clientId: base.clientId,
+            patch: true,
+            clientUpdatedAt: 9000,
+            readingStatus,
+            readingStatusUpdatedAt: 7000
+        })
+        expect(buildPatch({ ...shown, readingStatusUpdatedAt: 2000 }, shown, 9000)).toBeNull()
+    })
+
     it("sends a planning nobody chose as a status without a time", () => {
         const patch = buildPatch({ ...base, readingStatus: "planning" }, base, 9000)
         expect(patch).toMatchObject({ readingStatus: "planning", readingStatusUpdatedAt: 0 })
