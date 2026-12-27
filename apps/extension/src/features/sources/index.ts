@@ -20,6 +20,7 @@ export {
     resyncStoredArchProfiles,
     rollBackHealedRecipe,
     rowOrigin,
+    seriesAddressFor,
     sourceAddressFor
 } from "./arch-sources"
 export { forgetOpened } from "./every-chapter-form"
@@ -31,6 +32,7 @@ export {
     detectedPageIn,
     isDetectedSourceId,
     isJoinedOnAccount,
+    canHaveOlderName,
     isNamedAnew,
     MAX_PATH_LENGTH,
     olderIdsOf
@@ -73,6 +75,7 @@ export {
     resolveGenresFor,
     resolveMangaMetadata,
     resolveMangaUrl,
+    resolveSeriesPage,
     searchManga,
     tabOriginsForSource,
     type MangaSearchResult

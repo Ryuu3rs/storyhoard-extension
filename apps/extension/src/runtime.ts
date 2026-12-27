@@ -103,6 +103,8 @@ const shippedSchemas = {
             title: z.string().trim().min(1),
             coverUrl: z.url().optional()
         }),
+    // The series page of a title on a site the extension reads: adds the title with nothing read.
+    "library:add-series": () => z.object({ type: z.literal("library:add-series"), url: z.url() }),
     "library:quick-add": () =>
         z
             .object({
@@ -185,6 +187,7 @@ const shippedSchemas = {
     "anilist:sync": () => z.object({ type: z.literal("anilist:sync") }),
     "anilist:import": () => z.object({ type: z.literal("anilist:import") }),
     "log:export": () => z.object({ type: z.literal("log:export") }),
+    "support:rows": () => z.object({ type: z.literal("support:rows"), mangaId: z.string().min(1).optional() }),
     "manga:search": () => z.object({ type: z.literal("manga:search"), query: z.string().min(1) }),
     "manga:chapters": () => z.object({ type: z.literal("manga:chapters"), mangaId: z.string().min(1) }),
     "manga:genres": () => z.object({ type: z.literal("manga:genres"), mangaId: z.string().min(1) }),

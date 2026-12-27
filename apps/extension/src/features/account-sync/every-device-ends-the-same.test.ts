@@ -544,6 +544,80 @@ describe("a removal on B and another act on A", () => {
     )
 })
 
+describe("a detected title B removes while A, which has not heard of it, adds its site", () => {
+    const removedThenAdded = async (random: () => number, seed: number, onA?: (a: Device) => Promise<unknown>) => {
+        const set = { rating: 2, notes: "ours", categories: ["shelf"] }
+        const held = { ...harbor(DETECTED, 9), ...(seed % 2 ? set : {}) }
+        const devices = await sharing(seed % 3 ? ["A", "B"] : ["A", "B", "C"], title("y"), held)
+        const [a, b, ...others] = devices as [Device, Device, ...Device[]]
+        const syncs = (device: Device) => (device === a ? withSiteAdded(() => sync(device)) : sync(device))
+        const removes = async () => {
+            await remove(b, HARBOR_DETECTED)
+            if (random() < 0.5) await sync(b)
+        }
+        for (const step of shuffled([removes, () => addSite(a)], random)) {
+            tick(HOUR)
+            await step()
+        }
+        if (onA) await onA(a)
+        await syncs(b)
+        for (const device of [...shuffled([a, ...others], random), ...devices, ...devices]) await syncs(device)
+        return devices
+    }
+
+    scenario(
+        "is gone everywhere",
+        async (random, seed) => {
+            const devices = await removedThenAdded(random, seed)
+            const { seq } = account
+            await withSiteAdded(() => sync(devices[0]!))
+            const ended = titlesEverywhere(...devices)
+            return { right: all(ended, []) && account.seq === seq, ended }
+        },
+        { orders: Array.from({ length: 12 }, (_, i) => i) }
+    )
+
+    // The account has one time for each title, and for the old one that is the move's by now. Were the title removed under
+    // its new id as well, a third device that read it between the removal and the move would lose it. So it comes back.
+    scenario("is back with all its values when A had sent the move first", async (random, seed) => {
+        const set = { rating: 2, notes: "ours", categories: ["shelf"] }
+        const names = seed % 3 ? ["A", "B"] : ["A", "B", "C"]
+        const devices = await sharing(names, title("y"), { ...harbor(DETECTED, 9), ...set })
+        const [a, b, ...others] = devices as [Device, Device, ...Device[]]
+        const syncs = (device: Device) => (device === a ? withSiteAdded(() => sync(device)) : sync(device))
+        for (const step of shuffled([() => remove(b, HARBOR_DETECTED), () => addSite(a)], random)) {
+            tick(HOUR)
+            await step()
+        }
+        await syncs(a)
+        for (const device of [...shuffled([b, ...others], random), ...devices, ...devices]) await syncs(device)
+        const ended = [
+            titlesEverywhere(...devices),
+            ...Object.keys(set).map(field => everywhere(HARBOR, field, ...devices)),
+            everywhere(HARBOR, "lastReadChapterNumber", ...devices)
+        ]
+        const wanted = [[HARBOR], ...Object.values(set), 9]
+        return { right: ended.every((values, i) => all(values, wanted[i])), ended }
+    })
+
+    const uses = {
+        rated: { act: (a: Device) => rate(a, HARBOR, 5), field: "rating", value: 5 },
+        "read on": { act: (a: Device) => openHarbor(a, true, 12), field: "lastReadChapterNumber", value: 12 },
+        "given a note": { act: (a: Device) => note(a, HARBOR, "mine"), field: "notes", value: "mine" },
+        "given a tag": { act: (a: Device) => tag(a, HARBOR, "mine"), field: "categories", value: ["mine"] }
+    }
+    for (const [name, { act, field, value }] of Object.entries(uses)) {
+        scenario(
+            `stays once it was ${name} there`,
+            async (random, seed) => {
+                const devices = await removedThenAdded(random, seed, act)
+                return ends(everywhere(HARBOR, field, ...devices), value)
+            },
+            { orders: [1, 2, 3, 6] }
+        )
+    }
+})
+
 describe("a detected title moves under its site", () => {
     for (const start of ["never synced", "synced before"]) {
         for (const both of [false, true]) {
@@ -2031,6 +2105,27 @@ describe("one value changed on both devices", () => {
         await syncTimes(2, ...shuffled([a, b, c], random))
         const after = everywhere("t", "notes", a, b, c).map(text => text ?? "")
         return { right: all(joined, "note A\n\nnote B") && all(after, later), ended: [joined, after] }
+    })
+    // Then one of them takes a tag off: it does not return.
+    scenario("tags put on both devices for a title both added are all kept", async (random, seed) => {
+        const [a, b, c] = [newDevice("A"), newDevice("B"), newDevice("C")]
+        await syncTimes(1, a, b)
+        for (const device of [a, b]) {
+            tick()
+            device.stores["manga"] = [title("t")]
+        }
+        if (seed % 3 === 0) await sync(random() < 0.5 ? a : b)
+        for (const device of shuffled([a, b], random)) await tag(device, "t", "both", `from ${device.name}`)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        await syncTimes(1, c)
+        const sorted = () => everywhere("t", "categories", a, b, c).map(tags => [...((tags as string[]) ?? [])].sort())
+        const joined = sorted()
+        await tag(random() < 0.5 ? a : b, "t", "both", "from B")
+        await syncTimes(2, ...shuffled([a, b, c], random))
+        const after = sorted()
+        const right = all(joined, ["both", "from A", "from B"]) && all(after, ["both", "from B"])
+        return { right, ended: [joined, after] }
     })
     scenario(
         "of notes edited apart after a sync the later one stands",

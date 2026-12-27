@@ -419,6 +419,18 @@ const INTENT_CASES: IntentCase[] = [
         changes: ["title", "normalizedTitle", "pageName"]
     },
     {
+        name: "takeCleanName",
+        write: id =>
+            intents.takeCleanName(
+                id,
+                { title: "Night Walker", displayTitle: "Shown A" },
+                { title: "Night", normalizedTitle: "night" }
+            ),
+        changes: ["title", "normalizedTitle", "pageName", "displayTitle"],
+        // The account's cover for the title stays: the account sets it on its own, whatever the title is called.
+        from: row => without(row, "displayCoverUrl") as LibraryManga
+    },
+    {
         name: "recordMetadataLookup",
         write: id =>
             intents.recordMetadataLookup(
@@ -1985,7 +1997,9 @@ describe("an update check writes and announces exactly what main's did (applyUpd
                 for (const [l, listed] of lists.entries())
                     for (const [r, rows] of storedRows.entries())
                         for (const profileListed of [false, true])
-                            for (const baseline of [false, true])
+                            // Main took no first list of a site with an adapter for a baseline (see
+                            // latest-chapter-told.test.ts).
+                            for (const baseline of profileListed ? [false, true] : [false])
                                 for (const snapshot of [stored, storedLatests[1]!]) {
                                     cases++
                                     const ours = await run(
@@ -2015,7 +2029,7 @@ describe("an update check writes and announces exactly what main's did (applyUpd
         } finally {
             now.mockRestore()
         }
-        expect(cases).toBe(864)
+        expect(cases).toBe(648)
         expect(mismatches.slice(0, 10).join("\n")).toBe("")
     }, 120_000)
 })

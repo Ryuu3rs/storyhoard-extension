@@ -410,7 +410,10 @@ describe("halvesByEnding", () => {
         ["2-1-vf", ["1-1-vf", "1-2-vf"], "2.1"],
         ["6-5-the-extra", ["6-the-calm"], "6.5"],
         ["6-5-the-extra", ["6"], "6.5"],
-        ["06_5_the_extra", ["6.html"], "6.5"]
+        ["06_5_the_extra", ["6.html"], "6.5"],
+        ["7-5-98105", ["7-98104"], "7.5"],
+        ["7-5-98105.html", ["7-98104.html"], "7.5"],
+        ["7-2-98105", ["6-98103", "8-98106"], "7.2"]
     ])("reads %s as a part beside %j", (chapter, others, part) => {
         expect(siblings(...others)(at(chapter), Number.parseInt(part))).toBe(part)
         expect(siblings(chapter, ...others)(at(chapter), Number.parseInt(part))).toBe(part)
@@ -426,6 +429,7 @@ describe("halvesByEnding", () => {
         ["14-2-years-later", ["14-2-years-later", "14-2-years-later?from=list"]],
         ["2-1-vf", ["1-1-vf", "3-1-vf"]],
         ["14-105-vf", ["14-106-vf"]],
+        ["7-98104", ["7-5-98105", "8-98106"]],
         ["14-2024-01-05", ["14-2024-01-06"]]
     ])("reads no part in %s beside %j", (chapter, others) => {
         expect(siblings(chapter, ...others)(at(chapter), Number.parseInt(chapter))).toBeUndefined()

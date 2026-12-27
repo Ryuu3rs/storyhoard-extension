@@ -8,6 +8,7 @@ import {
 } from "./challenge"
 
 const url = (s: string) => new URL(s)
+const SERIES = "https://reader.example/manga/demo"
 const CF_PAGE = `<!doctype html><html><head><title>Just a moment...</title></head><body><div id="challenge-running"></div></body></html>`
 const JSD_SCRIPT = `<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>`
 const NORMAL_PAGE = `<!doctype html><html><head><title>Demo Series - Chapter 3</title></head><body><h1>Demo</h1><a href="/manga/demo/chapter-3">Chapter 3</a>${JSD_SCRIPT}</body></html>`
@@ -122,6 +123,15 @@ describe("detectChallengeInBody", () => {
 })
 
 describe("marker helpers", () => {
+    it("takes no page for a bot check because an address on it holds the token of one that was passed", () => {
+        for (const token of ["__cf_chl_tk=a1", "__cf_chl_rt_tk=a1", "__cf_chl_f_tk=a1", "__cf_chl_tk%3Da1"]) {
+            const page = `${NORMAL_PAGE}<a href="https://share.example/?u=${SERIES}?${token}">Share</a>`
+            expect([token, isChallengePage(page), hasChallengeMarker(page)]).toEqual([token, false, false])
+        }
+        for (const own of ["__cf_chl_jschl_tk__=a1", "window._cf_chl_opt={}", 'name="__cf_chl_f"'])
+            expect([own, isChallengePage(own)]).toEqual([own, true])
+    })
+
     it("isChallengePage only trusts strong markers, hasChallengeMarker also takes hints", () => {
         const hint = `<html><body><div class="cf-turnstile"></div></body></html>`
         expect(isChallengePage(hint)).toBe(false)

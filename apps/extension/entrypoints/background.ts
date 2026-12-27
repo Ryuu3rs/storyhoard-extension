@@ -13,7 +13,12 @@ import { sourceRegistry } from "@amr/sources"
 import { parseRuntimeRequest, type RuntimeResponse } from "../src/runtime"
 import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
-import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
+import {
+    ADD_BADGE_ALARM_NAME,
+    cleanSavedNames,
+    clearAddedBadge,
+    repairSiteWideStubs
+} from "../src/features/on-page/capture"
 import { closeTab, handleTabUpdated, listenForTabUpdates, replaceTab } from "../src/features/on-page/tab-updated"
 import { startVisits } from "../src/features/on-page/unrecorded-visits"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
@@ -43,6 +48,8 @@ import {
     accountAlarmName,
     analyticsAlarmName,
     officialSitesAlarmName,
+    alarmsLost,
+    noteJobRun,
     configureAccountAlarm,
     configureUpdateAlarm,
     scheduleUpdateContinuation,
@@ -89,7 +96,10 @@ import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/s
 import { closeLeftoverInternalTabs, hiddenTabOpen } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/core/protected-store"
+import { doing } from "../src/core/doing"
 import { diag } from "../src/core/log"
+import { askedBy, watchLibrary } from "../src/features/support/library-log"
+import { noteStart } from "../src/features/support/starts"
 import { installWorkerPerf, markGateOpen, perfMark, recordHandler } from "../src/dev/perf/harness"
 
 // One startup step. A step that throws (an API this browser does not have, a listener it rejects) or whose
@@ -123,7 +133,8 @@ function answerMessage(message: unknown, sender: HandlerContext["sender"]): Prom
             // never rejects and opens after a timeout, so a failed or stuck registration still answers.
             await userSourcesReady()
             const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
-            const run = () => answerRequest(request, { sender })
+            const run = () => doing(askedBy(request.type), () => answerRequest(request, { sender }))
+            void startStep("start record", () => noteStart("page"))
             // "Update now" waits for every other request, so it must not wait for itself.
             const data = await (request.type === "extension-update:install" ? run() : whileBusy(run))
             if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
@@ -194,10 +205,15 @@ function acceptSearchPort(port: Port): void {
     })
 }
 
+let alarmsArmed = false
+
+// Once in the life of a background, whichever event asks first.
 function armAlarms(): void {
+    if (alarmsArmed) return
+    alarmsArmed = true
     void startStep("update alarm", configureUpdateAlarm)
-    // An update drops every alarm, and Firefox drops them whenever the browser closes. A new one waits a whole period,
-    // so the titles that were due meanwhile are checked in a minute. With checks off the step above takes this back.
+    // An update drops every alarm, and Firefox drops them whenever the browser closes. A new one waits for the next
+    // round, so titles that were due meanwhile are checked in a minute. With checks off the step above takes this back.
     void startStep("due update check", scheduleUpdateContinuation)
     void startStep("sync alarm", configureSyncAlarm)
     void startStep("community alarm", configureCommunityAlarm)
@@ -221,6 +237,7 @@ let storeAsked = false
 // its end.
 function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest().version }): Promise<boolean> {
     updateSteps ??= (async () => {
+        if (!left.tries) void startStep("start record", () => noteStart("update"))
         void startStep("stale analytics install id", dropStaleAnalyticsInstallId)
         void startStep("usage window restart", restartUsageWindowOnUpdate)
         void startStep("open chapter panels", renewOpenPanels)
@@ -229,7 +246,7 @@ function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest()
         // Snapshot the library the first time a new version runs, so a bad update (or
         // a migration/sync that goes wrong afterwards) is always recoverable from
         // Data -> Restore. The browser can't run our code BEFORE it swaps in the new
-        // version, so this first-run snapshot is the earliest safe point. Sample cleanup, the seed and
+        // version, so this first-run snapshot is the earliest safe point. The clean-ups, the seed and
         // the genre backfill run AFTER the snapshot resolves, so it holds the untouched library and their
         // writes don't race its read of the same tables (Bug 23).
         const ended = await startStep("pre-update snapshot and clean-up", () =>
@@ -249,6 +266,7 @@ function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest()
                     // at every start, so there the samples stay until the next update.
                     if (backedUp || import.meta.env.BROWSER !== "firefox")
                         await startStep("sample library cleanup", () => removeUntouchedSamples({ backedUp }))
+                    await startStep("saved names clean-up", cleanSavedNames)
                     await migrationSeed()
                 }
             )
@@ -269,6 +287,7 @@ export default defineBackground(() => {
 
     void startStep("change notices to pages", () => forwardChangesToPages(changeBus))
     void startStep("settled-title watch", watchSettledTitles)
+    void startStep("library log", watchLibrary)
     void startStep("storage lock", lockStorageToExtension)
     void startStep("protected store", protectedStoreReady)
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile
@@ -337,7 +356,8 @@ export default defineBackground(() => {
     void startStep("install listener", () =>
         browser.runtime.onInstalled.addListener(details => {
             armAlarms()
-            void startStep("official-sites refresh", refreshOfficialSites)
+            if (details.reason === "install" || details.reason === "update")
+                void startStep("start record", () => noteStart(details.reason as "install", details.previousVersion))
             if (details.reason === "install") {
                 // H34 onboarding funnel + welcome flow, on a genuine first install only (never a browser
                 // or shared-module update). openWelcomeOnInstall is itself gated on the linkHandoff flag
@@ -380,9 +400,9 @@ export default defineBackground(() => {
     // next extension update.
     void startStep("browser startup listener", () =>
         browser.runtime.onStartup.addListener(() => {
+            void startStep("start record", () => noteStart("browser start"))
             void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
             armAlarms()
-            void startStep("official-sites refresh", refreshOfficialSites)
             askStore()
             onceUpdated(genreBackfill)
             onceUpdated(migrationSeed)
@@ -392,6 +412,11 @@ export default defineBackground(() => {
         })
     )
 
+    // Turned off and on again in the browser, StoryHoard starts without either event and without its alarms.
+    void startStep("lost alarms", async () => {
+        if (await alarmsLost()) armAlarms()
+    })
+
     void startStep("alarm listener", () =>
         browser.alarms.onAlarm.addListener(alarm => {
             // Every alarm dispatch is a fire-and-forget async call in the service worker: a
@@ -400,19 +425,26 @@ export default defineBackground(() => {
             // so one flaky read is logged, not thrown into the SW's global handler. `whileBusy` hands on an argument,
             // which the work of an alarm must not take for one of its own.
             const guard = (name: string, run: () => Promise<unknown>) =>
-                void whileBusy(() => run()).catch(error =>
+                void whileBusy(() => doing(name, run)).catch(error =>
                     console.error(`[StoryHoard] Scheduled ${name} crashed`, error)
                 )
-            if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
-                guard("update check", checkScheduledUpdates)
-            if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
-            if (alarm.name === accountAlarmName) guard("account sync", runAccountSync)
-            if (alarm.name === syncAlarmName) guard("gist auto-push", autoPush)
+            void startStep("start record", () => noteStart("alarm"))
+            const rangAt = Date.now()
+            const job = (name: string, run: () => Promise<unknown>) =>
+                guard(name, async () => {
+                    if ((await run()) !== false) await noteJobRun(alarm.name, rangAt)
+                    else diag.info("jobs", `${name} did not finish`)
+                })
+            if (alarm.name === updateAlarmName) guard("update check", checkScheduledUpdates)
+            if (alarm.name === updateContinueAlarmName) guard("update check", () => checkScheduledUpdates(true))
+            if (alarm.name === communityAlarmName) job("community sync", runCommunitySync)
+            if (alarm.name === accountAlarmName) job("account sync", runAccountSync)
+            if (alarm.name === syncAlarmName) job("gist auto-push", autoPush)
             if (alarm.name === anilistAlarmName) guard("AniList sync", runDueAniListSync)
-            if (alarm.name === extensionUpdateAlarmName) guard("extension-update check", checkExtensionUpdate)
-            if (alarm.name === backupAlarmName) guard("auto-backup", runAutoBackup)
-            if (alarm.name === analyticsAlarmName) guard("usage analytics", runAnalyticsAlarm)
-            if (alarm.name === officialSitesAlarmName) guard("official-sites refresh", refreshOfficialSites)
+            if (alarm.name === extensionUpdateAlarmName) job("extension-update check", checkExtensionUpdate)
+            if (alarm.name === backupAlarmName) job("auto-backup", runAutoBackup)
+            if (alarm.name === analyticsAlarmName) job("usage analytics", runAnalyticsAlarm)
+            if (alarm.name === officialSitesAlarmName) job("official-sites refresh", refreshOfficialSites)
             if (alarm.name === ADD_BADGE_ALARM_NAME) guard("badge clear", clearAddedBadge)
         })
     )
@@ -449,7 +481,7 @@ export default defineBackground(() => {
     // internally.
     void startStep("tab update listener", () =>
         listenForTabUpdates((tabId, changeInfo, tab) => {
-            void whileBusy(() => handleTabUpdated(tabId, changeInfo, tab)).catch(error => {
+            void whileBusy(() => doing("visit", () => handleTabUpdated(tabId, changeInfo, tab))).catch(error => {
                 console.warn("[StoryHoard] Tab update handling failed", error)
             })
         })

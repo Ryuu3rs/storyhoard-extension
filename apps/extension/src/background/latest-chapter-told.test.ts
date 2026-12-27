@@ -30,13 +30,13 @@ const NAME = "Quiet Garden"
 const chapter = (n: number) => `https://reader.example/manga/quiet-garden/chapter-${n}`
 // The numbers one site lists now, on the page of the series or on its chapter pages too, and the account server beside
 // it.
-type Site = { listed: number[]; onChapters?: boolean }
+type Site = { listed: number[]; onChapters?: boolean; isDown?: boolean }
 const webOf10 = (site: Site, account?: FakeAccount, at = chapter): Web => ({
     page: url => {
         if (!url.startsWith(at(0).replace(/\/[^/]+$/, ""))) return undefined
         const links = site.listed.map(n => ({ href: at(n), text: `Chapter ${n}` })).reverse()
         const [, n] = /-(\d+)$/.exec(url) ?? []
-        if (n === undefined) return { title: NAME, links }
+        if (n === undefined) return site.isDown ? undefined : { title: NAME, links }
         return { title: `${NAME} Chapter ${n}`, links: site.onChapters ? links : [], reader: true }
     },
     ...(account ? { api: (url: URL, init: RequestInit | undefined) => accountAnswer(account, url, init) } : {})
@@ -206,6 +206,132 @@ describe.each([
         await worker.check()
         expect(worker.notices).toHaveLength(2)
     }, 60_000)
+})
+
+describe("a title added while its site could not show the list", () => {
+    it.each([
+        ["a check", false],
+        ["a check", true],
+        ["the next visit", false],
+        ["the list on a chapter page", false]
+    ])(
+        "%s reads it first (marked read by hand: %s): that is no news, and chapter 11 is told once",
+        async (by, asked) => {
+            const site: Site = { listed: upTo(10), isDown: true }
+            const worker = await startWorker(withAdapter, webOf10(site, undefined, drawn))
+            await (asked ? worker.ask({ type: "chapter:track", url: drawn(5) }) : worker.visit(drawn(5)))
+            moveClockTo(Date.now() + HOUR)
+            const reads = () => {
+                if (by === "a check") return worker.check()
+                return worker.visit(drawn(site.listed.length - 3))
+            }
+            if (by === "the list on a chapter page") site.onChapters = true
+            else site.isDown = false
+            await reads()
+            const { latestChapterNumber, latestChapterAt } = await titleOf(worker)
+            expect([worker.notices, latestChapterNumber, latestChapterAt]).toEqual([[], 10, undefined])
+
+            site.listed = upTo(11)
+            moveClockTo(Date.now() + HOUR)
+            await reads()
+            site.isDown = false
+            await worker.check()
+            expect([worker.notices.length, (await titleOf(worker)).latestChapterNumber]).toEqual([1, 11])
+        },
+        60_000
+    )
+})
+
+describe.each([
+    ["a site the reader added", chapter],
+    ["a site with an adapter", drawn]
+])("on %s a wrong chapter 40 was opened and is taken down", (_, at) => {
+    const wrongOpened = async (web: Web, site: Site, isChecked = true) => {
+        const worker = await startWorker(at === chapter ? ENTRY : withAdapter, web)
+        await worker.visit(at(7))
+        if (at === chapter) expect(await worker.add(at(7))).toMatchObject({ ok: true })
+        await worker.check()
+        site.listed = [...upTo(10), 40]
+        await worker.check()
+        await worker.visit(at(40))
+        site.listed = upTo(10)
+        if (isChecked) await worker.check()
+        worker.notices.length = 0
+        return worker
+    }
+    const numbers = async (worker: WholeWorker, patch: object) =>
+        worker.ask({ type: "library:numbers", mangaId: (await titleOf(worker)).id, ...patch })
+
+    it.each<[string, (worker: WholeWorker) => Promise<unknown>]>([
+        ["nothing more is done", async () => {}],
+        ["the latest is typed as 10", worker => numbers(worker, { latestChapterNumber: 10 })],
+        ["what was read is typed as 10", worker => numbers(worker, { lastReadChapterNumber: 10 })],
+        ["both are typed as 10", worker => numbers(worker, { latestChapterNumber: 10, lastReadChapterNumber: 10 })],
+        ["chapter 10 is opened", worker => worker.visit(at(10))]
+    ])(
+        "%s: chapters 11, 12 and 13 are told, each once",
+        async (_, act) => {
+            const site: Site = { listed: upTo(10) }
+            const worker = await wrongOpened(webOf10(site, undefined, at), site)
+            await act(worker)
+            const shown = (await titleOf(worker)).latestChapterNumber
+            await worker.check()
+            expect([worker.notices, (await titleOf(worker)).latestChapterNumber]).toEqual([[], shown])
+            for (const n of [11, 12, 13]) {
+                site.listed = upTo(n)
+                await worker.check()
+                await worker.check()
+                expect(worker.notices).toHaveLength(n - 10)
+            }
+        },
+        60_000
+    )
+
+    it("and chapter 11 is there by the check that finds it gone: 11 and 12 are told, each once", async () => {
+        const site: Site = { listed: upTo(10) }
+        const worker = await wrongOpened(webOf10(site, undefined, at), site, false)
+        for (const n of [11, 12]) {
+            site.listed = upTo(n)
+            await worker.check()
+            await worker.check()
+            expect(worker.notices).toHaveLength(n - 10)
+        }
+    }, 60_000)
+
+    it("on two devices, in any order: each tells the chapter that comes next once, and a typed 10 stays", async () => {
+        let state = 5
+        const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x80000000
+        for (let round = 0; round < 4; round++) {
+            const account = new FakeAccount()
+            const site: Site = { listed: upTo(10) }
+            const web = webOf10(site, account, at)
+            const first = await wrongOpened(web, site)
+            await first.ask(LINK)
+            await first.ask(SYNC)
+            const devices = [await first.save()]
+            devices.push(structuredClone(devices[0]!))
+            const on = async (device: number, work: (worker: WholeWorker) => Promise<unknown>) => {
+                const worker = await startWorker(at === chapter ? ENTRY : withAdapter, web, devices[device])
+                await work(worker)
+                devices[device] = await worker.save()
+                return worker.notices.length
+            }
+            await on(round % 2, worker => numbers(worker, { latestChapterNumber: 10 }))
+            const steps = [0, 1].flatMap(device => [
+                [device, (worker: WholeWorker) => worker.ask(SYNC)] as const,
+                [device, (worker: WholeWorker) => worker.check()] as const
+            ])
+            for (const [device, step] of steps.toSorted(() => random() - 0.5)) expect(await on(device, step)).toBe(0)
+            for (const device of [0, 1, 0, 1]) await on(device, worker => worker.ask(SYNC))
+            for (const device of [0, 1])
+                expect(rowsOf<Title>(devices[device]!, "manga")[0]).toMatchObject({ latestChapterNumber: 10 })
+            site.listed = upTo(11)
+            for (const device of [0, 1].toSorted(() => random() - 0.5)) {
+                expect(await on(device, worker => worker.check())).toBe(1)
+                expect(await on(device, worker => worker.check())).toBe(0)
+            }
+        }
+    }, 120_000)
 })
 
 describe("on sites of every address form", () => {

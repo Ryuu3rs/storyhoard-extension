@@ -67,6 +67,17 @@ vi.mock("../anilist/anilist", async importOriginal => ({
     ...aniList
 }))
 
+// A device still on 0.35.3: it takes no site words off a saved name and tells the account of no name given here.
+const release = vi.hoisted(() => ({ old: false }))
+vi.mock("../on-page", async importOriginal => {
+    const original = await importOriginal<typeof import("../on-page")>()
+    return {
+        ...original,
+        cleanSavedNames: async () => (release.old ? undefined : original.cleanSavedNames()),
+        isNameGivenHere: (...asked: Parameters<typeof original.isNameGivenHere>) =>
+            !release.old && original.isNameGivenHere(...asked)
+    }
+})
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
 const fetchMock = vi.fn<typeof fetch>()
@@ -83,7 +94,7 @@ const { resolveChapterUrl, findSource, listChaptersForSource, resolveCoverFor, r
     await import("../sources/sources")
 const { fetchCoverBlob } = await import("../library/covers")
 const { resolveMetadata } = await import("../metadata")
-const { refreshExternalMangaMetadata } = await import("../on-page")
+const { cleanSavedNames, refreshExternalMangaMetadata } = await import("../on-page")
 const { nameTitleFromPage, repairSiteWideStubs } = await import("../on-page/capture")
 const { resolveSource } = await import("../titles/source-resolver")
 const { importHandlers } = await import("../imports/handlers")
@@ -1547,6 +1558,8 @@ describe("a site added on one device with its chapters open in other tabs", () =
         const [a, b] = await startWith(title("y"), siteTitle(DETECTED, "harbor", 5))
         const syncB = () => siteIsOn(() => sync(b))
         await movedOn(b)()
+        // What B did with it is why it comes back: a title nobody used goes with the removal.
+        await on(b, () => rateHere(`${SITE}:manga:harbor`, 4))
         await on(a, () => removeHere(`${DETECTED}:manga:harbor`))
         for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
         isHarborAt(5, a, b)
@@ -4153,6 +4166,94 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             }
         )
 
+        // What another device sends to AniList is as old as the reader's change, not as the sending of it.
+        const OTHERS: [how: string, sync: AniListSync][] = [
+            ["does both", syncing(BOTH)],
+            ["only sends", syncing(PUSH)],
+            ["still has 0.35.3", oldVersionSync]
+        ]
+        it.each(OTHERS.flatMap(([how, syncA]) => (["paused", "dropped"] as const).map(put => ({ how, syncA, put }))))(
+            "$put by mistake on B and taken back, but A, which $how, sends it in between: it is not $put",
+            async ({ syncA, put }) => {
+                const { a, b, list, threeHours } = await open(undefined)
+                const syncB = syncing(BOTH)
+                for (let i = 0; i < 2; i++) await threeHours(syncA, syncB)
+                await on(b, () => titles.setReadingStatus("t", put))
+                await sync(b)
+                later(5)
+                await on(b, () => titles.setReadingStatus("t", undefined))
+                later(5)
+                await sync(a)
+                await syncA(a)
+                expect(list.get(7)?.status).toBe(thereAs(put))
+                later(15)
+                await sync(b)
+                for (let i = 0; i < 2; i++) await threeHours(syncA, syncB)
+                for (let i = 0; i < 3; i++) {
+                    expect(await threeHours(syncA, syncB)).toEqual([undefined, undefined, "CURRENT"])
+                }
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        // 0.35.3 never sends that a pause was taken back.
+        it.each(OTHERS.slice(0, 2))(
+            "paused on A, which was offline, after B took its own pause back, and B %s: the pause stays",
+            async (_, syncB) => {
+                const { a, b, list, threeHours } = await open(undefined)
+                const syncA = syncing(BOTH)
+                for (let i = 0; i < 2; i++) await threeHours(syncA, syncB)
+                await on(b, () => titles.setReadingStatus("t", "paused"))
+                await sync(b)
+                later(120)
+                await syncB(b)
+                expect(list.get(7)?.status).toBe("PAUSED")
+                later(60)
+                await on(b, () => titles.setReadingStatus("t", undefined))
+                await sync(b)
+                later(60)
+                await on(a, () => titles.setReadingStatus("t", "paused"))
+                later(150)
+                await syncB(b)
+                expect(list.get(7)?.status).toBe("CURRENT")
+                later(60)
+                await sync(a)
+                await syncA(a)
+                for (let i = 0; i < 3; i++) {
+                    expect(await threeHours(syncA, syncB)).toEqual(["paused", "paused", "PAUSED"])
+                }
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        it.each(["paused", "dropped"] as const)(
+            "%s and taken back here, and set on AniList once every device knew: it stays",
+            async put => {
+                const { a, b, list, threeHours } = await open(undefined)
+                const toAniList = syncing(BOTH)
+                for (let i = 0; i < 2; i++) await threeHours(toAniList, toAniList)
+                await on(b, () => titles.setReadingStatus("t", put))
+                await converge(a, b)
+                later(5)
+                await on(b, () => titles.setReadingStatus("t", undefined))
+                await converge(a, b)
+                later(60)
+                server.change(list, 7, { status: thereAs(put) })
+                later(60)
+                for (const [first, second] of [
+                    [b, a],
+                    [a, b]
+                ] as const) {
+                    await toAniList(first)
+                    await toAniList(second)
+                }
+                for (let i = 0; i < 3; i++) {
+                    expect(await threeHours(toAniList, toAniList)).toEqual([put, put, thereAs(put)])
+                }
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
         // The same series from two sites, not merged: two titles on each device, one entry on AniList.
         const TWICE: [how: string, a: AniListSync, b: AniListSync][] = [
             ["both only send", syncing(PUSH), syncing(PUSH)],
@@ -4184,6 +4285,97 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
                 }
                 for (let i = 0; i < 5; i++) await threeHours(syncA, syncB)
 
+                const statuses = () =>
+                    [a, b].map(d => ["t", "u"].map(id => d.manga.find(m => m.id === id)!.readingStatus))
+                const [rest, there, saved] = [statuses(), list.get(7)!.status, server.saved.length]
+                expect(rest[0]).toEqual(rest[1])
+                for (let i = 0; i < 3; i++) {
+                    await threeHours(syncA, syncB)
+                    expect([statuses(), list.get(7)!.status]).toEqual([rest, there])
+                }
+                expect(server.saved.length, "nothing more is sent").toBe(saved)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        const setOn = (device: Device, id: string, status: Status) =>
+            on(device, () => titles.setReadingStatus(id, status))
+        const HOLD_AGAIN: [what: string, act: (device: Device) => Promise<unknown>][] = [
+            ["taken off pause", device => setOn(device, "u", undefined)],
+            ["read on", device => on(device, () => readHere("u", 10))]
+        ]
+        it.each(HOLD_AGAIN)(
+            "both only send, one copy dropped, the other %s and paused again before the account hears: it is paused",
+            async (_, act) => {
+                const put = { readingStatus: "paused", readingStatusUpdatedAt: Date.now() - 150_000_000 } as const
+                const other = row("u", 7, { sourceId: "other", lastReadAt: Date.now() - 200_000_000, ...put })
+                const { a, b, list, threeHours } = await open("dropped", other)
+                const send = syncing(PUSH)
+                for (let i = 0; i < 2; i++) await threeHours(send, send)
+                expect(list.get(7)?.status).toBe("DROPPED")
+                await act(a)
+                later(1)
+                await setOn(a, "u", "paused")
+                for (let i = 0; i < 2; i++) await threeHours(send, send)
+                const saved = server.saved.length
+                for (let i = 0; i < 3; i++) {
+                    await threeHours(send, send)
+                    expect(list.get(7)?.status).toBe("PAUSED")
+                }
+                expect(server.saved.length, "nothing more is sent").toBe(saved)
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+
+        const unreadCopy = () => {
+            const { lastReadChapterNumber: _n, lastReadChapterUrl: _u, lastReadAt: _at, ...rest } = row("u", 7)
+            return { ...rest, sourceId: "other" } as LibraryManga
+        }
+        it.each(
+            (["paused", "dropped"] as const).flatMap(put =>
+                (["planning", undefined] as const).map(then => ({ put, then, now: then ?? "no status" }))
+            )
+        )("both only send, a copy never read is $put and then set to $now: AniList is on Reading", async cases => {
+            const { put, then } = cases
+            const { a, b, list, threeHours } = await open(undefined, unreadCopy())
+            const send = syncing(PUSH)
+            await threeHours(send, send)
+            await setOn(a, "u", put)
+            for (let i = 0; i < 2; i++) await threeHours(send, send)
+            expect(list.get(7)?.status).toBe(thereAs(put))
+            await setOn(b, "u", then)
+            for (let i = 0; i < 2; i++) await threeHours(send, send)
+            const saved = server.saved.length
+            for (let i = 0; i < 3; i++) {
+                await threeHours(send, send)
+                expect(list.get(7)?.status).toBe("CURRENT")
+            }
+            expect(server.saved.length, "nothing more is sent").toBe(saved)
+            for (const device of [a, b]) await settled(device)
+        })
+
+        // Statuses set, taken back and set again within minutes, plans too, on a series with a copy never read.
+        it.each(TWICE.flatMap(([how, syncA, syncB]) => SEEDS.map(seed => ({ how, syncA, syncB, seed }))))(
+            "changes of mind on either copy and either device come to rest ($how, seed $seed)",
+            async ({ syncA, syncB, seed }) => {
+                const random = rng(seed)
+                const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!
+                const { a, b, list, threeHours } = await open(undefined, unreadCopy())
+                await threeHours(syncA, syncB)
+                const change = async () => {
+                    const [device, id] = [pick([a, b]), pick(["t", "u"])]
+                    for (let i = pick([1, 2, 3]); i > 0; i--) {
+                        await setOn(device, id, pick(["paused", "dropped", "planning", undefined] as const))
+                        later(1)
+                    }
+                }
+                const syncs = [() => sync(a), () => sync(b), () => syncA(a), () => syncB(b)]
+                const steps = [change, change, change, change, ...syncs, ...syncs, ...syncs]
+                for (const step of shuffle(steps, random)) {
+                    later(1 + Math.floor(random() * 90))
+                    await step()
+                }
+                for (let i = 0; i < 5; i++) await threeHours(syncA, syncB)
                 const statuses = () =>
                     [a, b].map(d => ["t", "u"].map(id => d.manga.find(m => m.id === id)!.readingStatus))
                 const [rest, there, saved] = [statuses(), list.get(7)!.status, server.saved.length]
@@ -4401,6 +4593,27 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             for (const device of [a, b, a]) await step(device, runAccountSync)
             there(a, b, list, "demo:manga:t")
         })
+
+        it.each(["demo", "other"])(
+            "removed on B and added again from %s while a sync of A is halfway: A does not mark it dropped",
+            async site => {
+                const { a, b, list } = await known("demo:manga:t")
+                // A has the list, with the title on it, and got no further.
+                expect(await part(a, { requests: 2, how: "busy" })).toMatchObject({ done: 0 })
+                vi.setSystemTime(Date.now() + 300_000)
+                await step(b, () => removeHere("demo:manga:t"))
+                expect(list.has(7)).toBe(false)
+                vi.setSystemTime(Date.now() + 300_000)
+                await step(b, () => addHere(site), { aniListDown: true })
+                await step(b, runAccountSync)
+                await step(a, runAccountSync)
+                await finish(a)
+                for (const device of [a, b, a]) await step(device, runAccountSync)
+                await finish(b)
+                for (const device of [b, a, b]) await step(device, runAccountSync)
+                there(a, b, list, `${site}:manga:t`)
+            }
+        )
 
         // The account and AniList can be out of reach at any time, so the entry of the removed title can still wait to go
         // when the title is back, with or without another device having synced since.
@@ -7813,8 +8026,8 @@ describe("one series on two sites, on a device with this version and one that st
             vi.stubGlobal("browser", fakeBrowser)
         )
     }
-    const unnamed = (id = "here", slug = "55511") =>
-        title(id, { title: slug, normalizedTitle: slug, sourceMangaId: slug })
+    const unnamed = (id = "here", slug = "55511", sourceId = "demo") =>
+        title(id, { title: slug, normalizedTitle: slug, sourceMangaId: slug, sourceId })
     const names = (device: Device) => device.manga.map(row => row.title).sort()
     const cutThere = async () => {
         tick()
@@ -7855,7 +8068,7 @@ describe("one series on two sites, on a device with this version and one that st
     )
 
     it.each(SEEDS)("two sites each named on another device both take the cut name (seed %i)", async seed => {
-        const [a, b] = await startWith(unnamed(), unnamed("second", "66611"))
+        const [a, b] = await startWith(unnamed(), unnamed("second", "66611", "second"))
         const steps = [
             () => on(a, () => nameHere()),
             () => on(b, () => nameHere("second", "66611")),
@@ -7910,6 +8123,320 @@ describe("one series on two sites, on a device with this version and one that st
         for (const { manga } of [a, b]) {
             expect(manga.find(row => row.id === "here")!.title).toBe("Sword World Online")
         }
+    })
+})
+
+describe("a title saved with its site's words around the name", () => {
+    const SLUG = "lantern-keeper"
+    const SAVED = "[Manga]: Manga Lantern Keeper Read"
+    const NAME = "Lantern Keeper"
+    const named = (name: string) => ({ title: name, normalizedTitle: name.toLowerCase() })
+    const saved = (more: Partial<LibraryManga> = {}) =>
+        title(SLUG, { ...named(SAVED), sourceMangaId: SLUG, lastReadChapterNumber: 4, lastReadAt: 1, ...more })
+    const nameOn = ({ manga }: Device) => manga.find(row => row.id === SLUG)?.title
+    const names = (...devices: Device[]) => [...devices.map(nameOn), account.rows.get(SLUG)?.title]
+    const clean = (device: Device) =>
+        on(device, () => {
+            tick()
+            return cleanSavedNames()
+        })
+    const asReleased = async <T>(act: () => Promise<T>): Promise<T> => {
+        release.old = true
+        return act().finally(() => (release.old = false))
+    }
+    const syncReleased = (device: Device) => asReleased(() => sync(device))
+    // Both devices hold the saved name, synced by 0.35.3.
+    const startReleased = async (...rows: LibraryManga[]) => {
+        const devices = await asReleased(() => startWith(saved(), ...rows))
+        expect(names(...devices)).toEqual([SAVED, SAVED, SAVED])
+        return devices
+    }
+    // A chapter opened on 0.35.3: a name equal to the address is traded for the one its series page has.
+    const visitReleased = (device: Device, chapter: number) =>
+        on(device, async () => {
+            await readHere(SLUG, chapter)
+            if ((await db.manga.get(SLUG))!.title === NAME) await titles.setSeriesDetails(SLUG, { name: named(SAVED) })
+        })
+
+    it.each(SEEDS)("gets one real name everywhere, with nothing left to send (seed %i)", async seed => {
+        const [a, b] = await startReleased()
+        const steps = [
+            () => clean(a),
+            () => clean(b),
+            () => sync(a),
+            () => sync(b),
+            () => on(b, () => readHere(SLUG, 9))
+        ]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect(names(a, b)).toEqual([NAME, NAME, NAME])
+        for (const device of [a, b]) {
+            expect(device.manga[0]!.lastReadChapterNumber).toBe(9)
+            await settled(device)
+        }
+    })
+
+    it.each(SEEDS)("stays removed when B removes it while A cleans it (seed %i)", async seed => {
+        const [a, b] = await startReleased()
+        const steps = [() => clean(a), () => on(b, () => removeHere(SLUG)), () => sync(a), () => sync(b)]
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect([a.manga.length, b.manga.length, account.live().size]).toEqual([0, 0, 0])
+    })
+
+    it("stays removed when the clean name reaches the account before the removal, and after it", async () => {
+        for (const removedFirst of [true, false]) {
+            account = new FakeAccount()
+            const [a, b] = await startReleased()
+            await on(b, () => removeHere(SLUG))
+            await clean(a)
+            for (const device of removedFirst ? [b, a] : [a, b]) await sync(device)
+            await converge(b, a)
+            const left = [a.manga.length, b.manga.length, account.live().size]
+            expect(left, `removal sent first: ${removedFirst}`).toEqual([0, 0, 0])
+        }
+    })
+
+    it("keeps its place in the list on the other device", async () => {
+        const [a, b] = await startReleased(title("later"))
+        const placeOn = ({ manga }: Device) => manga.find(row => row.id === SLUG)!.updatedAt
+        const before = placeOn(b)
+        await clean(a)
+        expect(placeOn(a)).toBe(before)
+        await converge(a, b)
+        expect(names(a, b)).toEqual([NAME, NAME, NAME])
+        expect(placeOn(b)).toBeLessThanOrEqual(before + 1)
+    })
+
+    it("is clean again after every sync beside a device on 0.35.3, which sends nothing without a visit", async () => {
+        const [a, released] = await startReleased()
+        await sync(a)
+        await syncReleased(released)
+        for (const chapter of [5, 6, 7]) {
+            await visitReleased(released, chapter)
+            await syncReleased(released)
+            await sync(a)
+            await syncReleased(released)
+            expect(names(a, released), `chapter ${chapter}`).toEqual([NAME, NAME, NAME])
+        }
+        const sent = account.answers.length
+        for (let round = 0; round < 3; round++) {
+            await sync(a)
+            await syncReleased(released)
+        }
+        expect(account.answers.length).toBe(sent)
+        await converge(a, released)
+        expect(names(a, released)).toEqual([NAME, NAME, NAME])
+        for (const device of [a, released]) await settled(device)
+    })
+
+    it("is cleaned on a device linked afterwards, though the account's row is newer", async () => {
+        const [, released] = await startReleased()
+        await on(released, () => readHere(SLUG, 9))
+        await syncReleased(released)
+        const a = newDevice("A")
+        a.manga = [saved({ addedAt: 1_800_000_000_000, updatedAt: 1_800_000_000_000 })]
+        await clean(a)
+        expect(nameOn(a)).toBe(NAME)
+        await sync(a)
+        await sync(a)
+        expect(names(a)).toEqual([NAME, NAME])
+        expect(a.manga[0]!.lastReadChapterNumber).toBe(9)
+    })
+
+    // The account's own job (weeb-ltd lib/library-titles.ts) gives a title a cleaner name to show, made out of the saved
+    // one. The device's own name for the title stays as it was sent.
+    const showOnAccount = async () => {
+        const { title, displayTitle, ...row } = account.rows.get(SLUG)!
+        const shown = String(title)
+            .replace(/^read\s+manga\s+/i, "")
+            .replace(/\s+-\s+[^-]*scans$/i, "")
+        if (row.deleted || displayTitle || shown === title) return
+        account.rows.set(SLUG, { ...row, title, displayTitle: shown, seq: ++account.seq })
+    }
+    const shownOn = ({ manga: [row] }: Device) => row!.displayTitle ?? row!.title
+    const OF_THE_ACCOUNT = [
+        [`Read Manga ${NAME} Online`, `${NAME} Online`],
+        [`[Manga] ${NAME} - Paper Lamp Scans`, `[Manga] ${NAME}`]
+    ] as const
+
+    describe.each(OF_THE_ACCOUNT)("%s, which the account shows as %s", (name, shown) => {
+        it.each(SEEDS)("gets its real name everywhere, whenever the account names it (seed %i)", async seed => {
+            const [a, b] = await asReleased(() => startWith(saved(named(name))))
+            const steps = [
+                showOnAccount,
+                showOnAccount,
+                () => clean(a),
+                () => clean(b),
+                () => sync(a),
+                () => sync(b),
+                () => on(b, () => readHere(SLUG, 9))
+            ]
+            for (const step of shuffle(steps, rng(seed))) await step()
+            await showOnAccount()
+            await converge(a, b)
+            await showOnAccount()
+            await converge(a, b)
+            expect([shownOn(a), shownOn(b)]).toEqual([NAME, NAME])
+            expect(new Set(names(a, b)).size).toBe(1)
+            for (const device of [a, b]) await settled(device)
+        })
+
+        it("gets it at the update when both devices already show the account's name", async () => {
+            const devices = await asReleased(async () => {
+                const started = await startWith(saved(named(name)))
+                await showOnAccount()
+                await converge(...started)
+                return started
+            })
+            expect(devices.map(shownOn)).toEqual([shown, shown])
+            for (const device of devices) {
+                await clean(device)
+                expect(shownOn(device)).toBe(NAME)
+                expect(device.manga[0]!.displayTitle).toBeUndefined()
+            }
+            await converge(...devices)
+            expect(names(...devices)).toEqual([NAME, NAME, NAME])
+            for (const device of devices) await settled(device)
+        })
+
+        it("does not show the account's name of before once a device has cleaned it", async () => {
+            const [a] = await asReleased(() => startWith(saved(named(name))))
+            await clean(a)
+            const cleaned = shownOn(a)
+            await showOnAccount()
+            await sync(a)
+            expect(shownOn(a)).toBe(NAME)
+            expect(cleaned).toContain(NAME)
+        })
+    })
+
+    it.each(SEEDS)("leaves a name of the account's that says something else (seed %i)", async seed => {
+        const [a, b] = await asReleased(() => startWith(saved()))
+        account.rows.set(SLUG, { ...account.rows.get(SLUG)!, displayTitle: "My Lantern", seq: ++account.seq })
+        const steps = [() => sync(a), () => clean(a), () => sync(b), () => clean(b)]
+        await sync(a)
+        await sync(b)
+        for (const step of shuffle(steps, rng(seed))) await step()
+        await converge(a, b)
+        expect([shownOn(a), shownOn(b)]).toEqual(["My Lantern", "My Lantern"])
+        expect(names(a, b)).toEqual([SAVED, SAVED, SAVED])
+        for (const device of [a, b]) await settled(device)
+    })
+
+    // Titles with one name are one entry in the account's list, which then shows the furthest chapter of the two.
+    describe("beside another title of its site", () => {
+        type Saved = { slug: string; as: string; share?: string; heading: string }
+        const visit = (device: Device, { slug, as, share = as, heading }: Saved, chapter: number) =>
+            on(device, async () => {
+                await readHere(slug, chapter)
+                const pageUrl = chapterUrl(slug, chapter)
+                const signals = {
+                    url: pageUrl,
+                    ogTitle: `${share} Chapter ${chapter}`,
+                    heading: `${heading} Chapter ${chapter}`
+                }
+                const executeScript = async () => [{ result: signals }]
+                vi.stubGlobal("browser", { ...fakeBrowser, scripting: { executeScript } })
+                await nameTitleFromPage({ tabId: 1, pageUrl, mangaId: slug, sourceMangaId: slug }).finally(() =>
+                    vi.stubGlobal("browser", fakeBrowser)
+                )
+            })
+        // A title whose page was read once is not read again while the background runs, whichever device it is on.
+        const novelOf = (seed: number) => `${SLUG}-novel-3f9c2b7${seed}`
+        const mangaOf = (seed: number) => `${SLUG}-3f9c2b6${seed}`
+        const pairsOf = (seed: number): [string, [Saved, string], [Saved, string]][] => [
+            [
+                "a manga and a novel",
+                [{ slug: SLUG, as: SAVED, share: `Manga ${NAME} Read`, heading: NAME }, NAME],
+                [{ slug: `${SLUG}-novel`, as: `[Novel] ${NAME}`, share: NAME, heading: NAME }, `[Novel] ${NAME}`]
+            ],
+            [
+                "a manga and a novel that only their pages name",
+                [{ slug: "48213", as: `${NAME} Manga`, heading: NAME }, `${NAME} Manga`],
+                [{ slug: "48214", as: `${NAME} Novel`, heading: NAME }, `${NAME} Novel`]
+            ],
+            [
+                "a series called the same but for an 'Online'",
+                [{ slug: "blade-song", as: "Blade Song", heading: "Blade Song" }, "Blade Song"],
+                [
+                    { slug: "blade-song-online-4821", as: "Blade Song Online Manga", heading: "Blade Song Online" },
+                    "Blade Song Online"
+                ]
+            ],
+            [
+                "a manga and a novel still called after its address",
+                [{ slug: SLUG, as: SAVED, share: `Manga ${NAME} Read`, heading: NAME }, NAME],
+                [{ slug: novelOf(seed), as: `${NAME} Novel`, heading: NAME }, `${NAME} Novel`]
+            ],
+            [
+                "a manga that only its page names and a novel still called after its address",
+                [{ slug: mangaOf(seed), as: `${NAME} Manga`, heading: NAME }, NAME],
+                [{ slug: novelOf(seed), as: `${NAME} Novel`, share: NAME, heading: NAME }, `${NAME} Novel`]
+            ]
+        ]
+        it.each(SEEDS.flatMap(seed => pairsOf(seed).map(([kind, one, two]) => [kind, seed, one, two] as const)))(
+            "%s: both keep a name of their own everywhere (seed %i)",
+            async (_, seed, [one, oneEnds], [two, twoEnds]) => {
+                const rows = [one, two].map(({ slug, as }) => title(slug, { ...named(as), lastReadChapterNumber: 1 }))
+                const [a, b] = await asReleased(() => startWith(...rows))
+                const steps = [
+                    () => clean(a),
+                    () => clean(b),
+                    () => visit(a, one, 12),
+                    () => visit(b, two, 201),
+                    () => visit(a, two, 200),
+                    () => sync(a),
+                    () => sync(b)
+                ]
+                for (const step of shuffle(steps, rng(seed))) await step()
+                await converge(a, b)
+                for (const device of [a, b]) {
+                    await visit(device, two, 202)
+                    await visit(device, one, 13)
+                }
+                await converge(a, b)
+                for (const { manga } of [a, b]) {
+                    const nameOf = ({ slug }: Saved) => manga.find(row => row.id === slug)!.title
+                    expect([nameOf(one), nameOf(two)]).toEqual([oneEnds, twoEnds])
+                }
+                const listed = [one, two].map(({ slug }) => account.rows.get(slug)!)
+                expect(listed.map(row => row["title"])).toEqual([oneEnds, twoEnds])
+                expect(listed.map(row => row["lastReadChapterNumber"])).toEqual([13, 202])
+                for (const device of [a, b]) await settled(device)
+            }
+        )
+    })
+
+    // The series page's own heading has a word of the site's that the chapter page's has not.
+    it.each(SEEDS)("keeps one name when a site's two pages disagree on it (seed %i)", async seed => {
+        const [a, b] = await startReleased()
+        const visit = (device: Device, chapter: number) =>
+            on(device, async () => {
+                await readHere(SLUG, chapter)
+                vi.mocked(resolveMangaMetadata).mockResolvedValueOnce({ title: `${NAME} Manga` } as never)
+                const mangaUrl = `https://demo.example/manga/${SLUG}`
+                await refreshExternalMangaMetadata("demo", { sourceMangaId: SLUG, mangaUrl }, SLUG)
+                vi.mocked(resolveMangaMetadata).mockReset()
+                const pageUrl = chapterUrl(SLUG, chapter)
+                const signals = {
+                    url: pageUrl,
+                    ogTitle: `${NAME} Manga Chapter ${chapter}`,
+                    heading: `${NAME} Chapter ${chapter}`
+                }
+                vi.stubGlobal("browser", {
+                    ...fakeBrowser,
+                    scripting: { executeScript: async () => [{ result: signals }] }
+                })
+                await nameTitleFromPage({ tabId: 1, pageUrl, mangaId: SLUG, sourceMangaId: SLUG }).finally(() =>
+                    vi.stubGlobal("browser", fakeBrowser)
+                )
+            })
+        const steps = [5, 6, 7, 8].map(chapter => () => visit(chapter % 2 ? a : b, chapter))
+        for (const step of shuffle([...steps, () => sync(a), () => sync(b)], rng(seed))) await step()
+        await converge(a, b)
+        expect(names(a, b)).toEqual([NAME, NAME, NAME])
+        for (const device of [a, b]) await settled(device)
     })
 })
 

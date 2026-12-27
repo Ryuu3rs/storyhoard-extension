@@ -26,6 +26,7 @@ export {
     type ProfileParseResult
 } from "./profile-schema"
 export { addressNumberText } from "./address-number"
+export { isWholeList } from "./further-list"
 export { interpolate, InterpolationError, type InterpolationScope } from "./interpolate"
 export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { samplePathOf } from "./sample-path"
@@ -39,7 +40,14 @@ export {
     type SiteAdapter
 } from "./series-folders"
 export { withOwnVolumes } from "./own-volumes"
-export { hintedSeriesTitle, isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
+export {
+    hasTitlePadding,
+    hintedSeriesTitle,
+    isTitlePadding,
+    tidySeriesTitle,
+    titleForms,
+    type SeriesTitleHints
+} from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
 export {
     draftProfileFromSignals,
@@ -61,8 +69,11 @@ export {
     isNonReaderHost,
     isNamedLikeAFolder,
     isNonReaderSeries,
+    isPageOfOneSeries,
     isPieceOfSeries,
+    isSeasonOfSeries,
     nameOfPiece,
+    pieceNameOf,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     scoreReaderPage,

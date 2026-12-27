@@ -6,6 +6,7 @@ import { chapterRecordSchema, sourceLinkRecordSchema } from "@amr/contracts"
 import { db, type LibraryManga } from "../../core/db/database"
 import { TITLE_FIELD_KIND } from "../../core/repositories/title-fields"
 import { importChapterSchema, libraryMangaSchema } from "../../core/validate"
+import { cpuMs } from "../../test-support/cpu-time"
 import { leftOutText } from "./left-out"
 
 vi.stubGlobal("browser", fakeBrowser)
@@ -168,7 +169,93 @@ describe("a value of anything else in the file that cannot be read", () => {
     })
 })
 
+describe("a field with the name of something every object has", () => {
+    const names = ["constructor", "toString", "valueOf", "hasOwnProperty"]
+    const tables = ["manga", "sourceLinks", "chapters", "workOverrides"] as const
+    const cases = tables.flatMap(table => names.map(name => [table, name] as const))
+
+    it.each(cases)("%s: %s does not stop the import", async (table, name) => {
+        const result = await imported(
+            file(data => {
+                data["workOverrides"] = [
+                    { id: "p", type: "merge", members: ["x"], preferredSourceId: "s", updatedAt: 1 }
+                ]
+                data[table]![0]![name] = { odd: true }
+            })
+        )
+        expect(await kept()).toEqual([1, 1, 1, 1, 1, 1])
+        expect(await db.workOverrides.count()).toBe(1)
+        // Unknown fields of a title itself were never counted.
+        expect(result).toMatchObject({ manga: 1, skipped: [], leftOut: table === "manga" ? 0 : 1 })
+    })
+})
+
+describe("a record that lost a value, over a whole one of the library", () => {
+    const pin = { id: "p", type: "merge" as const, members: ["x", ID], preferredSourceId: "beta", updatedAt: 5 }
+    const version = { id: "s:1", workKey: "title:x", sourceId: "s", sourceMangaId: "1", title: "Kept" }
+    const cases: [string, "sourcePrefs" | "workOverrides" | "versions" | "chapters", Row, Row][] = [
+        [
+            "the name and rank of a site",
+            "sourcePrefs",
+            { sourceId: "s", position: 0, name: "My site", ranked: true, updatedAt: 5 },
+            { sourceId: "s", position: 3, name: { odd: true }, ranked: "yes", updatedAt: 9 }
+        ],
+        ["the preferred site", "workOverrides", pin, { ...pin, preferredSourceId: 7, updatedAt: 9 }],
+        ["the titles of a preferred site", "workOverrides", pin, { ...pin, members: [7], updatedAt: 9 }],
+        [
+            "a linked site",
+            "versions",
+            { ...version, url: "https://reader.example/series/1", observedVia: "mirror", lastSeenAt: 5 },
+            { ...version, title: 7, url: "https://reader.example/x", observedVia: "mirror", lastSeenAt: 9 }
+        ],
+        [
+            "the number and date of a chapter",
+            "chapters",
+            { ...file().data["chapters"]![0]!, chapterNumber: 5, publishedAt: 1000 },
+            { ...file().data["chapters"]![0]!, chapterNumber: "5", publishedAt: "monday" }
+        ]
+    ]
+
+    it.each(cases)("does not take %s", async (_, table, here, damaged) => {
+        await db.table(table).put(here)
+        await imported(file(data => (data[table] = [damaged])))
+        expect(await db.table(table).toArray()).toEqual([here])
+    })
+})
+
+// The date of a value says when it was set. Alone it would say the value was taken away then.
+describe("a value that cannot be read beside its date", () => {
+    it.each([
+        ["readingStatus", "dropped", { readingStatus: "rereading", readingStatusUpdatedAt: 200 }],
+        ["lastReadChapterNumber", 50, { lastReadChapterNumber: "12", lastReadAt: 300, progressResetAt: 200 }]
+    ])("does not clear the %s set here", async (field, here, inFile) => {
+        const row = file().data["manga"]![0]!
+        await db.manga.put({ ...row, [field]: here, readingStatusUpdatedAt: 100, lastReadAt: 100 } as never)
+        await imported(file(({ manga }) => Object.assign(manga![0]!, inFile)))
+        expect(await db.manga.get(ID)).toMatchObject({ [field]: here })
+    })
+})
+
 describe("what the reader is told", () => {
+    it("does not count the values of a title that did not come in", async () => {
+        const result = await imported(
+            file(({ manga, chapters }) => {
+                manga![0]!["addedAt"] = "yesterday"
+                chapters![0]!["publishedAt"] = "monday"
+            })
+        )
+        expect(await db.manga.count()).toBe(0)
+        expect(result.leftOut).toBe(0)
+    })
+
+    it("does not count the values of a title the reader left as it is", async () => {
+        const envelope = file(({ manga }) => (manga![0]!["rating"] = 99))
+        await db.manga.put(file().data["manga"]![0] as never)
+        const request = { type: "data:import", envelope, resolutions: { [ID]: "skip" } }
+        const result = (await dataSyncSettingsHandlers["data:import"]!(request as never, ctx)) as Answer
+        expect(result.leftOut ?? 0).toBe(0)
+    })
+
     it("counts the values of a restore point too", async () => {
         const id = await db.backups.add({
             createdAt: 5,
@@ -196,8 +283,12 @@ it("reads a file of version 0.35.3 whole", async () => {
         readFileSync(new URL("../../../fixtures/released-0.35.3/backup.json", import.meta.url), "utf8")
     ) as { data: Tables }
     const result = await imported(released)
-    expect(result).toMatchObject({ manga: 49, chapters: 149, skipped: [], leftOut: 0 })
-    expect(await kept()).toEqual([49, 49, 149, 130, 260, 0])
+    const held = (table: string) => released.data[table]?.length ?? 0
+    expect(held("manga")).toBeGreaterThan(40)
+    expect(result).toMatchObject({ manga: held("manga"), chapters: held("chapters"), skipped: [], leftOut: 0 })
+    expect(await kept()).toEqual(
+        ["manga", "sourceLinks", "chapters", "progress", "historyEvents", "pageBookmarks"].map(held)
+    )
 })
 
 it("reads a file of 40000 unreadable tags in linear time", async () => {
@@ -205,9 +296,9 @@ it("reads a file of 40000 unreadable tags in linear time", async () => {
         const envelope = file(
             ({ manga }) => (manga![0]!["categories"] = Array.from({ length: count }, (_, i) => (i % 2 ? `t${i}` : i)))
         )
-        const start = performance.now()
+        const start = cpuMs()
         await imported(envelope)
-        return performance.now() - start
+        return cpuMs() - start
     }
     await time(2_000)
     const [small, large] = [await time(10_000), await time(40_000)]

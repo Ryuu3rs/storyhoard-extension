@@ -81,6 +81,18 @@ describe("a series whose volumes are titles of their own", () => {
             expect(read.listed).toEqual(own)
             expect(read.asked.sort()).toEqual([...asked].sort())
         })
+
+        // The other volumes have chapters of the same numbers, and more of them.
+        it("only its own chapters in the data of the page", async () => {
+            const numbers = (volume: string, to: number) =>
+                Array.from({ length: to }, (_, i) => `/manga/lantern/${volume}/${i + 1}`)
+            const inData = JSON.stringify([...numbers("volume-1", 9), ...numbers("volume-2", 5)])
+            const html = `${page(own)}<script>window.chapters=${inData}</script>`
+            const context = { request: { getText: async () => html } } as unknown as SourceContext
+            const asked = { ...input("lantern-volume-2", PAGES.volume), knownLatestSortKey: 4 }
+            const chapters = await site.listChapters(asked, context)
+            expect(chapters.map(({ url }) => new URL(url).pathname).sort()).toEqual(numbers("volume-2", 5))
+        })
     })
 
     it("reads a page in step with its length", () => {
@@ -132,6 +144,14 @@ it.each([
     ["Lantern: Vol. 02", "/manga/lantern/volume-2", "Lantern: Vol. 02"],
     ["Lantern, Tome 2", "/manga/lantern/volume-2", "Lantern, Tome 2"],
     ["Lantern 12", "/manga/lantern/volume-2", "Lantern 12 Volume 2"],
+    // A number of the series itself says nothing of the piece.
+    ["7 Seeds", "/manga/7-seeds/season-7", "7 Seeds Season 7"],
+    ["7 Seeds Season 7", "/manga/7-seeds/season-7", "7 Seeds Season 7"],
+    ["7 Seeds", "/read/7-seeds/en/volume-7", "7 Seeds Volume 7"],
+    ["Lantern S2", "/manga/2/season-2", "Lantern S2"],
+    ["Lantern Season 2", "/manga/lantern-2/season-2", "Lantern Season 2"],
+    ["Lantern: Vol. 02", "/manga/lantern-2/volume-2", "Lantern: Vol. 02"],
+    ["Lantern Parts 2", "/manga/lantern-2/part-2", "Lantern Parts 2 Part 2"],
     ["Lantern", "/manga/lantern", "Lantern"],
     ["Lantern", "/read/lantern/en", "Lantern"],
     ["Lantern", "/manga/lantern/side-story", "Lantern"],

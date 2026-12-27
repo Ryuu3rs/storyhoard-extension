@@ -102,6 +102,7 @@ export function visitTo(source: SourceAdapter, url: string) {
         url,
         domains: source.manifest.domains,
         isSource: isReadSource,
+        hasAdapter: !isProfileSource(source.manifest.id),
         ...(number !== undefined ? { number } : {})
     }
 }

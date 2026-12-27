@@ -5,6 +5,7 @@ import { deriveChapterShape, draftProfileFromChapterPage } from "./draft"
 import { parseProfile } from "./profile-schema"
 
 const shape = deriveChapterShape("/manga/demo/demo-chapter-4-the-fight")!
+const flat = deriveChapterShape("/demo-chapter-4-the-fight")!
 
 // The quickest of a few runs, so other work on the machine does not count.
 function quickest(run: () => void): number {
@@ -30,8 +31,15 @@ const HOSTILE = [
     ["one that alternates with a dot", "-chapter-1-chapter-1."]
 ] as const
 
-describe.each(HOSTILE)("an address made of %s", (_, unit) => {
-    const path = (repeats: number) => `/manga/demo/x${unit.repeat(repeats)}/x`
+const SITES = [
+    ["in the folder of its series", shape, "/manga/demo/x"],
+    ["without one", flat, "/demo"]
+] as const
+
+describe.each(
+    HOSTILE.flatMap(([name, unit]) => SITES.map(([where, shape, start]) => [name, where, unit, shape, start] as const))
+)("an address made of %s, %s", (_name, _where, unit, shape, start) => {
+    const path = (repeats: number) => `${start}${unit.repeat(repeats)}/x`
 
     it("costs time in step with its length to match", () => {
         const pattern = new RegExp(shape.chapterMatch)

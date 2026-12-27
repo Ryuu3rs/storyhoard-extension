@@ -167,16 +167,21 @@ export function settledCopy(
 
 // Puts a library title whose row and link name two sites on the right one, and returns the link it has then. The
 // chapters of the other site go; what was read of them moves along. sourceRestoredAt does what it does for an undone
-// source change: the account hears of the address and an older copy of it does not bring the other count back. Must
+// source change: the account hears of the address and an older copy of it does not bring the other count back. The
+// reader moved the title when the link says so and not now, so a move made since on another device is the later one. Must
 // run inside a transaction over CHAPTER_TABLES and sourceLinks.
 export async function settleSite(title: LibraryManga, link: SourceLinkRecord): Promise<SourceLinkRecord> {
     if (link.sourceId === title.sourceId) return link
-    const rows = await rowsOfTitle(title)
+    const { sourceId, sourceMangaId = title.sourceMangaId } = link
+    const onLink = { ...title, sourceId, ...(sourceMangaId ? { sourceMangaId } : {}) }
+    const found = [...(await rowsOfTitle(title)), ...(await rowsOfTitle(onLink))]
+    const rows = [...new Map(found.map(chapter => [chapter.id, chapter])).values()]
     const settled = settledCopy(title, link, rows)
     if (!settled) return link
     const now = Date.now()
+    const sourceRestoredAt = Math.min(now, Math.max(title.sourceRestoredAt ?? 0, settled.link.updatedAt))
     const lowers = (settled.title.latestChapterNumber ?? 0) < (title.latestChapterNumber ?? 0)
-    const row = { ...settled.title, sourceRestoredAt: now, ...(lowers ? { latestResetAt: now } : {}) }
+    const row = { ...settled.title, sourceRestoredAt, ...(lowers ? { latestResetAt: now } : {}) }
     const isOld = (chapter: ChapterRecord) => isOnAnotherSite(row, chapter)
     await trackTitles(
         [row.id],

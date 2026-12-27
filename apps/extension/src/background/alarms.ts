@@ -5,6 +5,7 @@ import { getCommunityProfile } from "../features/community/community"
 import { selfUpdateAllowed } from "../features/self-update/self-update"
 import { getSettings } from "../settings"
 import { getSyncConfig } from "../features/data-sync/sync"
+import { ROUNDS_KEY, runningRound, type Rounds } from "../features/updates/update-schedule"
 
 export const updateAlarmName = "check-manga-updates"
 export const updateContinueAlarmName = "check-manga-updates-continue"
@@ -42,10 +43,49 @@ async function ensureAlarm(name: string, periodInMinutes: number, delayInMinutes
     })
 }
 
+// When a job last ran. Firefox forgets every alarm when it closes, so one that starts over with a whole period at each
+// start of the browser never rings for a reader whose sessions are shorter than that. A lost alarm therefore first rings
+// a period after the last run, or `soonest` minutes from now when that is over. The jobs that wait for that lie half a
+// minute apart, so a start does not begin them all at once.
+const lastRunKey = (name: string) => `lastRun:${name}`
+
+export async function noteJobRun(name: string, at: number): Promise<void> {
+    await browser.storage.local.set({ [lastRunKey(name)]: at }).catch(() => {})
+}
+
+// `alsoAt`: when the reader last did the same by hand. A job that never ran counts from now, or is due when `atOnce`. A
+// time that lies ahead was noted by a clock that was wrong.
+async function ensureJob(
+    name: string,
+    periodInMinutes: number,
+    soonest: number,
+    { alsoAt = 0, atOnce = false }: { alsoAt?: number | undefined; atOnce?: boolean } = {}
+): Promise<void> {
+    const now = Date.now()
+    const noted = (await browser.storage.local.get(lastRunKey(name)))[lastRunKey(name)]
+    const known = typeof noted === "number" && noted <= now
+    if (!known && !atOnce) await noteJobRun(name, now)
+    const last = known ? Math.max(noted, alsoAt <= now ? alsoAt : 0) : atOnce ? 0 : now
+    const left = Math.max(soonest, Math.ceil(periodInMinutes - (now - last) / 60_000))
+    await ensureAlarm(name, periodInMinutes, left < periodInMinutes ? left : undefined)
+}
+
+// Turned on again later, the job counts from then.
+async function stopJob(name: string): Promise<void> {
+    await browser.alarms.clear(name)
+    await browser.storage.local.remove(lastRunKey(name))
+}
+
+// Whether the browser lost the alarms. The one asked for is always on.
+export const alarmsLost = async () => !(await browser.alarms.get?.(officialSitesAlarmName))
+
 export async function configureUpdateAlarm(): Promise<void> {
-    const settings = await getSettings()
-    if (settings.updateIntervalMinutes > 0) {
-        await ensureAlarm(updateAlarmName, settings.updateIntervalMinutes)
+    const { updateIntervalMinutes: minutes } = await getSettings()
+    if (minutes > 0) {
+        const rounds = (await browser.storage.local.get(ROUNDS_KEY))[ROUNDS_KEY] as Rounds | undefined
+        const start = runningRound(rounds ?? [], Date.now(), minutes)
+        const left = start && Math.max(1, Math.ceil(minutes - (Date.now() - start) / 60_000))
+        await ensureAlarm(updateAlarmName, minutes, left)
     } else {
         await browser.alarms.clear(updateAlarmName)
         await browser.alarms.clear(updateContinueAlarmName)
@@ -61,9 +101,9 @@ export async function scheduleUpdateContinuation(): Promise<void> {
 export async function configureSyncAlarm(): Promise<void> {
     const config = await getSyncConfig()
     if (config.autoSync && config.token) {
-        await ensureAlarm(syncAlarmName, 60)
+        await ensureJob(syncAlarmName, 60, 2, { alsoAt: config.lastPushedAt })
     } else {
-        await browser.alarms.clear(syncAlarmName)
+        await stopJob(syncAlarmName)
     }
 }
 
@@ -98,27 +138,27 @@ export async function configureAniListAlarm(starting = false): Promise<void> {
 
 export async function configureBackupAlarm(enabled: boolean): Promise<void> {
     if (enabled) {
-        await ensureAlarm(backupAlarmName, 24 * 60)
+        await ensureJob(backupAlarmName, 24 * 60, 1)
     } else {
-        await browser.alarms.clear(backupAlarmName)
+        await stopJob(backupAlarmName)
     }
 }
 
 export async function configureCommunityAlarm(): Promise<void> {
     const profile = await getCommunityProfile()
     if (profile.enabled && profile.userId) {
-        await ensureAlarm(communityAlarmName, 60)
+        await ensureJob(communityAlarmName, 60, 2.5, { alsoAt: profile.lastSyncAt })
     } else {
-        await browser.alarms.clear(communityAlarmName)
+        await stopJob(communityAlarmName)
     }
 }
 
 export async function configureAccountAlarm(): Promise<void> {
     const profile = await getAccountProfile()
     if (profile.token && profile.autoSync && !profile.invalid) {
-        await ensureAlarm(accountAlarmName, 30)
+        await ensureJob(accountAlarmName, 30, 1.5, { alsoAt: profile.lastSyncAt })
     } else {
-        await browser.alarms.clear(accountAlarmName)
+        await stopJob(accountAlarmName)
     }
 }
 
@@ -135,21 +175,21 @@ export async function configureAccountAlarms(): Promise<void> {
 
 export async function configureExtensionUpdateAlarm(): Promise<void> {
     if (selfUpdateAllowed()) {
-        await ensureAlarm(extensionUpdateAlarmName, EXTENSION_UPDATE_INTERVAL_HOURS * 60)
+        await ensureJob(extensionUpdateAlarmName, EXTENSION_UPDATE_INTERVAL_HOURS * 60, 4)
     } else {
-        await browser.alarms.clear(extensionUpdateAlarmName)
+        await stopJob(extensionUpdateAlarmName)
     }
 }
 
 // The official/partner-site allowlist feed refreshes daily. Always on (no gate): the list is
 // public and the panel + ranker depend on it being current. The baked default covers any gap.
 export async function configureOfficialSitesAlarm(): Promise<void> {
-    await ensureAlarm(officialSitesAlarmName, 24 * 60)
+    await ensureJob(officialSitesAlarmName, 24 * 60, 3, { atOnce: true })
 }
 
 // Every 6h the alarm prunes the local events table, which every build keeps for the Stats page. The
 // flush it also runs gates itself on the endpoint, the Settings toggle and, on Firefox, the browser's
 // data permission.
 export async function configureAnalyticsAlarm(): Promise<void> {
-    await ensureAlarm(analyticsAlarmName, 6 * 60)
+    await ensureJob(analyticsAlarmName, 6 * 60, 3.5)
 }

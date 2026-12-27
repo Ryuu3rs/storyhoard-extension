@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import { SourceError, UNNUMBERED_SORT_KEY, latestNumberedChapter } from "@amr/source-sdk"
+import { SourceError, latestNumberedChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
 import { removeEverywhere } from "../account-sync"
@@ -52,6 +52,7 @@ import { getSettings } from "../../settings"
 import { isBotBlocked, noteTitlesRemoved } from "../on-page"
 import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
+import { addBySeriesPage, addUnread } from "./add-series"
 import { fetchCoverBlob } from "./covers"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { proxiedCoverUrl } from "./cover-crossorigin"
@@ -92,7 +93,6 @@ import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work
 import { isChapterLink } from "../../core/chapter-link"
 import {
     changeCategories,
-    dropPlaceholderChapter,
     isOnAnotherSite,
     moveToManualSource,
     relinkTitle,
@@ -931,80 +931,15 @@ export const libraryHandlers: HandlerMap = {
         })
         if (held) return { added: false, mangaId: held.id }
 
-        const mangaId = `${sourceId}:manga:${sourceMangaId}`
-        const now = Date.now()
-        const manga: MangaRecord = {
-            id: mangaId,
-            title: request.title,
-            normalizedTitle: request.title.toLocaleLowerCase("en"),
-            ...(request.coverUrl ? { coverUrl: request.coverUrl } : {}),
-            authors: [],
-            status: "unknown",
-            addedAt: now,
-            updatedAt: now
-        }
-        const sourceLink: SourceLinkRecord = {
-            mangaId,
-            sourceId: request.sourceId,
-            sourceMangaId: request.sourceMangaId,
-            url: request.mangaUrl,
-            title: request.title,
-            addedAt: now,
-            updatedAt: now
-        }
-
         // Best-effort: pull the series' chapter list so the unread count is right the moment
         // the title lands. A failure (offline / anti-scrape / CF-gated source) must NOT fail
         // the add - the record is still created and the background update check backfills
         // chapters + latestChapterNumber later.
-        let chapters: ChapterRecord[] = []
-        try {
-            chapters = await listChaptersBySource(request.sourceId, request.sourceMangaId, request.mangaUrl)
-        } catch {
-            chapters = []
-        }
-
-        if (chapters.length > 0) {
-            // saveResolvedChapter is the DB layer's manga + link + chapters writer. The
-            // representative (latest numbered chapter, else the first) only sets the manga's
-            // latest-chapter fields - it writes NO progress row, so the title lands unread,
-            // and latestChapterNumber is set from the max finite sortKey.
-            const numbered = chapters.filter(c => Number.isFinite(c.sortKey))
-            const representative =
-                numbered.length > 0 ? numbered.reduce((max, c) => (c.sortKey > max.sortKey ? c : max)) : chapters[0]!
-            await saveResolvedChapter({ manga, chapter: representative, sourceLink, chapters })
-        } else {
-            // No chapters resolved - still create the record (manga + link) unread. No DB
-            // primitive writes a manga+link with no chapter, so drive saveResolvedChapter
-            // with a throwaway representative and an empty chapters list (nothing is written
-            // to db.chapters), then clear the dangling latest-chapter id it stamps from that
-            // placeholder. An UNNUMBERED sortKey keeps latestChapterNumber unset.
-            const placeholder: ChapterRecord = {
-                id: `${mangaId}:pending`,
-                mangaId,
-                sourceId: request.sourceId,
-                title: request.title,
-                url: request.mangaUrl,
-                sortKey: UNNUMBERED_SORT_KEY
-            }
-            await saveResolvedChapter({ manga, chapter: placeholder, sourceLink, chapters: [] })
-            await dropPlaceholderChapter(mangaId, request.mangaUrl)
-        }
-
-        // Best-effort cover cache so the cover renders from the extension origin (some CDNs
-        // refuse a service-worker fetch of a hotlinked <img>). Never fails the add.
-        if (request.coverUrl) {
-            try {
-                const blob = await fetchCoverBlob(proxiedCoverUrl(request.coverUrl))
-                if (blob) await cacheCover(mangaId, blob, request.coverUrl)
-            } catch {
-                // best-effort; covers:backfill retries later
-            }
-        }
-
-        return { added: true, mangaId }
+        const chapters = await listChaptersBySource(sourceId, sourceMangaId, mangaUrl).catch(() => [])
+        return { added: true, mangaId: await addUnread(request, chapters) }
     },
 
+    "library:add-series": request => addBySeriesPage(new URL(request.url)),
     "library:remove": async request => {
         // Capture the AniList id before the record is gone, then mirror the removal to
         // AniList (no-op unless membership sync is on). Fire-and-forget so a slow/failed

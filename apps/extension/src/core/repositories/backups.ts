@@ -645,6 +645,18 @@ function parseAddedData(
     return { ...data, wasId }
 }
 
+// Two titles can share the chapters of a series, and the one they are listed under can have left it. A chapter that went
+// with its list stays for the other title that read it.
+async function keepReadRows(rows: readonly ChapterRecord[]): Promise<void> {
+    if (rows.length === 0) return
+    const ids = rows.map(row => row.id)
+    const held = new Set(await db.chapters.where("id").anyOf(ids).primaryKeys())
+    const events = await db.historyEvents.where("chapterId").anyOf(ids).toArray()
+    const marks = await db.progress.where("chapterId").anyOf(ids).toArray()
+    const read = new Set([...events, ...marks].map(({ mangaId, chapterId }) => `${mangaId} ${chapterId}`))
+    await db.chapters.bulkPut(rows.filter(row => !held.has(row.id) && read.has(`${row.mangaId} ${row.id}`)))
+}
+
 const isOnOtherPage = (a: LibraryManga, b: LibraryManga): boolean =>
     a.sourceId !== b.sourceId || (!!a.sourceMangaId && !!b.sourceMangaId && a.sourceMangaId !== b.sourceMangaId)
 
@@ -1023,6 +1035,8 @@ export async function importDatabase(
                         const isLastRead = (row: ChapterRecord) => row.id === title.lastReadChapterId
                         await db.chapters.bulkPut(await foldRowsOnto(title, old, listed, isLastRead))
                     }
+                    const readByOthers = [...elsewhere.values()].flat()
+                    await keepReadRows(readByOthers.filter(row => notListed.has(rowsInFile.get(row.id)!)))
                     // ARCH TRACK A (experimental): imported source profiles round-trip through backup.
                     // last-write-wins on id (a profile id is stable), same as bookmarks.
                     if (data.archProfiles.length > 0) {

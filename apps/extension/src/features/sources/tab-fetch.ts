@@ -1,4 +1,5 @@
 import { hasChallengeMarker } from "@amr/source-sdk"
+import { traceLook, traceStep, type Look } from "../../core/check-trace"
 
 // Tab IDs opened internally by fetchChapterHtmlViaTab. Excluded from the main
 // tabs.onUpdated listener so our own background tabs don't re-trigger captureChapter
@@ -59,7 +60,7 @@ export const hiddenTabOpen = (): boolean => internalUrls.size + internalTabIds.s
 // "Just a moment..." page itself, then auto-solves and reloads the real page a
 // few seconds later - a second "complete" event we'd otherwise miss since we
 // only waited for the first one. hasChallengeMarker tells us to keep waiting
-// instead of extracting the challenge page's HTML by mistake.
+// instead of extracting the challenge page's HTML by mistake (see readPage).
 
 // A src worth replacing from a data-* lazy attr: truly empty, an inline data: URI, or a
 // URL whose FILENAME is itself a known placeholder ("loading.gif", "1x1.png", "spacer.png").
@@ -107,7 +108,6 @@ async function assertTabOnAllowedOrigin(tabId: number, allowedOrigins: string[])
 }
 
 async function extractHtml(tabId: number, allowedOrigins: string[] | undefined): Promise<string> {
-    if (allowedOrigins) await assertTabOnAllowedOrigin(tabId, allowedOrigins)
     const results = await browser.scripting.executeScript({
         target: { tabId },
         args: [allowedOrigins ?? null],
@@ -245,6 +245,43 @@ function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {
     })
 }
 
+// How often a page is looked at again, at least five seconds apart: while a bot check stands there, or the page is just
+// being replaced, and while it does not show yet what it was opened for.
+const MORE_LOOKS = 5
+const MORE_LOOKS_WHEN_BARE = 3
+
+// The page once it is there. A bot check that passes puts the real page in its place, also in the middle of a look at it:
+// that look ends in an error (Chromium) or without a page (Firefox), and only the next one tells what is there.
+async function readPage(
+    tabId: number,
+    allowed: string[] | undefined,
+    isRead: ((html: string) => Promise<boolean>) | undefined,
+    note: (saw: Look) => void
+): Promise<string> {
+    for (let look = 0; ; look++) {
+        if (allowed) await assertTabOnAllowedOrigin(tabId, allowed)
+        let html = ""
+        let error: unknown
+        try {
+            html = await extractHtml(tabId, allowed)
+        } catch (failure) {
+            error = failure
+            // Closed meanwhile, by the reader say.
+            await browser.tabs.get(tabId)
+        }
+        const isShown = html !== "" && !!(await isRead?.(html))
+        const isThere = html !== "" && !hasChallengeMarker(html)
+        const isDone = isShown || (isThere && !isRead)
+        note(isDone ? "shown" : isThere ? "bare" : html ? "check" : "gone")
+        if (isDone) return html
+        if (look >= (isThere ? MORE_LOOKS_WHEN_BARE : MORE_LOOKS)) {
+            if (error) throw error
+            return html
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 2_000))
+    }
+}
+
 // Open a background tab, wait for it to fully load, then extract the page HTML.
 // Used as a fallback when direct fetch is blocked by bot-detection (5xx, 403).
 // The tab uses the user's real browser session (cookies, TLS fingerprint).
@@ -252,29 +289,28 @@ function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {
 // for the whole load, or the fetch fails. The untrusted probe of a user-added site passes its own
 // origins. Omitted, a redirect anywhere is tolerated: a bundled source may legitimately hop between
 // the domains it rotates through.
-export async function fetchChapterHtmlViaTab(url: string, allowedOrigins?: string[]): Promise<string> {
+// An error named NO_TAB says that the browser opened no tab at all (it has no window, say).
+// isRead: whether the page shows what it was opened for, which a script can add some time after the page has loaded.
+export async function fetchChapterHtmlViaTab(
+    url: string,
+    allowedOrigins?: string[],
+    isRead?: (html: string) => Promise<boolean>
+): Promise<string> {
     // Mark the URL internal before creating the tab: onUpdated can fire the tab's first
     // url event before tabs.create resolves and we learn its tabId, and without this
     // that event would be captured as if the user had navigated there.
     internalUrls.add(url)
     let tabId: number | undefined
     try {
-        const tab = await browser.tabs.create({ url, active: false })
-        tabId = tab.id
-        if (!tabId) throw new Error("Tab creation failed")
+        tabId = (await browser.tabs.create({ url, active: false }).catch(() => undefined))?.id
+        if (!tabId) throw Object.assign(new Error("Tab creation failed"), { name: "NO_TAB" })
         internalTabIds.add(tabId)
         const opened = tabId
         await updateOpenTabRecord(ids => [...ids.filter(id => id !== opened), opened])
         const allowed = allowedOrigins ? toOrigins(allowedOrigins) : undefined
         await waitForTabComplete(tabId, 25_000)
-        let html = await extractHtml(tabId, allowed)
-        // The challenge auto-solves and reloads within a few seconds for a real
-        // browser session - poll a bit longer rather than giving up immediately.
-        for (let attempt = 0; attempt < 5 && hasChallengeMarker(html); attempt++) {
-            await new Promise<void>(resolve => setTimeout(resolve, 2_000))
-            html = await extractHtml(tabId, allowed)
-        }
-        return html
+        traceStep("page loaded", url)
+        return await readPage(tabId, allowed, isRead, saw => traceLook(saw, url))
     } finally {
         // Clear the internal markers only AFTER the tab is actually gone - mirroring the
         // register-before-create ordering at the top. If we cleared first, a challenge that
