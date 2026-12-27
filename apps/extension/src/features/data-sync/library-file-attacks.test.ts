@@ -1,10 +1,10 @@
 import "fake-indexeddb/auto"
 import { readFileSync } from "node:fs"
 import { fakeBrowser } from "wxt/testing"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { db } from "../../core/db/database"
 import { setMangaNote } from "../../core/repositories/library"
-import { setCategories, setRating, setReadingStatus } from "../../core/repositories/titles"
+import { changeCategories, setCategories, setOnHold, setRating, setReadingStatus } from "../../core/repositories/titles"
 import { cpuMs } from "../../test-support/cpu-time"
 
 vi.stubGlobal("browser", fakeBrowser)
@@ -31,7 +31,7 @@ const TABLES = [
     "sourcePrefs"
 ] as const
 // Kept on this device only: when and how a value came here.
-const DEVICE_ONLY = ["autoAddedAt", "placedAt", "restoredAt", "actedAt", "imported", "fileNote", "pageName"]
+const DEVICE_ONLY = ["autoAddedAt", "placedAt", "restoredAt", "actedAt", "imported", "fileNote", "pageName", "takenOff"]
 
 const send = (message: Row) =>
     dataSyncSettingsHandlers[message["type"] as "data:import"]!(message as never, { sender: {} as never })
@@ -245,29 +245,81 @@ describe.each(Object.entries(FILES))("%s", (_, make) => {
     })
 })
 
-describe("what the reader cleared, against an older file", () => {
+describe("what the reader cleared", () => {
     const ID = "reader-one:manga:one"
+    const NOW = 1_800_000_000_000
+    const first = () => rich().data["manga"]![0]!
+    const cleared = { rating: undefined, notes: undefined, categories: ["Kite"], onHold: undefined }
+    const whole = () => ({ rating: 4, notes: first()["notes"], onHold: true })
+    const file = (exportedAt?: number) => {
+        const { exportedAt: _date, ...made } = rich()
+        made.data["manga"]![0]!["onHold"] = true
+        return { ...made, ...(exportedAt === undefined ? {} : { exportedAt }) }
+    }
+    const shown = async () => {
+        const row = (await db.manga.get(ID))!
+        return { rating: row.rating, notes: row.notes, categories: row.categories, onHold: row.onHold }
+    }
+
     beforeEach(async () => {
-        await bring(rich())
+        vi.useFakeTimers({ toFake: ["Date"], now: NOW })
+        await bring(file(NOW - 5000))
         await setRating(ID, undefined)
         await setMangaNote(ID, undefined)
-        await setCategories(ID, ["Kite"])
+        await setOnHold(ID, false)
+        await changeCategories(ID, { remove: ["Weekly"] })
         await setReadingStatus(ID, undefined)
-        await bring(rich())
+        vi.setSystemTime(NOW + 1000)
     })
-    const row = async () => (await db.manga.get(ID))!
+    afterEach(() => {
+        vi.useRealTimers()
+    })
 
-    it("keeps the status cleared", async () => {
-        expect((await row()).readingStatus).toBeUndefined()
+    it.each<[string, number | undefined]>([
+        ["from before", NOW - 5000],
+        ["made at that moment", NOW],
+        ["without a date", undefined],
+        ["dated ahead of the clock", NOW + 9e9]
+    ])("stays cleared with a file %s", async (_, exportedAt) => {
+        await bring(file(exportedAt))
+        await bring(file(exportedAt))
+        expect(await shown()).toEqual(cleared)
+        expect((await db.manga.get(ID))!.readingStatus).toBeUndefined()
     })
-    it.fails("keeps the rating cleared", async () => {
-        expect((await row()).rating).toBeUndefined()
+
+    it("comes back with a file made after it, and is cleared again by a later clearing", async () => {
+        await bring(file(NOW + 500))
+        const { categories, ...values } = await shown()
+        expect(values).toEqual(whole())
+        expect(categories?.toSorted()).toEqual(["Kite", "Weekly"])
+        await setRating(ID, undefined)
+        await changeCategories(ID, { remove: ["Weekly"] })
+        await bring(file(NOW + 500))
+        expect(await shown()).toMatchObject({ rating: undefined, categories: ["Kite"] })
     })
-    it.fails("keeps the note cleared", async () => {
-        expect((await row()).notes).toBeUndefined()
+
+    it("comes back with an older file when the reader chose the copy of the file", async () => {
+        await bring(file(NOW - 5000), "overwrite")
+        expect(await shown()).toEqual({ ...whole(), categories: first()["categories"] })
     })
-    it.fails("keeps a tag that was taken off away", async () => {
-        expect((await row()).categories).toEqual(["Kite"])
+
+    it("does not keep out what this title never had", async () => {
+        const older = file(NOW - 5000)
+        Object.assign(older.data["manga"]![0]!, { categories: ["Weekly", "From elsewhere"], nsfw: true })
+        await bring(older)
+        expect((await db.manga.get(ID))!).toMatchObject({ categories: ["Kite", "From elsewhere"], nsfw: true })
+    })
+
+    it("stays cleared after a newer file brought it back and that import was undone", async () => {
+        await bring(file(NOW + 500))
+        await send({ type: "data:backup:restore", id: await lastPoint() })
+        expect(await shown()).toEqual(cleared)
+        await bring(file(NOW - 5000))
+        expect(await shown()).toEqual(cleared)
+    })
+
+    it("tells no file which tags were taken off", async () => {
+        expect(JSON.stringify(await exported())).not.toContain("takenOff")
     })
 })
 

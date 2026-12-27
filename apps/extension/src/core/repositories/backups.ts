@@ -42,7 +42,7 @@ import {
     readRecord
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS, isAsImported, markImported, touchedMark } from "./title-fields"
-import { standingTimes, withTimes } from "./act-times"
+import { type ValueAct, givenByFile, standingTimes, timesTakenOff, withTimes } from "./act-times"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
 import { CHAPTER_STORES, CHAPTER_TABLES, foldRowsOnto, replaceList, rowsOfTitle, ownSeriesId } from "./chapters"
@@ -208,6 +208,7 @@ const LOCAL_ONLY_FIELDS = [
     "placedAt",
     "restoredAt",
     "actedAt",
+    "takenOff",
     "imported",
     "fileNote",
     "pageName"
@@ -403,6 +404,7 @@ function parseTable<T>(
 
 function parseImportData(value: unknown): {
     exportedAt: number | undefined
+    fromOldApp: boolean
     leftOutOfFile: number
     manga: LibraryManga[]
     sourceLinks: SourceLinkRecord[]
@@ -527,6 +529,7 @@ function parseImportData(value: unknown): {
 
     return {
         exportedAt: structure.data.exportedAt,
+        fromOldApp: data["fromOldApp"] === true,
         leftOutOfFile,
         manga: [...mangaById.values()],
         sourceLinks: dropOrphans("sourceLinks", sourceLinksParsed) as SourceLinkRecord[],
@@ -794,11 +797,27 @@ export async function importDatabase(
         // A page read or bookmarked by a clock a little ahead of this one came with the file all the same.
         const usedInFile = lastUses(data)
         const importedAt = (mangaId: string) => Math.max(now, usedInFile.get(mangaId) ?? 0)
-        const againImported = (row: LibraryManga): LibraryManga => {
+        // When the file was made, unless its date cannot be true.
+        const { exportedAt = Infinity } = data
+        const madeAt = data.fromOldApp || exportedAt > now ? undefined : exportedAt
+        // The values that are `back` count as given when the file was made.
+        const againImported = (row: LibraryManga, back: readonly ValueAct[] = []): LibraryManga => {
             const mark = untouched?.get(row.id)
             const marked = mark ? { ...row, imported: renewedMark(mark, row, importedAt(row.id)) } : row
             const was = held.get(row.id)
-            return was ? withTimes(marked, standingTimes(marked, [was])) : marked
+            if (!was) return marked
+            const takenOff = timesTakenOff(was)
+            const timed = {
+                ...withTimes(marked, standingTimes(marked, [was])),
+                ...(takenOff ? { takenOff } : {})
+            }
+            if (back.length === 0) return timed
+            const times = Object.fromEntries(back.map(key => [key, madeAt!]))
+            return {
+                ...timed,
+                actedAt: { ...timed.actedAt, ...times },
+                updatedAt: Math.max(timed.updatedAt, madeAt!)
+            }
         }
         // An older add time from the file must not hide when the title was last put here. One added again by hand that
         // the file puts back to before its removal goes on from what it held instead of starting over.
@@ -825,7 +844,7 @@ export async function importDatabase(
             } else if (resolution === "merge" && ex) {
                 const rows = listsInFile.get(im.id) ?? []
                 const settled = settledCopy(im, linksInFile.get(im.id), rows)
-                const copy = settled?.title ?? im
+                const { copy, back } = givenByFile(ex, settled?.title ?? im, madeAt)
                 const link = settled?.link ?? linksInFile.get(im.id) ?? impliedSourceLink(copy)
                 if (link) linksInFile.set(im.id, link)
                 const [listed, others] = splitBy(rows, row => !settled || !isOnAnotherSite(copy, row))
@@ -845,7 +864,7 @@ export async function importDatabase(
                     unlisted.set(im.id, [...rows, ...read])
                     site = { of: ex, list: await rowsOfTitle(ex) }
                 }
-                mangaToWrite.push(againImported(keepPlacement(mergeManga(ex, copy, site), ex)))
+                mangaToWrite.push(againImported(keepPlacement(mergeManga(ex, copy, site), ex), back))
             } else {
                 if (ex && isOnOtherPage(ex, im)) movedByFile.add(im.id)
                 unlisted.set(
@@ -939,12 +958,9 @@ export async function importDatabase(
                     const stored = historyToWrite.length > 0 ? await db.historyEvents.toArray() : []
                     const readIds = new Set([...stored, ...historyToWrite].map(reading => reading.chapterId))
                     const rowsHere = byId(await db.chapters.bulkGet([...readIds]))
-                    const { added, gone, sameAs } = matchReadings(
-                        historyToWrite,
-                        stored,
-                        id => rowsInFile.get(id),
-                        id => rowsHere.get(id)
-                    )
+                    const rowInFile = (id: string) => rowsInFile.get(id)
+                    const rowHere = (id: string) => rowsHere.get(id)
+                    const { added, gone, sameAs } = matchReadings(historyToWrite, stored, rowInFile, rowHere)
                     if (movedByFile.size > 0) await db.sourceLinks.bulkDelete([...movedByFile])
                     if (sourceLinksToWrite.length > 0) await db.sourceLinks.bulkPut(sourceLinksToWrite)
                     // A record that lost a value never takes the place of a whole one.

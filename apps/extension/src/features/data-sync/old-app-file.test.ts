@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { db } from "../../core/db/database"
+import { changeCategories } from "../../core/repositories/titles"
 import { migrateLegacyImport } from "../imports/legacy-import"
 
 vi.stubGlobal("browser", fakeBrowser)
@@ -77,6 +78,14 @@ describe("a file of the old app", () => {
         await bring([entry(3, { ut: 1000 })])
         await bring([entry(3, { ut: 2000 })])
         expect(await db.historyEvents.count()).toBe(1)
+    })
+
+    it("leaves a tag off that was taken off here", async () => {
+        await bring([entry(3, { c: ["Weekly", "Kites"] })])
+        const [row] = await db.manga.toArray()
+        await changeCategories(row!.id, { remove: ["Weekly"] })
+        await bring([entry(3, { c: ["Weekly", "Kites"] })])
+        expect((await db.manga.get(row!.id))!.categories).toEqual(["Kites"])
     })
 
     describe("with titles whose addresses differ only in a part the import does not go by", () => {
