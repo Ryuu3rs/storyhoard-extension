@@ -1,7 +1,7 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { db, trackKeys, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
-import { actedAt, actsIn, standingTimes, takenOffAfter, takenOffOf } from "./act-times"
+import { actedAt, actsIn, resetAfter, standingTimes, takenOffAfter, takenOffOf } from "./act-times"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -346,19 +346,19 @@ export type LatestChapter = { chapterId: string | undefined; number: number | un
 
 // The newest chapter a source lists, written whole: id and number together, and the detection time only
 // when it is a new chapter. A latest below the number it replaces (`stored`) is a lowering on purpose, so it
-// carries a reset stamp that lets sync lower it too. A latest with no number (a list with nothing numbered)
-// moves the id and keeps the last known count, so the title keeps its unread count.
+// carries a reset stamp, later than the one it had (`resetAt`), that lets sync lower it too. A latest with no number
+// (a list with nothing numbered) moves the id and keeps the last known count, so the title keeps its unread count.
 export function applyLatest(
     stored: number | undefined,
     latest: LatestChapter,
     at: number,
-    { isNew }: { isNew: boolean }
+    { isNew, resetAt }: { isNew: boolean; resetAt?: number | undefined }
 ): Partial<LibraryManga> {
     const lowers = stored !== undefined && latest.number !== undefined && latest.number < stored
     return {
         latestChapterId: latest.chapterId,
         ...(latest.number !== undefined ? { latestChapterNumber: latest.number } : {}),
-        ...(lowers ? { latestResetAt: at } : {}),
+        ...(lowers ? { latestResetAt: resetAfter(resetAt, at) } : {}),
         ...(isNew ? { latestChapterAt: at } : {})
     } as Partial<LibraryManga>
 }
@@ -494,7 +494,10 @@ export const moveLatest = (
     at: number,
     isNew: boolean
 ): Partial<LibraryManga> => ({
-    ...applyLatest(title.latestChapterNumber, { chapterId: to.id, number: finite(to.sortKey) }, at, { isNew }),
+    ...applyLatest(title.latestChapterNumber, { chapterId: to.id, number: finite(to.sortKey) }, at, {
+        isNew,
+        resetAt: title.latestResetAt
+    }),
     latestWas: wasAfter(title, to, held, at)
 })
 
@@ -537,9 +540,9 @@ export function applyNumber(
     const isBack = number === listed
     const chapterId = (isBack && id) || held.find(row => row.sortKey === number)?.id
     return {
-        ...applyLatest(stored, { chapterId, number }, at, { isNew: false }),
+        ...applyLatest(stored, { chapterId, number }, at, { isNew: false, resetAt: title.latestResetAt }),
         latestChapterNumber: number,
-        ...(number === undefined ? { latestResetAt: at } : {}),
+        ...(number === undefined ? { latestResetAt: resetAfter(title.latestResetAt, at) } : {}),
         latestWas: isBack || (id ?? listed) === undefined ? undefined : { id, number: listed, low, left: number ?? -1 }
     }
 }
@@ -898,7 +901,7 @@ export async function setChapterNumbers(
             if (typed.lastReadChapterNumber !== undefined) {
                 patch["lastReadChapterNumber"] = typed.lastReadChapterNumber ?? undefined
                 if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) {
-                    patch["progressResetAt"] = now
+                    patch["progressResetAt"] = resetAfter(before?.progressResetAt, now)
                     await endMarksBefore(mangaId, now)
                 }
             }

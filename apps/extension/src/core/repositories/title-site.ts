@@ -3,6 +3,7 @@ import { latestNumberedChapter } from "@amr/source-sdk"
 import { type LibraryManga, db, trackTitles } from "../db/database"
 import { hasNoSite } from "../work-identity"
 import { foldRowsOnto, rowsOfTitle } from "./chapters"
+import { resetAfter } from "./act-times"
 import { isOnAnotherSite } from "./titles"
 
 type Site = Pick<SourceLinkRecord, "sourceId" | "sourceMangaId">
@@ -181,7 +182,11 @@ export async function settleSite(title: LibraryManga, link: SourceLinkRecord): P
     const now = Date.now()
     const sourceRestoredAt = Math.min(now, Math.max(title.sourceRestoredAt ?? 0, settled.link.updatedAt))
     const lowers = (settled.title.latestChapterNumber ?? 0) < (title.latestChapterNumber ?? 0)
-    const row = { ...settled.title, sourceRestoredAt, ...(lowers ? { latestResetAt: now } : {}) }
+    const row = {
+        ...settled.title,
+        sourceRestoredAt,
+        ...(lowers ? { latestResetAt: resetAfter(title.latestResetAt, now) } : {})
+    }
     const isOld = (chapter: ChapterRecord) => isOnAnotherSite(row, chapter)
     await trackTitles(
         [row.id],

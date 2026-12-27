@@ -27,6 +27,10 @@ export type ActTimes = { [key in ActKey]?: number }
 
 type Values = { readonly [field: string]: unknown }
 
+// When a chapter number was set back here: after the last time this device knows of, which a clock ahead of its own may
+// have given. An earlier time would count for nothing on the account and on every other device.
+export const resetAfter = (last: number | undefined, now = Date.now()): number => Math.max(now, (last ?? 0) + 1)
+
 // When a title was last placed, as far as the account was told (see KnownAccount).
 export const latestPlaced = (known: { placed?: number; at?: { placed?: number } } | undefined): number =>
     Math.max(known?.placed ?? -1, known?.at?.placed ?? -1)

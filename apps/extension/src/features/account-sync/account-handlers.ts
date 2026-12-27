@@ -33,7 +33,7 @@ import {
 } from "../../core/repositories/shadows"
 import { placeAt } from "../../core/repositories/former-ids"
 import { forgetRemovedPlaces, givePlacesToLaterTitle, noteRemovedPlaces } from "../../core/repositories/removed-places"
-import { isDefaultStatus, touchedMark } from "../../core/repositories/title-fields"
+import { isDefaultStatus, RESET_STAMPS, touchedMark } from "../../core/repositories/title-fields"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
@@ -184,6 +184,8 @@ const strings = (v: unknown): string[] | undefined => {
 
 // How far this device's clock runs ahead of the account's, as the last sync found it; 0 for less than a minute.
 let clockAhead = 0
+// The same to the second, below zero for a clock that is behind.
+let aheadOfAccount = 0
 const accountNow = () => Date.now() - clockAhead
 // How far it runs behind. A removal is believed by the account's clock: seen as earlier than it is, it would lose to what
 // the title here had before it.
@@ -342,9 +344,9 @@ function toLocalPatch(changes: SyncValues): Record<string, unknown> {
 }
 
 // The read-only values the server decides, and the clocks that travel with the fields. These never count
-// as local edits, so they are applied whichever row is newer. An account that dates every value counts a time that has not
-// come yet as the time it stored it, and may lower it later: such a time is not taken, and one it was told of or showed before,
-// as `known` tells, gives way.
+// as local edits, so they are applied whichever row is newer. An account that dates every value may
+// lower the time of a status that has not come yet: such a time is not taken, and one it was told of or showed before, as
+// `known` tells, gives way. It answers with a reset as that was sent.
 function serverValues(local: LibraryManga | undefined, item: SyncItem, known?: SyncValues): Record<string, unknown> {
     const patch: Record<string, unknown> = {}
     if ("displayTitle" in item && (item.displayTitle ?? undefined) !== local?.displayTitle) {
@@ -356,7 +358,8 @@ function serverValues(local: LibraryManga | undefined, item: SyncItem, known?: S
     if (item.workId && item.workId !== local?.workId) patch["workId"] = item.workId
     for (const stamp of ["readingStatusUpdatedAt", "progressResetAt", "latestResetAt"] as const) {
         const theirs = item[stamp]
-        if (item.at && item.accountClocks?.[stamp] !== undefined) continue
+        const isLowered = stamp === "readingStatusUpdatedAt" && item.accountClocks?.[stamp] !== undefined
+        if (item.at && isLowered) continue
         const isKnown = item.at && typeof known?.[stamp] === "number" && known[stamp] === local?.[stamp]
         if (typeof theirs === "number" && (isKnown || theirs > (local?.[stamp] ?? 0))) patch[stamp] = theirs
     }
@@ -916,12 +919,25 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
     return { changed, notes }
 }
 
+// A reset that has not come yet counts from when the account showed it here first. With a later time it would beat one
+// made elsewhere since, and with a new one each time it would take back what was read here in between.
+async function withKnownResets(item: SyncItem | undefined): Promise<SyncItem | undefined> {
+    const late = item?.at ? RESET_STAMPS.filter(stamp => item.accountClocks?.[stamp] !== undefined) : []
+    if (!item || late.length === 0) return item
+    const known = await db.syncShadow.get(item.clientId)
+    const resets = late.map(stamp => {
+        const isKnown = known?.accountClocks?.[stamp] === item.accountClocks![stamp]
+        return [stamp, (isKnown && known?.[stamp]) || Math.min(item[stamp]!, Date.now() - aheadOfAccount)]
+    })
+    return { ...item, ...Object.fromEntries(resets) }
+}
+
 // Applies one server row by the three-way rules in sync-merge. Local edits survive, a clear can travel,
 // and a server-only change arrives even when its row clock did not move. Returns whether the library
 // changed. Rows applied one after another share `tabs`, so the open tabs are listed once for all their removals. One held
 // back since it was `heard` takes nothing from a page opened after that, when its title is not here.
 export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?: number): Promise<boolean> {
-    const item = parseSyncItem(raw)
+    const item = await withKnownResets(parseSyncItem(raw))
     if (!item) {
         diag.warn("account-sync", "skipped a malformed pulled row", {
             clientId: typeof raw?.clientId === "string" ? raw.clientId : null
@@ -1600,6 +1616,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     }
                     if (pages === 1) {
                         const ahead = page?.serverTime > EARLIEST_CLOCK ? askedAt - page.serverTime : 0
+                        aheadOfAccount = ahead
                         clockAhead = ahead > CLOCK_SKEW_MS ? ahead : 0
                         clockBehind = ahead < -CLOCK_SKEW_MS ? -ahead : 0
                         // On a clock that is behind, times that are right look as if they had not come yet.
@@ -1925,7 +1942,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 ...(acts ? { at: acts } : {})
             }
             const joinedName = isNameGivenHere(manga, shadow?.title)
-            let row = shadow ? buildPatch(current, shadow, now, { joinedName, acts }) : whole
+            let row = shadow ? buildPatch(current, shadow, now, { joinedName, acts, isBehind: clockBehind > 0 }) : whole
             // The account names another source and this row is not moving it, so this device's chapter count is
             // not sent to it.
             if (
