@@ -73,6 +73,7 @@ export {
     resolveGenresFor,
     resolveMangaMetadata,
     resolveMangaUrl,
+    resolveSeriesPage,
     searchManga,
     tabOriginsForSource,
     type MangaSearchResult
