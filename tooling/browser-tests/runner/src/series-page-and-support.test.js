@@ -67,6 +67,8 @@ async function openWithSite() {
     })
     let [worker] = context.serviceWorkers()
     worker ??= await context.waitForEvent("serviceworker")
+    // A page opened before the background listens would go unseen.
+    await worker.evaluate(() => true)
     const extensionId = new URL(worker.url()).host
     await context.route(/^https?:\/\//, route => {
         const { hostname, pathname } = new URL(route.request().url())
@@ -136,15 +138,20 @@ test("a pasted series page adds the title unread, and the support info names no 
         await app.screenshot({ path: path.join(SHOTS, "copy-support-info.png") })
         const info = await app.evaluate(() => navigator.clipboard.readText())
         expect(info).toContain("Quiet Orchard")
+        expect(info).toMatch(/title added: Quiet Orchard \(.*by: pasted series page\)/)
         expect(info).not.toContain("Demo Series")
         expect(info).not.toMatch(/read-demo|https?:/)
         writeFileSync(path.join(SHOTS, "support-info.txt"), info)
         await app.keyboard.press("Escape")
 
         await goTo("Sources")
+        await app.getByRole("button", { name: /^Fix updates/ }).click()
         await app.getByRole("button", { name: "Copy for support" }).click()
         await expect(app.getByRole("button", { name: "Save as file" })).toBeVisible({ timeout: 15_000 })
-        await app.getByRole("button", { name: "Save as file" }).scrollIntoViewIfNeeded()
+        const save = app.getByRole("button", { name: "Save as file" })
+        await save.hover()
+        // A text link stays readable with the mouse on it.
+        await expect(save).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
         await app.screenshot({ path: path.join(SHOTS, "copy-for-support.png") })
         const log = await app.evaluate(() => navigator.clipboard.readText())
         expect(log).toContain("StoryHoard")

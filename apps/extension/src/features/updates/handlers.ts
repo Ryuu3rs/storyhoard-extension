@@ -213,6 +213,9 @@ const REFUSED_KEY = "updateRefused"
 // a worker killed mid-run loses little. The run also saves them when it ends, aborts or throws.
 const SCHEDULE_FLUSH_EVERY = 20
 const SCHEDULE_FLUSH_EVERY_MS = 60_000
+// Sooner in a run on the schedule: one begins a minute after every start of the browser, and what a short session read
+// but did not save would be asked for again in the next one, before all others.
+const SCHEDULED_RUN_FLUSH_EVERY_MS = 10_000
 const TITLE_PAUSE_MS = 400
 // When each source and host was last asked, kept between runs so one started right after another still leaves the
 // pause.
@@ -681,12 +684,14 @@ async function runUpdateCheck(
             const now = Date.now()
             const goesOnFrom = scheduled === "rest" ? runningRound(schedule.rounds, now, intervalMinutes) : undefined
             beginRound(schedule.rounds, now, intervalMinutes, scheduled ? (goesOnFrom ?? startedAt) : undefined)
-            // Titles an earlier run left out because their site asked for a pause are due, whenever they were read.
+            // Titles an earlier run left out because their site asked for a pause are due, whenever they were read before.
+            // One read since then was in a run that did not get to its end, where the status is written.
             const before = { ...lastChecked }
             const lastStatus = (await browser.storage.local.get("updateStatus"))["updateStatus"] as
                 | MergeableStatus
                 | undefined
-            for (const id of Object.values(lastStatus?.notReachedIds ?? {}).flat()) delete before[id]
+            for (const id of Object.values(lastStatus?.notReachedIds ?? {}).flat())
+                if (!(before[id]! > lastStatus!.checkedAt)) delete before[id]
             wanted = scheduled
                 ? selectDueTitles(manga, before, intervalMinutes, settings.autoPauseDays, now, schedule.rounds)
                 : manga
@@ -1305,7 +1310,9 @@ async function runUpdateCheck(
                     else if (isWaiting) stampChecked = false
                     if (stampChecked && !updateCheckAborted) {
                         stampRead(item.id)
-                        if (isLeftOut) schedule.lastChecked[item.id] = startedAt
+                        // Not before its round began, or that run would take it for a title of the round before.
+                        if (isLeftOut)
+                            schedule.lastChecked[item.id] = Math.max(startedAt, schedule.rounds.at(-1)?.from ?? 0)
                         delete schedule.refused[item.id]
                     }
                     queue.markRequested(host, Date.now())
@@ -1315,7 +1322,7 @@ async function runUpdateCheck(
                     if (
                         newlyBlocked ||
                         sinceFlush >= SCHEDULE_FLUSH_EVERY ||
-                        sinceFlushMs >= SCHEDULE_FLUSH_EVERY_MS ||
+                        sinceFlushMs >= (scheduled ? SCHEDULED_RUN_FLUSH_EVERY_MS : SCHEDULE_FLUSH_EVERY_MS) ||
                         sinceFlushMs < 0
                     ) {
                         sinceFlush = 0

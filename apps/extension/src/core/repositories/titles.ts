@@ -833,6 +833,19 @@ export type TypedNumbers = {
     lastReadChapterId?: string | null | undefined
 }
 
+// All that is marked as read by now was read before now, also what a clock that ran ahead gave a later time. Left at
+// that, a mark would count as read after the reader set the position back.
+async function endMarksBefore(mangaId: string, now: number): Promise<void> {
+    const marks = await db.progress.where("mangaId").equals(mangaId).toArray()
+    const late = marks.filter(mark => mark.updatedAt >= now)
+    if (late.length === 0) return
+    await trackKeys(
+        "progress",
+        late.map(mark => mark.chapterId),
+        () => db.progress.bulkPut(late.map(mark => ({ ...mark, updatedAt: now - 1 })))
+    )
+}
+
 // Chapter numbers typed by hand: undefined leaves one as it is, null blanks it. Lowering one on purpose is a
 // reset, and sync would refuse it without the stamp. With `forwardOnly` (the Caught up buttons) a title already read
 // past that chapter keeps its number: the page may hold an old one, so it is checked against the stored row. Only a
@@ -844,7 +857,7 @@ export async function setChapterNumbers(
     forwardOnly = false
 ): Promise<boolean | "status"> {
     return await trackTitles([mangaId], () =>
-        db.transaction("rw", db.manga, db.chapters, async () => {
+        db.transaction("rw", db.manga, db.chapters, db.progress, async () => {
             const patch: Record<string, number | string | undefined> = {}
             const before = await db.manga.get(mangaId)
             const now = Date.now()
@@ -862,7 +875,10 @@ export async function setChapterNumbers(
                 Object.assign(patch, applyNumber(before, typed.latestChapterNumber ?? undefined, held, now))
             if (typed.lastReadChapterNumber !== undefined) {
                 patch["lastReadChapterNumber"] = typed.lastReadChapterNumber ?? undefined
-                if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
+                if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) {
+                    patch["progressResetAt"] = now
+                    await endMarksBefore(mangaId, now)
+                }
             }
             if (typed.lastReadChapterId !== undefined) {
                 patch["lastReadChapterId"] = typed.lastReadChapterId ?? undefined
@@ -1022,15 +1038,15 @@ export async function takeSeriesName(mangaId: string, name: TitleName): Promise<
 
 // What is filed under a title's name goes along to its new one: the other sites the series is on, and the one its
 // reader prefers. While another title still has the old name they stay with that one, and a site already preferred
-// under the new name counts.
-async function refile(oldName: string, newName: string): Promise<void> {
+// under the new name counts. `isShared`: whether one has, when the caller knows.
+async function refile(oldName: string, newName: string, isShared?: boolean): Promise<void> {
     const [from, to] = [workKeyOf({ title: oldName }), workKeyOf({ title: newName })]
     if (from === to) return
     const sites = await db.versions.where("workKey").equals(from).toArray()
     const preferred = (await db.workOverrides.toArray()).filter(row => row.preferredSourceId)
     const moving = preferred.find(row => row.members.includes(from))
     if (sites.length === 0 && !moving) return
-    if ((await db.manga.toArray()).some(({ title }) => workKeyOf({ title }) === from)) return
+    if (isShared ?? (await db.manga.toArray()).some(({ title }) => workKeyOf({ title }) === from)) return
     await putVersions(sites.map(row => ({ ...row, workKey: to })))
     if (!moving || preferred.some(row => row.members.includes(to))) return
     const moved = {
@@ -1046,11 +1062,13 @@ async function refile(oldName: string, newName: string): Promise<void> {
 
 // The real name of a title saved with a site's words around it, kept as a name given on this device (see pageName). The
 // account's own name for the title was made out of the old one and goes with it, as it does on the account. False, with
-// nothing written, when either name is not the one in `saved` by now or the title is gone.
+// nothing written, when either name is not the one in `saved` by now or the title is gone. A clean-up of thousands of
+// titles says itself whether another title has the old name (`isShared`), which else is looked up in the whole library.
 export async function takeCleanName(
     mangaId: string,
     saved: Pick<LibraryManga, "title" | "displayTitle">,
-    name: TitleName
+    name: TitleName,
+    { isShared }: { isShared?: boolean } = {}
 ): Promise<boolean> {
     return db.transaction("rw", [db.manga, db.versions, db.workOverrides], async () => {
         const row = await db.manga.get(mangaId)
@@ -1058,7 +1076,7 @@ export async function takeCleanName(
         // No catalog knew the old name, so one that has a cover may be asked again without the usual wait.
         const lookup = row.coverUrl ? {} : { metadataUpdatedAt: undefined }
         await writeTitle(mangaId, { ...name, ...lookup, pageName: name.title, displayTitle: undefined })
-        await refile(row.title, name.title)
+        await refile(row.title, name.title, isShared)
         return true
     })
 }

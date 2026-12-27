@@ -391,7 +391,7 @@ describe("runAccountSync", () => {
         await runAccountSync()
 
         expect((await db.manga.get("loser"))?.rating).toBe(5)
-        expect(warn).toHaveBeenCalledWith("[AMR:account-sync] the server refused rows", {
+        expect(warn).toHaveBeenCalledWith("[StoryHoard:account-sync] the server refused rows", {
             invalid: [{ clientId: "bad", issues: ["title: Required"] }]
         })
         warn.mockRestore()

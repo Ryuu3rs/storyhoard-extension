@@ -295,10 +295,39 @@ describe("the budget of pages opened in the background", () => {
         const [key] = titles("one", 1) as [string]
         expect(await takePage(key, {})).toBeDefined()
         // The background is stopped here: nothing is said of what the page brought.
-        now += 5 * HOUR
+        now += HOUR / 3
         expect(await open(key, {})).toBe(false)
+        expect((await readState()).looks[key]!.page).toMatchObject({ misses: 1 })
+    })
+
+    it("lets a title ask again half an hour after the browser was closed while its page was read, but only once", async () => {
+        const turn = { sharing: new Set(["a:1"]) }
+        const opens = async () => (await takePage("a:1", turn)) !== undefined
+        expect(await opens()).toBe(true)
+        now += HOUR / 3
+        expect(await opens()).toBe(false)
+        now += HOUR / 3
+        expect(await opens()).toBe(true)
+        now += 5 * HOUR
+        expect(await opens()).toBe(false)
         now += DAY
-        expect(await open(key, {})).toBe(true)
+        expect(await opens()).toBe(true)
+        expect((await readState()).pages).toHaveLength(1)
+    })
+
+    it("counts a page that was read to its end as before after one that was cut off", async () => {
+        const turn = { sharing: new Set(["a:1"]) }
+        await takePage("a:1", turn)
+        now += HOUR
+        expect(await open("a:1", turn, "nothing")).toBe(true)
+        now += HOUR
+        expect(await open("a:1", turn)).toBe(false)
+        now += DAY
+        expect(await open("a:1", turn)).toBe(true)
+        now += HOUR
+        expect(await open("a:1", turn)).toBe(false)
+        now += 4 * HOUR
+        expect(await open("a:1", turn)).toBe(true)
     })
 
     it("waits 1, 2, 4, 8 and then 16 days for a page that brings nothing", async () => {

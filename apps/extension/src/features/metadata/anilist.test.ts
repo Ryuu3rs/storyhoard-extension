@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, afterEach } from "vitest"
-import { aniListQuery, anilistProvider, mapAniListMedia, namedMatch } from "./anilist"
-import { skipPauses } from "../../test-support/skip-pauses"
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest"
+import { fakeBrowser } from "wxt/testing"
+import { aniListQuery, aniListRefusal, anilistProvider, mapAniListMedia, namedMatch } from "./anilist"
+import { moveClockTo, skipPauses } from "../../test-support/skip-pauses"
 
 // The pause between two AniList requests.
 skipPauses(1000)
@@ -261,5 +262,85 @@ describe("anilistProvider rate limiting", () => {
         // The limiter chains every query, so no two fetches ever overlap; without it
         // all three would fire together and maxInFlight would be 3.
         expect(maxInFlight).toBe(1)
+    })
+})
+
+describe("after AniList refused a request because there were too many", () => {
+    const MINUTE = 60_000
+    const refused = (retryAfter?: string) => () =>
+        Promise.resolve(new Response("{}", { status: 429, headers: retryAfter ? { "Retry-After": retryAfter } : {} }))
+    const fetchMock = vi.fn(refused())
+    const looksUp = async () => {
+        const before = fetchMock.mock.calls.length
+        await anilistProvider.resolve({ title: "Quiet Baker" })
+        return fetchMock.mock.calls.length > before
+    }
+
+    beforeEach(() => {
+        fakeBrowser.reset()
+        vi.stubGlobal("browser", fakeBrowser)
+        vi.stubGlobal("fetch", fetchMock)
+    })
+    afterEach(() => vi.unstubAllGlobals())
+
+    it.each([
+        ["as long as it asks for", "95", 95_000],
+        ["a minute when it does not say how long", undefined, MINUTE],
+        ["an hour at most", "86400", 60 * MINUTE]
+    ])("leaves it alone for %s", async (_, retryAfter, pauseMs) => {
+        fetchMock.mockImplementation(refused(retryAfter))
+        expect(await looksUp()).toBe(true)
+        const refusedAt = Date.now()
+        moveClockTo(refusedAt + pauseMs - 5_000)
+        expect(await looksUp()).toBe(false)
+        moveClockTo(refusedAt + pauseMs)
+        expect(await looksUp()).toBe(true)
+    })
+
+    it("still does so when the browser has started again, and says for how long", async () => {
+        fetchMock.mockImplementation(refused("95"))
+        await looksUp()
+        fetchMock.mockClear()
+        vi.resetModules()
+        const next = await import("./anilist")
+        const failed = vi.fn()
+        expect(await next.anilistProvider.resolve({ title: "Quiet Baker" }, failed)).toBeNull()
+        expect(fetchMock).not.toHaveBeenCalled()
+        const [error] = failed.mock.calls[0] as [Error & { retryAfterMs: number }]
+        expect(error.message).toBe("AniList API 429")
+        expect(error.retryAfterMs).toBeGreaterThan(80_000)
+        expect(error.retryAfterMs).toBeLessThanOrEqual(95_000)
+    })
+
+    it("leaves it alone too when the refusal was for a sync", async () => {
+        await aniListRefusal(await refused("95")())
+        expect(await looksUp()).toBe(false)
+    })
+
+    it("does not wait for a time that a changed clock put far away", async () => {
+        fetchMock.mockImplementation(refused("95"))
+        await looksUp()
+        moveClockTo(Date.now() - 24 * 60 * MINUTE)
+        expect(await looksUp()).toBe(true)
+    })
+
+    it("still asks what the reader types into the search", async () => {
+        await aniListRefusal(await refused("95")())
+        fetchMock.mockImplementation(async () => Response.json({ data: { ok: 1 } }))
+        expect(await aniListQuery("query { a }", {})).toEqual({ ok: 1 })
+    })
+
+    it("does not take the silence for a title without recommendations, next parts or a genre without titles", async () => {
+        await aniListRefusal(await refused("95")())
+        fetchMock.mockClear()
+        await expect(anilistProvider.getRecommendations!(1)).rejects.toThrow("AniList API 429")
+        await expect(anilistProvider.getSequels!(1)).rejects.toThrow("AniList API 429")
+        await expect(anilistProvider.browseByGenre!("Action")).rejects.toThrow("AniList API 429")
+        expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it("takes an id AniList does not know for one without any", async () => {
+        fetchMock.mockImplementation(async () => new Response("{}", { status: 404 }))
+        expect(await anilistProvider.getSequels!(1)).toEqual([])
     })
 })

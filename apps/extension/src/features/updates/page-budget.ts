@@ -26,7 +26,8 @@ const STORAGE_KEY = "tabListRenderedAt"
 // `misses`: how often in a row it brought nothing. -1 for a title that wants a page and has had none.
 // `since`: when it last brought something, once a later one did not. The first that did not is no miss yet.
 // `failed`: an address that did not answer, which says nothing of what is there.
-export type Tries = { at: number; misses: number; since?: number; failed?: boolean }
+// `isOpen`: a page that is not read to its end. Once its half hour is over the browser was closed meanwhile.
+export type Tries = { at: number; misses: number; since?: number; failed?: boolean; isOpen?: boolean }
 export type Look = {
     page?: Tries
     address?: Tries
@@ -125,6 +126,7 @@ export type PageTurn = {
 
 const hasWaited = (page: Tries, isAskedFor = false): boolean =>
     page.misses < 0 ||
+    (!!page.isOpen && Date.now() - page.at >= HOUR / 2) ||
     (isAskedFor && (page.misses > 0 || !!page.since)) ||
     (hasRested(page) && Date.now() - page.at >= SHORTEST_WAIT)
 const readAt = ({ at, misses, since }: Tries): number => (misses < 0 ? 0 : (misses < 1 && since) || at)
@@ -196,11 +198,16 @@ export async function takePage(
                 look.asked = at
                 return true
             }
-            before = page
-            look.page =
-                page.misses === 0 && !page.since
-                    ? { at, misses: 0, since: page.at }
-                    : { ...page, at, misses: Math.max(page.misses, 0) + 1 }
+            const { isOpen: wasCutOff, ...tries } = page
+            before = tries
+            look.page = {
+                ...(page.misses === 0 && !page.since
+                    ? { misses: 0, since: page.at }
+                    : { ...tries, misses: wasCutOff ? page.misses : Math.max(page.misses, 0) + 1 }),
+                at,
+                // The second in a row that is cut off waits like one that brought nothing.
+                ...(wasCutOff ? {} : { isOpen: true })
+            }
             look.asked = at
             state.pages.push({ key, at, cost: 1 })
             return true
@@ -217,6 +224,7 @@ export async function takePage(
             const look = state.looks[key]
             const opened = state.pages.find(page => page.key === key && page.at === at)
             if (look?.page?.at === at) {
+                delete look.page.isOpen
                 if (brought === "more") {
                     look.page = { at, misses: 0 }
                     if (earlier.misses > 0 && earlier.since) siteWorks(state, key, "page")

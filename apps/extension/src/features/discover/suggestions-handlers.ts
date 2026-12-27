@@ -220,10 +220,16 @@ async function computeNextInSeries(): Promise<Suggestion[]> {
             return !entry || now - entry.fetchedAt >= SEQUEL_CACHE_TTL
         })
         if (unknown.length === 0) break
-        for (const { anilistId } of unknown) {
-            cache[anilistId as number] = { sequels: await fetchSequels(anilistId as number), fetchedAt: now }
+        try {
+            for (const { anilistId } of unknown) {
+                cache[anilistId as number] = { sequels: await fetchSequels(anilistId as number), fetchedAt: now }
+                cacheDirty = true
+            }
+        } catch (error) {
+            // The next visit asks for the rest only.
+            if (cacheDirty) await setSequelCache(cache)
+            throw error
         }
-        cacheDirty = true
     }
 
     const ownedAnilistIds = new Set<number>()
@@ -293,6 +299,7 @@ async function computeSuggestions(): Promise<Suggestion[]> {
     }
     const hiddenIds = await getHiddenIds()
 
+    let noAnswer: unknown
     const anilistRecs = new Map<number, RecCandidate[]>()
     const fetchRecs = anilistProvider.getRecommendations?.bind(anilistProvider)
     if (fetchRecs) {
@@ -308,7 +315,8 @@ async function computeSuggestions(): Promise<Suggestion[]> {
                 if (cached.recs.length > 0) anilistRecs.set(anilistId, cached.recs)
                 continue
             }
-            const recs = await fetchRecs(anilistId)
+            const recs = await fetchRecs(anilistId).catch((error: unknown) => void (noAnswer = error))
+            if (!recs) continue
             recCache[anilistId] = { recs, fetchedAt: now }
             cacheDirty = true
             if (recs.length > 0) anilistRecs.set(anilistId, recs)
@@ -328,6 +336,8 @@ async function computeSuggestions(): Promise<Suggestion[]> {
     // Backfill a thin pool with top-rated titles in the user's genres. Skipped entirely once
     // there are already enough real recommendations, so a rich library pays nothing for it.
     const filled = scored.length < MIN_POOL ? await genreFill(library, scored, hiddenIds) : scored
+    // Without an answer an empty list means nothing, so it is not kept.
+    if (filled.length === 0 && noAnswer) throw noAnswer
 
     // Cap the surfaced list - a large library can aggregate 100+ candidates, which is slow
     // to render and more than anyone browses. The top slice by score is what matters.
@@ -353,13 +363,18 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
     const cache = await getGenreFillCache()
     const now = Date.now()
     let cacheDirty = false
+    let noAnswer: unknown
     const out = [...scored]
 
     for (const genre of genres) {
         const key = genre.toLocaleLowerCase("en")
         let entry = cache[key]
         if (!entry || now - entry.fetchedAt >= GENRE_FILL_TTL) {
-            entry = { candidates: await browse(genre, GENRE_FILL_PER_GENRE), fetchedAt: now }
+            const candidates = await browse(genre, GENRE_FILL_PER_GENRE).catch(
+                (error: unknown) => void (noAnswer = error)
+            )
+            if (!candidates) continue
+            entry = { candidates, fetchedAt: now }
             cache[key] = entry
             cacheDirty = true
         }
@@ -390,6 +405,7 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
         if (out.length >= MAX_SUGGESTIONS) break
     }
     if (cacheDirty) await setGenreFillCache(cache)
+    if (out.length === 0 && noAnswer) throw noAnswer
     // Keep the whole pool ordered by score so fills interleave correctly beneath real recs.
     return out.sort((a, b) => b.score - a.score || a.anilistId - b.anilistId)
 }

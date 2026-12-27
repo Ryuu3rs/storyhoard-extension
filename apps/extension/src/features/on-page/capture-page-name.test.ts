@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createAdapterFromProfile, parseProfile } from "@amr/source-engine"
 import { db, type LibraryManga } from "../../core/db/database"
+import { workKeyOf } from "../../core/work-identity"
 import { databaseQuiet, skipPauses } from "../../test-support/skip-pauses"
 
 skipPauses(5000)
@@ -465,6 +466,46 @@ describe("a name saved with the site's words around it", () => {
         await visit("tide-singer", 2, shared("Tide Singer Manga", "Tide Singer"))
         expect(await nameOf("tide-singer")).toBe("Tide Singer")
         expect(await row("tide-singer")).not.toHaveProperty("displayTitle")
+    })
+
+    // Every title of a library has its own site filed under its name.
+    it("a clean-up of many titles looks through the library once, and a second one changes nothing", async () => {
+        const savedAs = (n: number) => `[Manga]: Manga Lantern Keeper ${n} Read`
+        const file = (id: string, n: number) =>
+            db.versions.put({
+                id,
+                workKey: workKeyOf({ title: savedAs(n) }),
+                sourceId: id.split(":")[0]!,
+                sourceMangaId: `lantern-keeper-${n}`,
+                url: ORIGIN,
+                languages: ["en"],
+                health: "unknown",
+                numberingKind: "chapter",
+                lastSeenAt: 1,
+                observedVia: "own-source"
+            })
+        const numbers = Array.from({ length: 30 }, (_, n) => n)
+        for (const n of numbers) {
+            await seedTitle(`lantern-keeper-${n}`, savedAs(n))
+            await file(mangaIdOf(`lantern-keeper-${n}`), n)
+        }
+        // The first series is on a second site too, under the same name.
+        const second = onAnotherSite("lantern-keeper-0")
+        await seedTitle("lantern-keeper-0", savedAs(0), second)
+        await file(second.id, 0)
+
+        const read = vi.spyOn(db.manga, "toArray")
+        await cleanSavedNames()
+        expect(read).toHaveBeenCalledTimes(1)
+        read.mockRestore()
+        const cleaned = await db.manga.toArray()
+        expect(cleaned.map(row => row.title).sort()).toEqual([0, ...numbers].map(n => `Lantern Keeper ${n}`).sort())
+        const filed = await db.versions.toArray()
+        expect(filed.map(row => row.workKey)).toEqual(
+            filed.map(row => workKeyOf({ title: `Lantern Keeper ${row.sourceMangaId.split("-")[2]}` }))
+        )
+        await cleanSavedNames()
+        expect(await db.manga.toArray()).toEqual(cleaned)
     })
 
     it("tries again when the page could not be read yet", async () => {

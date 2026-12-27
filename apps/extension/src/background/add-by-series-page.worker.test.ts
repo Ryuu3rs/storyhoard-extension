@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../core/db/database"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { FakeAniList } from "../test-support/fake-anilist"
+import { folderWeb, HARBOR, LANTERN, pageOf, SITES, titlesOn } from "../test-support/folder-sites"
 import {
     quiet,
     rowsOf,
@@ -189,6 +191,24 @@ describe("adding a title by its series page", { timeout: 60_000 }, () => {
         expect(await addSeries(worker, `${SITE}/manga/old-mill`)).toMatchObject({ added: true, title: "Old Mill" })
         expect(await titles(worker)).toHaveLength(1)
     })
+
+    it.each(SITES.filter(({ shape, use }) => shape === "issue" && use !== "seen"))(
+        "knows a series that 0.35.3 named after the word in front of its chapters ($use)",
+        async site => {
+            const library = new URL("../../fixtures/released-0.35.3/folders.json", import.meta.url)
+            const released: SavedDevice = JSON.parse(readFileSync(library, "utf8"))
+            const worker = await startWorker(ENTRY, { page: folderWeb(() => 5) }, released)
+            const before = titlesOn(await worker.save(), site)
+            expect(before).toMatchObject([{ id: `${site.host}:manga:issue`, read: 3 }])
+            expect(await addSeries(worker, pageOf(site, LANTERN))).toMatchObject({
+                added: false,
+                mangaId: before[0]!.id
+            })
+            expect(titlesOn(await worker.save(), site)).toEqual(before)
+            // Another series of the site is a title of its own.
+            expect(await addSeries(worker, pageOf(site, HARBOR))).toMatchObject({ added: true, title: "Iron Harbor" })
+        }
+    )
 
     it("asks for access to a site the reader took it from", async () => {
         let hasAccess = true

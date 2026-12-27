@@ -93,7 +93,7 @@ import {
 import { answerRequest } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
-import { closeLeftoverInternalTabs, hiddenTabOpen } from "../src/features/sources/tab-fetch"
+import { closeLeftoverInternalTabs, closeRestoredTab, hiddenTabOpen } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/core/protected-store"
 import { doing } from "../src/core/doing"
@@ -481,6 +481,7 @@ export default defineBackground(() => {
     // internally.
     void startStep("tab update listener", () =>
         listenForTabUpdates((tabId, changeInfo, tab) => {
+            if (changeInfo.status === "complete") void whileBusy(() => closeRestoredTab(tabId, tab)).catch(() => {})
             void whileBusy(() => doing("visit", () => handleTabUpdated(tabId, changeInfo, tab))).catch(error => {
                 console.warn("[StoryHoard] Tab update handling failed", error)
             })
