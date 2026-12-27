@@ -30,13 +30,14 @@ beforeEach(async () => {
 
 describe("a file of the old app", () => {
     it.each([
-        ["first", [entry(80, { g: "en" }), entry(5, { g: "fr" })]],
-        ["last", [entry(5, { g: "fr" }), entry(80, { g: "en" })]]
+        ["first", [entry(80, { g: "en", c: ["Kites"] }), entry(5, { g: "fr", c: ["Weekly"] })]],
+        ["last", [entry(5, { g: "fr", c: ["Weekly"] }), entry(80, { g: "en", c: ["Kites"] })]]
     ])("keeps the further place of a title it lists twice, that one %s", async (_, mangas) => {
         expect(await bring(mangas)).toMatchObject({ skipped: [] })
         expect(await numbers()).toEqual([80])
         const [row] = await db.manga.toArray()
         expect(await db.chapters.get(row!.lastReadChapterId!)).toMatchObject({ url: `${PAGE}chapter-80/` })
+        expect(row!.categories?.toSorted()).toEqual(["Kites", "Weekly"])
     })
 
     it("does not take a title of the library back to an earlier chapter", async () => {
@@ -57,6 +58,25 @@ describe("a file of the old app", () => {
             { n: "Paper Kite", u: "https://mangadex.org/title/11111111-1111-4111-8111-111111111111", l: last }
         ])
         expect((await db.chapters.toArray()).map(chapter => chapter.url)).toEqual([last])
+    })
+
+    it("brings the tags of a title along, and adds them to those it has", async () => {
+        await bring([entry(3, { c: ["Weekly", "Kites"] })])
+        const [row] = await db.manga.toArray()
+        expect(row!.categories).toEqual(["Weekly", "Kites"])
+        await db.manga.update(row!.id, { categories: ["Mine"] })
+        expect(await bring([entry(3, { c: ["Weekly", 5, " "] })])).toMatchObject({ manga: 1, skipped: [] })
+        expect((await db.manga.toArray())[0]!.categories).toEqual(["Mine", "Weekly"])
+        for (const c of ["Weekly", null, 7, { a: 1 }])
+            expect(await bring([entry(3, { c })])).toMatchObject({ manga: 1 })
+        expect((await db.manga.toArray())[0]!.categories).toEqual(["Mine", "Weekly"])
+    })
+
+    // The old app writes no time of a reading, so the time of the site's last update stands for it.
+    it.fails("counts a chapter once when a later file of the same library names it again", async () => {
+        await bring([entry(3, { ut: 1000 })])
+        await bring([entry(3, { ut: 2000 })])
+        expect(await db.historyEvents.count()).toBe(1)
     })
 
     describe("with titles whose addresses differ only in a part the import does not go by", () => {

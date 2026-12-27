@@ -12,6 +12,8 @@ type LegacyManga = {
     ut?: number
     g?: string
     wt?: boolean
+    // The tags of the title.
+    c?: string[]
     // Last-read chapter object present in newer old-AMR exports: cn.name carries the
     // human chapter label ("Chapter 185", "Ch.112", "Episode 185", "85 - Message"),
     // which yields the read number even for sources whose chapter URL has none
@@ -247,6 +249,7 @@ function convertEntry(
         ...(sourceMangaId ? { sourceMangaId } : {}),
         ...(mangaUrlParsed ? { mangaUrl: mangaUrlParsed.toString() } : {}),
         ...(lastReadNumber !== undefined ? { lastReadChapterNumber: lastReadNumber } : {}),
+        ...(Array.isArray(entry.c) && entry.c.length > 0 ? { categories: entry.c } : {}),
         ...(known ? {} : { manualTracking: true })
     }
 
@@ -377,10 +380,13 @@ export function migrateLegacyImport(raw: unknown): {
             skipped += 1
             continue
         }
-        // A series listed twice (one entry per language) is one title, at the further of its places.
+        // A series listed twice (one entry per language) is one title, at the further of its places, with all its tags.
         const { id, lastReadChapterNumber: place = -1 } = converted.manga
         const listed = byId.get(id)
-        if (!listed || place > (listed.manga.lastReadChapterNumber ?? -1)) byId.set(id, converted)
+        const tags = new Set([listed, converted].flatMap(copy => copy?.manga.categories ?? []))
+        const kept = listed && place <= (listed.manga.lastReadChapterNumber ?? -1) ? listed : converted
+        if (tags.size > 0) kept.manga.categories = [...tags]
+        byId.set(id, kept)
     }
     const entries = [...byId.values()]
     const manga = entries.map(entry => entry.manga)
