@@ -2006,6 +2006,27 @@ describe("one value changed on both devices", () => {
         const after = everywhere("t", "notes", a, b, c).map(text => text ?? "")
         return { right: all(joined, "note A\n\nnote B") && all(after, later), ended: [joined, after] }
     })
+    // Then one of them takes a tag off: it does not return.
+    scenario("tags put on both devices for a title both added are all kept", async (random, seed) => {
+        const [a, b, c] = [newDevice("A"), newDevice("B"), newDevice("C")]
+        await syncTimes(1, a, b)
+        for (const device of [a, b]) {
+            tick()
+            device.stores["manga"] = [title("t")]
+        }
+        if (seed % 3 === 0) await sync(random() < 0.5 ? a : b)
+        for (const device of shuffled([a, b], random)) await tag(device, "t", "both", `from ${device.name}`)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        await syncTimes(1, c)
+        const sorted = () => everywhere("t", "categories", a, b, c).map(tags => [...((tags as string[]) ?? [])].sort())
+        const joined = sorted()
+        await tag(random() < 0.5 ? a : b, "t", "both", "from B")
+        await syncTimes(2, ...shuffled([a, b, c], random))
+        const after = sorted()
+        const right = all(joined, ["both", "from A", "from B"]) && all(after, ["both", "from B"])
+        return { right, ended: [joined, after] }
+    })
     scenario(
         "of notes edited apart after a sync the later one stands",
         async random => {

@@ -414,7 +414,8 @@ function mergeShown(
 ): { mine: SyncItem; changes: SyncValues } {
     const mine = { ...toSyncItem(local), notes: ownNote(local.notes, noted) }
     const fromFile = !!local.notes && local.notes === local.fileNote
-    const { changes } = mergePulled(mine, known, values, local.updatedAt, { ...history, fromFile })
+    const isOlder = history.isOlder || local.restoredAt !== undefined || local.imported !== undefined
+    const { changes } = mergePulled(mine, known, values, local.updatedAt, { ...history, fromFile, isOlder })
     if (!("notes" in changes) && !same(mine.notes, local.notes)) changes.notes = mine.notes
     return { mine, changes }
 }
@@ -673,7 +674,13 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = withEarlierNotes({ ...values, notes: item.notes ?? null } as SyncShadow, stored)
     return mergeSyncedManga(item.clientId, saved, local => {
-        const { mine, changes } = mergeShown(local, known, values, { before, apart }, held ?? was)
+        const { mine, changes } = mergeShown(
+            local,
+            known,
+            values,
+            { before, apart, isOlder: movedFrom.length > 0 },
+            held ?? was
+        )
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
         // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
         // shadow keeps the account's address while a local one is pending and this device's otherwise, which
