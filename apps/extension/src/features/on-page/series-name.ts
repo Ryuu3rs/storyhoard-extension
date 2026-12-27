@@ -299,6 +299,8 @@ export function withoutPageWords(name: string, context: NameContext): string {
     const isWrapped = PAGE_TAIL.test(name) || (READING_LEAD.test(name) && /\s(?:online|free)\b/i.test(name))
     if (spelled || !isWrapped) return spelled ?? name
     const bare = name.replace(PAGE_TAIL, "").replace(READING_LEAD, "").trim()
+    // An "Online" in front of the site's own one is the name's.
+    if (PAGE_TAIL.test(name) && canEndIn(bare)) return bare
     return (seriesNameFromTitle(bare, context) ?? bare) || name
 }
 
