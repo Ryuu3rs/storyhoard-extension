@@ -338,6 +338,24 @@ describe("suggestions:get - titles already in the library", () => {
         expect(getRecommendations).toHaveBeenCalledTimes(1)
     })
 
+    it("asks again at the next visit for what AniList gave no answer to, and keeps the rest", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        await db.manga.put(
+            ownedManga({ id: "m1", title: "Owned One", anilistId: 100, lastReadAt: 2, genres: ["Action"] })
+        )
+        await db.manga.put(ownedManga({ id: "m2", title: "Owned Two", anilistId: 200, lastReadAt: 1 }))
+        const refused = new Error("AniList API 429")
+        getRecommendations.mockResolvedValueOnce([]).mockRejectedValue(refused)
+        browseByGenre.mockRejectedValue(refused)
+        expect(await getSuggestions()).toEqual([])
+
+        getRecommendations.mockReset().mockResolvedValue([{ anilistId: 999, title: "Fresh Pick" }])
+        browseByGenre.mockReset().mockResolvedValue([])
+        expect((await getSuggestions()).map(s => s.anilistId)).toEqual([999])
+        expect(getRecommendations.mock.calls).toEqual([[200]])
+        expect(browseByGenre).toHaveBeenCalledOnce()
+    })
+
     it("drops a pick the library holds under another of its names, including a name another source gives it", async () => {
         await db.manga.put(ownedManga({ id: "m1", title: "Owned One", anilistId: 100 }))
         getRecommendations.mockResolvedValueOnce([
@@ -409,6 +427,20 @@ describe("suggestions:continue", () => {
         await db.manga.put(ownedManga({ id: "m1001", title: "Next 1", anilistId: 1001 }))
         await answerFor(1)
         expect(await rail).toEqual([])
+    })
+
+    it("asks only for the rest after a question failed", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        await read(1)
+        await read(2)
+        getSequels
+            .mockResolvedValueOnce([{ anilistId: 1002, title: "Next 2" }])
+            .mockRejectedValueOnce(new Error("AniList API 429"))
+        expect(await nextParts()).toEqual([])
+        const again = nextParts()
+        await answerFor(1)
+        expect(await again).toEqual([1002, 1001])
+        expect(asked.map(({ id }) => id)).toEqual([1])
     })
 
     it("is not kept when a question fails, and is built at the next visit", async () => {
