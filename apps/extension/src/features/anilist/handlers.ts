@@ -522,18 +522,18 @@ async function pullStatus(
 
 // What becomes of a series that was on the reader's AniList list and has no entry there now. "off": the reader took it
 // off, and every copy of it that was read here is dropped. "later": a copy was given a status after the round began,
-// so the next round decides. "wanted": all that is known is that the last sync had it there, and since then the reader
-// added it again or took its status back, on this device or another one. A title that came from an AniList import was
-// not added again.
+// so the next round decides. "wanted": the reader added it again or took its status back after it was last known to be
+// there, on this device or another one. A title that came from an AniList import was not added again.
 async function missingEntry(
     anilistId: number,
     config: AniListConfig,
     run: SyncRun
 ): Promise<"off" | "later" | "wanted"> {
     const copies = await db.manga.filter(m => m.anilistId === anilistId).toArray()
-    const isNew = (m: LibraryManga) => m.addedAt > run.lastEnd && m.sourceId !== "anilist.co"
-    const isBack = (m: LibraryManga) => !m.readingStatus && (m.readingStatusUpdatedAt ?? 0) > run.lastEnd
-    if (!run.onList.has(anilistId) && copies.length > 0 && (copies.every(isNew) || copies.some(isBack))) return "wanted"
+    const knownAt = run.onList.has(anilistId) ? run.startedAt : run.lastEnd
+    const isNew = (m: LibraryManga) => m.addedAt > knownAt && m.sourceId !== "anilist.co"
+    const isBack = (m: LibraryManga) => !m.readingStatus && (m.readingStatusUpdatedAt ?? 0) > knownAt
+    if (copies.length > 0 && (copies.every(isNew) || copies.some(isBack))) return "wanted"
     let dropped = true
     for (const copy of copies) {
         if (neverRead(copy) || copy.readingStatus === "dropped" || !inSync(copy, config)) continue

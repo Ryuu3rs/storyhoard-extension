@@ -4402,6 +4402,27 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
             there(a, b, list, "demo:manga:t")
         })
 
+        it.each(["demo", "other"])(
+            "removed on B and added again from %s while a sync of A is halfway: A does not mark it dropped",
+            async site => {
+                const { a, b, list } = await known("demo:manga:t")
+                // A has the list, with the title on it, and got no further.
+                expect(await part(a, { requests: 2, how: "busy" })).toMatchObject({ done: 0 })
+                vi.setSystemTime(Date.now() + 300_000)
+                await step(b, () => removeHere("demo:manga:t"))
+                expect(list.has(7)).toBe(false)
+                vi.setSystemTime(Date.now() + 300_000)
+                await step(b, () => addHere(site), { aniListDown: true })
+                await step(b, runAccountSync)
+                await step(a, runAccountSync)
+                await finish(a)
+                for (const device of [a, b, a]) await step(device, runAccountSync)
+                await finish(b)
+                for (const device of [b, a, b]) await step(device, runAccountSync)
+                there(a, b, list, `${site}:manga:t`)
+            }
+        )
+
         // The account and AniList can be out of reach at any time, so the entry of the removed title can still wait to go
         // when the title is back, with or without another device having synced since.
         it.each(Array.from({ length: 24 }, (_, i) => i + 1))(
