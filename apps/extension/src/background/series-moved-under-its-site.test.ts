@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { addFrom } from "../test-support/folder-sites"
-import { HOSTS, seasonWeb, seriesOn, type Host } from "../test-support/season-sites"
+import { folderOf, HOSTS, seasonWeb, seriesOn, type Host } from "../test-support/season-sites"
 import { seriesWeb, upTo } from "../test-support/series-web"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
@@ -228,6 +228,24 @@ it("what A read stays when it adds the sites while B joins its title into the on
         }
         expect(readOn(saved.A, host).history, host).toContain(addressOf(host, 2))
         expect(readOn(saved.A, host).progress, host).toContain(addressOf(host, 2))
+    }
+}, 60_000)
+
+it("what A read stays when C puts the title into the one of 0.35.3, in which another series is read since", async () => {
+    const { account, on, saved } = devices({ C: leftBy0353() })
+    await on("A", reads(2), syncs, syncsAgain, reads(6))
+    await on("C", syncs)
+    // Another device on 0.35.3 counts the season of the other series in that title.
+    for (const host of SITES) {
+        const row = account.rows.get(`detected:${host}:manga:${folderOf(host)}`)!
+        const read = { lastReadChapterUrl: addressOf(host, 9, "Iron Harbor"), lastReadChapterNumber: 9 }
+        const clientUpdatedAt = row.clientUpdatedAt + 86_400_000
+        account.rows.set(row.clientId, { ...row, ...read, clientUpdatedAt, seq: ++account.seq })
+    }
+    for (const device of ["A", "C", "A"] as const) await on(device, syncsAgain)
+    for (const host of SITES) {
+        expect(readOn(saved.A, host).history, host).toEqual(expect.arrayContaining(all(host, 2, 6).history))
+        expect(readOn(saved.A, host).progress, host).toEqual(expect.arrayContaining(all(host, 2, 6).progress))
     }
 }, 60_000)
 

@@ -357,7 +357,8 @@ async function promotePulled(detectedSourceId: string, place: string): Promise<b
 // there on this device too. Where that one counts another series by now it is placed again, as no reader removed it.
 async function afterJoin({ clientId, clientUpdatedAt }: SyncItem): Promise<LibraryManga | undefined> {
     const local = await db.manga.get(clientId)
-    if (!local || placedHereAt(local) > clientUpdatedAt || !(await isJoinedOnAccount(local))) return local
+    if (!local || placedHereAt(local) > clientUpdatedAt || !(await isJoinedOnAccount(local, clientUpdatedAt)))
+        return local
     const options = { fromSync: true, removedHere: await getTombstones() }
     await joinOlderNames(local.sourceId, options, clientId)
     await placeAgain(clientId, clientUpdatedAt)

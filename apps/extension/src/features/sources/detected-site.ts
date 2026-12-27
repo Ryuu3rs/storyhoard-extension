@@ -241,12 +241,16 @@ export async function olderNamesOn(sourceId: string, joined?: string) {
     return older
 }
 
-// Whether another device has put a title into the older one: the account counts a chapter of its series there.
-export async function isJoinedOnAccount(title: LibraryManga): Promise<boolean> {
+// Whether another device can have put a title into the older one when it removed it: the account counts a chapter of its
+// series there, or that one has its address and was changed since, as releases up to 0.35.3 count other series in it too.
+export async function isJoinedOnAccount(title: LibraryManga, removedAt: number): Promise<boolean> {
     if (!isNamedAnew(title)) return false
-    const series = seriesOf(title.mangaUrl!)
     const held = await db.syncShadow.get(olderIdOf(title))
-    return series !== undefined && seriesReadIn(held?.lastReadChapterUrl) === series
+    const series = seriesOf(title.mangaUrl!)
+    if (series !== undefined && seriesReadIn(held?.lastReadChapterUrl) === series) return true
+    if (!held?.mangaUrl || held.gone) return false
+    const changedAt = held.accountClocks?.clientUpdatedAt ?? held.clientUpdatedAt ?? 0
+    return changedAt > removedAt && pathOf(held.mangaUrl) === pathOf(title.mangaUrl!)
 }
 
 // The same page under the id its title already has here: releases up to 0.35.3 named a title after the volume or language
