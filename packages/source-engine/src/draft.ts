@@ -642,15 +642,19 @@ export const isNameOfSeries = (folder: string): boolean => !isNamedLikeAFolder(f
 
 // The words a site names the pages with that list its series.
 const LISTING_WORD =
-    /^(?:a|all|az?|z|by|new|newest|latest|recent|recently|popular|hot|top|best|trending|most|viewed|views|rated|rating|ranking|random|featured|updated?|updates|added|releases?|released|completed?|ongoing|finished|upcoming|daily|weekly|monthly|index|home|browse|search|list|lists|library|catalog(?:ue)?|directory|bookmarks?|history|manga|manhwa|manhua|webtoons?|comics?|novels?|series|titles?|genres?|tags?|categor(?:y|ies))$/i
+    /^(?:a|all|az?|z|by|of|new|newest|latest|recent|recently|popular|hot|top|best|trending|most|viewed|views|rated|rating|ranking|random|featured|updated?|updates|chapters?|pages?|added|releases?|released|completed?|ongoing|finished|upcoming|daily|weekly|monthly|index|home|browse|search|list|lists|library|catalog(?:ue)?|directory|bookmarks?|history|manga|manhwa|manhua|webtoons?|comics?|novels?|series|titles?|genres?|tags?|categor(?:y|ies))$/i
 
 // Whether the address alone says that it is the page of one series: the name stands in a folder of the site and is no
 // word for a list ("/manga/new-releases", "/manga/romance"). At the root of a site any page can have such an address.
 export function isPageOfOneSeries(slug: string, mangaUrl: string): boolean {
     const folders = new URL(mangaUrl).pathname.split("/").filter(Boolean)
     const isInFolder = folders.slice(0, folders.lastIndexOf(slug)).some(folder => !isLanguageFolder(folder))
-    const name = slug.split(/[-_]/).filter(word => !LISTING_WORD.test(word))
-    return isInFolder && name.length > 0 && isNameOfSeries(slug) && isNameOfSeries(name.join("-"))
+    const words = slug.split(/[-_]/)
+    const name = words.filter(word => !LISTING_WORD.test(word))
+    // "top-10" has a number for no name, and "manga-86" can be a series by its number.
+    const isNumbered = words.some(word => LISTING_WORD.test(word) && !READER_DIR_SEGMENT.test(word))
+    const isNamed = name.some(word => !GENRE_FOLDER.test(word) && !(isNumbered && /^\d+$/.test(word)))
+    return isInFolder && isNamed && isNameOfSeries(slug) && isNameOfSeries(name.join("-"))
 }
 
 // The volume of a chapter as a bare number, which is not left out: without one the number is that of a volume.
