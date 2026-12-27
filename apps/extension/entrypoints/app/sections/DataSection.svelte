@@ -137,7 +137,7 @@
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
     import { aniListSyncText, dataSafety, GIST_HELD_BACK, whenText } from "../../../src/features/data-sync/data-safety"
-    import { leftOutText } from "../../../src/features/data-sync/left-out"
+    import { leftOutText, strayText } from "../../../src/features/data-sync/left-out"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
     import { account, type AniListStatus, type SyncStatus } from "../../../src/ui/stores/account.svelte"
@@ -263,7 +263,12 @@
     async function restoreBackupById(id: number): Promise<boolean> {
         backupRestoring = true
         try {
-            const result = await sendRuntimeMessage<{ skipped?: unknown[]; leftOut?: number; stayed?: number }>({
+            const result = await sendRuntimeMessage<{
+                skipped?: unknown[]
+                leftOut?: number
+                strays?: number
+                stayed?: number
+            }>({
                 type: "data:backup:restore",
                 id
             })
@@ -275,6 +280,7 @@
             backupMessage =
                 `Backup restored.${skipped ? ` ${skipped} skipped (invalid records).` : ""}` +
                 leftOutText(result?.leftOut) +
+                strayText(result?.strays) +
                 restoreStayed
             backupRestoreConfirm = null
             await load()
@@ -658,6 +664,7 @@
             chapters: number
             skipped?: unknown[]
             leftOut?: number
+            strays?: number
         }>({
             type: "data:import",
             // envelope/resolutions can be $state proxies (importEnvelope/importResolutions) when
@@ -674,7 +681,9 @@
         await loadBackups()
         const invalidSkipped = result.skipped?.length ?? 0
         const invalidNote =
-            (invalidSkipped > 0 ? ` ${invalidSkipped} skipped (invalid records).` : "") + leftOutText(result.leftOut)
+            (invalidSkipped > 0 ? ` ${invalidSkipped} skipped (invalid records).` : "") +
+            leftOutText(result.leftOut) +
+            strayText(result.strays)
         if (meta.migrated) {
             reconcileIds = meta.needsAttention
             dataMessage =

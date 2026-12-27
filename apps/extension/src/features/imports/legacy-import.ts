@@ -435,6 +435,7 @@ export function migrateLegacyImport(raw: unknown): {
             version: 1,
             exportedAt: Date.now(),
             data: {
+                fromOldApp: true,
                 manga,
                 oldIds: Object.fromEntries(
                     entries.flatMap(({ manga: { id }, oldId }) => (id === oldId ? [] : [[id, oldId]]))

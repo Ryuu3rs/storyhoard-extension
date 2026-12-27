@@ -119,6 +119,7 @@ export const TITLE_FIELD_KIND = {
     formerIds: "row-state",
     placedAt: "row-state",
     actedAt: "row-state",
+    takenOff: "row-state",
     restoredAt: "row-state",
     imported: "row-state",
     fileNote: "row-state",

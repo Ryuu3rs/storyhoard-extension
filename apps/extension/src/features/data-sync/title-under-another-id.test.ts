@@ -200,6 +200,47 @@ describe("a file of the old app that 0.35.3 imported before", () => {
     })
 })
 
+describe("a file of the old app with a site that has all its series on one page", () => {
+    const HOST = "reader.example"
+    const page = (series: number) => `https://${HOST}/series.php?id=${series}`
+    const entry = (n: string, series: number, c: string) => ({ n, u: page(series), c: [c], ut: 1 })
+    const old = {
+        mangas: [entry("Quiet Garden", 12, "calm"), entry("Iron Harbor", 13, "war")],
+        bookmarks: [12, 13].map(id => ({ u: page(id), c: `https://${HOST}/read.php?id=${id}&n=3`, a: "2", n: "x" }))
+    }
+    const shown = async () => {
+        const marks = await db.pageBookmarks.toArray()
+        const titles = await db.manga.toArray()
+        return titles
+            .map(({ id, title, categories }) => [title, categories, marks.filter(mark => mark.mangaId === id).length])
+            .sort()
+    }
+    const BOTH = [
+        ["Iron Harbor", ["war"], 1],
+        ["Quiet Garden", ["calm"], 1]
+    ]
+
+    it("has a title, its tags and its bookmark for each, also the second time", async () => {
+        await reset()
+        for (const _ of ["first", "again"]) {
+            await imported(migrateLegacyImport(old).envelope)
+            expect(await shown()).toEqual(BOTH)
+        }
+    })
+
+    it("goes on with the one that 0.35.3 kept", async () => {
+        await reset()
+        const kept = `${HOST}:manga:series.php`
+        const iron = { title: "Iron Harbor", normalizedTitle: "iron harbor", mangaUrl: page(13) }
+        await putTitle(kept, HOST, "series.php", 9, iron)
+        for (const _ of ["first", "again"]) {
+            await imported(migrateLegacyImport(old).envelope)
+            expect(await shown()).toEqual(BOTH)
+            expect((await db.manga.get(kept))?.lastReadChapterNumber).toBe(9)
+        }
+    })
+})
+
 describe("the undo of a source change", () => {
     it("brings a title that was removed meanwhile back with all it had, and as old as it was", async () => {
         const point = await createBackup("pre-source-change")

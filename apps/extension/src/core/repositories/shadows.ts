@@ -2,7 +2,7 @@ import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "..
 import { DETECTED_SOURCE_PREFIX } from "../config"
 import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
-import { actedAt, actsIn, isEmptyAct, VALUE_ACTS } from "./act-times"
+import { actedAt, actsIn, isEmptyAct, takenOffAfter, VALUE_ACTS } from "./act-times"
 import { CHAPTER_TABLES } from "./chapters"
 import { formerIdsFromAccount, placeAt, type AccountPlaces } from "./former-ids"
 import { isAsImported, readerValues } from "./title-fields"
@@ -205,7 +205,11 @@ export async function setTimesBack(
     const held: Record<string, number> = {}
     const late = (row: LibraryManga) =>
         isLate(removed[row.id]) ||
-        [...COMPARED_TIMES.map(time => row[time]), ...Object.values(row.actedAt ?? {})].some(isLate)
+        [
+            ...COMPARED_TIMES.map(time => row[time]),
+            ...Object.values(row.actedAt ?? {}),
+            ...Object.values(row.takenOff ?? {})
+        ].some(isLate)
     const ids = await db.manga.filter(late).primaryKeys()
     if (ids.length > 0) {
         await trackTitles(ids, () =>
@@ -213,9 +217,10 @@ export async function setTimesBack(
                 const { id, imported } = row
                 const untouched = isAsImported(row)
                 const acts: Record<string, number> = row.actedAt ?? {}
-                const own = [...COMPARED_TIMES.map(time => row[time]), ...Object.values(acts)]
+                const off = row.takenOff ?? {}
+                const own = [...COMPARED_TIMES.map(time => row[time]), ...Object.values(acts), ...Object.values(off)]
                 const times = setBack([removed[id], imported?.at, ...own])
-                for (const key of Object.keys(acts)) acts[key] = times.get(acts[key]!)!
+                for (const at of [acts, off]) for (const key of Object.keys(at)) at[key] = times.get(at[key]!)!
                 for (const time of COMPARED_TIMES) if (row[time] !== undefined) row[time] = times.get(row[time])!
                 // The title is here, so it was placed after that removal, also where only the removal was late.
                 const placed = Math.max(row.addedAt, row.placedAt ?? 0)
@@ -261,7 +266,7 @@ export async function mergeSyncedManga(
             const at = { ...local, ...patch }
             const { formerIds, ...places } = formerIdsFromAccount(at, shadow.accountPlace, was, chapters)
             await db.syncShadow.put({ ...shadow, ...places })
-            const isChanged = await writeSyncedValues(local, patch)
+            const isChanged = await writeSyncedValues(local, patch, shadow)
             if (formerIds !== local.formerIds) await db.manga.update(mangaId, { formerIds })
             return isChanged
         })
@@ -289,13 +294,21 @@ export async function joinShadows(fromId: string, toId: string): Promise<void> {
 }
 
 // A title on no site that takes the account's is checked there from now on, so its link names that site too.
-async function writeSyncedValues(local: LibraryManga, patch: Record<string, unknown>): Promise<boolean> {
+async function writeSyncedValues(
+    local: LibraryManga,
+    patch: Record<string, unknown>,
+    { at, clientUpdatedAt }: SyncShadow
+): Promise<boolean> {
     if (Object.keys(patch).length === 0) return false
     await keepSyncedIdsWithTheirNumbers(local, patch)
     // A value the account gave without its time was not given then: the time of the one it replaces goes.
     const replaced = actsIn(patch).filter(key => local.actedAt?.[key] !== undefined)
-    await db.table("manga").update(local.id, { ...actedAt(replaced, undefined), ...patch })
     const row = { ...local, ...patch }
+    // An account without a time for each value says when the title was changed last.
+    const now = Date.now()
+    const takenOff = takenOffAfter(local, row, key => Math.min(at?.[key] ?? clientUpdatedAt ?? now, now))
+    const changes = { ...actedAt(replaced, undefined), ...patch, ...(takenOff ? { takenOff } : {}) }
+    await db.table("manga").update(local.id, changes)
     const link = hasNoSite(local) && !hasNoSite(row) ? impliedSourceLink(row) : undefined
     if (link) await trackKeys("sourceLinks", [local.id], () => db.sourceLinks.put(link))
     return true
@@ -331,7 +344,7 @@ export async function applySyncAnswer(
             if (!local) return false
             const { shadow, patch } = answer(local, liveShadow(await db.syncShadow.get(mangaId)))
             await db.syncShadow.put(shadow)
-            return writeSyncedValues(local, patch)
+            return writeSyncedValues(local, patch, shadow)
         })
     )
 }

@@ -1,7 +1,7 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { db, trackKeys, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
-import { actedAt, actsIn, standingTimes } from "./act-times"
+import { actedAt, actsIn, standingTimes, takenOffAfter, takenOffOf } from "./act-times"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -306,6 +306,7 @@ export function mergeTitleRows(
     const mark = marks.sort((a, b) => b.point - a.point)[0]
     setValue(row, "imported", mark && touchedMark(mark))
     setValue(row, "actedAt", standingTimes(row, [primary, other]))
+    setValue(row, "takenOff", takenOffOf(primary.takenOff, other.takenOff))
     return row as LibraryManga
 }
 
@@ -773,7 +774,16 @@ export async function setNsfw(mangaId: string, nsfw: boolean): Promise<void> {
 // Trimmed, without blanks or repeats; none left clears them.
 export async function setCategories(mangaId: string, categories: readonly string[]): Promise<void> {
     const kept = changedTags([], { add: [...categories] })
-    await writeTitle(mangaId, edited({ categories: kept.length > 0 ? kept : undefined }))
+    await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const was = await db.manga.get(mangaId)
+            if (!was) return
+            const now = Date.now()
+            const takenOff = takenOffAfter(was, { ...was, categories: kept }, () => now)
+            const tags = { categories: kept.length > 0 ? kept : undefined, ...(takenOff ? { takenOff } : {}) }
+            await db.manga.update(mangaId, edited(tags, now) as Partial<LibraryManga>)
+        })
+    )
 }
 
 // Built on the tags stored now, so a change made elsewhere since the page read them stays.

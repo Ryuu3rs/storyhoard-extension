@@ -27,10 +27,20 @@ export type ActTimes = { [key in ActKey]?: number }
 
 type Values = { readonly [field: string]: unknown }
 
+// When a value was last taken off a title, here or on another device: by its act ("rating"), and for one of the tags by
+// "tag:" and its name. A file from before still has it (see givenByFile).
+export type TakenOff = { [name: string]: number }
+
 export const VALUE_ACTS = Object.keys(ACT_FIELDS) as ValueAct[]
+// The site of a title and its checks are not taken off but changed.
+const TAKEN_OFF = VALUE_ACTS.filter(key => key !== "source" && key !== "manualTracking")
+const tagName = (tag: string) => `tag:${tag}`
 
 export const isEmptyValue = (value: unknown): boolean =>
     value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)
+
+export const isEmptyAct = (key: ValueAct, row: object): boolean =>
+    ACT_FIELDS[key].every(field => isEmptyValue((row as Values)[field]))
 
 // The value an act gave, as one that two copies can be compared by.
 export function actValue(key: ValueAct, row: object): unknown {
@@ -40,9 +50,6 @@ export function actValue(key: ValueAct, row: object): unknown {
     })
     return values.length === 1 ? values[0] : values
 }
-
-export const isEmptyAct = (key: ValueAct, row: object): boolean =>
-    ACT_FIELDS[key].every(field => isEmptyValue((row as Values)[field]))
 
 const isSame = (key: ValueAct, a: object, b: object) =>
     JSON.stringify(actValue(key, a)) === JSON.stringify(actValue(key, b))
@@ -73,6 +80,67 @@ export function standingTimes(row: object, copies: readonly LibraryManga[], at?:
     for (const key of ["read", "joined"] as const) times[key] = latest(copies.map(copy => copy.actedAt?.[key]))
     const known = Object.entries(times).filter(([, time]) => time !== undefined)
     return known.length > 0 ? (Object.fromEntries(known) as ActTimes) : undefined
+}
+
+// `takenOff` of a title whose values go from those of `was` to those of `row`. `timeOf` answers when an act was done.
+export function takenOffAfter(
+    was: LibraryManga,
+    row: Partial<LibraryManga>,
+    timeOf: (key: ValueAct) => number
+): TakenOff | undefined {
+    const off: TakenOff = { ...was.takenOff }
+    for (const key of TAKEN_OFF) if (!isEmptyAct(key, was) && isEmptyAct(key, row)) off[key] = timeOf(key)
+    const tags = new Set(row.categories)
+    for (const tag of was.categories ?? []) if (!tags.has(tag)) off[tagName(tag)] = timeOf("categories")
+    return Object.keys(off).length > 0 ? off : undefined
+}
+
+// Of two copies of a title that become one: the later time of each.
+export function takenOffOf(a: TakenOff | undefined, b: TakenOff | undefined): TakenOff | undefined {
+    if (!a || !b) return a ?? b
+    const off = { ...a }
+    for (const [name, at] of Object.entries(b)) off[name] = Math.max(at, off[name] ?? 0)
+    return off
+}
+
+// The same with the values the title does not have now and the reader took off here, or on a device that was synced.
+export function timesTakenOff(row: LibraryManga): TakenOff | undefined {
+    const off: TakenOff = { ...row.takenOff }
+    for (const key of TAKEN_OFF) {
+        const at = row.actedAt?.[key]
+        if (at !== undefined && isEmptyAct(key, row)) off[key] = Math.max(at, off[key] ?? 0)
+    }
+    return Object.keys(off).length > 0 ? off : undefined
+}
+
+// What the copy of a title in a file gives the one that is `here`. A value taken off here since the file was made stays
+// off, also when nothing tells when that was (`madeAt`). The acts whose values were taken off before that are `back`.
+export function givenByFile(
+    here: LibraryManga,
+    copy: LibraryManga,
+    madeAt: number | undefined
+): { copy: LibraryManga; back: ValueAct[] } {
+    const off = timesTakenOff(here)
+    if (!off) return { copy, back: [] }
+    const given = { ...copy }
+    const back = new Set<ValueAct>()
+    const isGiven = (name: string, key: ValueAct): boolean => {
+        const at = off[name]
+        if (at === undefined) return true
+        if (madeAt === undefined || madeAt <= at) return false
+        back.add(key)
+        return true
+    }
+    for (const key of TAKEN_OFF) {
+        if (!isEmptyAct(key, here) || isEmptyAct(key, copy) || isGiven(key, key)) continue
+        for (const field of ACT_FIELDS[key]) delete given[field as "rating"]
+    }
+    if (given.categories) {
+        given.categories = given.categories.filter(
+            tag => here.categories?.includes(tag) || isGiven(tagName(tag), "categories")
+        )
+    }
+    return { copy: given, back: [...back] }
 }
 
 export function withTimes<T extends object>(row: T, times: ActTimes | undefined): T {
