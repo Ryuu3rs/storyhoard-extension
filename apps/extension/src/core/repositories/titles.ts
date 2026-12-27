@@ -833,6 +833,19 @@ export type TypedNumbers = {
     lastReadChapterId?: string | null | undefined
 }
 
+// All that is marked as read by now was read before now, also what a clock that ran ahead gave a later time. Left at
+// that, a mark would count as read after the reader set the position back.
+async function endMarksBefore(mangaId: string, now: number): Promise<void> {
+    const marks = await db.progress.where("mangaId").equals(mangaId).toArray()
+    const late = marks.filter(mark => mark.updatedAt >= now)
+    if (late.length === 0) return
+    await trackKeys(
+        "progress",
+        late.map(mark => mark.chapterId),
+        () => db.progress.bulkPut(late.map(mark => ({ ...mark, updatedAt: now - 1 })))
+    )
+}
+
 // Chapter numbers typed by hand: undefined leaves one as it is, null blanks it. Lowering one on purpose is a
 // reset, and sync would refuse it without the stamp. With `forwardOnly` (the Caught up buttons) a title already read
 // past that chapter keeps its number: the page may hold an old one, so it is checked against the stored row. Only a
@@ -844,7 +857,7 @@ export async function setChapterNumbers(
     forwardOnly = false
 ): Promise<boolean | "status"> {
     return await trackTitles([mangaId], () =>
-        db.transaction("rw", db.manga, db.chapters, async () => {
+        db.transaction("rw", db.manga, db.chapters, db.progress, async () => {
             const patch: Record<string, number | string | undefined> = {}
             const before = await db.manga.get(mangaId)
             const now = Date.now()
@@ -862,7 +875,10 @@ export async function setChapterNumbers(
                 Object.assign(patch, applyNumber(before, typed.latestChapterNumber ?? undefined, held, now))
             if (typed.lastReadChapterNumber !== undefined) {
                 patch["lastReadChapterNumber"] = typed.lastReadChapterNumber ?? undefined
-                if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
+                if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) {
+                    patch["progressResetAt"] = now
+                    await endMarksBefore(mangaId, now)
+                }
             }
             if (typed.lastReadChapterId !== undefined) {
                 patch["lastReadChapterId"] = typed.lastReadChapterId ?? undefined

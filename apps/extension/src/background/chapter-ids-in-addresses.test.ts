@@ -340,6 +340,37 @@ describe.each(Object.keys(SIZES) as (keyof typeof SIZES)[])("on a site whose add
             },
             240_000
         )
+
+        it.each([
+            ["an added site", NEW_SERIES],
+            ["a site with an adapter", ADAPTER]
+        ])(
+            "with %s: a chapter read before this device has the list stays read when the other one put the title right",
+            async (_, first) => {
+                const account = new FakeAccount()
+                const shown: Shown = { listed: 116, first }
+                const web = webOf(shown, account)
+                const devices = [asLeft(good[first]!, "all"), asLeft(good[first]!, "opened")]
+                const on = async (device: number, work: (worker: WholeWorker) => Promise<unknown>) => {
+                    const at = Math.max(...devices.map(saved => saved.at))
+                    const worker = await startWorker(entryFor(first), web, { ...devices[device]!, at })
+                    await work(worker)
+                    devices[device] = await worker.save()
+                    return stateOf(worker)
+                }
+                for (const device of [0, 1]) await on(device, worker => worker.ask(LINK).then(() => worker.ask(SYNC)))
+                shown.isReadable = false
+                await on(1, worker => worker.visit(at(112)))
+                shown.isReadable = true
+                await on(0, worker => worker.check().then(() => worker.ask(SYNC)))
+                await on(1, worker => worker.ask(SYNC))
+                for (const device of [1, 0, 1, 0])
+                    await on(device, worker => worker.check().then(() => worker.ask(SYNC)))
+                const right = { latest: 116, read: 112 }
+                expect([await on(0, async () => {}), await on(1, async () => {})]).toMatchObject([right, right])
+            },
+            60_000
+        )
     })
 })
 

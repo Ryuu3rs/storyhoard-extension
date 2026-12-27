@@ -45,6 +45,7 @@ import {
     dropRenumberedRows,
     filedUnder,
     partsFiledWhole,
+    isIdBeside,
     putIdsRight,
     isReadOnSeries,
     isStillListedFrom,
@@ -1581,7 +1582,9 @@ export async function applyUpdateCheckResult(input: {
                 const { latestChapterNumber: shown, latestChapterId: shownId } = title
                 const { under, still, from } = compareListEnd(title, latest, held)
                 const readRow = title.lastReadChapterId && (await db.chapters.get(title.lastReadChapterId))
-                const read = readRow && isReadOnSeries(title, readRow, input.matchers) ? readRow.sortKey : undefined
+                // An id in the place of its number says nothing of where in the list the title stands.
+                const isReadHere = readRow && isReadOnSeries(title, readRow, input.matchers)
+                const read = isReadHere && !isIdBeside(readRow, chapters) ? readRow.sortKey : undefined
                 const isBelow = (known: number | undefined): known is number =>
                     input.profileListed === true &&
                     latest !== undefined &&
@@ -1654,7 +1657,12 @@ export async function applyUpdateCheckResult(input: {
                         current.listBaselinePending === true ||
                         (input.profileListed === true &&
                             (isFirst || (input.linksEndAt !== undefined && (await isPastLinks(input.linksEndAt)))))
-                    const knownTo = Math.max(isReadGone ? -1 : (read ?? -1), ...parts.map(part => part.sortKey))
+                    // Below a chapter that was read and is gone, one that was read itself is still no news.
+                    const isReadToo = isReadGone && (await db.progress.get(latest.id))?.completed
+                    const knownTo = Math.max(
+                        isReadGone && !isReadToo ? -1 : (read ?? -1),
+                        ...parts.map(part => part.sortKey)
+                    )
                     const isPast =
                         latest.sortKey > from ||
                         isReplaced ||
