@@ -135,11 +135,16 @@ class OldDevice {
     }
 }
 
-async function shared(): Promise<[Device, Device, OldDevice]> {
+// 1: the account has one time for a whole title. 2: every value has its own.
+const RULES = [1, 2] as const
+type Rules = (typeof RULES)[number]
+
+async function shared(rules: Rules): Promise<[Device, Device, OldDevice]> {
     vi.useFakeTimers({ toFake: ["Date"], now: START })
     await reset()
     for (const host of HOSTS) addSite(host)
     account = new FakeAccount()
+    account.rules = rules
     account.now = () => Date.now()
     vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
         const url = new URL(String(input))
@@ -154,9 +159,9 @@ async function shared(): Promise<[Device, Device, OldDevice]> {
     return devices
 }
 
-describe("a title moved on another device", () => {
+describe.each(RULES)("a title moved on another device, on an account of rules %i", rules => {
     it("is read on where that device moved it, and stays where it is read here", async () => {
-        const [a, b] = await shared()
+        const [a, b] = await shared(rules)
         await a.moves(TWO)
         await a.syncs()
         await b.syncs()
@@ -171,7 +176,7 @@ describe("a title moved on another device", () => {
 
     it("does not count a series that was picked by mistake there, once that is put right", async () => {
         for (const right of [["two.example", "garden-two"] as Place, HOME, THREE]) {
-            const [a, b] = await shared()
+            const [a, b] = await shared(rules)
             await a.moves(HARBOR)
             await a.syncs()
             await b.syncs()
@@ -185,7 +190,7 @@ describe("a title moved on another device", () => {
     })
 
     it("does not take back a mistake put right here, also with what 0.35.3 noted of the account", async () => {
-        const [a] = await shared()
+        const [a] = await shared(rules)
         await a.moves(HARBOR)
         await a.syncs()
         for (const shadow of a.tables["syncShadow"]!) delete (shadow as { accountPlace?: string }).accountPlace
@@ -196,7 +201,7 @@ describe("a title moved on another device", () => {
     })
 
     it("counts the place that device moved it to after it was moved elsewhere here", async () => {
-        const [a, b] = await shared()
+        const [a, b] = await shared(rules)
         await a.moves(TWO)
         await a.syncs()
         await b.syncs()
@@ -208,7 +213,7 @@ describe("a title moved on another device", () => {
     })
 
     it("keeps a place it was read at here when that device moves it on", async () => {
-        const [a, b] = await shared()
+        const [a, b] = await shared(rules)
         await a.moves(TWO)
         await a.syncs()
         await b.syncs()
@@ -222,7 +227,7 @@ describe("a title moved on another device", () => {
     })
 
     it("leaves a second title of 0.35.3 its own reading", async () => {
-        const [a, b, old] = await shared()
+        const [a, b, old] = await shared(rules)
         await a.moves(TWO)
         for (const device of [a, b, old]) await device.syncs()
         await old.reads(TWO, 2)
@@ -247,9 +252,9 @@ function seeded(seed: number) {
 
 // Moves, visits, wrong picks put right and syncs on two devices and one on 0.35.3, in any order. A device opens the
 // title where it read it and where the account last said it is. Then a series picked by mistake is opened on each.
-async function history(seed: number): Promise<string | undefined> {
+async function history(seed: number, rules: Rules): Promise<string | undefined> {
     const { random, pick } = seeded(seed)
-    const [a, b, old] = await shared()
+    const [a, b, old] = await shared(rules)
     const all = [a, b, old]
     const names = new Map<object, string>([
         [a, "A"],
@@ -263,6 +268,8 @@ async function history(seed: number): Promise<string | undefined> {
     const named = new Map<object, Place>(all.map(device => [device, HOME]))
     const heard = new Map<object, Place>()
     const wrongPicks: Place[] = []
+    // The wrong pick the account named last, until it names another place that B has not sent.
+    let notPutRight: string | undefined
     const onAccount = (): Place => {
         const { sourceId, sourceMangaId } = account.rows.get(GARDEN)! as unknown as Record<string, string>
         return [sourceId!, sourceMangaId!]
@@ -276,6 +283,8 @@ async function history(seed: number): Promise<string | undefined> {
         }
         await device.syncs()
         named.set(device, onAccount())
+        if (device === b || onAccount().join() === before.join()) return
+        notPutRight = onAccount()[1].startsWith("harbor") ? onAccount().join() : undefined
     }
     const moves = async (device: Device | OldDevice, place: Place) => {
         log.push(`${names.get(device)} moves to ${place}`)
@@ -329,15 +338,18 @@ async function history(seed: number): Promise<string | undefined> {
         const { address } = device
         if (address !== pageOf(...homes.get(device)!))
             return [`${names.get(device)} is at ${address}`, ...log].join("\n")
-        for (const [i, mistake] of wrongPicks.entries()) await device.reads(mistake, 200 + i)
+        // Where the later pick stands, one of B keeps what A put right before it from the account: B cannot know of it.
+        const isUntold = (mistake: Place) => rules === 2 && device === b && mistake.join() === notPutRight
+        for (const [i, mistake] of wrongPicks.entries()) if (!isUntold(mistake)) await device.reads(mistake, 200 + i)
         if (device.reading[GARDEN] !== read) return [`${names.get(device)} counts a mistake`, ...log].join("\n")
     }
     return undefined
 }
 
-it.each([0, 1, 2, 3])(
-    "moves, visits and syncs in any order leave one title with all that was read (%i)",
-    async part => {
-        for (let run = part * 6; run < part * 6 + 6; run++) expect(await history(run * 7919 + 13)).toBeUndefined()
+it.each(RULES.flatMap(rules => [0, 1, 2, 3].map(part => [rules, part] as const)))(
+    "moves, visits and syncs in any order leave one title with all that was read (rules %i, part %i)",
+    async (rules, part) => {
+        for (let run = part * 6; run < part * 6 + 6; run++)
+            expect(await history(run * 7919 + 13, rules)).toBeUndefined()
     }
 )

@@ -157,7 +157,7 @@ export async function movedSites() {
                     url,
                     title: "x",
                     addedAt: 1,
-                    updatedAt: 2
+                    updatedAt: Date.now()
                 }
             })
         },
