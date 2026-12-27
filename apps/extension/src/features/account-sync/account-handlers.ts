@@ -420,6 +420,27 @@ function mergeShown(
     return { mine, changes }
 }
 
+// Whether a title has another series here than the one it moved to on another device. The last chapter read comes from
+// the account, so the address and the chapters here tell.
+async function countsAnother(
+    title: LibraryManga,
+    to: string | undefined,
+    movedTo: (ids: string[]) => string | undefined
+): Promise<boolean> {
+    if (!to) return true
+    if (movedTo([whereDetected(title.id), ...detectedIdsOf(title)])) return false
+    const chapters = await db.chapters.where("mangaId").equals(title.id).toArray()
+    const urls = chapters.map(({ url }) => url)
+    return urls.length > 0 && !detectedIdsOf(title, urls).some(id => movedTo([id]) === to)
+}
+
+// Whether one of these titles goes on from the last chapter the account showed for an id of an added site. The reader
+// can have removed that one, and nothing else tells that it moved.
+async function tookReading(from: string, live: readonly LibraryManga[]): Promise<boolean> {
+    const last = (await db.syncShadow.get(from))?.lastReadChapterUrl
+    return !!last && live.some(own => own.lastReadChapterUrl === last)
+}
+
 // Titles the account shows as removed that only moved: a device that adds a site takes them from their detected id to
 // that site, and the account names no reason. It is a move when the site's title is here and on the account. Then it is
 // no removal here either: all the reader has under the old id goes on in that title. Takes them out of `gone`. One that
@@ -444,13 +465,17 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
     const folders = new Set(live.flatMap(own => olderIdsOf(own.mangaUrl, [own.lastReadChapterUrl])))
     const [moved, waiting] = [await getMovedTitles(), await getTombstoneMoves()]
     const moves = new Map<string, string>()
+    const movedTo = (ids: string[]) => ids.map(id => byId.get(id)).find(Boolean)
     for (const from of left) {
         // One the reader removed here starts over when it is read again.
         if (moved[from] === "") continue
         const title = here.get(from)
-        const to = (title ? movedFrom(whereDetected(from), title) : [from]).map(id => byId.get(id)).find(Boolean)
-        if (to) moves.set(from, to)
-        else if (title && folders.has(from)) await placeAgain(from, gone.get(from)!.clientUpdatedAt)
+        const old = whereDetected(from)
+        const to = movedTo(title ? movedFrom(old, title) : [from])
+        const isOther = title && folders.has(old) && (await countsAnother(title, to, movedTo))
+        if (isOther && (to || old === from || (await tookReading(from, live))))
+            await placeAgain(from, gone.get(from)!.clientUpdatedAt)
+        else if (to) moves.set(from, to)
     }
     await noteMovedTitles([...moves])
     for (const [from, to] of moves) {
