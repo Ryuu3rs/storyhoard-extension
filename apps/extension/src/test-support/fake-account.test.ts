@@ -1,0 +1,224 @@
+import { beforeEach, describe, expect, it } from "vitest"
+import { FakeAccount, type Item } from "./fake-account"
+import { outranks } from "./fake-account-rules-2"
+
+// The account of the sync tests under its second rules, held against the contract's own tables and examples: the tests
+// that run devices against it are worth no more than it is.
+describe("the test account under rules 2", () => {
+    const NEW = "ext/2"
+    let account: FakeAccount
+
+    beforeEach(() => {
+        account = new FakeAccount()
+        account.rules = 2
+        account.now = () => 100_000
+    })
+
+    const whole = (clientId: string, clientUpdatedAt: number, more: Record<string, unknown> = {}): Item => ({
+        clientId,
+        title: clientId,
+        normalizedTitle: clientId,
+        clientUpdatedAt,
+        ...more
+    })
+    const patch = (clientId: string, clientUpdatedAt: number, more: Record<string, unknown>): Item => ({
+        clientId,
+        patch: true,
+        clientUpdatedAt,
+        ...more
+    })
+    const removal = (clientId: string, clientUpdatedAt: number, removed?: unknown, more = {}): Item =>
+        whole(clientId, clientUpdatedAt, { deleted: true, ...(removed ? { removed } : {}), ...more })
+    const send = (item: Item, client = NEW) => account.apply([item], client)
+    const row = (id: string) => account.rows.get(id)!
+    const shown = (id: string) => account.item(row(id), NEW) as unknown as Record<string, unknown>
+    const outcome = (item: Item, client = NEW) => {
+        const answer = send(item, client)
+        return answer.rejected?.[0]?.reason ?? (answer.invalid?.length ? "invalid" : "accepted")
+    }
+
+    it("refuses an older change sent late (example A)", () => {
+        send(whole("x", 1200, { rating: 5, at: { rating: 1000 } }))
+        const before = row("x")
+        expect(outcome(patch("x", 1300, { rating: 2, at: { rating: 900 } }))).toBe("stale")
+        expect(row("x")).toEqual(before)
+    })
+
+    it("takes a newer change with an older row clock (example B)", () => {
+        send(whole("x", 1200, { rating: 5, notes: "a", at: { rating: 1000 } }))
+        expect(outcome(patch("x", 1150, { rating: 2, at: { rating: 1100 } }))).toBe("accepted")
+        expect(shown("x")).toMatchObject({ rating: 2, notes: "a", clientUpdatedAt: 1201, at: { rating: 1100 } })
+    })
+
+    it("keeps the site the reader picked over one that was found (example C)", () => {
+        const site = (name: string) => ({ sourceId: name, sourceMangaId: "1", mangaUrl: `https://${name}.test/1` })
+        send(whole("x", 1200, { ...site("site-a"), at: { source: 1000 } }))
+        expect(outcome(patch("x", 1300, site("site-b")))).toBe("stale")
+        expect(shown("x")).toMatchObject(site("site-a"))
+    })
+
+    it("keeps a title read after a removal, not after the library was cleared (example D)", () => {
+        const read = { lastReadChapterNumber: 3, lastReadAt: 1100, at: { placed: 500 } }
+        send(whole("x", 1100, read))
+        send(whole("y", 1100, read))
+        expect(outcome(removal("x", 5000, { at: 1000, why: "reader" }))).toBe("stale")
+        expect(outcome(removal("y", 1000, { at: 1000, why: "clear" }))).toBe("accepted")
+        expect(row("y").deleted).toBe(true)
+    })
+
+    it("ends at the furthest chapter when a title is merged into a removed one (example E)", () => {
+        send(whole("x", 900, { lastReadChapterNumber: 60, lastReadAt: 900 }))
+        send(removal("x", 1000, { at: 1000, why: "reader" }))
+        const sent = whole("x", 1100, { deleted: false, lastReadChapterNumber: 20, lastReadAt: 800 })
+        expect(outcome(sent)).toBe("deleted")
+        expect(outcome({ ...sent, at: { joined: 1100 } })).toBe("accepted")
+        expect(shown("x")).toMatchObject({ lastReadChapterNumber: 60 })
+    })
+
+    it("starts a title that is added again fresh", () => {
+        send(whole("x", 900, { lastReadChapterNumber: 60, lastReadAt: 900 }))
+        send(removal("x", 1000, { at: 1000, why: "reader" }))
+        send(whole("x", 1100, { deleted: false, progressResetAt: 1100, at: { placed: 1100 } }))
+        expect(shown("x")).toMatchObject({ lastReadChapterNumber: null, progressResetAt: 1100 })
+    })
+
+    it.each<[unknown, unknown]>([
+        [5, null],
+        ["a", ""],
+        [["a"], []],
+        [false, null],
+        [100, 30],
+        ["a", "B"],
+        [true, false],
+        [
+            ["s", "1", "https://s.test/b"],
+            ["s", "1", "https://s.test/a"]
+        ],
+        ["\u{1F600}b", "\u{1F600}a"]
+    ])("puts %j over %j when both were given at the same moment", (more, less) => {
+        const larger = JSON.stringify(more) > JSON.stringify(less)
+        const lessIsEmpty = less === null || less === "" || (Array.isArray(less) && less.length === 0)
+        const [stands, goes] = larger || lessIsEmpty ? [more, less] : [less, more]
+        expect([outranks(stands, goes), outranks(goes, stands), outranks(more, more)]).toEqual([true, false, false])
+    })
+
+    it("fills an empty dated value with an undated one, and leaves a filled one", () => {
+        send(whole("x", 1000, { rating: null, notes: "mine", at: { rating: 900, notes: 900 } }))
+        send(patch("x", 1100, { rating: 4, notes: "found" }))
+        expect(shown("x")).toMatchObject({ rating: 4, notes: "mine" })
+    })
+
+    it("changes nothing when a message comes twice", () => {
+        const messages = [
+            whole("x", 1200, { rating: 5, at: { rating: 1000 } }),
+            patch("x", 1150, { rating: 2, at: { rating: 1100 } }),
+            removal("x", 1300, { at: 1300, why: "reader" }),
+            whole("x", 1400, { deleted: false, progressResetAt: 1400, at: { placed: 1400 } }),
+            removal("x", 1500, { at: 1500, why: "moved", to: "n", seen: 1401 })
+        ]
+        for (const message of messages) {
+            send(message)
+            const before = row("x")
+            send(message)
+            expect(row("x")).toEqual(before)
+        }
+    })
+
+    it("answers both removals of one title by when and why they were made", () => {
+        send(removal("x", 1000, { at: 1000, why: "reader" }))
+        send(removal("x", 900, { at: 900, why: "clear" }))
+        expect(shown("x")).toMatchObject({ removed: { at: 1000, why: "reader" } })
+        send(removal("x", 900, { at: 1000, why: "clear" }))
+        expect(shown("x")).toMatchObject({ removed: { at: 1000, why: "clear" } })
+        expect(outcome(removal("x", 2000, { at: 2000, why: "moved", to: "n", seen: 0 }))).toBe("stale")
+        send(removal("m", 1000, { at: 1000, why: "moved", to: "n", seen: 0 }))
+        expect(outcome(removal("m", 2000, { at: 2000, why: "reader" }))).toBe("stale")
+        expect(outcome(removal("m", 2000, { at: 2000, why: "moved", to: "o", seen: 0 }))).toBe("stale")
+        expect(outcome(removal("m", 2000, { at: 2000, why: "moved", to: "n", seen: 0 }))).toBe("accepted")
+        expect(shown("m")).toMatchObject({ removed: { to: "n", at: 1000 } })
+    })
+
+    it("refuses a move of a title changed since the mover saw it", () => {
+        send(whole("x", 1000))
+        send(patch("x", 1100, { rating: 3 }))
+        const move = (seen: number) => removal("x", 2000, { at: 2000, why: "moved", to: "n", seen })
+        expect(outcome(move(1000))).toBe("stale")
+        expect(outcome(move(1100))).toBe("accepted")
+    })
+
+    it("tells the device when two titles were merged into each other", () => {
+        send(whole("x", 1000))
+        send(whole("n", 1000))
+        send(removal("n", 1100, { at: 1100, why: "moved", to: "x", seen: 1000 }))
+        const answer = send(removal("x", 1200, { at: 1200, why: "moved", to: "n", seen: 1000 }))
+        expect(answer.rejected).toMatchObject([
+            { clientId: "x", reason: "stale", server: { clientId: "x" }, target: { clientId: "n", deleted: true } }
+        ])
+        expect(row("x").deleted).toBe(false)
+    })
+
+    it("raises the chapter of a marker and of the title it became, without moving the marker", () => {
+        send(whole("n", 1000, { lastReadChapterNumber: 5, lastReadAt: 1000 }))
+        send(whole("x", 1000, { lastReadChapterNumber: 5, lastReadAt: 1000 }))
+        send(removal("x", 1100, { at: 1100, why: "moved", to: "n", seen: 1000 }))
+        const { seq, clientUpdatedAt } = row("x")
+        const read = patch("x", 1200, { lastReadChapterNumber: 9, lastReadAt: 1200 })
+        expect(outcome(read, "ext/1")).toBe("deleted")
+        expect(row("x")).toMatchObject({ seq, clientUpdatedAt, lastReadChapterNumber: 9 })
+        expect(shown("n")).toMatchObject({ lastReadChapterNumber: 9, clientUpdatedAt: 1001 })
+    })
+
+    it("stores a time in the future as its own, and says so", () => {
+        const answer = send(whole("x", 100_030, { rating: 5, at: { rating: 900_000 } }))
+        expect(answer.adjusted).toMatchObject([{ clientId: "x", fields: ["at"], server: { at: { rating: 100_000 } } }])
+    })
+
+    it.each([null, [], { rating: 1.5 }, { notes: 5 }, { source: 5 }, { other: 5 }])(
+        "takes a row whose times are %j without them",
+        at => {
+            expect(outcome(whole("x", 1000, { rating: 5, sourceId: "s", at }))).toBe("accepted")
+            expect(shown("x")).not.toHaveProperty("at")
+        }
+    )
+
+    it("shows a device on 0.35.3 no times, no reasons, and the clock the mover knew", () => {
+        send(whole("x", 1000, { rating: 5, at: { rating: 1000 } }))
+        expect(account.pull(null).items[0]).not.toHaveProperty("at")
+        send(removal("x", 2000, { at: 2000, why: "moved", to: "n", seen: 1000 }))
+        expect(account.pull(null).items).toEqual([
+            { clientId: "x", title: "x", normalizedTitle: "x", deleted: true, clientUpdatedAt: 1000 }
+        ])
+    })
+
+    it("dates what a device on 0.35.3 changed, and only that", () => {
+        send(whole("x", 1000, { rating: 5, notes: "a", at: { rating: 900, notes: 900 } }))
+        send(patch("x", 2000, { rating: 3, notes: "a" }), "ext/1")
+        expect(shown("x")).toMatchObject({ rating: 3, at: { rating: 2000, notes: 900 } })
+        expect(outcome(removal("x", 3000), "ext/1")).toBe("accepted")
+        expect(shown("x")).not.toHaveProperty("removed")
+    })
+
+    it("lets a device on 0.35.3 add a removed title again, not one that was moved", () => {
+        send(removal("x", 1000, { at: 1000, why: "clear" }))
+        send(removal("m", 1000, { at: 1000, why: "moved", to: "n", seen: 0 }))
+        const again = (id: string) => whole(id, 2000, { deleted: false, progressResetAt: 2000 })
+        expect(outcome(again("x"), "ext/1")).toBe("accepted")
+        expect(shown("x")).toMatchObject({ at: { placed: 2000 } })
+        expect(outcome(again("m"), "ext/1")).toBe("deleted")
+    })
+
+    it("uses no old time after the account was on its old rules for a while", () => {
+        send(whole("x", 1000, { rating: 5, at: { rating: 900 } }))
+        account.rules = 1
+        send(patch("x", 2000, { rating: 3 }))
+        account.rules = 2
+        expect(shown("x")).toMatchObject({ rating: 3, at: { rating: 2000 } })
+        expect(outcome(patch("x", 3000, { rating: 4, at: { rating: 1500 } }))).toBe("stale")
+    })
+
+    it("refuses two messages for one title in one request", () => {
+        const answer = account.apply([removal("x", 1000), whole("x", 1100, { deleted: false })], NEW)
+        expect(answer.invalid?.length).toBe(2)
+        expect(account.rows.size).toBe(0)
+    })
+})
