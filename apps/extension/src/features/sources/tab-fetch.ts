@@ -1,4 +1,5 @@
 import { hasChallengeMarker } from "@amr/source-sdk"
+import { traceStep } from "../../core/check-trace"
 
 // Tab IDs opened internally by fetchChapterHtmlViaTab. Excluded from the main
 // tabs.onUpdated listener so our own background tabs don't re-trigger captureChapter
@@ -267,10 +268,12 @@ export async function fetchChapterHtmlViaTab(url: string, allowedOrigins?: strin
         await updateOpenTabRecord(ids => [...ids.filter(id => id !== opened), opened])
         const allowed = allowedOrigins ? toOrigins(allowedOrigins) : undefined
         await waitForTabComplete(tabId, 25_000)
+        traceStep("page loaded", url)
         let html = await extractHtml(tabId, allowed)
         // The challenge auto-solves and reloads within a few seconds for a real
         // browser session - poll a bit longer rather than giving up immediately.
         for (let attempt = 0; attempt < 5 && hasChallengeMarker(html); attempt++) {
+            traceStep("bot check on the page", url)
             await new Promise<void>(resolve => setTimeout(resolve, 2_000))
             html = await extractHtml(tabId, allowed)
         }

@@ -1,5 +1,6 @@
 import type { ChapterRecord } from "@amr/contracts"
 import { isChallengePage, SourceChallengeError, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
+import { traceLinks, traceTab, traceTabFailure } from "../../core/check-trace"
 import { db, trackKeys, type LibraryManga } from "../../core/db/database"
 import {
     chaptersForUpdateCheck,
@@ -134,13 +135,16 @@ export async function listChaptersViaRenderedTab(
     let chapters: SourceChapter[] = []
     let stillChallenged = false
     try {
+        traceTab(listPageOf(source, sourceMangaId, mangaUrl))
         const html = await renderListPage(source, sourceMangaId, mangaUrl)
+        traceLinks(html)
         stillChallenged = isChallengePage(html)
         if (!stillChallenged) {
             chapters = await listChaptersFromSourceHtml(manga, source.manifest.id, sourceMangaId, mangaUrl, html)
         }
-    } catch {
+    } catch (error) {
         // Tab load timed out: retry soon, not after the full window.
+        traceTabFailure(error)
     }
     if (chapters.length === 0) await writeTabRenderStamp(key, Date.now() - (TAB_LIST_COOLDOWN_MS - TAB_LIST_RETRY_MS))
     if (stillChallenged) {

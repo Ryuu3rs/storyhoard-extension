@@ -10,6 +10,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
+import { traceAnswer } from "../../core/check-trace"
 import type { LibraryManga } from "../../core/db/database"
 import type { PromotedIdentity } from "../../core/repositories/library"
 import { DETECTED_SOURCE_PREFIX, isDetectedSourceId } from "./detected-site"
@@ -171,7 +172,9 @@ function createSourceContext(
         fetch: (url, init) => {
             check?.onSend?.()
             // The browser may keep a title page for days, and a check answered from there never sees a new chapter.
-            return wrapFetch(url, check?.onChallenge ? { ...init, cache: "no-cache" } : init)
+            return check?.onChallenge
+                ? traceAnswer(wrapFetch(url, { ...init, cache: "no-cache" }))
+                : wrapFetch(url, init)
         },
         // Pass every origin entry through as-is - exact origins like
         // "https://mangadex.org/*" and wildcard host patterns like
