@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../core/db/database"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { rowsOf, startWorker, type SavedDevice, type WebPage, type WholeWorker } from "../test-support/whole-worker"
@@ -33,6 +33,11 @@ const web = {
     api: (url: URL, init: RequestInit | undefined) => accountAnswer(account, url, init)
 }
 
+// Loading the background is no part of a test's time.
+beforeAll(async () => {
+    vi.stubGlobal("defineBackground", () => undefined)
+    await ENTRY()
+}, 600_000)
 beforeEach(() => {
     vi.restoreAllMocks()
     account = new FakeAccount()

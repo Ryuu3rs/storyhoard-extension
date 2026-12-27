@@ -1,9 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, expect, it, vi } from "vitest"
 import { access, openApp, titleRow, wait } from "./test-support/mounted-app"
 import { press } from "./test-support/mounted-page"
 
-// The first test also loads the whole page.
-vi.setConfig({ testTimeout: 120_000 })
+// Loading the whole page is no part of a test's time.
+beforeAll(() => import("../entrypoints/app/App.svelte"), 600_000)
 afterEach(() => void vi.useRealTimers())
 
 const SERIES = "https://reader.example/manga/lantern-keeper"
