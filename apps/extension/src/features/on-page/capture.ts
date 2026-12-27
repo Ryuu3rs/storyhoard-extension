@@ -78,11 +78,12 @@ import { whileBusy } from "../self-update"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
 import {
+    cleanTitleName,
     isAddressOf,
     isNameGivenHere,
     nameAsOnceCut,
     nameInSiteWords,
-    seriesNameFromPage,
+    titleNameFromPage,
     type PageNameSignals
 } from "./series-name"
 import { removalsHeard } from "./unrecorded-visits"
@@ -666,8 +667,9 @@ export async function refreshExternalMangaMetadata(
         })
         if (!meta) return
         const { sourceMangaId: slug, mangaUrl } = mangaInfo
-        const shown = nameInSiteWords(meta.title ?? "", { slug, host: "" }) ?? meta.title
-        const name = shown ? await nameBesideOthers(named, slug, nameOfPiece(shown, mangaUrl)) : ""
+        const name = meta.title
+            ? await nameBesideOthers(named, slug, cleanTitleName(meta.title, { slug, mangaUrl }))
+            : ""
         const details: SeriesDetails = {}
         // Only replace the title trackExternalChapter already humanized (dashes/underscores
         // -> spaced, title-cased) when resolveManga returned a REAL title, not an adapter's
@@ -907,9 +909,10 @@ export async function nameTitleFromPage(input: {
         pageNameSettled.add(settledKey)
         return { outcome: "kept" }
     }
-    const shown = seriesNameFromPage(signals, { slug: input.sourceMangaId, host: pageUrl.hostname })
+    const { mangaUrl } = stored
+    const shown = titleNameFromPage(signals, { slug: input.sourceMangaId, host: pageUrl.hostname, mangaUrl })
     if (!shown) return { outcome: "unread" }
-    const found = nameOfPiece((await storedCutName(shown, input)) ?? shown, stored.mangaUrl)
+    const found = nameOfPiece((await storedCutName(shown, input)) ?? shown, mangaUrl)
     const name = await db.transaction("rw", db.manga, async () => {
         const row = await db.manga.get(input.mangaId)
         if (!row || !isPlaceholderName(row, input.sourceMangaId) || asKey(row.title) === asKey(found)) return undefined

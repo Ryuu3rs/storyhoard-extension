@@ -612,6 +612,13 @@ export function nameOfPiece(name: string, mangaUrl = ""): string {
     return `${name} ${seriesNameFromSlug(piece === number ? `volume-${piece}` : piece)}`
 }
 
+// The series that the volume, season or part at this address is of, by its folder. Undefined for any other title.
+export function seriesOfPiece(mangaUrl = ""): string | undefined {
+    const folders = withoutIssue(URL.canParse(mangaUrl) ? new URL(mangaUrl).pathname.split("/").filter(Boolean) : [])
+    if (pieceNameOf(folders) === undefined) return undefined
+    return folders.slice(0, -1).findLast(folder => !isBehindSeries(folder))
+}
+
 // What a folder in front of the series is when each series can have its own there: the number or code of the series, or
 // a word behind the site's own directory ("/comics/drama/"). Undefined for a folder that is the same for the whole site.
 export function seriesFolderKind(folders: readonly string[], at: number): "number" | "code" | "word" | undefined {

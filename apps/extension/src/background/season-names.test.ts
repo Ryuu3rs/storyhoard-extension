@@ -144,39 +144,54 @@ describe.each([
     }, 120_000)
 })
 
-describe.each([["Lantern Keeper", "lantern-keeper", "Lantern Keeper"]])(
-    "the pieces of a series whose pages say %s",
-    (title, folder, name) => {
-        const KINDS = [
-            ["season-2", "Season 2", "/chapter-"],
-            ["part-2", "Part 2", "/chapter-"],
-            ["volume-2", "Volume 2", "/"]
-        ] as const
-        const FIRST = {
-            "the address of its page": (worker: WholeWorker, piece: WebSeries) =>
-                worker.ask({ type: "library:add-series", url: `https://${HOST}${piece.page}` })
-        }
-        const pieceIn = (series: string, title: string, piece: string, chapter: string): WebSeries => {
-            const page = `/manga/${series}/${piece}`
-            return { title, page, also: [`/manga/${series}`], chapter: n => `${page}${chapter}${n}`, out: upTo(5) }
-        }
-
-        it.each(
-            KINDS.flatMap(kind => Object.keys(FIRST).map(first => [...kind, first as keyof typeof FIRST] as const))
-        )(
-            "%s is called %s (chapters behind %s) when it is added by %s",
-            async (piece, called, chapter, first) => {
-                const own = pieceIn(folder, title, piece, chapter)
-                const other = pieceIn("iron-harbor", "Iron Harbor", piece, chapter)
-                const worker = await startWorker(ENTRY, { page: seriesWeb(HOST, () => [own, other]) })
-                await addFrom(worker, chapterOf(other))
-                await FIRST[first](worker, own)
-                const names = [`Iron Harbor ${called}`, `${name} ${called}`].sort()
-                expect(namesIn(await worker.save())).toEqual(names)
-                await worker.visit(chapterOf(own))
-                expect(namesIn(await worker.save())).toEqual(names)
-            },
-            120_000
-        )
+// The page writes the words of its site around the name of the series, or the name has such a word of its own. Either way
+// the name of the series alone is what the address has to show.
+describe.each([
+    ["Read Lantern Keeper Manga Online for Free", "lantern-keeper", "Lantern Keeper"],
+    ["[Manga] Sword World Online", "sword-world-online", "Sword World Online"],
+    ["Lantern Keeper", "lantern-keeper", "Lantern Keeper"]
+])("the pieces of a series whose pages say %s", (title, folder, name) => {
+    const KINDS = [
+        ["season-2", "Season 2", "/chapter-"],
+        ["part-2", "Part 2", "/chapter-"],
+        ["volume-2", "Volume 2", "/"]
+    ] as const
+    const FIRST = {
+        "a chapter that is read": (worker: WholeWorker, piece: WebSeries) => worker.visit(chapterOf(piece)),
+        "the address of a chapter": (worker: WholeWorker, piece: WebSeries) =>
+            worker.ask({ type: "chapter:track", url: chapterOf(piece) }),
+        "the address of its page": (worker: WholeWorker, piece: WebSeries) =>
+            worker.ask({ type: "library:add-series", url: `https://${HOST}${piece.page}` })
     }
-)
+    const pieceIn = (series: string, title: string, piece: string, chapter: string): WebSeries => {
+        const page = `/manga/${series}/${piece}`
+        return { title, page, also: [`/manga/${series}`], chapter: n => `${page}${chapter}${n}`, out: upTo(5) }
+    }
+
+    it.each(KINDS.flatMap(kind => Object.keys(FIRST).map(first => [...kind, first as keyof typeof FIRST] as const)))(
+        "%s is called %s (chapters behind %s) when it is added by %s",
+        async (piece, called, chapter, first) => {
+            const own = pieceIn(folder, title, piece, chapter)
+            const other = pieceIn("iron-harbor", "Iron Harbor", piece, chapter)
+            const worker = await startWorker(ENTRY, { page: seriesWeb(HOST, () => [own, other]) })
+            await addFrom(worker, chapterOf(other))
+            await FIRST[first](worker, own)
+            const names = [`Iron Harbor ${called}`, `${name} ${called}`].sort()
+            expect(namesIn(await worker.save())).toEqual(names)
+            await worker.visit(chapterOf(own))
+            expect(namesIn(await worker.save())).toEqual(names)
+        },
+        120_000
+    )
+
+    it.each(KINDS)(
+        "%s is called %s on a site that is only read",
+        async (piece, called, chapter) => {
+            const own = pieceIn(folder, title, piece, chapter)
+            const worker = await startWorker(ENTRY, { page: seriesWeb(HOST, () => [own]) })
+            await worker.visit(chapterOf(own))
+            expect(namesIn(await worker.save())).toEqual([`${name} ${called}`])
+        },
+        120_000
+    )
+})

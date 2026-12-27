@@ -8,6 +8,8 @@ import {
     hasTitlePadding,
     hintedSeriesTitle,
     isTitlePadding,
+    nameOfPiece,
+    seriesOfPiece,
     seriesSlugKey,
     stripSlugHash,
     tidySeriesTitle,
@@ -329,6 +331,19 @@ export function seriesNameFromPage(
     return undefined
 }
 
+// The same for the title at an address. The page of a volume, season or part often names its series alone, and then the
+// series is what tells the site's words from the name.
+export function titleNameFromPage(
+    signals: PageNameSignals,
+    { mangaUrl, ...context }: { slug: string; host: string; mangaUrl?: string | undefined }
+): string | undefined {
+    const own = seriesNameFromPage(signals, context)
+    const slug = seriesOfPiece(mangaUrl)
+    if (slug === undefined || (own && nameOfPiece(own, mangaUrl) === own)) return own
+    const name = seriesNameFromPage(signals, { ...context, slug })
+    return name ? cleanTitleName(name, { slug, mangaUrl }) : own && nameOfPiece(own, mangaUrl)
+}
+
 const plain = (value: string): string => value.normalize("NFKD").replace(/\p{M}+/gu, "")
 
 function holdsWords(text: string, name: string): boolean {
@@ -397,4 +412,20 @@ export function nameInSiteWords(
     const isWording = (form: string): boolean =>
         SITE_ONLINE.test(form) || (READING_LEAD.test(heading) && hasReadingWords(form) && (isNamed || isFramed(form)))
     return titleForms(bare).find(form => spells(heading, form) && (spells(address, form) || !isWording(form)))
+}
+
+// The name the series page of a title gave, without a site's words where its address shows them, and with the volume,
+// season or part it is.
+export function cleanTitleName(
+    shown: string,
+    { slug, mangaUrl }: { slug: string; mangaUrl?: string | undefined }
+): string {
+    const series = seriesOfPiece(mangaUrl)
+    const whole = nameInSiteWords(shown, { slug, host: "" })
+    if (whole || series === undefined) return nameOfPiece(whole ?? shown, mangaUrl)
+    const named = nameOfPiece(shown, mangaUrl)
+    const piece = nameOfPiece("", mangaUrl)
+    const bare = named.endsWith(piece) ? named.slice(0, -piece.length) : named
+    const clean = nameInSiteWords(bare, { slug: series, host: "" })
+    return clean ? nameOfPiece(clean, mangaUrl) : named
 }
