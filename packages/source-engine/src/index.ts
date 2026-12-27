@@ -74,6 +74,7 @@ export {
     isSeasonOfSeries,
     nameOfPiece,
     pieceNameOf,
+    seriesOfPiece,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     scoreReaderPage,

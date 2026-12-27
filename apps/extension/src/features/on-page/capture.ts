@@ -81,11 +81,12 @@ import { whileBusy } from "../self-update"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchCoverBlob, findMissingCover, proxiedCoverUrl, takeSiteCover } from "../library"
 import {
+    cleanTitleName,
     isAddressOf,
     isNameGivenHere,
     nameAsOnceCut,
     nameInSiteWords,
-    seriesNameFromPage,
+    titleNameFromPage,
     type PageNameSignals
 } from "./series-name"
 import { removalsHeard } from "./unrecorded-visits"
@@ -675,8 +676,9 @@ export async function refreshExternalMangaMetadata(
         })
         if (!meta) return
         const { sourceMangaId: slug, mangaUrl } = mangaInfo
-        const shown = nameInSiteWords(meta.title ?? "", { slug, host: "" }) ?? meta.title
-        const name = shown ? await nameBesideOthers(named, slug, nameOfPiece(shown, mangaUrl)) : ""
+        const name = meta.title
+            ? await nameBesideOthers(named, slug, cleanTitleName(meta.title, { slug, mangaUrl }))
+            : ""
         const details: SeriesDetails = {}
         // Only replace the title trackExternalChapter already humanized (dashes/underscores
         // -> spaced, title-cased) when resolveManga returned a REAL title, not an adapter's
@@ -783,7 +785,13 @@ function takenNames(titles: readonly LibraryManga[], { isNew = false } = {}): Is
     }
 }
 
-const namesInLibrary = async (): Promise<IsTaken> => takenNames(await db.manga.toArray())
+// The names of the library, and how many titles have each.
+async function namesInLibrary(): Promise<{ isTaken: IsTaken; holders: Map<string, number> }> {
+    const titles = await db.manga.toArray()
+    const holders = new Map<string, number>()
+    for (const { title } of titles) holders.set(titleKey(title), (holders.get(titleKey(title)) ?? 0) + 1)
+    return { isTaken: takenNames(titles), holders }
+}
 
 // The name a title still called after its address gets from a page that shows `shown`: that one, or what the address calls
 // it when the name is another title's. An address without words calls it nothing.
@@ -811,8 +819,13 @@ async function takeOffSiteWords(
     const isOutdated = isNameGivenHere(title) && hintedSeriesTitle(displayTitle, { heading: saved }) !== undefined
     const name = isOutdated ? saved : (cleaned(displayTitle) ?? cleaned(saved))
     if (!name || (displayTitle && !hasTitlePadding(displayTitle) && asKey(displayTitle) !== asKey(name))) return
-    if ((await others())(title, name)) return
-    if (!(await takeCleanName(title.id, title, { title: name, normalizedTitle: asKey(name) }))) return
+    const { isTaken, holders } = await others()
+    if (isTaken(title, name)) return
+    const left = (holders.get(titleKey(saved)) ?? 1) - 1
+    const isShared = left > 0
+    if (!(await takeCleanName(title.id, title, { title: name, normalizedTitle: asKey(name) }, { isShared }))) return
+    holders.set(titleKey(saved), left)
+    holders.set(titleKey(name), (holders.get(titleKey(name)) ?? 0) + 1)
     diag.info("capture", "Site words taken off a saved name", { source: sourceId, title: name })
     return name
 }
@@ -820,7 +833,7 @@ async function takeOffSiteWords(
 // Titles saved before a page's name was read without the site's words, also on a device that still saves them so, get
 // their real name back where their address shows it, without waiting for a visit.
 export async function cleanSavedNames(): Promise<void> {
-    let names: Promise<IsTaken> | undefined
+    let names: ReturnType<typeof namesInLibrary> | undefined
     for (const title of await db.manga.filter(canHaveSiteWords).toArray()) {
         await takeOffSiteWords(title, undefined, () => (names ??= namesInLibrary()))
     }
@@ -905,9 +918,10 @@ export async function nameTitleFromPage(input: {
         pageNameSettled.add(settledKey)
         return { outcome: "kept" }
     }
-    const shown = seriesNameFromPage(signals, { slug: input.sourceMangaId, host: pageUrl.hostname })
+    const { mangaUrl } = stored
+    const shown = titleNameFromPage(signals, { slug: input.sourceMangaId, host: pageUrl.hostname, mangaUrl })
     if (!shown) return { outcome: "unread" }
-    const found = nameOfPiece((await storedCutName(shown, input)) ?? shown, stored.mangaUrl)
+    const found = nameOfPiece((await storedCutName(shown, input)) ?? shown, mangaUrl)
     const name = await db.transaction("rw", db.manga, async () => {
         const row = await db.manga.get(input.mangaId)
         if (!row || !isPlaceholderName(row, input.sourceMangaId) || asKey(row.title) === asKey(found)) return undefined

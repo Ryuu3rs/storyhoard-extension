@@ -9,6 +9,9 @@ it.each([
     "/manga/new-lantern",
     "/manga/ongoing-storm",
     "/title/48213",
+    "/manga/manga-86",
+    "/manga/the-last-chapter",
+    "/manga/horror-of-the-mill",
     "/manga/k7x2m9qd"
 ])("%s is the page of one series", path => expect(at(path)).toBe(true))
 
@@ -25,6 +28,11 @@ it.each([
     "/manga/romance-manga",
     "/manga/slice-of-life",
     "/manga/a-z",
+    "/manga/top-10",
+    "/manga/best-of-2024",
+    "/manga/latest-chapters",
+    "/manga/page-2",
+    "/manga/action-adventure",
     "/manga/en",
     "/lantern-keeper",
     "/en/lantern-keeper",
