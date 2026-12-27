@@ -16,6 +16,8 @@ type Form = {
     // The address of a chapter as the site links it, and that of one of its later pages.
     chapter: (n: number) => string
     page: (n: number, page: number) => string
+    // The volume all of them are in, which is a title of its own.
+    piece?: string
 }
 const FORMS: Record<string, Form> = {
     "a number behind the chapter": { chapter: n => `chapter-${n}`, page: (n, page) => `chapter-${n}/${page}` },
@@ -24,7 +26,17 @@ const FORMS: Record<string, Form> = {
     "two bare numbers": { chapter: n => `${n}`, page: (n, page) => `${n}/${page}` },
     "two bare numbers, the first page too": { chapter: n => `${n}/1`, page: (n, page) => `${n}/${page}` },
     "two bare numbers behind a language": { chapter: n => `en/${n}`, page: (n, page) => `en/${n}/${page}` },
-    "two bare numbers behind another one": { chapter: n => `fr/${n}`, page: (n, page) => `fr/${n}/${page}` }
+    "two bare numbers behind another one": { chapter: n => `fr/${n}`, page: (n, page) => `fr/${n}/${page}` },
+    "a number behind a chapter in a volume": {
+        piece: "volume-2",
+        chapter: n => `volume-2/${n}`,
+        page: (n, page) => `volume-2/${n}/${page}`
+    },
+    "a page word behind a chapter in a volume": {
+        piece: "volume-2",
+        chapter: n => `volume-2/${n}`,
+        page: (n, page) => `volume-2/${n}/page-${page}`
+    }
 }
 const BARE = Object.keys(FORMS).filter(form => form.startsWith("two bare"))
 const SERIES: Record<string, string> = { "lantern-keeper": "Lantern Keeper", "iron-harbor": "Iron Harbor" }
@@ -33,6 +45,8 @@ const OUT = [81, 82, 83, 84, 85, 86, 87, 88]
 const PAGES = 40
 
 let form: Form
+const idOf = (series: string) => (form.piece ? `${series}-${form.piece}` : series)
+const nameOf = (series: string) => (form.piece ? `${series} Volume 2` : series)
 let out = 88
 // What a chapter page says of itself: its own label, only its links to other chapters, or nothing.
 let says: "label" | "links" | "nothing"
@@ -45,8 +59,8 @@ const web = {
         const title = SERIES[series]
         if (!title) return undefined
         const all = OUT.filter(n => n <= out).map(n => ({ href: at(n, 1, series), text: `Chapter ${n}` }))
-        if (rest.length === 0) return { title, links: all.toReversed() }
         const tail = rest.join("/")
+        if (tail === "" || tail === form.piece) return { title, links: all.toReversed() }
         const shown = OUT.find(
             n =>
                 n <= out &&
@@ -98,15 +112,15 @@ describe.each(Object.entries(FORMS))("a site that writes its pages with %s", (_,
         await worker.visit(at(83, 30, "iron-harbor"))
         const device = await worker.save()
         expect(titlesOf(device)).toEqual([
-            [`${HOST}:manga:iron-harbor`, "Iron Harbor", 83],
-            [`${HOST}:manga:lantern-keeper`, "Lantern Keeper", 86]
+            [`${HOST}:manga:${idOf("iron-harbor")}`, nameOf("Iron Harbor"), 83],
+            [`${HOST}:manga:${idOf("lantern-keeper")}`, nameOf("Lantern Keeper"), 86]
         ])
         expect(readRowsOf(device)).toEqual([pathOf(83, "iron-harbor"), pathOf(84), pathOf(86)])
         const readings = rowsOf<Row>(device, "historyEvents").filter(({ type }) => type === "completed")
         expect(readings.map(({ chapterId }) => chapterId)).toEqual([
-            `${HOST}:chapter:lantern-keeper:84`,
-            `${HOST}:chapter:lantern-keeper:86`,
-            `${HOST}:chapter:iron-harbor:83`
+            `${HOST}:chapter:${idOf("lantern-keeper")}:84`,
+            `${HOST}:chapter:${idOf("lantern-keeper")}:86`,
+            `${HOST}:chapter:${idOf("iron-harbor")}:83`
         ])
     })
 
@@ -133,11 +147,11 @@ describe.each(Object.entries(FORMS))("a site that writes its pages with %s", (_,
         out = 88
         const { status, announced } = await worker.check()
         expect(status).toMatchObject({ failed: 0, emptyLists: {} })
-        expect(announced).toContain("Iron Harbor")
+        expect(announced).toContain(nameOf("Iron Harbor"))
         const device = await worker.save()
         expect(titlesOf(device)).toEqual([
-            [`${HOST}:manga:iron-harbor`, "Iron Harbor", 83],
-            [`${HOST}:manga:lantern-keeper`, "Lantern Keeper", 85]
+            [`${HOST}:manga:${idOf("iron-harbor")}`, nameOf("Iron Harbor"), 83],
+            [`${HOST}:manga:${idOf("lantern-keeper")}`, nameOf("Lantern Keeper"), 85]
         ])
         const numbers = rowsOf<Row>(device, "chapters").map(row => row["sortKey"])
         expect([...new Set(numbers)].sort()).toEqual(OUT)
@@ -162,7 +176,7 @@ describe.each(Object.entries(FORMS))("a site that writes its pages with %s", (_,
         for (const page of [3, 4, 30]) await worker.visit(at(86, page))
         await worker.visit(at(87, 2))
         const device = await worker.save()
-        expect(titlesOf(device)).toEqual([[`detected:${HOST}:manga:lantern-keeper`, expect.any(String), 87]])
+        expect(titlesOf(device)).toEqual([[`detected:${HOST}:manga:${idOf("lantern-keeper")}`, expect.any(String), 87]])
         expect(readRowsOf(device).map(row => row.split("=")[1])).toEqual(["86", "87"])
     })
 })
@@ -209,12 +223,14 @@ describe.each(Object.entries(FORMS))("a removed title whose chapter is open, on 
         const worker = await startWorker(ENTRY, web)
         if (on === "added") await added(worker, at(84, 1, "iron-harbor"))
         await worker.visit(at(86, page))
-        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:lantern-keeper`, 86]])
-        await worker.ask({ type: "library:remove", mangaId: `${site(on)}:manga:lantern-keeper` })
+        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:${idOf("lantern-keeper")}`, 86]])
+        await worker.ask({ type: "library:remove", mangaId: `${site(on)}:manga:${idOf("lantern-keeper")}` })
         return worker
     }
     const keepersOf = async (worker: WholeWorker) =>
-        titlesOf(await worker.save()).flatMap(([id, , read]) => (id.endsWith("lantern-keeper") ? [[id, read]] : []))
+        titlesOf(await worker.save()).flatMap(([id, , read]) =>
+            id.includes(":manga:lantern-keeper") ? [[id, read]] : []
+        )
     beforeEach(() => {
         form = write
     })
@@ -233,7 +249,7 @@ describe.each(Object.entries(FORMS))("a removed title whose chapter is open, on 
             expect(await keepersOf(worker), `page ${page}`).toEqual([])
         }
         await worker.visit(at(87, 2))
-        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:lantern-keeper`, 87]])
+        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:${idOf("lantern-keeper")}`, 87]])
     })
 
     it.each(["added", "not added"])("stays out when the page turn wakes the background, %s", async on => {
@@ -249,7 +265,7 @@ describe.each(Object.entries(FORMS))("a removed title whose chapter is open, on 
         await worker.visit(at(86, 4))
         expect(await keepersOf(worker)).toEqual([])
         await worker.visit(at(87))
-        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:lantern-keeper`, 87]])
+        expect(await keepersOf(worker)).toEqual([[`${site(on)}:manga:${idOf("lantern-keeper")}`, 87]])
     })
 })
 

@@ -141,7 +141,9 @@ export function withOwnVolumes(site: SiteAdapter, profile: SiteProfile, others: 
         seriesAt,
         match: url => {
             const kind = site.match(url)
-            const part = kind === "none" ? partAt(url) : undefined
+            // Below the volume it is a page of a chapter, which is read by the address of that chapter.
+            const isVolume = kind === "none" && endsInVolume(url.pathname.split("/").filter(Boolean))
+            const part = isVolume ? partAt(url) : undefined
             return part && site.match(new URL(part.series.mangaUrl)) === "manga" ? "manga" : kind
         },
         parseMangaUrl: url => partAt(url)?.title ?? seriesAt(url),
