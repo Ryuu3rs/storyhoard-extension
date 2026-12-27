@@ -8,12 +8,8 @@ const FORMER_NAMES = /\bAMR\b|\bAll Mangas Reader\b/
 
 const EXTENSION = join(__dirname, "../..")
 const REPOSITORY = join(EXTENSION, "../..")
-// These still write it into the console: another change has them in hand.
-const LEFT = [
-    "src/core/log.ts",
-    "src/features/account-sync/account-handlers.ts",
-    "src/features/account-sync/sync-data-permission.ts"
-]
+// This one still writes it into the console: another change has it in hand.
+const LEFT = ["src/core/log.ts"]
 
 function sourceFiles(dir: string): string[] {
     return readdirSync(join(EXTENSION, dir), { withFileTypes: true }).flatMap(entry => {

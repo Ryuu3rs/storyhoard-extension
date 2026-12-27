@@ -8,7 +8,9 @@
 
 import type { FurtherRead, SourceChapter, SourceContext } from "@amr/source-sdk"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
+import { withOwnVolumes } from "./own-volumes"
 import type { SiteProfile } from "./profile-schema"
+import { createSiteAdapter } from "./series-folders"
 
 export type ProbeStage = "search" | "series" | "chapters" | "pages"
 
@@ -63,7 +65,8 @@ export async function probeSource(
     // `seriesUrl` drives the series -> chapters stages directly for a profile with no `search` (a
     // drafted source): without it there is nothing to start from and the probe reports no stages.
     // `known`: a chapter that series is known to have, for a page that lists only a part (see listChapters).
-    opts?: { sampleQuery?: string; seriesUrl?: string; known?: number | undefined }
+    // `behind` as createSiteAdapter takes it.
+    opts?: { sampleQuery?: string; seriesUrl?: string; known?: number | undefined; behind?: string }
 ): Promise<ProbeReport> {
     const query = opts?.sampleQuery ?? "a"
     const stages: ProbeReport["stages"] = []
@@ -82,7 +85,7 @@ export async function probeSource(
     }
     const originCorrected = workingOrigin !== profile.origin.replace(/\/$/, "")
     const corrected: SiteProfile = originCorrected ? { ...profile, origin: workingOrigin } : profile
-    const adapter = createAdapterFromProfile(corrected)
+    const adapter = withOwnVolumes(createSiteAdapter(corrected, { behind: opts?.behind }), corrected)
 
     // 2) Search.
     let firstUrl: URL | undefined

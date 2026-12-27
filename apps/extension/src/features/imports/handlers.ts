@@ -157,7 +157,7 @@ async function adoptSource(manga: LibraryManga): Promise<boolean> {
             ...(manga.anilistId !== undefined ? { anilistId: manga.anilistId } : {})
         })
         if (result.confidence !== "high" || !result.best) return false
-        await switchSource(buildAdoptRequest(manga.id, result.best, false), { onlyIf: awaitsSource })
+        await switchSource(buildAdoptRequest(manga.id, result.best, false), { onlyIf: awaitsSource, found: true })
         return true
     } catch {
         return false
@@ -200,9 +200,10 @@ export const importHandlers: HandlerMap = {
         const raiseProgress = request.raiseProgress !== false
         const options = { mergeMatches: true, raiseProgress }
 
-        const snapshotId = request.preview ? undefined : await createBackup("pre-import")
+        const snapshotId = request.preview ? undefined : await createBackup("pre-import", true)
         const plan = await mergeImportedManga(inLibrary.map(toCandidate), {
             ...options,
+            point: snapshotId,
             dryRun: Boolean(request.preview)
         })
         const samples: Partial<Record<ImportGroup, typeof plan.rows>> = {}
@@ -245,7 +246,7 @@ export const importHandlers: HandlerMap = {
                     ...(manga.anilistId !== undefined ? { anilistId: manga.anilistId } : {})
                 })
                 if (result.confidence !== "high" || !result.best) continue
-                await switchSource(buildAdoptRequest(manga.id, result.best, false))
+                await switchSource(buildAdoptRequest(manga.id, result.best, false), { found: true })
                 resolved++
             } catch {
                 // Leave this row as a tracking entry; auto-resolve is best-effort.

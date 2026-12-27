@@ -77,6 +77,8 @@ export type ListChaptersInput = {
     limit?: number
     // The highest chapter sortKey the caller already holds. A paginated list may stop once it reaches it.
     knownLatestSortKey?: number
+    // The chapter last read, whose language an added site lists the title in.
+    lastReadUrl?: string | undefined
     // For a source whose page can hold only a part of its list and that looks further when it does.
     further?: FurtherLists
 }
@@ -88,6 +90,8 @@ export type FurtherLists = {
     isPastData?: boolean
     // Whether an address the page names for its list may be asked. Allowed unless told otherwise.
     mayAsk?: boolean
+    // Whether an address in the page's data can be the title's, on a site where other titles have the same numbers.
+    isOwn?: (address: string) => boolean
     onRead?: (read: FurtherRead) => void
 }
 

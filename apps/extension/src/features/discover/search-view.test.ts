@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { CatalogTitle } from "./catalog-search"
 import {
     hostOnDomains,
+    isResultOwned,
     libraryEntryFor,
     matchNames,
     ownSiteHosts,
@@ -26,6 +27,21 @@ const solo: CatalogTitle = {
     isAdult: false,
     readers: 0
 }
+
+describe("whether a search hit is in the library", () => {
+    const hit = { sourceId: "new", sourceMangaId: "42" }
+
+    it.each([
+        ["under the id of its site", { id: "new:manga:42", sourceId: "new", sourceMangaId: "42" }, true],
+        ["as a title moved there from another site", { id: "old:manga:7", sourceId: "new", sourceMangaId: "42" }, true],
+        ["as a title moved away from there", { id: "new:manga:42", sourceId: "old", sourceMangaId: "7" }, true],
+        ["not, for another series of the site", { id: "new:manga:43", sourceId: "new", sourceMangaId: "43" }, false],
+        ["not, for the same id on another site", { id: "old:manga:42", sourceId: "old", sourceMangaId: "42" }, false],
+        ["not, for a title with no site id", { id: "x", sourceId: "new" }, false]
+    ])("%s", (_name, title, owned) => {
+        expect(isResultOwned(hit, [title])).toBe(owned)
+    })
+})
 
 describe("search popover helpers", () => {
     it("lists type, year and status", () => {

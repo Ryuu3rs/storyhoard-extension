@@ -106,8 +106,80 @@ const CASES: [name: string, library: Kept[], file: Kept[], events: number][] = [
         2
     ],
     ["the same id with no row", [{ id: "gone", at: 5 }], [{ id: "gone", at: 5 }], 1],
-    ["another id with no row in the library", [{ id: "gone", at: 5 }], [row("b", "chapter-11", 11)], 2],
-    ["another id with no row in the file", [row("a", "chapter-11", 11)], [{ id: "gone", at: 5 }], 2]
+    // A chapter without a row was read before a change of source.
+    ["another id with no row in the library", [{ id: "gone", at: 5 }], [row("b", "chapter-11", 11)], 1],
+    ["another id with no row in the file", [row("a", "chapter-11", 11)], [{ id: "gone", at: 5 }], 1],
+    ["another id with no row in either", [{ id: "gone", at: 5 }], [{ id: "lost", at: 5 }], 1],
+    ["another time, with no row", [row("a", "chapter-11", 11)], [{ id: "gone", at: 6 }], 2],
+    ["the start of it, with no row", [row("a", "chapter-11", 11)], [{ id: "gone", at: 5, type: "started" }], 2],
+    [
+        "its own double with no row",
+        [row("a", "chapter-11", 11)],
+        [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)],
+        1
+    ],
+    [
+        "itself, when the library has its double with no row",
+        [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)],
+        [row("a", "chapter-11", 11)],
+        1
+    ],
+    [
+        "both of one moment, one of them with no row",
+        [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)],
+        [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)],
+        2
+    ],
+    ["nothing, with another with no row", [], [{ id: "gone", at: 5 }, row("a", "chapter-11", 11)], 2],
+    [
+        "another of its site with no row",
+        [row("a", "chapter-11", 11)],
+        [{ id: "reader.example:gone", at: 5 }, row("a", "chapter-11", 11)],
+        2
+    ],
+    [
+        "itself, when the library has another of its site with no row",
+        [{ id: "reader.example:gone", at: 5 }, row("a", "chapter-11", 11)],
+        [row("a", "chapter-11", 11)],
+        2
+    ],
+    [
+        "two of one moment with no row in the file, and a third",
+        [row("a", "chapter-11", 11), row("b", "chapter-12", 12)],
+        [
+            { id: "gone", at: 5 },
+            { id: "lost", at: 5 },
+            { id: "left", at: 5 }
+        ],
+        3
+    ],
+    [
+        "two of one moment with no row in the library, and a third",
+        [
+            { id: "gone", at: 5 },
+            { id: "lost", at: 5 }
+        ],
+        [row("a", "chapter-11", 11), row("b", "chapter-12", 12), row("c", "chapter-13", 13)],
+        3
+    ],
+    [
+        "the same chapter, when each side lists only the row of the other",
+        [{ id: "a", at: 5 }, row("b", "chapter-11", 11, 0)],
+        [{ id: "b", at: 5 }, row("a", "read/987", 11, 0)],
+        1
+    ],
+    [
+        "another chapter, when each side lists only the row of the other",
+        [{ id: "a", at: 5 }, row("b", "chapter-11", 11, 0)],
+        [{ id: "b", at: 5 }, row("a", "read/987", 12, 0)],
+        2
+    ],
+    [
+        "two of one moment, one with no row on each side",
+        [{ id: "gone", at: 5 }, row("b", "chapter-12", 12)],
+        [{ id: "lost", at: 5 }, row("a", "chapter-11", 11)],
+        2
+    ]
 ]
 
 describe("a reading in an imported file", () => {
@@ -146,7 +218,7 @@ describe("a reading in an imported file", () => {
         expect((await db.historyEvents.toArray()).map(event => event.chapterId)).toEqual(["a", "b"])
     })
 
-    it("is not taken for another one whose chapter has no address either", async () => {
+    it("is the one of that moment here when the file's chapter cannot be read", async () => {
         const unread = (id: string) => chaptersOf([row(id, "", undefined)]).map(chapter => ({ ...chapter, url: "" }))
         await db.manga.put(title)
         await db.chapters.bulkPut(unread("a"))
@@ -162,6 +234,6 @@ describe("a reading in an imported file", () => {
                 historyEvents: eventsOf([row("b", "", undefined)])
             }
         })
-        expect(await db.historyEvents.count()).toBe(2)
+        expect((await db.historyEvents.toArray()).map(event => event.chapterId)).toEqual(["a"])
     })
 })

@@ -1,4 +1,5 @@
 import type { AccountProfile } from "../../features/account-sync/account"
+import type { AniListSyncState } from "../../features/data-sync/data-safety"
 import {
     INVALID_REQUEST,
     readableError,
@@ -6,6 +7,7 @@ import {
     safeParseRuntimeRequest,
     sendRuntimeMessage
 } from "../../runtime"
+import { leftOutText } from "../../features/data-sync/left-out"
 import { requestSyncData, syncDataSupported } from "../../features/account-sync/sync-data-permission"
 
 export const MALFORMED_LINK_TOKEN = "That doesn't look like a full link token. Copy it again from weeb.ltd/account."
@@ -29,6 +31,28 @@ function syncProblem(profile: AccountProfile): string | undefined {
     return undefined
 }
 
+const FIELD_NAMES: Record<string, string> = {
+    title: "name",
+    normalizedTitle: "name",
+    notes: "note",
+    categories: "tags",
+    genres: "genres",
+    coverUrl: "cover"
+}
+
+// Names each value the account refused, so the reader knows what to shorten.
+export function notTakenText(profile: AccountProfile | undefined): string {
+    const refused = profile?.notTaken ?? []
+    if (refused.length === 0) return ""
+    const named = refused.map(({ title, field }) => {
+        const signs = [...title]
+        const short = signs.length > 60 ? `${signs.slice(0, 60).join("")}...` : title
+        return `the ${FIELD_NAMES[field] ?? "address"} of "${short}"`
+    })
+    const more = profile?.notTakenMore ? ` and ${profile.notTakenMore} more` : ""
+    return `Only on this device, because your account finds it too long or not valid: ${[...new Set(named)].join(", ")}${more}.`
+}
+
 export type SyncStatus = {
     hasToken: boolean
     gistId?: string
@@ -37,13 +61,12 @@ export type SyncStatus = {
     lastPulledAt?: number
 }
 
-export type AniListStatus = {
+export type AniListStatus = AniListSyncState & {
     hasToken: boolean
     autoSync: boolean
     syncMembership: boolean
     statusPush?: boolean
     statusPull?: boolean
-    lastSyncAt?: number
     viewerName?: string
 }
 
@@ -73,6 +96,7 @@ class AccountStore {
         this.linked || Boolean(this.syncStatus?.hasToken) || Boolean(this.anilistStatus?.hasToken)
     )
     readonly showSyncDataPrompt = $derived(Boolean(import.meta.env.FIREFOX) && this.syncInUse && !this.syncDataGranted)
+    readonly notTaken = $derived(notTakenText(this.profile))
     // The Settings sign-in nudge is shown until the user links an account or dismisses it.
     readonly showNudge = $derived(!this.linked && !this.nudgeDismissed)
 
@@ -121,8 +145,10 @@ class AccountStore {
         this.gistBusy = true
         this.gistMessage = ""
         try {
-            const res = await sendRuntimeMessage<{ manga: number; chapters: number }>({ type: "sync:pull" })
-            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.`
+            const res = await sendRuntimeMessage<{ manga: number; chapters: number; leftOut?: number }>({
+                type: "sync:pull"
+            })
+            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.${leftOutText(res.leftOut)}`
             await afterPull()
             await this.loadSync()
         } catch (cause) {

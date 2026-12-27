@@ -130,8 +130,7 @@ describe("learning from pages beside the series pages", () => {
         expect((await db.archProfiles.get(ID))?.learnedChapters).toBeUndefined()
     })
 
-    // Wanted, not built: a chapter beside the series pages is learned once learning is confirmed.
-    it.fails("after learning, a library title whose slug ends in a chapter word keeps its series page", async () => {
+    it("a chapter beside them teaches nothing, so a library title whose slug ends in a chapter word keeps its page", async () => {
         await db.manga.bulkPut([
             pulled("d1", ID, `https://${HOST}/manga/demo-title`),
             pulled("d2", ID, `https://${HOST}/manga/other-chapter-3`)
@@ -139,7 +138,7 @@ describe("learning from pages beside the series pages", () => {
         await turnOn({ manga: "^/manga/([^/]+)/?$" }, { urlTemplate: "/manga/{slug}" })
         const chapter = `https://${HOST}/manga/demo-title-chapter-5`
         await handleTabUpdated(7, { url: chapter }, { url: chapter })
-        expect(findSource(new URL(chapter))?.match(new URL(chapter))).toBe("chapter")
+        expect((await db.archProfiles.get(ID))?.learnedChapters).toBeUndefined()
         const series = new URL(`https://${HOST}/manga/other-chapter-3`)
         expect(findSource(series)?.match(series)).toBe("manga")
     })

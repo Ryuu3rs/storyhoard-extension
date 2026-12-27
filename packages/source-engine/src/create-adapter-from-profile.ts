@@ -150,6 +150,12 @@ function firstCapture(pattern: string, html: string, named?: string): string | u
     return m[1]
 }
 
+// Item patterns take either quote for the end of an address, so an apostrophe in one ("the-hero's-tale") is kept out of
+// their way under a character no address has.
+const APOSTROPHE = "\u0001"
+const hidingApostrophes = (html: string): string =>
+    html.replace(/\bhref\s*=\s*"[^"<>]*"/gi, link => link.replace(/'|&(?:#0*39|#x0*27|apos);/gi, APOSTROPHE))
+
 function* globalMatches(pattern: string, html: string): Generator<RegExpExecArray> {
     const re = new RegExp(pattern, new RegExp(pattern).flags.includes("g") ? undefined : "g")
     let m: RegExpExecArray | null
@@ -352,13 +358,13 @@ export function createAdapterFromProfile(
     // both apply the same number, origin and de-duplication rules. `seen` carries chapter numbers
     // already taken on earlier pages of the same list. A link that is a chapter more plainly than the one that took
     // its number takes that one's place, and so does one written like the chapter the site was added from.
-    // `inData`: read every quoted address instead of the links. There are no words beside those, so what a link already
-    // listed stays as it is.
+    // `inData`: read every quoted address it takes instead of the links. There are no words beside those, so what a link
+    // already listed stays as it is.
     function extractChaptersFromHtml(
         html: string,
         scope: { slug: string; parentId: string },
         seen: Map<string, SourceChapter> = new Map(),
-        inData = false
+        inData?: (address: string) => boolean
     ): SourceChapter[] {
         const list = profile.list
         if (!list) return []
@@ -370,31 +376,32 @@ export function createAdapterFromProfile(
         // ("Read first", "Latest") are skipped.
         const itemPattern = (textNumbered ? (list.itemTextPattern ?? list.itemPattern) : list.itemPattern).replaceAll(
             "{slug}",
-            () => slugPattern(slug)
+            () => slugPattern(slug).replaceAll("'", `['${APOSTROPHE}]`)
         )
         const chapters: SourceChapter[] = []
-        const items: RegExpExecArray[] = []
+        const items: { m: RegExpExecArray; chapterUrl: string }[] = []
         if (inData && (textNumbered || !itemPattern.startsWith("href="))) return []
-        for (const m of globalMatches(inData ? itemPattern.slice("href=".length) : itemPattern, html)) {
-            if (items.push(m) === MAX_ITEMS_PER_PAGE) break
+        const page = hidingApostrophes(html)
+        for (const m of globalMatches(inData ? itemPattern.slice("href=".length) : itemPattern, page)) {
+            const chapterUrl = m.groups?.chapterUrl?.replaceAll(APOSTROPHE, "'") ?? ""
+            if (items.push({ m, chapterUrl }) === MAX_ITEMS_PER_PAGE) break
         }
-        const halfOf = halvesByEnding(items.map(m => m.groups?.chapterUrl ?? ""))
+        const halfOf = halvesByEnding(items.map(({ chapterUrl }) => chapterUrl))
         // One address is one chapter: a picture or "Latest" can link to it too, and only another link name it a half.
         const halfAt = new Map<string, string>()
         const pageOf = (url: string) => url.replace(/\/$/, "")
         const linked = inData ? new Set([...seen].flatMap(([key, { url }]) => [key, pageOf(url)])) : undefined
-        const links = items.flatMap((m, i) => {
-            const chapterUrl = m.groups?.chapterUrl
+        const links = items.flatMap(({ m, chapterUrl }, i) => {
             const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
-            if (!ownUrl) return []
+            if (!ownUrl || inData?.(ownUrl) === false) return []
             const read = textNumbered
                 ? chapterNumberFromText(m.groups?.chapterText)
                 : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
             if (!read) return []
             if (!textNumbered) {
                 const start = m.index + m[0].length
-                const end = Math.min(items[i + 1]?.index ?? html.length, start + MAX_LINK_TEXT)
-                const words = inData ? "" : (LINK_TEXT.exec(html.slice(start, end))?.[1] ?? "")
+                const end = Math.min(items[i + 1]?.m.index ?? page.length, start + MAX_LINK_TEXT)
+                const words = inData ? "" : (LINK_TEXT.exec(page.slice(start, end))?.[1] ?? "")
                 const label = decodeHtmlEntities(words.replace(TAGS_AND_SPACES, " "))
                 const half = halfOf(ownUrl, Number(read)) ?? halfNamedBy?.(label, ownUrl, Number(read))
                 if (half !== undefined) halfAt.set(pageOf(ownUrl), String(half))
@@ -562,7 +569,7 @@ export function createAdapterFromProfile(
         let top = links
         const isEnough = () => top >= (known ?? 0) && (links < 0 ? isWholeList(list) : top > links || !further?.isShort)
         const takeData = (text: string, step: "data" | "address") => {
-            extractChaptersFromHtml(plainData(text), scope, found, true)
+            extractChaptersFromHtml(plainData(text), scope, found, further?.isOwn ?? (() => true))
             list = withoutStrays(readAll(), Math.max(known ?? -1, links))
             if (highestOf(list) > top) Object.assign(read, { cheaper: top, step })
             top = highestOf(list)

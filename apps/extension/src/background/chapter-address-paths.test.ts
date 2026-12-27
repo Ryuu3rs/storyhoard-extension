@@ -11,8 +11,8 @@ import { rowsOf, startWorker, type SavedDevice, type WholeWorker } from "../test
 
 const ENTRY = () => import("../../entrypoints/background")
 const forms = Object.keys(FORMS)
-// The first two have no later page: their address ends in the file or the query. The third is read wrong (see the end).
-const paged = forms.filter(form => !["file", "query", "only-a-number"].includes(form))
+// These have no later page: their address ends in the file or the query.
+const paged = forms.filter(form => !["file", "query"].includes(form))
 const third = (site: ReaderSite) => site.before[2]![0]
 const newest = (site: ReaderSite) => site.after.at(-1)!
 const everything = (site: ReaderSite) => [...site.before, ...site.after]
@@ -191,20 +191,5 @@ describe.each(Object.entries(PATHS))("chapters stored by %s", (name, { run, whol
         const moved = (site: ReaderSite, { position, lowered }: Kept) =>
             position === read(site)[1] && !lowered ? undefined : position
         expect(wrong(moved)).toEqual({})
-    })
-})
-
-// Wrong today, and not to be guessed: "/manga/lantern/86/3" can be page 3 of chapter 86 or, on a site with its genres in
-// the address, chapter 3 of the series "86". Read the wrong way round, every series of such a genre becomes one title.
-describe("known to be wrong", () => {
-    it.fails("a site whose chapters are only a number, added on a later page, keeps its series together", async () => {
-        const site = siteOf("only-a-number", "late")
-        const worker = await startWorker(ENTRY, { page: webOf([site], () => site.before) })
-        const url = site.at(third(site), { page: 3 })
-        await worker.visit(url)
-        await worker.add(url)
-        for (const [ending] of site.before) await worker.visit(site.at(ending, { page: 3 }))
-        const names = rowsOf<{ sourceMangaId: string }>(await worker.save(), "manga").map(row => row.sourceMangaId)
-        expect(names).toEqual([site.name])
     })
 })

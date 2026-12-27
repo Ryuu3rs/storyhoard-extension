@@ -58,6 +58,14 @@ function inVocabulary(raw: Item): Item {
     return out
 }
 
+// What counts of a message: a time further ahead than `latest` is none.
+function counted(raw: Item, latest: number): Item {
+    const out = inVocabulary(raw)
+    for (const time of ["lastReadAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"])
+        if (typeof out[time] === "number" && out[time] > latest) out[time] = 0
+    return out
+}
+
 function mergeProgress(stored: Row | null, item: Item): Record<string, unknown> {
     const reset = num(item["progressResetAt"]) || null
     const storedReset = num(stored?.["progressResetAt"])
@@ -126,7 +134,7 @@ function notTaken(raw: Item, stored: Row | null, columns: Record<string, unknown
         .map(([key]) => key)
 }
 
-function mergeFullRow(cur: Row | null, raw: Item): Merged {
+function mergeFullRow(cur: Row | null, raw: Item, latest: number): Merged {
     const clock = raw.clientUpdatedAt
     const storedClock = cur?.clientUpdatedAt ?? -1
     if (clock < storedClock) return { kind: "reject", reason: "stale" }
@@ -141,7 +149,7 @@ function mergeFullRow(cur: Row | null, raw: Item): Merged {
     }
     if (cur?.deleted && raw["deleted"] !== false) return { kind: "reject", reason: "deleted" }
     const stored = cur && !cur.deleted ? cur : null
-    const item = inVocabulary(raw)
+    const item = counted(raw, latest)
     const columns: Record<string, unknown> = {
         ...(cur?.deleted ? WIPED : {}),
         deleted: false,
@@ -160,12 +168,12 @@ function mergeFullRow(cur: Row | null, raw: Item): Merged {
     return { kind: "write", columns: changes, adjusted }
 }
 
-function mergePatchRow(cur: Row | null, raw: Item): Merged {
+function mergePatchRow(cur: Row | null, raw: Item, latest: number): Merged {
     if (!cur) return { kind: "unknown" }
     if (cur.deleted) return { kind: "reject", reason: "deleted" }
     const clock = raw.clientUpdatedAt
     if (clock <= cur.clientUpdatedAt) return { kind: "reject", reason: "stale" }
-    const item = inVocabulary(raw)
+    const item = counted(raw, latest)
     const columns: Record<string, unknown> = {
         ...mergeProgress(cur, item),
         ...mergeLatest(cur, item),
@@ -191,6 +199,10 @@ export class FakeAccount {
     // The account takes the next push, but the device never hears back.
     loseNextAnswer = false
     answers: PushResult[] = []
+    // The longest value of a field it takes; a row with a longer one is refused whole.
+    limits: Record<string, number> = {}
+    // The time where the account is, whatever a device's own clock says.
+    now = () => Date.now()
 
     // Puts rows an account held before into this one.
     holds(rows: Row[]): void {
@@ -221,7 +233,7 @@ export class FakeAccount {
             items: page.map(row => this.item(row)),
             nextCursor: last !== undefined ? String(last) : cursor,
             hasMore: pending.length > page.length,
-            serverTime: Date.now()
+            serverTime: this.now()
         }
     }
 
@@ -232,9 +244,24 @@ export class FakeAccount {
             adjusted: [],
             invalid: []
         }
-        for (const raw of items) {
+        for (const sent of items) {
+            const latest = this.now() + 24 * 3_600_000
+            const raw: Item = { ...sent, clientUpdatedAt: Math.min(sent.clientUpdatedAt, latest) }
+            const over = Object.keys(this.limits).filter(field => String(raw[field] ?? "").length > this.limits[field]!)
+            if (over.length > 0) {
+                const issues = over.map(
+                    field => `${field}: Too big: expected string to have <=${this.limits[field]} characters`
+                )
+                result.invalid.push({ clientId: raw.clientId, issues: issues.slice(0, 3) })
+                continue
+            }
+            if (raw["patch"] === true && (raw["title"] === undefined) !== (raw["normalizedTitle"] === undefined)) {
+                const issues = [": send title and normalizedTitle together"]
+                result.invalid.push({ clientId: raw.clientId, issues })
+                continue
+            }
             const cur = this.rows.get(raw.clientId) ?? null
-            const merged = raw["patch"] === true ? mergePatchRow(cur, raw) : mergeFullRow(cur, raw)
+            const merged = raw["patch"] === true ? mergePatchRow(cur, raw, latest) : mergeFullRow(cur, raw, latest)
             if (merged.kind === "unknown") {
                 result.invalid.push({ clientId: raw.clientId, issues: ["patch: unknown clientId"] })
                 continue
@@ -263,7 +290,7 @@ export class FakeAccount {
                 result.adjusted.push({ clientId: raw.clientId, fields: merged.adjusted, server: this.item(row) })
             }
         }
-        return { ...result, serverTime: Date.now() }
+        return { ...result, serverTime: this.now() }
     }
 
     live(): Map<string, Row> {

@@ -10,11 +10,12 @@
 // subsequent sibling import, so import declaration order is what matters.
 import "@amr/contracts"
 import { sourceRegistry } from "@amr/sources"
-import { parseRuntimeRequest, type RuntimeRequest, type RuntimeResponse } from "../src/runtime"
+import { parseRuntimeRequest, type RuntimeResponse } from "../src/runtime"
 import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
 import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
-import { closeTab, handleTabUpdated, listenForTabUpdates } from "../src/features/on-page/tab-updated"
+import { closeTab, handleTabUpdated, listenForTabUpdates, replaceTab } from "../src/features/on-page/tab-updated"
+import { startVisits } from "../src/features/on-page/unrecorded-visits"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
 import { renewOpenPanels } from "../src/features/on-page/panel-injection"
 import { noteSiteAccess } from "../src/features/sources/site-approvals"
@@ -69,7 +70,7 @@ import {
 } from "../src/features/updates/handlers"
 import { runCommunitySync } from "../src/features/community/handlers"
 import { runAccountSync } from "../src/features/account-sync/account-handlers"
-import { runAniListSync } from "../src/features/anilist/handlers"
+import { runDueAniListSync } from "../src/features/anilist/handlers"
 import { autoPush, runAutoBackup } from "../src/features/data-sync/data-sync-settings-handlers"
 import { getSettings } from "../src/settings"
 import {
@@ -82,7 +83,7 @@ import {
     whileBusy,
     type RanVersion
 } from "../src/features/self-update"
-import { handlers } from "../src/background/dispatch"
+import { answerRequest } from "../src/background/dispatch"
 import { changeBus, forwardChangesToPages } from "../src/core/events"
 import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/sender-gate"
 import { closeLeftoverInternalTabs, hiddenTabOpen } from "../src/features/sources/tab-fetch"
@@ -121,10 +122,8 @@ function answerMessage(message: unknown, sender: HandlerContext["sender"]): Prom
             // any handler decides whether a page or a library row belongs to a known source. The gate
             // never rejects and opens after a timeout, so a failed or stuck registration still answers.
             await userSourcesReady()
-            const handler = handlers[request.type]
-            const ctx: HandlerContext = { sender }
             const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
-            const run = () => (handler as (r: RuntimeRequest, c: HandlerContext) => Promise<unknown>)(request, ctx)
+            const run = () => answerRequest(request, { sender })
             // "Update now" waits for every other request, so it must not wait for itself.
             const data = await (request.type === "extension-update:install" ? run() : whileBusy(run))
             if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
@@ -398,15 +397,18 @@ export default defineBackground(() => {
             // Every alarm dispatch is a fire-and-forget async call in the service worker: a
             // rejection (e.g. a transient IndexedDB/storage read failing before the routine's own
             // try) would otherwise surface as an unhandled promise rejection. Wrap each uniformly
-            // so one flaky read is logged, not thrown into the SW's global handler.
+            // so one flaky read is logged, not thrown into the SW's global handler. `whileBusy` hands on an argument,
+            // which the work of an alarm must not take for one of its own.
             const guard = (name: string, run: () => Promise<unknown>) =>
-                void whileBusy(run).catch(error => console.error(`[StoryHoard] Scheduled ${name} crashed`, error))
+                void whileBusy(() => run()).catch(error =>
+                    console.error(`[StoryHoard] Scheduled ${name} crashed`, error)
+                )
             if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
                 guard("update check", checkScheduledUpdates)
             if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
             if (alarm.name === accountAlarmName) guard("account sync", runAccountSync)
             if (alarm.name === syncAlarmName) guard("gist auto-push", autoPush)
-            if (alarm.name === anilistAlarmName) guard("AniList sync", runAniListSync)
+            if (alarm.name === anilistAlarmName) guard("AniList sync", runDueAniListSync)
             if (alarm.name === extensionUpdateAlarmName) guard("extension-update check", checkExtensionUpdate)
             if (alarm.name === backupAlarmName) guard("auto-backup", runAutoBackup)
             if (alarm.name === analyticsAlarmName) guard("usage analytics", runAnalyticsAlarm)
@@ -453,5 +455,14 @@ export default defineBackground(() => {
         })
     )
     void startStep("tab close listener", () => browser.tabs.onRemoved.addListener(closeTab))
+    // Not every browser swaps tabs.
+    void startStep("tab replace listener", () =>
+        browser.tabs.onReplaced?.addListener((added, removed) => {
+            void replaceTab(added, removed).catch(error => {
+                console.warn("[StoryHoard] Tab update handling failed", error)
+            })
+        })
+    )
+    void startStep("open chapter pages", startVisits)
     if (import.meta.env.PERF_HARNESS) perfMark("amr:sw-eval-end")
 })

@@ -2,24 +2,41 @@ import { looksLikeChapterUrl, looksLikeReaderPage } from "@amr/source-engine"
 import {
     addSourceFromTab,
     captureTabSignals,
+    chapterBesideSeries,
     deriveSeedListOnVisit,
-    detectedPageFor,
     findSource,
     findUpgradeableSeed,
     getSourceById,
     isAddableUrl,
     isInternalTab,
     isInternalUrl,
+    isPostOutsideSeries,
     knownSourceFor,
     learnSiteChapterAddress,
+    linksToItsSeries,
     onSourceDomain,
-    readingSourceFor
+    readingSourceFor,
+    sourceAddressFor
 } from "../sources"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
+import { trackExternalChapter } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
-import { captureChapter, clearAddAvailableBadge, nameTitleFromTab, setAddAvailableBadge } from "./capture"
+import { captureChapter, clearAddAvailableBadge, inBackground, nameTitleFromTab, setAddAvailableBadge } from "./capture"
 import { injectPanelForTab } from "./panel-injection"
-import { forgetVisit, noteVisit, tabChange, takeVisit } from "./unrecorded-visits"
+import {
+    chapterSourceOf,
+    forgetVisit,
+    isChapterPage,
+    isOnVisit,
+    moveVisit,
+    noteVisit,
+    onVisit,
+    tabChange,
+    takeVisit,
+    whileRecording,
+    type TabChange,
+    type Visit
+} from "./unrecorded-visits"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
@@ -140,7 +157,11 @@ async function offerAddIfReader(tabId: number, rawUrl: string): Promise<void> {
 async function followIfOptedIn(tabId: number, rawUrl: string): Promise<void> {
     const settings = await getSettings().catch(() => undefined)
     if (settings?.autoFollowDetected !== true) return
-    await addSourceFromTab({ url: rawUrl, tabId }).catch(() => undefined)
+    await onVisit(tabId, rawUrl, async ({ visit }) => {
+        const added = await addSourceFromTab({ url: rawUrl, tabId }).catch(() => undefined)
+        // The add leaves the chapter on screen to the popup it is asked from, and nothing asked here.
+        if (added?.ok) void captureVisit(chapterUrlWithoutPage(rawUrl), visit)
+    })
 }
 
 async function offerAfterSettle(tabId: number, rawUrl: string): Promise<void> {
@@ -165,20 +186,8 @@ async function offerAfterSettle(tabId: number, rawUrl: string): Promise<void> {
     await offerAddIfReader(tabId, rawUrl)
 }
 
-// The source that records this page as a chapter, on its own address or its www twin.
-function chapterSourceOf(rawUrl: string): ReturnType<typeof readingSourceFor> {
-    try {
-        const url = new URL(rawUrl)
-        const source = findSource(url)
-        if (!source) return readingSourceFor(new URL(chapterUrlWithoutPage(rawUrl)))
-        return source.match(url) === "chapter" ? source : undefined
-    } catch {
-        return undefined
-    }
-}
-
-function captureVisit(...visit: Parameters<typeof captureChapter>): void {
-    void captureChapter(...visit).catch(error => {
+async function captureVisit(url: string, visit: Visit): Promise<void> {
+    await whileRecording(visit, mayAdd => captureChapter(url, mayAdd)).catch(error => {
         console.warn("[StoryHoard] Automatic chapter capture failed", error)
     })
 }
@@ -188,8 +197,57 @@ function captureVisit(...visit: Parameters<typeof captureChapter>): void {
 async function showFollowedPage(tabId: number, rawUrl: string): Promise<void> {
     const mayAdd = await takeVisit(tabId, rawUrl)
     // On the chapter's own address: the wait between page turns began when nothing read the site.
-    if (mayAdd) captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd)
-    await injectPanelForTab(tabId, rawUrl)
+    if (mayAdd) void captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd.visit)
+    await showSitePanel(tabId, rawUrl)
+}
+
+async function showSitePanel(tabId: number, rawUrl: string): Promise<void> {
+    if (await injectPanelForTab(tabId, rawUrl)) return
+    void recordOnceLinked(tabId, rawUrl, [0, ...RECHECK_DELAYS_MS]).catch(() => {})
+}
+
+// A chapter whose series only its page can tell is recorded once the page shows it, which its script may do late. It is
+// still the same visit then: a title removed meanwhile is not added.
+const recordOnceLinked = (tabId: number, rawUrl: string, delays: readonly number[]): Promise<void> =>
+    onVisit(tabId, rawUrl, async ({ visit }) => {
+        const source = chapterSourceOf(rawUrl)
+        const url = new URL(sourceAddressFor(rawUrl))
+        if (!source || !(await isPostOutsideSeries(source, url))) return
+        for (const delay of delays) {
+            if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay))
+            if (!(await linksToItsSeries(source, url, tabId))) continue
+            void captureVisit(rawUrl, visit)
+            await injectPanelForTab(tabId, rawUrl)
+            return
+        }
+    })
+
+// A chapter that has the address of a series on its site is recorded once its page shows that it is one.
+async function recordBesideSeries(tabId: number, rawUrl: string, delays: readonly number[]): Promise<void> {
+    if (!looksLikeChapterUrl(rawUrl)) return
+    for (const delay of delays) {
+        if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay))
+        const chapter = await chapterBesideSeries(new URL(rawUrl), tabId)
+        if (!chapter) continue
+        const { markReadOnVisit } = await getSettings()
+        await trackExternalChapter({ ...chapter, completed: markReadOnVisit, createIfMissing: false })
+        return
+    }
+}
+
+// Turning a site on can find dozens of its chapters open, so they are read a few at a time.
+const READS_AT_ONCE = 3
+const readers = Array.from({ length: READS_AT_ONCE }, () => Promise.resolve())
+let nextReader = 0
+function captureInTurn(tabId: number, rawUrl: string): void {
+    const reader = nextReader++ % READS_AT_ONCE
+    const turn = readers[reader]!
+    const read = onVisit(tabId, rawUrl, async () => {
+        const mayAdd = await takeVisit(tabId, rawUrl, turn)
+        if (mayAdd) await captureVisit(chapterUrlWithoutPage(rawUrl), mayAdd.visit)
+    })
+    readers[reader] = read.then(() => turn)
+    inBackground(read)
 }
 
 // A site was added or turned on from one tab: its chapters already open in other tabs get no event of their own, so
@@ -208,7 +266,8 @@ export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; ur
             if (chapterSourceOf(url)?.manifest.id !== sourceId) return
             forgetTab(id)
             await clearAddAvailableBadge(id).catch(() => {})
-            await showFollowedPage(id, url).catch(() => {})
+            captureInTurn(id, url)
+            await showSitePanel(id, url).catch(() => {})
         })
     )
 }
@@ -230,12 +289,23 @@ async function learnChapterAddressOf(rawUrl: string): Promise<void> {
     }
 }
 
-export async function handleTabUpdated(
+type ChangeInfo = { url?: string | undefined; status?: string | undefined }
+type ChangedTab = { url?: string | undefined; incognito?: boolean }
+
+export async function handleTabUpdated(tabId: number, changeInfo: ChangeInfo, tab: ChangedTab): Promise<void> {
+    // A tab the browser wakes can pass an empty page on the way back to its own.
+    const isPage = changeInfo.url && changeInfo.url !== "about:blank" && !isInternalTab(tabId)
+    const change = isPage ? tabChange(tabId, changeInfo.url, tab.incognito) : undefined
+    const handle = () => followTab(tabId, changeInfo, tab, change)
+    await (change?.visit ? whileRecording(change.visit, handle) : handle())
+}
+
+async function followTab(
     tabId: number,
-    changeInfo: { url?: string | undefined; status?: string | undefined },
-    tab: { url?: string | undefined; incognito?: boolean }
+    changeInfo: ChangeInfo,
+    tab: ChangedTab,
+    change: TabChange | undefined
 ): Promise<void> {
-    const change = changeInfo.url ? tabChange(tabId, tab.incognito ? undefined : changeInfo.url) : undefined
     // Leaving a page drops its "Add available" badge. Awaited so a hint set for the new page below
     // can never be wiped by this clear landing late.
     // A reload keeps the address, so a loading event also forgets the offer; otherwise the same url
@@ -264,10 +334,11 @@ export async function handleTabUpdated(
         await learnChapterAddressOf(visited)
     }
 
-    if (changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
-        captureVisit(changeInfo.url)
-        if (tab.incognito || !detectedPageFor(changeInfo.url)) await forgetVisit(tabId, change)
-        else await noteVisit(tabId, changeInfo.url, chapterSourceOf(changeInfo.url) !== undefined, change)
+    if (change && changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {
+        const { url } = changeInfo
+        if (tab.incognito || !isChapterPage(url)) await forgetVisit(tabId, change)
+        else await noteVisit(tabId, url, chapterSourceOf(url) !== undefined, change)
+        if (change.visit) void captureVisit(url, change.visit)
     }
 
     if (changeInfo.status === "complete" && tab.url && !internal && !isInternalUrl(tab.url)) {
@@ -288,6 +359,7 @@ export async function handleTabUpdated(
                 console.warn("[StoryHoard] Working out a site's chapter list failed", error)
             })
         } else {
+            void recordBesideSeries(tabId, tab.url, [0, ...RECHECK_DELAYS_MS]).catch(() => {})
             await offerAddIfReader(tabId, tab.url)
         }
         return
@@ -298,6 +370,9 @@ export async function handleTabUpdated(
         // new chapter has rendered, as a full load's "complete" event does above.
         if (isChapterOfKnownSource(changeInfo.url)) {
             void nameTitleFromTab(tabId, changeInfo.url, SPA_SETTLE_MS).catch(() => {})
+            void recordOnceLinked(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
+        } else {
+            void recordBesideSeries(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
         }
         await offerAfterSettle(tabId, changeInfo.url)
     }
@@ -330,9 +405,21 @@ export function forgetTab(tabId: number): void {
     offering.delete(tabId)
 }
 
-export function closeTab(tabId: number): void {
+export function closeTab(tabId: number, { isWindowClosing }: { isWindowClosing?: boolean } = {}): void {
     forgetTab(tabId)
-    void forgetVisit(tabId)
+    void forgetVisit(tabId, undefined, isWindowClosing)
+}
+
+// The browser swapped a tab for another one. Its page can be another one than the tab before it showed, and there is no
+// address change to say so. On the same page, as when the browser puts a tab to sleep, nobody opened a chapter. In a
+// private window nothing is known of the page before.
+export async function replaceTab(addedTabId: number, removedTabId: number): Promise<void> {
+    forgetTab(removedTabId)
+    await moveVisit(removedTabId, addedTabId)
+    const tab = await browser.tabs.get(addedTabId).catch(() => undefined)
+    if (!tab?.url) return
+    const isSamePage = tab.incognito || (await isOnVisit(addedTabId, tab.url))
+    await handleTabUpdated(addedTabId, { url: isSamePage ? undefined : tab.url, status: tab.status }, tab)
 }
 
 // A grant or setting changed what an already loaded page is offered (the popup's one-click setup), so the

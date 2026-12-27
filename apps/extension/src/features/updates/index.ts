@@ -2,7 +2,8 @@ export {
     ID_SIZED_CHAPTER_MIN,
     ensureChapterListRefreshed,
     mineAndCacheEpisodesFromHtml,
-    scheduleChapterListRefresh
+    scheduleChapterListRefresh,
+    tellOf
 } from "./chapter-cache"
 export { backfillMangaGenres } from "./handlers"
 export { notifyNewChapters } from "./notifications"

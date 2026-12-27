@@ -5,7 +5,7 @@ import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { applyUpdateCheckResult, useListedLatest } from "../../core/repositories/library"
-import { isTakenBack, recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
+import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
@@ -14,6 +14,7 @@ import {
 import { restoreSourceLink } from "../../core/repositories/shadows"
 import {
     chaptersForLanguage,
+    chaptersOfOwnSite,
     checkSourcePermission,
     detectedTitleLinks,
     followMovedSeries,
@@ -43,7 +44,7 @@ import {
     type ProfileRunObservation
 } from "../sources"
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
-import { abortAniListSync } from "../anilist"
+import { abortAniListSync, answerStatus } from "../anilist"
 import { resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
@@ -198,55 +199,6 @@ export async function clearStaleUpdateProgress(): Promise<void> {
     }
 }
 
-// A site that briefly lists one chapter short (10, then 9, then 10 again) re-points the title at the
-// lower chapter, which is how a merge-inflated number heals, so the stored latest really does drop.
-// Without a memory of the higher number, chapter 10 then reads as new a second time and is announced
-// again. The number the title stood at before such a drop is kept here per title, and a chapter at or
-// below it is not counted as new. It lapses after a week, so a drop that was a real correction does
-// not hide genuinely new chapters for long.
-const CHAPTER_HIGH_WATER_KEY = "chapterHighWater"
-const CHAPTER_HIGH_WATER_TTL_MS = 7 * 24 * 60 * 60 * 1000
-
-type ChapterHighWater = { marks: Record<string, { n: number; at: number }> }
-
-async function readChapterHighWater(): Promise<ChapterHighWater> {
-    const marks: ChapterHighWater["marks"] = {}
-    try {
-        const stored = (await browser.storage.local.get(CHAPTER_HIGH_WATER_KEY))[CHAPTER_HIGH_WATER_KEY]
-        if (stored !== null && typeof stored === "object") {
-            const now = Date.now()
-            for (const [mangaId, mark] of Object.entries(stored as ChapterHighWater["marks"])) {
-                if (Number.isFinite(mark?.n) && now - mark.at < CHAPTER_HIGH_WATER_TTL_MS) marks[mangaId] = mark
-            }
-        }
-    } catch {
-        // without the marks a short list can only cause one repeated announcement
-    }
-    return { marks }
-}
-
-async function noteChapterHighWater(
-    highWater: ChapterHighWater,
-    item: LibraryManga,
-    latest: { sortKey: number } | undefined
-): Promise<void> {
-    if (!latest || !Number.isFinite(latest.sortKey)) return
-    const previous = item.latestChapterNumber
-    const mark = highWater.marks[item.id]
-    let changed = false
-    if (previous !== undefined && latest.sortKey < previous) {
-        if (!mark || mark.n < previous) {
-            highWater.marks[item.id] = { n: previous, at: Date.now() }
-            changed = true
-        }
-    } else if (mark && latest.sortKey >= mark.n) {
-        delete highWater.marks[item.id]
-        changed = true
-    }
-    if (!changed) return
-    await browser.storage.local.set({ [CHAPTER_HIGH_WATER_KEY]: highWater.marks }).catch(() => {})
-}
-
 const LAST_CHECKED_KEY = "updateLastChecked"
 const HOST_BACKOFF_KEY = "updateHostBackoff"
 const REFUSED_KEY = "updateRefused"
@@ -276,11 +228,11 @@ async function readSchedule(): Promise<Schedule> {
     return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refused: read(REFUSED_KEY) }
 }
 
-// The titles a check found a new chapter of and the reader was not told about yet, with the latest chapter and the read
-// number each had before. Kept from just before the chapter is stored, because the browser can stop the background at
-// any time.
+// The titles a check found a new chapter of and the reader was not told about yet, with the new-chapter time and the
+// read number each had before. Kept from just before the chapter is stored, because the browser can stop the background
+// at any time.
 const TO_ANNOUNCE_KEY = "updateToAnnounce"
-type FoundTitles = Record<string, { latest?: string | undefined; read?: number | undefined }>
+type FoundTitles = Record<string, { at: number; read?: number | undefined }>
 
 const titlesToAnnounce = async () =>
     ((await browser.storage.local.get(TO_ANNOUNCE_KEY))[TO_ANNOUNCE_KEY] as FoundTitles | undefined) ?? {}
@@ -293,8 +245,8 @@ async function announceFound(): Promise<void> {
     const titles = await db.manga.bulkGet(Object.keys(found))
     if (updateCheckRunning || titles.length === 0) return
     await browser.storage.local.set({ [TO_ANNOUNCE_KEY]: {} })
-    const isNews = ({ id, latestChapterId, latestChapterNumber = Infinity, lastReadChapterNumber }: LibraryManga) =>
-        latestChapterId !== found[id]!.latest &&
+    const isNews = ({ id, latestChapterAt = 0, latestChapterNumber = Infinity, lastReadChapterNumber }: LibraryManga) =>
+        latestChapterAt !== found[id]!.at &&
         (lastReadChapterNumber === found[id]!.read || latestChapterNumber > (lastReadChapterNumber ?? -1))
     await notifyNewChapters(titles.flatMap(title => (title && isNews(title) ? [title.title] : [])))
 }
@@ -376,6 +328,9 @@ const linkRows = new KeyedView<SourceLinkRecord>({
 
 const detectedLinks = new ViewSummary([titleRows], async () => detectedTitleLinks((await titleRows.read()).values()))
 
+const linkOfItsSite = (title: LibraryManga, link: SourceLinkRecord | undefined) =>
+    link?.sourceId === title.sourceId ? link : undefined
+
 // The checkable titles whose site is off, in title id order. Worked out again only when a title or a link
 // changed (reading just those again), when site access is added or removed, or when the registry's adapters
 // change.
@@ -386,7 +341,7 @@ const siteOffTitles = new ViewSummary([titleRows, linkRows], async (): Promise<S
     for (const id of [...titles.keys()].sort()) {
         const item = asChecked(titles.get(id)!, detected)
         if (!isCheckable(item)) continue
-        const link = detected.get(id) ?? links.get(id) ?? (await restoreSourceLink(id))
+        const link = detected.get(id) ?? linkOfItsSite(item, links.get(id)) ?? (await restoreSourceLink(id))
         if (link && (await siteIsOff(link.sourceId))) {
             rows.push({ mangaId: id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
         }
@@ -693,10 +648,10 @@ async function runUpdateCheck(
                 if (link) links.set(link.mangaId, link)
             }
             for (const [id, link] of detected) links.set(id, link)
-            // A title synced before its link was written gets the link back here, before it is sorted, so the
-            // request it will make counts against the budget and waits its turn on its real host.
+            // A title without the link of its own site gets it here, before it is sorted, so the request it will
+            // make counts against the budget and waits its turn on its real host.
             for (const item of wanted) {
-                if (links.has(item.id)) continue
+                if (detected.has(item.id) || linkOfItsSite(item, links.get(item.id))) continue
                 const restored = await restoreSourceLink(item.id)
                 if (restored) links.set(item.id, restored)
             }
@@ -867,7 +822,6 @@ async function runUpdateCheck(
         // A bot check on the page of a title that waits for an opened one. The site's others are not asked for either:
         // the next page that opens lists chapters or shows the bot check to the reader.
         const checkedByBots = new Map<string, SourceChallengeError>()
-        const highWater = await readChapterHighWater()
         // sourceId -> cause -> titles, covering every title that did not get a usable chapter list, so
         // the exported log answers "what failed and why" past the 20 sampled error rows.
         const causes = new Map<string, Map<string, number>>()
@@ -1126,11 +1080,13 @@ async function runUpdateCheck(
                     // inflated the "N updated" status and pushed phantom entries onto
                     // the Updates page. Chapters without a finite sortKey can't be
                     // compared, so they keep the old id-change-means-updated behavior.
-                    const mark = profileListed ? undefined : highWater.marks[item.id]
                     const listedFrom = isDetected ? storedLink : link
                     const source = sourceRegistry.get(link.sourceId)
                     // Not in a check of one site: the reader who asked for it is looking at it.
-                    const mayBeNews = !sourceIds && latest?.id !== item.latestChapterId
+                    // The id its latest had can be the new chapter's, once that one is known by its own number.
+                    const known =
+                        latest?.id === item.latestChapterId ? latest && (await db.chapters.get(latest.id)) : undefined
+                    const mayBeNews = !sourceIds && latest?.url !== known?.url
                     const told = mayBeNews ? await titlesToAnnounce() : undefined
                     const note = (titles: FoundTitles) =>
                         browser.storage.local.set({ [TO_ANNOUNCE_KEY]: titles }).catch(() => {})
@@ -1138,7 +1094,7 @@ async function runUpdateCheck(
                         await note({
                             ...told,
                             [item.id]: told[item.id] ?? {
-                                latest: item.latestChapterId,
+                                at: item.latestChapterAt ?? 0,
                                 read: item.lastReadChapterNumber
                             }
                         })
@@ -1149,8 +1105,7 @@ async function runUpdateCheck(
                         chapters,
                         latest,
                         previousLatestChapterId: item.latestChapterId,
-                        previousLatestChapterNumber:
-                            mark && mark.n > (item.latestChapterNumber ?? -1) ? mark.n : item.latestChapterNumber,
+                        previousLatestChapterNumber: item.latestChapterNumber,
                         ...(profileListed ? { profileListed, linksEndAt: linksEndAt(look, chapters) } : {}),
                         ...(link.sourceId === "mangahub"
                             ? { purgeStaleMangahub: (ids: Set<string>) => purgeStaleMangahubChapterRows(item.id, ids) }
@@ -1172,9 +1127,8 @@ async function runUpdateCheck(
                     const isBehind = stoppedShort && (!!silence || (!isWaiting && address === "gone"))
                     if (look && !seenLimit) look.site.ends.set(item.id, isBehind)
                     if (look && !seenLimit && isBehind && address !== "unasked") look.site.isAsked = true
-                    if (!profileListed) await noteChapterHighWater(highWater, item, latest)
                     // A list that is whole without that address was read well, whatever became of it.
-                    else if (silence ? !stoppedShort : !isWaiting)
+                    if (profileListed && (silence ? !stoppedShort : !isWaiting))
                         noteProfileRun(link.sourceId, stoppedShort ? "short" : "ok")
                     // As good as not checked, so it is asked for first in the next check, whoever starts that.
                     if (silence === "new") isLeftOut = isWaiting = true
@@ -1787,12 +1741,16 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
             ) {
                 const lookedUpAt = Date.now()
                 const found: MetadataFound = {}
+                let refused = false
                 try {
-                    const meta = await resolveMetadata({
-                        title: fresh.title,
-                        sourceId: fresh.sourceId,
-                        ...(fresh.sourceMangaId ? { sourceMangaId: fresh.sourceMangaId } : {})
-                    })
+                    const meta = await resolveMetadata(
+                        {
+                            title: fresh.title,
+                            sourceId: fresh.sourceId,
+                            ...(fresh.sourceMangaId ? { sourceMangaId: fresh.sourceMangaId } : {})
+                        },
+                        error => (refused ||= answerStatus(error) === 429)
+                    )
                     if (meta) {
                         // resolveMetadata is a FUZZY AniList search that always returns a
                         // best guess for any string, with no title verification. Before it
@@ -1837,7 +1795,9 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
                     // Provider unavailable - keep the stamped metadataUpdatedAt so the
                     // title retries after the window instead of every run.
                 }
-                await recordMetadataLookup(manga.id, found, lookedUpAt)
+                // Too many requests, for instance because an AniList sync runs too, says nothing about the title: the
+                // next start asks again.
+                if (!refused) await recordMetadataLookup(manga.id, found, lookedUpAt)
                 if (found.coverUrl) {
                     try {
                         await saveCoverImage(manga.id, found.coverUrl)
@@ -1864,11 +1824,8 @@ async function newChaptersFor(mangaId: string) {
     // language as "new". chaptersForLanguage keeps untagged chapters and falls back to the
     // full list when nothing matches, so single-language sources are unaffected.
     const { language } = await getSettings()
-    const stored = await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey")
-    const all = chaptersForLanguage(
-        stored.filter(row => !isTakenBack(manga, row)),
-        language
-    )
+    const rows = await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey")
+    const all = chaptersForLanguage(chaptersOfOwnSite(manga, rows), language)
     const sinceKey = manga.lastReadChapterNumber ?? -1
     // isNumberedChapter first - Infinity > sinceKey is always true, so an unguarded
     // filter reports every unnumbered chapter as "new" on every single check, forever.

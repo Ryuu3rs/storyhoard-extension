@@ -110,8 +110,10 @@ export async function lookFurther(
             isPastData: short.address !== undefined,
             mayAsk: !isSilent && !isResting,
             onRead: read => {
+                // A title whose list can be in two places can have both read. It is one title all the same.
+                const isAgain = look.read?.address === "failed"
                 look.read = read
-                if (read.address === "failed") site.failed += address?.failed ? 1 : BAD_ANSWERS / 2
+                if (read.address === "failed") site.failed += isAgain ? 0 : address?.failed ? 1 : BAD_ANSWERS / 2
                 else if (read.address && read.address !== "unasked") site.failed = 0
                 if (read.address === "more") site.isUp = true
             }

@@ -153,17 +153,12 @@ describe("app section loading", () => {
     })
 
     it("lets the Library section own its bulk, row and tool actions while App keeps the shared row actions", () => {
-        for (const type of [
-            "chapter:adjacent",
-            "chapter:track",
-            "library:hold",
-            "library:merge",
-            "library:metadata:backfill",
-            "library:status"
-        ]) {
+        for (const type of ["chapter:adjacent", "chapter:track", "library:merge", "library:metadata:backfill"]) {
             expect(app).not.toContain(`type: "${type}"`)
             expect(librarySection).toContain(`type: "${type}"`)
         }
+        expect(app).not.toContain("statusRequests(")
+        expect(librarySection).toContain("statusRequests(")
         for (const fn of ["read", "rate", "remove", "markCaughtUp", "openInBrowser", "openInReader", "changeTags"]) {
             expect(app).toMatch(new RegExp(`\\n    (async )?function ${fn}\\(`))
         }

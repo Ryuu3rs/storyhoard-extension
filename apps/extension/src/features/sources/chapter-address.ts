@@ -1,4 +1,11 @@
-import { holdsSeries, isChapterPost, isFirstPageSegment, seriesSlugKey } from "@amr/source-engine"
+import {
+    chapterOfPage,
+    holdsSeries,
+    isChapterPost,
+    isFirstPageSegment,
+    isLanguageFolder,
+    seriesSlugKey
+} from "@amr/source-engine"
 
 // A page about a chapter rather than the chapter itself.
 const NOT_THE_CHAPTER =
@@ -58,10 +65,6 @@ function readsPageAsChapter(
     return !titles.has(`${folder}/${slug}`) && !holdsNoTitle(folder) && ![...titles].some(isSeriesNumber)
 }
 
-// Every language of ISO 639-1 by its first letter, then the countries sites write instead.
-const LANGUAGE_FOLDER =
-    /^(?:a[abefkmnrsvyz]|b[aeghimnors]|c[aehorsuvy]|d[aevz]|e[elnostu]|f[afijory]|g[adlnuv]|h[aeiortuyz]|i[adegikostu]|j[av]|k[agijklmnorsuvwy]|l[abginotuv]|m[ghiklnrsty]|n[abdeglnorvy]|o[cjmrs]|p[ailst]|qu|r[mnouw]|s[acdegiklmnoqrstuvw]|t[aeghiklnorstwy]|u[gkrz]|v[eio]|w[ao]|xh|y[io]|z[ahu]|br|cn|gb|hk|jp|mx|u[as]|vn)$/i
-
 // The address of each title's series. A title without one whose name could be taken for a language ("It") gets the one
 // its name would have, so its chapters are not taken for a folder of that language.
 export function seriesAddressesOf(
@@ -69,7 +72,7 @@ export function seriesAddressesOf(
 ): (string | undefined)[] {
     return titles.map(
         ({ mangaUrl, normalizedTitle: name }) =>
-            mangaUrl ?? (LANGUAGE_FOLDER.test(name) ? `https://title.invalid/title/${name}` : undefined)
+            mangaUrl ?? (isLanguageFolder(name) ? `https://title.invalid/title/${name}` : undefined)
     )
 }
 
@@ -89,17 +92,18 @@ function isSiteDirectory(
         const [folder = "", name] = path?.split("/").slice(-2) ?? []
         return name?.toLowerCase() === slug.toLowerCase() && folder.length > 2 && holdsSeries(folder)
     }
-    return LANGUAGE_FOLDER.test(slug) && !titles.some(isTitle)
+    return isLanguageFolder(slug) && !titles.some(isTitle)
 }
 
 // The series a chapter address names, read by a chapter pattern (group 1 the series, group 2 the number), when
 // the address ends at the chapter: after its number, in its own segment, only what a drafted chapter shape reads as
 // the chapter (isChapterPost), then at most two segments of the words above, or one that marks its first page: a
 // site can write that on every chapter ("/chapter-4/page-1"), and a shape drafted from it reads no later page.
-// Undefined for an address that goes on (a second page of the chapter, its comments) or that the pattern does
-// not read. Keyed so a code or hash the site changes on its own does not make it another series. Only for telling
-// whether a page is a chapter of a known series; which title a chapter is filed under is decided by exact
-// matching elsewhere. `titleAddresses` are the series addresses of the site's titles in the library.
+// Undefined for an address that goes on (a second page of the chapter, its comments), that the pattern does not read,
+// or that is the one of a title ("/manga/lantern-chapter-5" can be a series beside "/manga/lantern"). Keyed so a code or
+// hash the site changes on its own does not make it another series. Only for telling whether a page is a chapter of a
+// known series; which title a chapter is filed under is decided by exact matching elsewhere. `titleAddresses` are the
+// series addresses of the site's titles in the library.
 export function seriesKeyOfChapterAddress(
     chapterMatch: string,
     pathname: string,
@@ -111,8 +115,13 @@ export function seriesKeyOfChapterAddress(
     const slugStart = read?.indices?.[1]?.[0]
     const [numberStart, numberEnd] = read?.indices?.[2] ?? []
     if (!slug || slugStart === undefined || numberStart === undefined) return undefined
+    if (titleAddresses.some(address => seriesPath(address) === pathname.replace(/\/+$/, ""))) return undefined
     if (isSiteDirectory(slug, pathname.slice(0, slugStart + slug.length), titleAddresses)) return undefined
     if (readsPageAsChapter(pathname, slug, slugStart, numberStart, titleAddresses)) return undefined
+    // Two numbers behind a language are a chapter and its page unless a title has the address of a volume there.
+    const paged = chapterOfPage(pathname)
+    const isVolume = (path = "") => /^\d+$/.test(path.replace(`${paged?.folder}/`, ""))
+    if (paged && paged.folder !== paged.series && !titleAddresses.map(seriesPath).some(isVolume)) return undefined
     const [rest = "", ...after] = pathname.slice(numberEnd).split("/")
     if (rest && !isChapterPost(rest)) return undefined
     const tail = after.filter(Boolean)

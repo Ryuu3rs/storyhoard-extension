@@ -1075,10 +1075,7 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
         expect(changes.of("chapters")?.titleIds).toEqual([manga.id])
     })
 
-    // WEEB-76, main's own behaviour: after a list once showed a mis-numbered chapter 1000 and took it down, the update
-    // check's stored per-title high-water keeps 1000 as the previous number for a week, so the real chapters after it
-    // are written but not counted as new.
-    it.fails("counts the chapters after the first one past a bogus chapter the list took down", async () => {
+    it("counts the chapters after the first one past a bogus chapter the list took down", async () => {
         const { checkUpdates } = await import("./handlers")
         const id = "mangadex:manga:hw"
         const at = (n: number): ChapterRecord => ({
@@ -1102,8 +1099,8 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
             }
         }
         expect(await updatedAfter([...upTo(50), at(1000)])).toEqual({ updated: 1, latest: 1000 })
-        expect((await updatedAfter(upTo(50))).latest).toBe(50)
-        expect((await updatedAfter(upTo(51))).latest).toBe(51)
+        expect(await updatedAfter(upTo(50))).toEqual({ updated: 0, latest: 50 })
+        expect(await updatedAfter(upTo(51))).toEqual({ updated: 1, latest: 51 })
         expect(await updatedAfter(upTo(52))).toEqual({ updated: 1, latest: 52 })
     })
 

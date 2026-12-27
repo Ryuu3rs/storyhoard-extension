@@ -1,5 +1,5 @@
 import { seriesNameFromSlug } from "@amr/source-engine"
-import type { SourceAdapter } from "@amr/source-sdk"
+import { CHAPTER_WORDS, pathToChapter, type SourceAdapter } from "@amr/source-sdk"
 import { DETECTED_SOURCE_PREFIX } from "./config"
 
 const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
@@ -49,7 +49,7 @@ export function chapterAddressKey(url: string): string | undefined {
         const parsed = new URL(url)
         const host = parsed.hostname.replace(/^www\./, "")
         const port = parsed.port ? `:${parsed.port}` : ""
-        const path = parsed.pathname.replace(/\/+$/, "")
+        const path = parsed.pathname.replace(/(?<!\/)\/+$/, "")
         // Sorted by name only: the order of a repeated parameter's values can be what tells chapters apart.
         const params = [...parsed.searchParams]
             .filter(([name]) => !TRACKING_PARAMS.test(name))
@@ -67,9 +67,9 @@ export function chapterAddressKey(url: string): string | undefined {
 }
 
 const VIEW_PARAM = /^(?:img|image|quality|from|_|\w*sess(?:ion)?[-_]?id)$/i
-const ID_PARAM = /(?:id|chapter|episode|ch|ep)(?:[-_]?no)?$/i
+const ID_PARAM = new RegExp(`(?:id|${CHAPTER_WORDS})(?:[-_]?no)?$`, "i")
 const PAGE_HASH = /^#[!/]*(?:page|pg|p|img|image)[-_/=]?\d*$/i
-const CHAPTER_HASH = /^#(?:[!/]+[^!/]|(?:v\d+)?(?:chapter|chap|ch|c|episode|ep)[-_/=]?\d)/i
+const CHAPTER_HASH = new RegExp(String.raw`^#(?:[!/]+[^!/]|(?:v\d+)?(?:${CHAPTER_WORDS}|c)[-_/=]?\d)`, "i")
 
 // What an address says behind its path that can tell one chapter from another: parameters and a hash route. The page
 // number, how the page is shown, what changes with every visit and an anchor do not. A parameter nobody knows counts:
@@ -84,10 +84,17 @@ export function chapterBehindPath({ searchParams, hash }: URL): string {
 }
 
 // The chapter page an address opens, however it is written or shown. Undefined when the address does not parse.
-export function chapterPage(url: string): string | undefined {
+// `atAnyPage`: the same for every page the chapter is open at ("/chapter-12", "/chapter-12/3").
+export function chapterPage(url: string, { atAnyPage = false } = {}): string | undefined {
     if (!URL.canParse(url)) return undefined
     const parsed = new URL(url)
-    return `${parsed.hostname.replace(/^www\./, "")}${parsed.pathname.replace(/(?<!\/)\/+$/, "")}${chapterBehindPath(parsed)}`
+    const path = parsed.pathname.replace(/(?<!\/)\/+$/, "")
+    return `${parsed.hostname.replace(/^www\./, "")}${atAnyPage ? pathToChapter(path) : path}${chapterBehindPath(parsed)}`
+}
+
+export function isOtherPageOfSite(url: string, other: string): boolean {
+    const [page, another] = [chapterPage(url), chapterPage(other)]
+    return page !== another && page?.split("/")[0] === another?.split("/")[0]
 }
 
 // A placeholder's address can be the whole site. It names no title, so nothing on the site belongs to it.

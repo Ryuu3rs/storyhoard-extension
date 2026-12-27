@@ -20,6 +20,7 @@ import {
 } from "../core/repositories/library"
 import {
     clampIdSizedChapterNumbers,
+    CHAPTER_TABLES,
     dropRenumberedRows,
     fixupDanglingChapterIds,
     linkMangaToUrl,
@@ -679,7 +680,7 @@ const readingCases: TitleCase[] = [
             })
         },
         write: () =>
-            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () =>
+            db.transaction("rw", CHAPTER_TABLES, async () =>
                 dropRenumberedRows(
                     await db.manga.get(TITLE).then(row => row!),
                     await db.chapters.where("mangaId").equals(TITLE).toArray(),

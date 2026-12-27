@@ -27,14 +27,15 @@ export function getSourceById(sourceId: string) {
     return sourceRegistry.get(sourceId)
 }
 
-// How a followed source names a title from one of its chapter addresses, for moving detected titles under it.
+// How a followed source names a title from one of its chapter addresses, for moving detected titles under it, or from the
+// address an earlier release gave it, which can be no page of the site ("/manga/lantern/volume-1").
 export function identifyUnder(sourceId: string): PromotedIdentity {
-    return chapterUrl => {
+    return address => {
         try {
-            const parsedChapter = new URL(chapterUrl)
-            const followed = findSource(parsedChapter)
-            return followed?.manifest.id === sourceId
-                ? (followed.parseMangaUrl?.(parsedChapter) ?? undefined)
+            const url = new URL(address)
+            const followed = findSource(url) ?? getSourceById(sourceId)
+            return followed?.manifest.id === sourceId && matchesSourceDomain(url.hostname, followed.manifest.domains)
+                ? (followed.parseMangaUrl?.(url) ?? undefined)
                 : undefined
         } catch {
             return undefined
@@ -384,7 +385,7 @@ export async function listChaptersFromSourceHtml(
     // series page's address, and nothing is fetched.
     if (source.listChaptersFromHtml) {
         const sourceManga: SourceManga = { manga, sourceId, sourceMangaId, url: mangaUrl }
-        return source.listChaptersFromHtml({ manga: sourceManga, limit: 500 }, html)
+        return source.listChaptersFromHtml({ manga: sourceManga, limit: 500, lastReadUrl: lastReadOf(manga) }, html)
     }
 
     const fallbackClient = createBoundedRequestClient({
@@ -627,6 +628,9 @@ async function languagesToList(languages?: string[]): Promise<string[] | undefin
     }
 }
 
+const lastReadOf = ({ lastReadChapterUrl, sourceUrl }: LibraryManga): string | undefined =>
+    lastReadChapterUrl ?? sourceUrl
+
 // List chapters from an arbitrary source/mirror for a manga already in the
 // library - used to switch a title to a different mirror (G8). `overrides` lets
 // the library:switch handler bound this specific fetch's timeout/retry budget
@@ -645,7 +649,7 @@ export async function listChaptersForSource(
     const sourceManga: SourceManga = { manga, sourceId, sourceMangaId, url: mangaUrl }
     const wanted = await languagesToList(languages)
     const chapters = await source.listChapters(
-        { manga: sourceManga, limit: 500, ...(wanted ? { languages: wanted } : {}) },
+        { manga: sourceManga, limit: 500, lastReadUrl: lastReadOf(manga), ...(wanted ? { languages: wanted } : {}) },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit, overrides)
     )
     diag.info("chapters", `listed ${chapters.length} chapters for ${sourceId}`, { sourceMangaId })
@@ -673,7 +677,8 @@ export async function listChaptersBySource(
     sourceId: string,
     sourceMangaId: string,
     mangaUrl: string,
-    languages?: string[]
+    languages?: string[],
+    lastReadUrl?: string
 ) {
     const source = sourceRegistry.get(sourceId)
     if (!source) throw new Error("That source is not supported")
@@ -689,7 +694,7 @@ export async function listChaptersBySource(
     const sourceManga: SourceManga = { manga: stub, sourceId, sourceMangaId, url: mangaUrl }
     const wanted = await languagesToList(languages)
     const chapters = await source.listChapters(
-        { manga: sourceManga, limit: 500, ...(wanted ? { languages: wanted } : {}) },
+        { manga: sourceManga, limit: 500, lastReadUrl, ...(wanted ? { languages: wanted } : {}) },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit)
     )
     diag.info("chapters", `listed ${chapters.length} chapters for ${sourceId}`, { sourceMangaId })
@@ -743,6 +748,7 @@ export async function listMangaChapters(
             manga: sourceManga,
             languages: link.language ? [link.language] : [language],
             limit: 500,
+            lastReadUrl: lastReadOf(manga),
             ...(typeof known === "number" && Number.isFinite(known) ? { knownLatestSortKey: known } : {}),
             ...(check?.further ? { further: check.further } : {})
         },

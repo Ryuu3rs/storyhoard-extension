@@ -123,10 +123,32 @@ export type LibraryManga = MangaRecord & {
     // The same time when it was a restore or import that put the title back: it goes on from what it held, while one
     // the user placed here starts over. Local to this device too.
     restoredAt?: number
+    // On a title an import added: the restore point made before it, when it was added, and what the reader had on it
+    // then (see readerValues). Undoing the import takes it out while that still stands. Local to this device.
+    imported?: { point: number; at: number; as: string; from?: string[] }
+    // The note a library file or restore point gave this title. While it is still the note, it may be an older one than
+    // the account's, so account sync never joins the two. Local to this device.
+    fileNote?: string
     // The name this title's own page gave it where version 0.35.3 would have cut "Read" or "Online" from it. While it is
     // still the title, a title of the same series that arrives under the cut name takes this one along (see
     // joinCutNames). Local to this device too.
     pageName?: string
+    // Where the site's list ended when the latest shown says something else (see LatestWas). Local to this device too.
+    latestWas?: LatestWas | undefined
+}
+
+// A chapter that was the title's latest here: it, and those stored from `low` up to it, are no news. Without `at` the
+// title shows a number that is no chapter of the site's list (typed, emptied, or AniList's total), and this is the
+// chapter the list ends with: it holds while the title still shows `left` (-1: none). `given` says that the account gave
+// the number. With `at` the latest went below this chapter at that time, and it holds for a week. `left` is the number
+// the reader, here or on another device, put in its place, if anyone did (see isTakenAway).
+export type LatestWas = {
+    id?: string | undefined
+    number?: number | undefined
+    low?: number | undefined
+    left?: number | undefined
+    given?: true
+    at?: number
 }
 
 export type HistoryEvent = {
@@ -205,6 +227,10 @@ export type LibraryBackup = {
         | "pre-source-change"
         | "pre-update"
         | "auto"
+    // Made before an import that marks the titles it adds, so restoring it can leave every other title alone.
+    marksAdded?: true
+    // The import marks of its titles, by id. They are no part of the envelope, which has the shape of a library file.
+    imported?: Record<string, NonNullable<LibraryManga["imported"]>>
     envelope: Awaited<ReturnType<typeof exportDatabase>>
 }
 

@@ -88,7 +88,7 @@ describe("account store", () => {
             message.type === "sync:push"
                 ? { gistId: "abc" }
                 : message.type === "sync:pull"
-                  ? { manga: 2, chapters: 9 }
+                  ? { manga: 2, chapters: 9, leftOut: 1 }
                   : { hasToken: true, autoSync: false, gistId: "abc" }
         )
         await store.pushGist()
@@ -101,7 +101,9 @@ describe("account store", () => {
             busyDuringReload = store.gistBusy
         })
         expect(busyDuringReload).toBe(true)
-        expect(store.gistMessage).toBe("Pulled 2 manga and 9 chapters.")
+        expect(store.gistMessage).toBe(
+            "Pulled 2 manga and 9 chapters. 1 value could not be read and was left out; its title was kept."
+        )
         expect(store.gistBusy).toBe(false)
 
         sendRuntimeMessage.mockRejectedValue(new Error("Bad credentials"))
@@ -244,6 +246,30 @@ describe("account store", () => {
         await store.syncNow(reload)
         expect(store.message).toContain("revoked")
         expect(store.busy).toBe(false)
+    })
+
+    it("names what the account refused, each once", async () => {
+        const store = await freshStore()
+        store.profile = linked()
+        expect(store.notTaken).toBe("")
+        const long = "x".repeat(301)
+        store.profile = linked({
+            notTaken: [
+                { title: "Harbor", field: "notes" },
+                { title: long, field: "title" },
+                { title: long, field: "normalizedTitle" }
+            ]
+        })
+        expect(store.notTaken).toBe(
+            `Only on this device, because your account finds it too long or not valid: the note of "Harbor", the name of "${"x".repeat(60)}...".`
+        )
+    })
+
+    it("cuts a refused name between characters and counts the values it does not name", async () => {
+        const store = await freshStore()
+        const title = `${"n".repeat(59)}\u{1F600} and more`
+        store.profile = linked({ notTaken: [{ title, field: "notes" }], notTakenMore: 5 })
+        expect(store.notTaken).toMatch(/: the note of "n{59}\u{1F600}\.\.\." and 5 more\.$/u)
     })
 
     it("unlinks only when confirmed", async () => {

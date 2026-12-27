@@ -95,7 +95,6 @@ describe("a first page written as its own segment", () => {
         "/manga/demo-title/12/1",
         "/manga/86/12/1",
         "/manga/demo-title/c012/1",
-        "/manga/demo-title/vol-2/1",
         "/read/demo-title/12.5/1"
     ])("%s names no series", path => {
         const shape = deriveChapterShape(path)
@@ -110,7 +109,8 @@ describe("a first page written as its own segment", () => {
         ["/manga/demo-title/12", "demo-title"],
         ["/manga/86/chapter-12/1", "86"],
         ["/manga/86/1", "86"],
-        ["/comic/111/demo-title/12", "demo-title"]
+        ["/comic/111/demo-title/12", "demo-title"],
+        ["/manga/demo-title/vol-2/1", "demo-title"]
     ])("%s still names the series %s", (path, series) => {
         const { chapterMatch } = deriveChapterShape(path)!
         expect(seriesKeyOfChapterAddress(chapterMatch, path, "learn")).toBe(series)
@@ -159,10 +159,6 @@ describe("a series whose name is only a number, in a folder that is not known to
             "/manga/demo-title/12/1",
             ["/manga/demo-title/12", "/manga/demo-title"]
         ],
-        ["it is a volume", "/manga/demo-title/volume-2/1", ["/manga/demo-title/volume-2"]],
-        ["it is a short volume", "/manga/demo-title/v2/1", ["/manga/demo-title/v2"]],
-        // Read as the series, "volume-3" would be one title for the third volume of every series on the site.
-        ["a chapter is in a volume", "/manga/demo-title/volume-3/13", ["/manga/demo-title"]],
         ["it is a date inside a title", "/manga/demo-title/2024/1", ["/manga/demo-title"]],
         ["the number is high, but inside a title", "/comic/xyz/1234/5", ["/comic/xyz", "/comic/1234"]],
         ["the number is too low to be sure", "/comic/xyz/999/5", ["/comic/999"]],
@@ -171,6 +167,15 @@ describe("a series whose name is only a number, in a folder that is not known to
     ])("names none when %s", (_why, path, series) => {
         const shape = deriveChapterShape(path)
         expect(shape ? keysOf(path, series) : [undefined, undefined]).toEqual([undefined, undefined])
+    })
+
+    // Read as the series, "volume-3" would be one title for the third volume of every series on the site.
+    it.each([
+        ["/manga/demo-title/volume-2/1", ["/manga/demo-title/volume-2"]],
+        ["/manga/demo-title/v2/1", ["/manga/demo-title/v2"]],
+        ["/manga/demo-title/volume-3/13", ["/manga/demo-title"]]
+    ])("%s names the series in front of the volume", (path, titles) => {
+        expect(keysOf(path, titles)).toEqual(["demo-title", "demo-title"])
     })
 
     it.each(["/comic/1234", "/en/comic/1234/", "/novel/1234"])(

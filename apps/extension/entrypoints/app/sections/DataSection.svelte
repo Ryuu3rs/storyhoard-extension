@@ -81,6 +81,8 @@
     let backupRestoreConfirm = $state<number | null>(null)
     let backupRestoring = $state(false)
     let backupMessage = $state("")
+    // What the last undone import left in the library.
+    let restoreStayed = ""
 
     // --- Data page: safety band, service cards, one open settings panel ---
     let dataOpen = $state<"weeb" | "anilist" | "gist" | null>(null)
@@ -134,7 +136,8 @@
     import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
-    import { dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
+    import { aniListSyncText, dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
+    import { leftOutText } from "../../../src/features/data-sync/left-out"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
     import { account, type AniListStatus, type SyncStatus } from "../../../src/ui/stores/account.svelte"
@@ -260,9 +263,19 @@
     async function restoreBackupById(id: number): Promise<boolean> {
         backupRestoring = true
         try {
-            const result = await sendRuntimeMessage<{ skipped?: unknown[] }>({ type: "data:backup:restore", id })
+            const result = await sendRuntimeMessage<{ skipped?: unknown[]; leftOut?: number; stayed?: number }>({
+                type: "data:backup:restore",
+                id
+            })
             const skipped = result?.skipped?.length ?? 0
-            backupMessage = skipped > 0 ? `Backup restored. ${skipped} skipped (invalid records).` : "Backup restored."
+            const stayed = result?.stayed ?? 0
+            restoreStayed = stayed
+                ? ` Kept ${stayed} ${stayed === 1 ? "title" : "titles"} added or changed since. The ones you already had are back as they were then.`
+                : ""
+            backupMessage =
+                `Backup restored.${skipped ? ` ${skipped} skipped (invalid records).` : ""}` +
+                leftOutText(result?.leftOut) +
+                restoreStayed
             backupRestoreConfirm = null
             await load()
             await loadBackups()
@@ -331,7 +344,8 @@
 
     let dataStatusEl = $state<HTMLElement | undefined>()
     // The band judges freshness against the clock, so the state it reads is reloaded on every visit
-    // and every minute while Data is open: background alarms sync, snapshot and fail on their own.
+    // and every minute while Data is open: background alarms sync, snapshot and fail on their own. Also when Firefox
+    // allows sending or no longer does, which is part of what the background says of AniList.
     function refreshDataState(): void {
         dataNow = Date.now()
         void loadBackups()
@@ -340,6 +354,7 @@
         void account.loadAccount()
     }
     $effect(() => {
+        void account.syncDataGranted
         untrack(refreshDataState)
         const timer = setInterval(refreshDataState, 60_000)
         return () => clearInterval(timer)
@@ -362,9 +377,9 @@
                     lastPushedAt: account.syncStatus?.lastPushedAt
                 },
                 anilist: {
+                    ...account.anilistStatus,
                     hasToken: Boolean(account.anilistStatus?.hasToken),
-                    autoSync: Boolean(account.anilistStatus?.autoSync),
-                    lastSyncAt: account.anilistStatus?.lastSyncAt
+                    autoSync: Boolean(account.anilistStatus?.autoSync)
                 },
                 syncBlocked: account.showSyncDataPrompt
             },
@@ -478,7 +493,9 @@
         anilistMessage = ""
         try {
             await sendRuntimeMessage<{ started: boolean }>({ type: "anilist:sync" })
-            anilistMessage = "Sync started - chapter progress is pushed in the background."
+            anilistMessage = "Syncing in the background. You can close this page."
+            // By then the sync has counted its titles, so the card says how far it is.
+            setTimeout(() => void account.loadAniList(), 2000)
         } catch (cause) {
             anilistMessage = readableError(cause, "Sync failed.")
         } finally {
@@ -635,7 +652,12 @@
         resolutions: Record<string, ImportResolution>,
         meta: { migrated: boolean; converted: number; skipped: number; needsAttention: string[] }
     ) {
-        const result = await sendRuntimeMessage<{ manga: number; chapters: number; skipped?: unknown[] }>({
+        const result = await sendRuntimeMessage<{
+            manga: number
+            chapters: number
+            skipped?: unknown[]
+            leftOut?: number
+        }>({
             type: "data:import",
             // envelope/resolutions can be $state proxies (importEnvelope/importResolutions) when
             // called from confirmImport() - extension messaging structurally clones the payload,
@@ -650,7 +672,8 @@
         await load()
         await loadBackups()
         const invalidSkipped = result.skipped?.length ?? 0
-        const invalidNote = invalidSkipped > 0 ? ` ${invalidSkipped} skipped (invalid records).` : ""
+        const invalidNote =
+            (invalidSkipped > 0 ? ` ${invalidSkipped} skipped (invalid records).` : "") + leftOutText(result.leftOut)
         if (meta.migrated) {
             reconcileIds = meta.needsAttention
             dataMessage =
@@ -797,7 +820,7 @@
         if (readerImportUndoId === null) return
         if (await restoreBackupById(readerImportUndoId)) {
             readerImportUndoId = null
-            readerImportMessage = "Import undone. Your library is back to how it was before."
+            readerImportMessage = `Import undone.${restoreStayed || " Your library is back to how it was before."}`
         }
     }
 
@@ -1074,9 +1097,7 @@
                         : "off"}
                 </dd>
                 <dt>Last sync</dt>
-                <dd>
-                    {account.anilistStatus.lastSyncAt ? whenText(account.anilistStatus.lastSyncAt, dataNow) : "Not yet"}
-                </dd>
+                <dd>{aniListSyncText(account.anilistStatus, dataNow)}</dd>
             </dl>
             <div class="acts">
                 <button type="button" class="btn-sm" onclick={() => void syncAniListNow()} disabled={anilistSyncing}>
@@ -1193,6 +1214,7 @@
                     ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${account.profile.itemCount ?? 0} titles on the account.`
                     : "Not synced yet."}
             </p>
+            {#if account.notTaken}<p class="muted">{account.notTaken}</p>{/if}
         {:else}
             <div class="dc-trow">
                 <div>
@@ -1373,10 +1395,9 @@
                 <div>
                     <p class="row-label">Sync now</p>
                     <p class="muted">
-                        Pushes each title's chapter progress (whole numbers). Never lowers your AniList progress.
-                        {account.anilistStatus?.lastSyncAt
-                            ? `Last synced ${new Date(account.anilistStatus.lastSyncAt).toLocaleString()}.`
-                            : ""}
+                        Pushes each title's chapter progress (whole numbers). Never lowers your AniList progress. A big
+                        library is done in parts.
+                        {account.anilistStatus ? `Last sync: ${aniListSyncText(account.anilistStatus, dataNow)}` : ""}
                     </p>
                 </div>
                 <button type="button" onclick={() => void syncAniListNow()} disabled={anilistSyncing}>

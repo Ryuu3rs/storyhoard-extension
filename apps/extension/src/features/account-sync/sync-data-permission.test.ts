@@ -88,13 +88,16 @@ describe("sync on Firefox waits for the browsingActivity data permission", () =>
     it("AniList list sync and removal send nothing", async () => {
         contains.mockResolvedValue(false)
         await runAniListSync()
-        await removeFromAniList(7)
+        await removeFromAniList(7, "site-a:manga:1")
         expect(fetchMock).not.toHaveBeenCalled()
     })
 
     it("AniList removal goes out once Firefox allows it", async () => {
         contains.mockResolvedValue(true)
-        await removeFromAniList(7)
+        await db.manga.clear()
+        const pauses = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => run()) as never)
+        await removeFromAniList(7, "site-a:manga:1")
+        pauses.mockRestore()
         expect(fetchMock).toHaveBeenCalled()
     })
 

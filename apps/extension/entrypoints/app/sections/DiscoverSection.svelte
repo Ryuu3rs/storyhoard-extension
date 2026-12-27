@@ -14,6 +14,7 @@
     import {
         hostOnDomains,
         indexLibrary,
+        isResultOwned,
         matchNames,
         ownSiteHosts,
         ownedEntry,
@@ -855,17 +856,14 @@
         return () => clearTimeout(t)
     })
 
-    function resultInLibrary(result: SearchResult): boolean {
-        const id = `${result.sourceId}:manga:${result.sourceMangaId}`
-        return library.some(m => m.id === id)
-    }
+    const resultInLibrary = (result: SearchResult): boolean => isResultOwned(result, library)
 
     // Primary click on a search result adds the series in an unread state instead of
     // leaving the app. library:add takes the result's own series-level fields and works
     // for EVERY source (unlike the old page:capture path, which needed a capturable
     // chapter URL a search result never carries, so most sources fell back to
-    // "open on site"). Dedupe is handled up front by the stable library id and again in
-    // the handler, which reports added:false for a title already present.
+    // "open on site"). Dedupe is handled up front by the row's own ids and again in the handler,
+    // which also knows the site's addresses and reports added:false for a title already present.
     // `displayTitle` is the name the user picked the title under (a Discover page), kept over the source's
     // own name, which can be a romanization nobody searches for.
     async function addResult(result: SearchResult, displayTitle?: string) {
