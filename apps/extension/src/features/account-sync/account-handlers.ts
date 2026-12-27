@@ -31,7 +31,7 @@ import {
     withEarlier,
     type SyncShadow
 } from "../../core/repositories/shadows"
-import { isDefaultStatus } from "../../core/repositories/title-fields"
+import { isDefaultStatus, touchedMark } from "../../core/repositories/title-fields"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
@@ -64,6 +64,7 @@ import {
     noteMovedTitles,
     recordTombstone,
     recordTombstones,
+    recordUndone,
     setClockBack,
     StaleAccountSyncError,
     startAccountRun,
@@ -857,13 +858,14 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
             return false
         }
         const local = await afterJoin(item)
+        const stays = local !== undefined && (await outlivesUndo(local, item.clientUpdatedAt))
         // What a title that moved here showed last is still needed under its new id, until its removal has gone out.
         if ((await getTombstoneMoves())[item.clientId] === undefined) await forgetSyncShadow(item.clientId)
         if (!local) {
             await noteRemovedElsewhere(item, tabs, heard)
             return false
         }
-        if (local.updatedAt > item.clientUpdatedAt) return false
+        if (stays || local.updatedAt > item.clientUpdatedAt) return false
         // Put back here after the account took the removal, by a restore or import: the push adds it again, and the
         // account only looks at that when its clock is newer than the removal's.
         if (placedHereAt(local) > item.clientUpdatedAt) {
@@ -880,8 +882,10 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         // A removal still waiting to reach the server must not be undone by the row it is about to delete.
         const parked = (await getTombstones())[item.clientId]
         const removal = item.at && parked !== undefined ? await removalToSend(item.clientId, parked) : undefined
-        if (removal && !outlives(believableTimes(item.at), item, removal)) return false
-        if (!removal && parked !== undefined && parked > item.clientUpdatedAt) {
+        const stillUndone = await isStillUndone(item, values, parked)
+        if (stillUndone && !item.at) return false
+        if (removal && stillUndone !== false && !outlives(believableTimes(item.at), item, removal)) return false
+        if (!removal && stillUndone === undefined && parked !== undefined && parked > item.clientUpdatedAt) {
             return (await takeNoteOfMoved(item, values, undefined))?.changed ?? false
         }
         const detected = item.sourceId && canHaveOlderName(item) ? item.sourceId : undefined
@@ -1008,11 +1012,13 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
                 "lastReadChapterNumber" in changes ? changes.lastReadChapterNumber : mine.lastReadChapterNumber
             saved.lastReadChapterUrl = number === mine.lastReadChapterNumber ? (mine.lastReadChapterUrl ?? null) : null
         }
-        const patch = {
+        const patch: Record<string, unknown> = {
             ...toLocalPatch(changes),
             ...serverValues(local, item, known),
             ...timesWith(local, values, changes)
         }
+        // The account had this title before this device sent it, so undoing the import here does not take it from there.
+        if (!stored && local.imported) patch["imported"] = touchedMark(local.imported)
         if (takesSite) patch["sourceUrl"] = values.mangaUrl
         if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
         return patch
@@ -1096,7 +1102,12 @@ function withoutFlags(row: SyncItem): SyncValues {
 }
 
 // What a rewrite of the library answers. Only a restore says how many titles `stayed`.
-type Rewritten = { undone: readonly string[]; placed: readonly string[]; stayed?: number }
+type Rewritten = {
+    undone: readonly string[]
+    placed: readonly string[]
+    stayed?: number
+    takenOut?: readonly string[]
+}
 
 // A restore, import or backup pull rewrites rows without the account seeing it, so the copy of what the
 // account showed no longer tells local edits apart. The next sync pulls everything again and the newer
@@ -1108,7 +1119,7 @@ type Rewritten = { undone: readonly string[]; placed: readonly string[]; stayed?
 // on the network, and a throw from it means it wrote nothing, so the baseline is put back as it was.
 export function resetSyncBaseline<T extends Rewritten>(rewrite: (account: AccountSide) => Promise<T>): Promise<T> {
     return changeAccount(async () => {
-        const { shadowReady, pullCursor } = await getAccountProfile()
+        const { shadowReady, pullCursor, rules } = await getAccountProfile()
         const shadows = await readSyncShadows()
         const rowsNow = async () => new Map((await db.manga.toArray()).map(row => [row.id, toSyncItem(row)]))
         const before = await rowsNow()
@@ -1152,8 +1163,53 @@ export function resetSyncBaseline<T extends Rewritten>(rewrite: (account: Accoun
         for (const mangaId of beingReAdded) await patchSyncedManga(mangaId, { placedAt, updatedAt: placedAt })
         await forgetTombstones(rewritten.undone)
         await forgetMovedTitles(rewritten.placed)
+        const takenOut = (rewritten.takenOut ?? []).flatMap(id => known.get(id) ?? [])
+        await recordUndone(new Map(takenOut.map(shadow => [shadow.clientId, asLastShown(shadow, rules === 2)])))
         return rewritten
     })
+}
+
+// An undone import removes a title as the account last had it, so what another device did with it since comes after.
+function asLastShown(shadow: SyncShadow, isDated: boolean): { at: number; untouched: Record<string, unknown> } {
+    const { sent } = shadow
+    const shown = { ...shadow, ...sent }
+    const acts = [shadow, sent].flatMap(row =>
+        row
+            ? [...Object.values(row.at ?? {}), row.lastReadAt, row.readingStatusUpdatedAt, row.progressResetAt].map(
+                  at => at ?? 0
+              )
+            : []
+    )
+    const last = isDated ? Math.max(0, ...acts) : Math.max(clockOnAccount(shadow), sent?.clientUpdatedAt ?? 0)
+    const values = USED_FIELDS.flatMap(field => (same(shown[field], null) ? [] : [[field, shown[field]]]))
+    return { at: last + 1, untouched: Object.fromEntries(values) }
+}
+
+// Whether the account still shows such a title as it was. What a check found is nobody's change: the removal then goes
+// out as made after it.
+async function isStillUndone(
+    item: SyncItem,
+    values: SyncValues,
+    parked: number | undefined
+): Promise<boolean | undefined> {
+    const untouched = parked === undefined ? undefined : (await getRemovals())[item.clientId]?.untouched
+    if (!untouched) return undefined
+    if (!USED_FIELDS.every(field => same(values[field], untouched[field]))) return false
+    if (!item.at && parked! <= item.clientUpdatedAt) {
+        await recordUndone(new Map([[item.clientId, { at: item.clientUpdatedAt + 1, untouched }]]))
+    }
+    return true
+}
+
+// Whether the reader did something here with a title that an undone import took from the account, which had not heard of
+// it: only that removal is made right after the last change the account showed. It stays then, placed here again.
+async function outlivesUndo(local: LibraryManga, removedAt: number): Promise<boolean> {
+    const shown = liveShadow(await db.syncShadow.get(local.id))
+    if (!shown || removedAt !== clockOnAccount(shown) + 1) return false
+    const mine = toSyncItem(local)
+    if (USED_FIELDS.every(field => same(mine[field], shown[field]))) return false
+    await placeAgain(local.id, removedAt)
+    return true
 }
 
 // A removal parked here as the account hears of it. None for one that says no reason.
@@ -1186,7 +1242,7 @@ function removalParts(
     }
     const removal = removals[clientId]
     if (!removal) return {}
-    const { why, seenJoined, ...read } = removal
+    const { why, seenJoined, untouched: _untouched, ...read } = removal
     return { removed: { at, why, seenJoined }, ...read }
 }
 
@@ -1530,7 +1586,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const followRemoval = async (server: SyncItem, tabs: ReturnType<typeof tabListing>): Promise<SyncItem[]> => {
             const removed = removalOf(server)
             if (removed) return followTold(server, removed, tabs)
-            const local = await afterJoin(server)
+            const joined = await afterJoin(server)
+            const stays = joined !== undefined && (await outlivesUndo(joined, server.clientUpdatedAt))
+            const local = stays ? await db.manga.get(joined.id) : joined
             if (!local) return []
             // Only a title placed here after the removal is a real re-add: added, or moved onto this
             // id by the user. A row that a background write merely touched goes with the removal.

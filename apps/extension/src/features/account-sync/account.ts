@@ -201,6 +201,8 @@ export type RemovalReason = "reader" | "clear"
 export type ParkedRemoval = Pick<SyncItem, "lastReadChapterNumber" | "lastReadAt" | "progressResetAt"> & {
     why: RemovalReason
     seenJoined: number
+    // What the account showed of a title that an undone import had added: with anything else of the reader's it stays.
+    untouched?: Record<string, unknown>
 }
 
 async function removalsOf(mangaIds: readonly string[], why: RemovalReason): Promise<Map<string, ParkedRemoval>> {
@@ -216,6 +218,35 @@ async function removalsOf(mangaIds: readonly string[], why: RemovalReason): Prom
     )
 }
 
+// The titles that an undone import had added and nobody touched here since, with when the account last had them changed.
+export async function recordUndone(
+    titles: ReadonlyMap<string, { at: number; untouched: Record<string, unknown> }>
+): Promise<void> {
+    if (titles.size === 0 || !(await hasAccount())) return
+    const reasons = await removalsOf([...titles.keys()], "reader")
+    await withTombstoneLock(async () => {
+        const [list, moves, removals] = [await getTombstones(), await getTombstoneMoves(), await getRemovals()]
+        for (const [mangaId, { at, untouched }] of titles) {
+            list[mangaId] = at
+            delete moves[mangaId]
+            removals[mangaId] = { ...reasons.get(mangaId)!, untouched }
+        }
+        const removed = [...titles.keys()].map(mangaId => [mangaId, ""] as const)
+        await browser.storage.local.set({
+            [TOMBSTONES_KEY]: list,
+            [TOMBSTONE_MOVES_KEY]: moves,
+            [REMOVALS_KEY]: removals,
+            [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), removed)
+        })
+    })
+}
+
+// Whether this device is on an account, or was and can come back to it.
+async function hasAccount(): Promise<boolean> {
+    if ((await getAccountProfile()).token) return true
+    return Boolean((await browser.storage.local.get(LAST_ACCOUNT_KEY))[LAST_ACCOUNT_KEY])
+}
+
 // Answers a function that takes back the removals parked here for the given ids, as long as no later removal
 // replaced them, and puts back what was parked for them before.
 export async function recordTombstones(
@@ -225,12 +256,7 @@ export async function recordTombstones(
     why?: RemovalReason
 ): Promise<TakeBack> {
     const nothing: TakeBack = async () => {}
-    if (mangaIds.length === 0) return nothing
-    const profile = await getAccountProfile()
-    if (!profile.token) {
-        const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
-        if (!stored[LAST_ACCOUNT_KEY]) return nothing
-    }
+    if (mangaIds.length === 0 || !(await hasAccount())) return nothing
     type Parked = { at: number | undefined; move: string | undefined; moved: string | undefined }
     const before = new Map<string, Parked & { removal: ParkedRemoval | undefined }>()
     const reasons = why ? await removalsOf(mangaIds, why) : undefined

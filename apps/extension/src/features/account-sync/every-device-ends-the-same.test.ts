@@ -393,6 +393,11 @@ beforeEach(() => {
             losePush = false
             account.loseNextAnswer = true
         }
+        if (init?.method === "POST") {
+            const during = account.duringNextPush
+            account.duringNextPush = undefined
+            await during?.()
+        }
         const answer = accountAnswer(account, new URL(String(input)), init)
         if (account.loseNextAnswer) {
             account.loseNextAnswer = false
@@ -2188,9 +2193,6 @@ describe("one value changed on both devices", () => {
 })
 
 describe("a library file imported on A", () => {
-    // One the undo takes out here comes back from the account as long as WEEB-104 is open.
-    const withoutUntouched = (...devices: Device[]) =>
-        titlesEverywhere(...devices).map(ids => ids.filter(id => id !== "untouched"))
     const undoImport = (device: Device) => goBack(device, "pre-import")
 
     scenario("keeps a rating that was not sent yet", async random => {
@@ -2203,20 +2205,59 @@ describe("a library file imported on A", () => {
         const values = [everywhere("x", "rating", a, b), everywhere("x", "notes", a, b)]
         return { right: all(values[0]!, 5) && all(values[1]!, "from B"), ended: values }
     })
-    scenario(
-        "and undone after it synced is gone everywhere",
-        async random => {
-            const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
-            await importFile(a, await fileWith(a, title("imported")))
-            await syncTimes(1, ...shuffled([a, b], random))
-            if (random() < 0.5) await sync(a)
-            await undoImport(a)
-            await syncTimes(1, ...shuffled([a, b], random))
-            await syncTimes(2, a, b)
-            return ends(titlesEverywhere(a, b), ["t"])
-        },
-        { open: "WEEB-104", openThere: "WEEB-104" }
-    )
+    scenario("and undone after it synced is gone everywhere", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        await syncTimes(1, ...shuffled([a, b], random))
+        if (random() < 0.5) await sync(a)
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(titlesEverywhere(a, b), ["t"])
+    })
+    // Checks found a newer chapter, which changes the title on the account without the reader doing anything.
+    scenario("and undone is gone everywhere, also with a chapter that came out since", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        await syncTimes(1, a, b)
+        const steps = [() => checkFindsChapter(a, "imported", 21), () => checkFindsChapter(b, "imported", 22)]
+        for (const step of shuffled([...steps, () => sync(b), () => sync(a)], random)) await step()
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(titlesEverywhere(a, b), ["t"])
+    })
+    scenario("and undone when the account's answer to it was lost is gone everywhere", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        losePush = true
+        await sync(a).catch(() => undefined)
+        if (random() < 0.5) await sync(b)
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(titlesEverywhere(a, b), ["t"])
+    })
+    // The account takes the rating before a change of A that is later, so A sends that without hearing of the rating.
+    scenario("and rated on B just before A sent something of its own stays when it is undone", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        await syncTimes(1, a, b)
+        await rate(b, "imported", 3)
+        const [rated] = titlesOf(b).filter(({ id }) => id === "imported")
+        await checkFindsChapter(a, "imported", 21)
+        account.duringNextPush = async () => {
+            const { rating, updatedAt: clientUpdatedAt } = rated!
+            const names = { clientId: "imported", title: "imported", normalizedTitle: "imported" }
+            const at = account.rules === 2 ? { at: { rating: clientUpdatedAt } } : {}
+            account.apply([{ ...names, patch: true, rating, clientUpdatedAt, ...at }] as never)
+        }
+        await sync(a)
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(everywhere("imported", "rating", a, b), 3)
+    })
     scenario("and read or rated since, on any device, stays when it is undone", async random => {
         const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
         await importFile(a, await fileWith(a, title("read"), title("rated"), title("untouched"), title("elsewhere")))
@@ -2234,7 +2275,7 @@ describe("a library file imported on A", () => {
         await syncTimes(1, ...shuffled([a, b], random))
         await syncTimes(2, a, b)
         const ended = [
-            withoutUntouched(a, b),
+            titlesEverywhere(a, b),
             everywhere("read", "lastReadChapterNumber", a, b),
             everywhere("rated", "rating", a, b),
             everywhere("elsewhere", "rating", a, b)
@@ -2261,6 +2302,26 @@ describe("a library file imported on A", () => {
         await syncTimes(2, a, b)
         return ends(everywhere("imported", "rating", a, b), 3)
     })
+    // With one time for a whole title, the account cannot tell B that the title went because of the import.
+    scenario(
+        "and rated on B, which sends that only after A sent a new chapter and the undo, stays",
+        async random => {
+            const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+            await importFile(a, await fileWith(a, title("imported")))
+            await syncTimes(1, a, b)
+            for (const step of shuffled(
+                [() => rate(b, "imported", 3), () => checkFindsChapter(a, "imported", 21)],
+                random
+            ))
+                await step()
+            await sync(a)
+            await undoImport(a)
+            await syncTimes(1, a, b)
+            await syncTimes(2, a, b)
+            return ends(everywhere("imported", "rating", a, b), 3)
+        },
+        { open: "WEEB-104" }
+    )
     scenario("that the account already had stays when it is undone", async random => {
         const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
         await on(b, () => (tick(), db.manga.put(title("shared"))))
@@ -2270,7 +2331,7 @@ describe("a library file imported on A", () => {
         await syncTimes(1, a, b)
         await undoImport(a)
         await syncTimes(2, ...shuffled([a, b], random))
-        return ends(withoutUntouched(a, b), ["shared", "t"])
+        return ends(titlesEverywhere(a, b), ["shared", "t"])
     })
     scenario("on a new device brings no older note back", async (random, seed) => {
         const [a] = (await sharing(["A"], title("t", { notes: "one\n\ntwo" }))) as [Device]
