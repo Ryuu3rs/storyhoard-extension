@@ -306,6 +306,64 @@ describe("a site that answers 429", () => {
     })
 })
 
+// The browser is closed 45 seconds into every check, so none gets to its end.
+describe("a check that never gets to its end", () => {
+    const asked: string[] = []
+    let cutAt = 0
+    beforeEach(() => {
+        asked.length = 0
+        every(720)
+        m.list.mockImplementation(async (item: LibraryManga) => {
+            asked.push(item.id)
+            m.now += 3_000
+            return []
+        })
+    })
+    // The titles asked for until then. What is stored later never came about.
+    const session = async () => {
+        const { checkScheduledUpdates } = await import("./handlers")
+        const { set } = browser.storage.local
+        cutAt = m.now + 45_000
+        asked.length = 0
+        let seen: string[] = []
+        browser.storage.local.set = async items => {
+            if (m.now > cutAt) return
+            seen = [...asked]
+            await set(items)
+        }
+        await checkScheduledUpdates(true)
+        browser.storage.local.set = set
+        m.now = cutAt + 60 * 60_000
+        return seen
+    }
+
+    it("goes on with the next titles in the next session", async () => {
+        for (let i = 0; i < 30; i++) await seed(`t-${String(i).padStart(2, "0")}`, "s-one", "s-one.test")
+        const seen: string[] = []
+        for (let i = 0; i < 5; i++) seen.push(...(await session()))
+        expect(new Set(seen).size).toBe(30)
+    })
+
+    it("does not ask again and again for titles that an earlier check left out", async () => {
+        const ids = Array.from({ length: 12 }, (_, i) => `t-${String(i).padStart(2, "0")}`)
+        for (const id of ids) await seed(id, "s-one", "s-one.test")
+        for (let i = 0; i < 60; i++) await seed(`u-${String(i).padStart(2, "0")}`, "s-two", "s-two.test")
+        store.set("updateLastChecked", Object.fromEntries(ids.map(id => [id, m.now - 60 * 60_000])))
+        store.set("updateStatus", {
+            checked: 0,
+            updated: 0,
+            failed: 0,
+            checkedAt: m.now - 30 * 60_000,
+            notReachedIds: { "s-one": ids }
+        })
+        const seen: string[] = []
+        for (let i = 0; i < 8; i++) seen.push(...(await session()))
+        const times = ids.map(id => seen.filter(asked => asked === id).length)
+        expect(Math.min(...times)).toBeGreaterThanOrEqual(1)
+        expect(Math.max(...times)).toBeLessThanOrEqual(2)
+    })
+})
+
 it("spaces a manual check per site, and lets the other sites go on meanwhile", async () => {
     const { checkUpdates } = await import("./handlers")
     const sites = Array.from({ length: 10 }, (_, i) => `site-${i}`)

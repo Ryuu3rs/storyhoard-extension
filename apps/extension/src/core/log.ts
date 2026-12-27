@@ -21,7 +21,7 @@ function stringifyDetail(value: unknown): string {
 }
 
 function emit(level: Level, scope: string, message: string, detail?: unknown): void {
-    const line = `[AMR:${scope}] ${message}`
+    const line = `[StoryHoard:${scope}] ${message}`
     if (level === "error") console.error(line, detail ?? "")
     else if (level === "warn") console.warn(line, detail ?? "")
     else console.debug(line, detail ?? "")

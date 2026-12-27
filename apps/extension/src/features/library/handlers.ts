@@ -122,7 +122,8 @@ const isRemote = (url: string | undefined): url is string => url !== undefined &
 async function removeFromLibraryAndAccount<T>(
     ids: () => Promise<readonly string[]>,
     replacedBy: string | undefined,
-    remove: () => Promise<{ removed: readonly string[]; value: T }>
+    remove: () => Promise<{ removed: readonly string[]; value: T }>,
+    why?: "reader" | "clear"
 ): Promise<T> {
     const { removed, value } = await removeEverywhere(
         async () => {
@@ -132,7 +133,8 @@ async function removeFromLibraryAndAccount<T>(
             return leaving
         },
         replacedBy,
-        remove
+        remove,
+        why
     )
     // The removal already happened and is parked. A shadow left behind is harmless: settling the removal
     // forgets it, and a title added or read again under the id is never compared with it. A title folded into
@@ -951,7 +953,8 @@ export const libraryHandlers: HandlerMap = {
                 const row = await db.manga.get(request.mangaId)
                 await removeManga(request.mangaId)
                 return { removed: row ? [row.id] : [], value: row }
-            }
+            },
+            "reader"
         )
         void removeFromAniList(existing?.anilistId, request.mangaId, existing?.mangaUrl, existing?.normalizedTitle)
         return null
@@ -966,7 +969,8 @@ export const libraryHandlers: HandlerMap = {
         await removeFromLibraryAndAccount(
             async () => db.manga.toCollection().primaryKeys(),
             undefined,
-            async () => ({ removed: await clearLibrary(), value: null })
+            async () => ({ removed: await clearLibrary(), value: null }),
+            "clear"
         )
         return null
     },
@@ -1436,7 +1440,8 @@ export const libraryHandlers: HandlerMap = {
             },
             now
         )
-        const next: LibraryManga = { ...relinked, ...(newId !== request.mangaId ? { placedAt: now } : {}) }
+        const placed = { placedAt: now, actedAt: { ...relinked.actedAt, joined: now } }
+        const next: LibraryManga = { ...relinked, ...(newId !== request.mangaId ? placed : {}) }
         const newSourceLink: SourceLinkRecord = {
             mangaId: newId,
             sourceId: resolved.manga.sourceId,

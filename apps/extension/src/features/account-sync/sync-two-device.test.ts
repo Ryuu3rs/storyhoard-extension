@@ -128,14 +128,15 @@ function serve() {
     fetchMock.mockImplementation(async (input, init) => {
         const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
         const key = `${init?.method ?? "GET"} ${url.pathname}`
+        const client = new Headers(init?.headers).get("X-SH-Sync") ?? undefined
         if (key === "GET /api/sync/status") return json({ userId: "u1", name: "Ryu", image: null, itemCount: 0 })
-        if (key === "GET /api/sync/v2") return json(account.pull(url.searchParams.get("cursor")))
+        if (key === "GET /api/sync/v2") return json(account.pull(url.searchParams.get("cursor"), client))
         if (key === "POST /api/sync/v2") {
             const { items } = JSON.parse(init!.body as string) as { items: Item[] }
             const during = account.duringNextPush
             account.duringNextPush = undefined
             await during?.()
-            const answer = account.apply(items)
+            const answer = account.apply(items, client)
             account.answers.push(answer)
             if (account.loseNextAnswer) {
                 account.loseNextAnswer = false
@@ -3599,6 +3600,50 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
         }
     )
 
+    // A status that B takes from AniList is no change the reader made there and then, so it does not bring back a title
+    // that they removed on A before, which B had not heard of. It needs an account that dates every value.
+    const found = {
+        "is off the list": { switches: { syncMembership: true, statusPush: true, statusPull: true }, there: undefined },
+        "has another status there": { switches: { statusPush: false, statusPull: true }, there: "DROPPED" }
+    }
+    it.each(cases(Object.keys(found) as (keyof typeof found)[]))(
+        "a title removed on A stays removed when B then finds that it $timing (seed $seed)",
+        async ({ timing, seed }) => {
+            const random = rng(seed)
+            account.rules = 2
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const { switches, there } = found[timing]
+            const list = server.account("A", "reader")
+            server.account("B", "reader")
+            for (const id of [1, 5]) server.change(list, id, { progress: 9, status: "CURRENT" })
+            if (there) server.change(list, 5, { status: there })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const [a, b] = await startWith(row("stays", 1), row("removed", 5))
+            link(b, { ...switches, statusPull: there === undefined })
+            await finish(b)
+            await on(b, () => titles.setReadingStatus("removed", "paused"))
+            await converge(a, b)
+            tick()
+            if (!there) list.delete(5)
+            await on(a, () => removeHere("removed"))
+            tick()
+            link(b, { ...(kept.get(b)!.config as object), ...switches })
+            await finish(b)
+            expect(b.manga.find(({ id }) => id === "removed")).toMatchObject({ readingStatus: "dropped" })
+            for (const step of shuffle(["A", "B"], random)) await sync(step === "A" ? a : b)
+            await converge(a, b)
+
+            expect([...account.live().keys()]).toEqual(["stays"])
+            for (const device of [a, b]) {
+                expect(
+                    device.manga.map(({ id }) => id),
+                    device.name
+                ).toEqual(["stays"])
+                await settled(device)
+            }
+        }
+    )
+
     // What the reader did last holds, on whichever side they did it: a title taken off the AniList list stays off it
     // and is dropped here, a hold taken back on one device stays taken back, and a drop made on B after a pause on
     // AniList is not lost to that pause, however late A hears of either.
@@ -5726,7 +5771,8 @@ describe("a title added on a device that has not pulled it yet", () => {
         expect(everywhere("rating", "t", a, b)).toEqual([2, 2, 2])
     })
 
-    it("nothing the first account showed counts on another account", async () => {
+    it.each([1, 2] as const)("nothing the first account showed counts on another account (rules %i)", async rules => {
+        account.rules = rules
         const a = newDevice("A")
         a.manga = [title("t", { notes: "first" })]
         await sync(a)
@@ -5734,6 +5780,7 @@ describe("a title added on a device that has not pulled it yet", () => {
         await on(a, () => setMangaNote("t", undefined))
         await unlink(a)
         account = new FakeAccount()
+        account.rules = rules
         account.apply([toSyncItem(title("t", { notes: "second", updatedAt: Date.now() - 60_000 })) as unknown as Item])
         const online = fetchMock.getMockImplementation()!
         fetchMock.mockImplementation(async (input, init) =>

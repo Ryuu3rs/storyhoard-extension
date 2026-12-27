@@ -1,6 +1,7 @@
 import type { ReadingProgress } from "@amr/contracts"
 import { trackTitles, trackKeys, type HistoryEvent, db } from "../db/database"
 import { afterCommit, type RecordChange } from "../events"
+import { actedAt } from "./act-times"
 import { recordRead } from "./titles"
 import { isChapterLink } from "../chapter-link"
 import { readThrough } from "../chapter-number"
@@ -65,6 +66,7 @@ async function saveProgressRows(
                 url: isChapterLink(chapter?.url) ? chapter?.url : undefined,
                 at: progress.updatedAt
             }),
+            ...actedAt(["read"], Math.max(mangaRecord.actedAt?.read ?? 0, progress.updatedAt)),
             updatedAt: progress.updatedAt
         })
         if (!existing) {

@@ -79,8 +79,23 @@ describe("import:resolve (auto-resolve on import)", () => {
                 sourceMangaId: "md-1",
                 allowTabFallback: false
             }),
-            { found: true }
+            { found: true, onlyIf: expect.any(Function) }
         )
+    })
+
+    it("leaves a title on the site the reader picked while the search ran", async () => {
+        const awaiting = row({ id: "a", title: "First" })
+        await db.manga.put(awaiting)
+        resolveSource.mockResolvedValue({ matched: true, confidence: "high", best, candidates: [best] })
+
+        await importHandlers["import:resolve"]!({ type: "import:resolve" }, ctx)
+
+        const [, { onlyIf }] = switchHandler.mock.lastCall as unknown as [
+            unknown,
+            { onlyIf: (m: LibraryManga) => boolean }
+        ]
+        expect(onlyIf(awaiting)).toBe(true)
+        expect(onlyIf({ ...awaiting, sourceId: "picked", manualTracking: false })).toBe(false)
     })
 
     it("passes the anilistId to the resolver when the row carries one", async () => {

@@ -6,14 +6,17 @@ import { quiet, type SavedDevice } from "../test-support/whole-worker"
 
 // After a browser start StoryHoard asks AniList for the genres and status of every title that needs them, and a minute
 // later an AniList sync may ask too. Then AniList can have too many requests and refuse one. That is no answer about
-// the title, which a week without another try is for.
+// the title, which a week without another try is for. It is left alone for as long as it asks, and what was not asked
+// waits for a later start.
 
 const load = () => import("../../entrypoints/background")
-const DAY = 24 * 60 * 60_000
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
 const sites = Array.from({ length: 5 }, (_, n) => siteOf("plain", `lookup-${n}`, "lookup.example"))
 const web = { page: webOf(sites, () => sites[0]!.before) }
 
-// Answers the search for each title with "not known", but for the first `refused` after the second.
+// Answers the search for each title with "not known", but for the first `refused` after the second: then it wants to be
+// left alone for half an hour.
 function anilist(refused: number): string[] {
     const others = globalThis.fetch
     const asked: string[] = []
@@ -23,14 +26,14 @@ function anilist(refused: number): string[] {
         const { variables } = JSON.parse(String(init?.body)) as { variables: { search: string } }
         const turn = asked.push(variables.search)
         return turn > 2 && turn <= 2 + refused
-            ? new Response("{}", { status: 429, headers: { "Retry-After": "60" } })
+            ? new Response("{}", { status: 429, headers: { "Retry-After": "1800" } })
             : new Response(JSON.stringify({ data: { Page: { media: [] } } }), { status: 200 })
     })
     return asked
 }
 
-async function browserStarts(device: SavedDevice, refused: number) {
-    const worker = await startFirefox(load, web, { device, at: device.at + DAY })
+async function browserStarts(device: SavedDevice, refused: number, laterMs = DAY) {
+    const worker = await startFirefox(load, web, { device, at: device.at + laterMs })
     const asked = anilist(refused)
     await worker.tell("runtime.onStartup")
     for (let looks = 0; looks < 10; looks++) await quiet()
@@ -44,7 +47,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs())
 
 describe("a title AniList refused to look up", { timeout: 60_000 }, () => {
-    it("is asked for again after the next browser start, and only that one", async () => {
+    it("is asked for again by the first browser start after the pause AniList wants, with those that were not asked", async () => {
         const first = await startFirefox(load, web, {})
         for (const site of sites) {
             const url = site.at(site.before[0]![0])
@@ -52,14 +55,19 @@ describe("a title AniList refused to look up", { timeout: 60_000 }, () => {
             await first.add(url)
         }
 
-        const { worker, asked } = await browserStarts(await first.save(), 2)
-        expect(asked).toHaveLength(sites.length)
+        const { worker, asked } = await browserStarts(await first.save(), 9)
+        expect(asked).toHaveLength(3)
         const device = await worker.save()
         const rows = device.databases.flatMap(({ stores }) => stores.find(({ name }) => name === "manga")?.rows ?? [])
         const left = (rows as LibraryManga[]).filter(row => row.metadataUpdatedAt === undefined)
-        expect(left.map(row => row.title).sort()).toEqual(asked.slice(2, 4).sort())
+        const waiting = left.map(row => row.title).sort()
+        expect(waiting).toHaveLength(3)
+        expect(waiting).toContain(asked[2])
 
-        const next = await browserStarts(device, 0)
-        expect(next.asked.sort()).toEqual(asked.slice(2, 4).sort())
+        const early = await browserStarts(device, 0, 5 * MINUTE)
+        expect(early.asked).toEqual([])
+
+        const next = await browserStarts(await early.worker.save(), 0)
+        expect(next.asked.sort()).toEqual(waiting)
     })
 })

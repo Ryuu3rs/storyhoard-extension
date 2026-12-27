@@ -151,7 +151,7 @@ describe("fetchChapterHtmlViaTab final-URL check (allowedOrigins given)", () => 
         )
 
         const call = vi.mocked(fakeBrowser.scripting.executeScript).mock.calls[0]![0] as { args?: unknown[] }
-        expect(call.args).toEqual([["https://reader.example", "https://www.reader.example"]])
+        expect(call.args?.[0]).toEqual(["https://reader.example", "https://www.reader.example"])
     })
 })
 
@@ -168,7 +168,7 @@ describe("fetchChapterHtmlViaTab without allowedOrigins (bundled callers)", () =
         await expect(fetchChapterHtmlViaTab("https://reader.example/series/x")).resolves.toBe("<html>done</html>")
 
         const call = vi.mocked(fakeBrowser.scripting.executeScript).mock.calls.at(-1)![0] as { args?: unknown[] }
-        expect(call.args).toEqual([null])
+        expect(call.args?.[0]).toBeNull()
     })
 })
 

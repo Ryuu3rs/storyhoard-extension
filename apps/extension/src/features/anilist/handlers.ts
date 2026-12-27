@@ -44,9 +44,16 @@ import { resolveMetadata } from "../metadata"
 import { configureAniListAlarm, minutesSinceAniListSync } from "../../background/alarms"
 import { whileBusy } from "../self-update"
 import type { HandlerMap } from "../../background/handler-types"
-import { hearOtherDevices, syncDataAllowed, SyncDataPermissionError, untoldRemovals } from "../account-sync"
+import {
+    getAccountProfile,
+    hearOtherDevices,
+    syncDataAllowed,
+    SyncDataPermissionError,
+    untoldRemovals
+} from "../account-sync"
 import {
     dropRemovedFromAniList,
+    foundAt,
     markCompletedFromAniList,
     setAnilistId,
     setReadingStatus
@@ -311,6 +318,9 @@ type SyncRun = {
     lastEnd: number
     // When the account was last asked why an entry is gone.
     heardAt: number
+    // The account keeps the time of every value and goes by the last thing the reader did. A status that is only found on
+    // AniList is none, and must not bring back a title they removed on another device before.
+    isDated: boolean
 }
 
 const HEAR_MS = 20_000
@@ -510,7 +520,8 @@ async function asSeries(manga: LibraryManga, anilistId: number, config: AniListC
 
 // Takes over the status the reader set on AniList, with the time it has there: it is no change made here, and loses
 // to a later one on any side. Only a status that replaces a later one here, as AniList's always does with push off, is
-// stamped with the time the round began, so a change the reader makes here while it runs is newer and is kept.
+// stamped with the time the round began, so a change the reader makes here while it runs is newer and is kept. With
+// an account that dates every value it is stamped right after the one it replaces.
 async function pullStatus(
     manga: LibraryManga,
     entry: EntryOnAniList,
@@ -520,7 +531,8 @@ async function pullStatus(
     config: AniListConfig
 ): Promise<boolean> {
     const local = aniListStatusToLocal(status)
-    const at = config.statusPush ? since : Math.max(run.startedAt, since)
+    const replacing = run.isDated ? foundAt(manga, run.startedAt) : run.startedAt
+    const at = config.statusPush ? since : Math.max(replacing, since)
     if (!local.completed) {
         const readingStatus = local.readingStatus ?? undefined
         const held = manga.readingStatus === readingStatus
@@ -552,7 +564,7 @@ async function missingEntry(
     let dropped = true
     for (const copy of copies) {
         if (neverRead(copy) || copy.readingStatus === "dropped" || !inSync(copy, config)) continue
-        if (!(await dropRemovedFromAniList(copy.id, run.startedAt))) dropped = false
+        if (!(await dropRemovedFromAniList(copy.id, run.startedAt, run.isDated))) dropped = false
     }
     return dropped ? "off" : "later"
 }
@@ -782,7 +794,8 @@ async function syncPart(result: AniListSyncResult, goesOn: () => void): Promise<
         onList,
         listed: new Set(titles.onList ? [...(await getKnownMembership()), ...onList] : []),
         lastEnd: config.lastSyncAt ?? config.syncedFrom ?? Infinity,
-        heardAt: 0
+        heardAt: 0,
+        isDated: (await getAccountProfile()).rules === 2
     }
 
     for (;;) {

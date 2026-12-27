@@ -11,6 +11,8 @@ import {
     OPAQUE_ID_MIN,
     SourceError,
     UNNUMBERED_SORT_KEY,
+    areChapterIds,
+    chapterNamedFor,
     chapterNumberKey,
     isPlainerAddress,
     createOriginAllowlist,
@@ -394,6 +396,12 @@ export function createAdapterFromProfile(
         // Addresses that hold a number as high as an id, by the number their links name.
         const namedAt = new Map<string, string>()
         let areIds: boolean | undefined
+        // The same of the ones a chapter can have too, which are ids only when the list as a whole shows it.
+        const shortNamedAt = new Map<string, number>()
+        const listed = [...seen.values()].map(({ url, sortKey }) => ({
+            inAddress: parseChapterNumber(chapterNumberFromUrl(new URL(url), profile)),
+            chapter: sortKey
+        }))
         const linked = inData ? new Set([...seen].flatMap(([key, { url }]) => [key, pageOf(url)])) : undefined
         // No word names a chapter there, so such a number counts only on a site whose links count that far.
         const mayNumber = !inData || [...seen.values()].some(({ sortKey }) => sortKey >= ADDRESS_ID_MIN)
@@ -416,20 +424,29 @@ export function createAdapterFromProfile(
                     areIds = areIds !== false && Number(named) !== Math.trunc(Number.parseFloat(raw!))
                     if (!namedAt.has(pageOf(ownUrl))) namedAt.set(pageOf(ownUrl), named)
                 }
+                const inAddress = mayBeId ? undefined : parseChapterNumber(raw)
+                const chapter = inAddress === undefined ? undefined : chapterNamedFor(label, inAddress)
+                if (chapter !== undefined) {
+                    listed.push({ inAddress, chapter })
+                    if (!shortNamedAt.has(pageOf(ownUrl))) shortNamedAt.set(pageOf(ownUrl), chapter)
+                }
                 const half = read && (halfOf(ownUrl, Number(read)) ?? halfNamedBy?.(label, ownUrl, Number(read)))
                 if (half) halfAt.set(pageOf(ownUrl), String(half))
             }
             return [{ m, ownUrl, read, mayBeId }]
         })
+        const areShortIds = !textNumbered && areChapterIds(listed)
         for (const { m, ownUrl, mayBeId, ...link } of links) {
             const page = pageOf(ownUrl)
-            const numStr = mayBeId && areIds ? namedAt.get(page) : (halfAt.get(page) ?? link.read)
+            const numStr = areShortIds
+                ? (namedAt.get(page) ?? shortNamedAt.get(page)?.toString())
+                : mayBeId && areIds
+                  ? namedAt.get(page)
+                  : (halfAt.get(page) ?? link.read)
             if (!numStr || linked?.has(page) || linked?.has(chapterNumberKey(numStr))) continue
-            const listed = seen.get(chapterNumberKey(numStr))
-            const isOwnForm =
-                listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)
-            if (listed && (textNumbered || !(isOwnForm || isPlainerAddress(ownUrl, listed.url, listed.sortKey))))
-                continue
+            const held = seen.get(chapterNumberKey(numStr))
+            const isOwnForm = held && isInAnotherFile(itemPattern, held.url) && !isInAnotherFile(itemPattern, ownUrl)
+            if (held && (textNumbered || !(isOwnForm || isPlainerAddress(ownUrl, held.url, held.sortKey)))) continue
             const chapterTitle = scrapedTitle(m.groups?.chapterTitle, MAX_CHAPTER_TITLE_LENGTH)
             const chapter: SourceChapter = {
                 id: `${profile.id}:chapter:${slug}:${numStr}`,
@@ -441,8 +458,8 @@ export function createAdapterFromProfile(
                 sortKey: parseChapterNumber(numStr) ?? UNNUMBERED_SORT_KEY,
                 language
             }
-            if (listed) {
-                Object.assign(listed, chapter)
+            if (held) {
+                Object.assign(held, chapter)
                 continue
             }
             seen.set(chapterNumberKey(numStr), chapter)
@@ -624,9 +641,20 @@ export function createAdapterFromProfile(
     function listAddressIn(html: string, pageUrl: URL): URL | undefined {
         return namedList(html, pageUrl, raw => {
             const url = linkTarget(raw, pageUrl)
-            const isChapter = url && profile.match.chapter && readChapterAddress(profile.match.chapter, url.pathname)
-            return isChapter ? undefined : url
+            return url && isChapterOrStem(url.pathname) ? undefined : url
         })
+    }
+
+    // Whether an address is a chapter's, or becomes one once a script puts a number behind it. Many sites answer such a
+    // stem with some page, and one of a chapter names its neighbours. The folder of all chapters can be the list.
+    function isChapterOrStem(path: string): boolean {
+        const chapter = profile.match.chapter
+        if (!chapter) return false
+        const isOneChapter = /\/(?:chapter|episode)\/?$/i.test(path)
+        const joints = isOneChapter ? ["", "-", "_", "/"] : /[^/]$/.test(path) ? ["", "-", "_"] : []
+        return (
+            !!readChapterAddress(chapter, path) || joints.some(joint => readChapterAddress(chapter, `${path}${joint}1`))
+        )
     }
 
     return {

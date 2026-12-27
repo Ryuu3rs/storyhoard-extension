@@ -149,12 +149,21 @@ class AccountStore {
         this.gistBusy = true
         this.gistMessage = ""
         try {
-            const res = await sendRuntimeMessage<{ manga: number; chapters: number; leftOut?: number }>({
+            const res = await sendRuntimeMessage<{
+                manga: number
+                chapters: number
+                skipped?: unknown[]
+                leftOut?: number
+            }>({
                 type: "sync:pull"
             })
-            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.${leftOutText(res.leftOut)}`
+            const skipped = res.skipped?.length ? ` ${res.skipped.length} skipped (invalid records).` : ""
+            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.${skipped}${leftOutText(res.leftOut)}`
             await afterPull()
             await this.loadSync()
+            if (this.syncStatus?.heldBack)
+                this.gistMessage +=
+                    " Auto-sync stays on hold, because not all of the gist could be read. Push to replace it."
         } catch (cause) {
             this.gistMessage = readableError(cause, "Pull failed.")
         } finally {
