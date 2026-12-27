@@ -15,7 +15,7 @@ const ctx = { sender: {} as never }
 const ID = "s:manga:1"
 const REQUIRED = ["id", "title", "normalizedTitle", "sourceId", "sourceUrl", "addedAt", "updatedAt"]
 // Kept on this device only, so a file has no say in them.
-const LOCAL_ONLY = ["autoAddedAt", "placedAt", "restoredAt", "imported", "fileNote", "pageName"]
+const LOCAL_ONLY = ["autoAddedAt", "placedAt", "restoredAt", "actedAt", "imported", "fileNote", "pageName"]
 
 type Row = Record<string, unknown>
 type Tables = Record<string, Row[]>
