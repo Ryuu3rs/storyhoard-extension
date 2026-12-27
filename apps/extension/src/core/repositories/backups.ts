@@ -892,15 +892,20 @@ export async function importDatabase(
         // When the file was made, unless its date cannot be true.
         const { exportedAt = Infinity } = data
         const madeAt = data.fromOldApp || exportedAt > now ? undefined : exportedAt
-        // The values that are `back` count as given when the file was made.
-        const againImported = (row: LibraryManga, back: readonly ValueAct[] = []): LibraryManga => {
+        // The values that are `back` count as given when the file was made. One joined with that of the `copy` in the file
+        // is still what the reader gave last.
+        const againImported = (
+            row: LibraryManga,
+            back: readonly ValueAct[] = [],
+            copy?: LibraryManga
+        ): LibraryManga => {
             const mark = untouched?.get(row.id)
             const marked = mark ? { ...row, imported: renewedMark(mark, row, importedAt(row.id)) } : row
             const was = held.get(row.id)
             if (!was) return marked
             const takenOff = timesTakenOff(was)
             const timed = {
-                ...withTimes(marked, standingTimes(marked, [was])),
+                ...withTimes(marked, standingTimes(marked, copy ? [was, copy] : [was])),
                 ...(takenOff ? { takenOff } : {})
             }
             if (back.length === 0) return timed
@@ -961,7 +966,7 @@ export async function importDatabase(
                     unlisted.set(im.id, [...rows, ...read])
                     site = { of: ex, list: await rowsOfTitle(ex) }
                 }
-                mangaToWrite.push(againImported(keepPlacement(mergeManga(ex, copy, site), ex), back))
+                mangaToWrite.push(againImported(keepPlacement(mergeManga(ex, copy, site), ex), back, copy))
             } else {
                 if (ex && isOnOtherPage(ex, im)) movedByFile.add(im.id)
                 unlisted.set(
