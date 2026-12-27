@@ -1440,7 +1440,8 @@ export const libraryHandlers: HandlerMap = {
             },
             now
         )
-        const placed = { placedAt: now, actedAt: { ...relinked.actedAt, joined: now } }
+        const joined = Math.max(now, (relinked.actedAt?.joined ?? 0) + 1)
+        const placed = { placedAt: now, actedAt: { ...relinked.actedAt, joined } }
         const next: LibraryManga = { ...relinked, ...(newId !== request.mangaId ? placed : {}) }
         const newSourceLink: SourceLinkRecord = {
             mangaId: newId,

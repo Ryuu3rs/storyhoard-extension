@@ -9,6 +9,7 @@ import type { ActTimes } from "../../core/repositories/act-times"
 import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 import { canHaveOlderName, detectedNamesOf, isDetectedSourceId, isNamedByFolder, olderIdsOf } from "../sources"
+import { lastShownAct } from "./act-rules"
 import { same } from "./sync-merge"
 
 const TOMBSTONES_KEY = "accountTombstones"
@@ -202,6 +203,9 @@ export type RemovalReason = "reader" | "clear"
 export type ParkedRemoval = Pick<SyncItem, "lastReadChapterNumber" | "lastReadAt" | "progressResetAt"> & {
     why: RemovalReason
     seenJoined: number
+    // The last thing done with the title that this device had heard of: the removal came after it, whatever the clocks of
+    // the two devices say.
+    after?: number
     // What the account showed of a title that an undone import had added: with anything else of the reader's it stays.
     untouched?: Record<string, unknown>
 }
@@ -214,7 +218,8 @@ async function removalsOf(mangaIds: readonly string[], why: RemovalReason): Prom
             const seenJoined = Math.max(actedAt?.joined ?? 0, shown[i]?.at?.joined ?? 0)
             const read =
                 lastReadChapterNumber === undefined ? {} : { lastReadChapterNumber, lastReadAt, progressResetAt }
-            return [mangaId, JSON.parse(JSON.stringify({ why, seenJoined, ...read })) as ParkedRemoval]
+            const after = shown[i] && lastShownAct(shown[i])
+            return [mangaId, JSON.parse(JSON.stringify({ why, seenJoined, after, ...read })) as ParkedRemoval]
         })
     )
 }

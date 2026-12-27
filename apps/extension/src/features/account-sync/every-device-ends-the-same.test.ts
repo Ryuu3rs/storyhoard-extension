@@ -88,9 +88,10 @@ async function on<T>(device: Device, act: () => Promise<T>): Promise<T> {
 const tick = (ms = 1000) => vi.setSystemTime(Date.now() + ms)
 
 // An hour later than the act before, on a device whose clock is `skew` off. The account's own clock is right.
+const anHourLater = <T>(skew: number, act: () => Promise<T>) => later(HOUR, skew, act)
 let clockOff = 0
-async function anHourLater<T>(skew: number, act: () => Promise<T>): Promise<T> {
-    tick(HOUR + skew)
+async function later<T>(ms: number, skew: number, act: () => Promise<T>): Promise<T> {
+    tick(ms + skew)
     clockOff = skew
     try {
         return await act()
@@ -197,6 +198,8 @@ const tag = (device: Device, mangaId: string, ...categories: string[]) =>
     on(device, () => (tick(), send(libraryHandlers, { type: "library:categories", mangaId, categories })))
 const hold = (device: Device, mangaId: string, onHold: boolean) =>
     on(device, () => (tick(), send(libraryHandlers, { type: "library:hold", mangaId, onHold })))
+const setStatus = (device: Device, mangaId: string, status: string) =>
+    on(device, () => (tick(), send(libraryHandlers, { type: "library:status", mangaId, status })))
 const clearLibrary = (device: Device) => on(device, () => (tick(), send(libraryHandlers, { type: "library:clear" })))
 const merge = (device: Device, primaryId: string, ...loserIds: string[]) =>
     on(device, () => (tick(), send(libraryHandlers, { type: "library:merge", primaryId, loserIds })))
@@ -410,6 +413,7 @@ afterEach(() => {
     vi.useRealTimers()
 })
 
+const MANY = Array.from({ length: 16 }, (_, i) => i + 1)
 type Ending = { right: boolean; ended: unknown }
 type Orders = { open?: string; openThere?: string; orders?: readonly number[] }
 const stopped: string[] = []
@@ -447,7 +451,7 @@ function play(name: string, act: Act, rules: 1 | 2, { open, orders = [] }: Order
                 }
             }
             if (COUNTS) appendFileSync(COUNTS, `${wrong.length} of ${seeds.length} wrong: ${name}\n`)
-            expect(wrong).toEqual([])
+            expect(wrong.map(w => JSON.stringify(w))).toEqual([])
         },
         HANG_LIMIT_MS
     )
@@ -2540,6 +2544,154 @@ describe("an account that begins to date every value, or stops", () => {
         for (const size of pushes) expect(size).toBeLessThan(4_100_000)
         expect(account.live().size).toBe(251)
     })
+})
+
+// Seconds lie between the acts, and every device's clock is right or half a minute off: times the account takes although
+// they have not come yet. What a device heard of came before what the reader does there, whatever the clocks say.
+describe("devices with clocks up to half a minute apart", () => {
+    const OFF = [0, 30_000, -30_000]
+    const ADDED = "removed, then added again"
+    const pushes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").length
+
+    // `offs`: how far off the clock of the second device can be.
+    async function apart(random: () => number, offs: readonly number[], ...titles: LibraryManga[]) {
+        const devices = (await sharing(["A", "B", "C"], ...titles)) as [Device, Device, Device]
+        const some = (of: readonly number[]) => of[Math.floor(random() * of.length)]!
+        const clocks = new Map(devices.map((device, i) => [device, some(i === 1 ? offs : OFF)]))
+        const at = (device: Device, act: () => Promise<unknown>) => later(1000, clocks.get(device)!, act)
+        const syncs = async (device: Device) => {
+            losePush = random() < 0.3
+            await at(device, () => on(device, runAccountSync))
+            losePush = false
+        }
+        // Everyone hears of everything while the times are still ahead, and then nobody has anything to write.
+        const settles = async (): Promise<boolean> => {
+            for (let i = 0; i < 3; i++) for (const device of shuffled(devices, random)) await syncs(device)
+            for (const device of [...devices, ...devices]) await at(device, () => sync(device))
+            const before = [account.seq, pushes()]
+            for (const device of [...devices, ...devices]) await at(device, () => sync(device))
+            return JSON.stringify([account.seq, pushes()]) === JSON.stringify(before)
+        }
+        return { devices, clocks: [...clocks.values()], at, syncs, settles }
+    }
+
+    type Do = (device: Device) => Promise<unknown>
+    const removes: Do = device => remove(device, "x")
+    const adds: Do = device => on(device, () => (tick(), db.manga.put(title("x", { rating: 1 }))))
+    const joins: Do = device => merge(device, "x", "l")
+    const gone = (...devices: Device[]) => ends(titlesEverywhere(...devices), ["l"])
+    const field =
+        (name: string, wanted: unknown) =>
+        (...devices: Device[]) =>
+            ends(
+                everywhere("x", name, ...devices).map(value => value || null),
+                wanted
+            )
+    const heard: Record<string, [first: Do, second: Do, ending: (...devices: Device[]) => Ending]> = {
+        "rated, then removed": [device => rate(device, "x", 5), removes, gone],
+        "read, then removed": [device => readTo(device, "x", 9), removes, gone],
+        "read, then the library cleared": [
+            device => readTo(device, "x", 9),
+            clearLibrary,
+            (...devices) => ends(titlesEverywhere(...devices), [])
+        ],
+        [ADDED]: [removes, adds, field("rating", 1)],
+        "rated, then rated lower": [device => rate(device, "x", 5), device => rate(device, "x", 2), field("rating", 2)],
+        "noted, then the note cleared": [
+            device => note(device, "x", "a"),
+            device => on(device, () => (tick(), setMangaNote("x", undefined))),
+            field("notes", null)
+        ],
+        "removed and added again, then removed": [async device => (await removes(device), adds(device)), removes, gone],
+        "removed and added again, then joined into another": [
+            async device => (await removes(device), adds(device)),
+            device => merge(device, "l", "x"),
+            gone
+        ],
+        "another joined into it, then removed": [joins, removes, (...devices) => ends(titlesEverywhere(...devices), [])]
+    }
+    const secondStands = (name: string, { open, off = OFF }: { open?: string; off?: readonly number[] } = {}) => {
+        const [first, second, ending] = heard[name]!
+        const act: Act = async random => {
+            const held = [title("x"), title("l"), title("y")]
+            const { devices, clocks, at, syncs, settles } = await apart(random, off, ...held)
+            const [a, b] = devices
+            await at(a, () => first(a))
+            await at(a, () => sync(a))
+            await at(b, () => sync(b))
+            await at(b, () => second(b))
+            for (const device of shuffled(devices, random)) await syncs(device)
+            const isQuiet = await settles()
+            const { right, ended } = ending(...devices)
+            return { right: right && isQuiet, ended: { clocks, isQuiet, ended } }
+        }
+        const orders = open === undefined ? { orders: MANY } : { orders: MANY, open }
+        play(`${name} on a device that had heard of it: the second stands`, act, 2, orders)
+    }
+    for (const name of Object.keys(heard)) if (name !== ADDED) secondStands(name)
+    secondStands(ADDED, { off: [0, 30_000] })
+    // The account goes by the time the title was added alone, and here that is before its removal.
+    secondStands(ADDED, { off: [-30_000], open: "added with a clock behind the account's" })
+
+    play(
+        "a title joined into another after it was joined with a third stays when the remover knew only of the first",
+        async random => {
+            const held = [title("x"), title("l"), title("m", { lastReadChapterNumber: 9 }), title("y")]
+            const { devices, clocks, at, syncs, settles } = await apart(random, OFF, ...held)
+            const [a, b, c] = devices
+            await at(a, () => joins(a))
+            await at(a, () => sync(a))
+            for (const device of [b, c]) await at(device, () => sync(device))
+            await at(b, () => merge(b, "x", "m"))
+            await at(b, () => sync(b))
+            await at(c, () => removes(c))
+            for (const device of shuffled(devices, random)) await syncs(device)
+            const isQuiet = await settles()
+            const { right, ended } = ends(everywhere("x", "lastReadChapterNumber", ...devices), 9)
+            return { right: right && isQuiet, ended: { clocks, isQuiet, ended } }
+        },
+        2,
+        { orders: MANY }
+    )
+
+    play(
+        "whatever the three do without hearing of each other ends the same everywhere, and nobody writes on",
+        async random => {
+            const { devices, clocks, at, syncs, settles } = await apart(random, OFF, title("x"), title("l"), title("y"))
+            const some = <T>(of: readonly T[]) => of[Math.floor(random() * of.length)]!
+            const acts: Do[] = [
+                device => rate(device, "x", some([3, 4])),
+                device => note(device, "x", some(["a", "b"])),
+                device => tag(device, "x", some(["one", "two"])),
+                device => hold(device, "x", some([true, false])),
+                device => setStatus(device, "x", some(["paused", "dropped"])),
+                device => readTo(device, "x", some([5, 6])),
+                removes,
+                adds,
+                syncs,
+                syncs
+            ]
+            for (let i = 0; i < 12; i++) {
+                const [device, act] = [some(devices), some(acts)]
+                const isHere = titlesOf(device).some(({ id }) => id === "x")
+                if (act === syncs) await syncs(device)
+                else if (isHere !== (act === adds)) await at(device, () => act(device))
+            }
+            const isQuiet = await settles()
+            const ended = [
+                titlesEverywhere(...devices),
+                ...["rating", "notes", "categories", "onHold", "readingStatus", "lastReadChapterNumber"].map(name =>
+                    everywhere("x", name, ...devices)
+                )
+            ]
+            return {
+                right: isQuiet && ended.every(values => all(values, values[0])),
+                ended: { clocks, isQuiet, ended }
+            }
+        },
+        2,
+        { orders: Array.from({ length: 40 }, (_, i) => i + 1) }
+    )
 })
 
 it("no order of a scenario broke off", () => {

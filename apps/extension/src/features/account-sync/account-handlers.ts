@@ -85,7 +85,17 @@ import {
     type SentTimes,
     type SyncItem
 } from "./account"
-import { actsOn, isLaterAct, latestActs, outlives, parseRemoved, parseTimes, timesAfter, unsentActs } from "./act-rules"
+import {
+    actsOn,
+    isLaterAct,
+    latestActs,
+    outlives,
+    parseRemoved,
+    parseTimes,
+    timesAfter,
+    unheardActs,
+    unsentActs
+} from "./act-rules"
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import {
@@ -323,7 +333,8 @@ function toLocalPatch(changes: SyncValues): Record<string, unknown> {
 
 // The read-only values the server decides, and the clocks that travel with the fields. These never count
 // as local edits, so they are applied whichever row is newer. An account that dates every value counts a time that has not
-// come yet as the time it stored it: such a time is not taken, and one taken before, as `known` tells, gives way.
+// come yet as the time it stored it, and may lower it later: such a time is not taken, and one it was told of or showed before,
+// as `known` tells, gives way.
 function serverValues(local: LibraryManga | undefined, item: SyncItem, known?: SyncValues): Record<string, unknown> {
     const patch: Record<string, unknown> = {}
     if ("displayTitle" in item && (item.displayTitle ?? undefined) !== local?.displayTitle) {
@@ -336,8 +347,8 @@ function serverValues(local: LibraryManga | undefined, item: SyncItem, known?: S
     for (const stamp of ["readingStatusUpdatedAt", "progressResetAt", "latestResetAt"] as const) {
         const theirs = item[stamp]
         if (item.at && item.accountClocks?.[stamp] !== undefined) continue
-        const wasGuessed = item.at && known?.accountClocks?.[stamp] !== undefined && known[stamp] === local?.[stamp]
-        if (typeof theirs === "number" && (wasGuessed || theirs > (local?.[stamp] ?? 0))) patch[stamp] = theirs
+        const isKnown = item.at && typeof known?.[stamp] === "number" && known[stamp] === local?.[stamp]
+        if (typeof theirs === "number" && (isKnown || theirs > (local?.[stamp] ?? 0))) patch[stamp] = theirs
     }
     return patch
 }
@@ -449,10 +460,15 @@ function mergeShown(
 }
 
 // The times of the values a title here ends with after `changes`. None when the account keeps no times.
-function timesWith(local: LibraryManga, values: SyncValues, changes: SyncValues): Record<string, unknown> {
+function timesWith(
+    local: LibraryManga,
+    values: SyncValues,
+    changes: SyncValues,
+    known?: KnownAccount
+): Record<string, unknown> {
     if (!values.at) return {}
     const mine = { ...toSyncItem(local), at: actsOn(local, true) }
-    return timesAfter(mine, { ...values, at: believableTimes(values.at) }, { ...mine, ...changes })
+    return timesAfter(mine, { ...values, at: believableTimes(values.at) }, { ...mine, ...changes }, known)
 }
 
 // Whether a title has another series here than the one it moved to on another device. The last chapter read comes from
@@ -566,7 +582,9 @@ async function actsHere(local: LibraryManga): Promise<{ acts: SentTimes; shown: 
 // one here: the account has yet to say which of the two stands.
 async function staysAfter(local: LibraryManga, removed: Removed): Promise<boolean | "waits"> {
     const { acts, shown } = await actsHere(local)
-    if (outlives(acts, toSyncItem(local), removed)) return true
+    if (outlives(...unheardActs(acts, toSyncItem(local), shown), removed)) return true
+    // The account may have lowered the time of a title joined in, and the remover not have known of that one.
+    if (removed.why === "reader" && (acts.joined ?? 0) > (removed.seenJoined ?? 0)) return true
     if (removed.why !== "moved") return false
     if ((await getTombstoneMoves())[removed.to!] === local.id) return "waits"
     const mine = toSyncItem(local)
@@ -1015,7 +1033,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         const patch: Record<string, unknown> = {
             ...toLocalPatch(changes),
             ...serverValues(local, item, known),
-            ...timesWith(local, values, changes)
+            ...timesWith(local, values, changes, known)
         }
         // The account had this title before this device sent it, so undoing the import here does not take it from there.
         if (!stored && local.imported) patch["imported"] = touchedMark(local.imported)
@@ -1085,7 +1103,7 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[], sentF
             )
         )
         const patch = { ...toLocalPatch(followed as SyncValues), ...serverValues(local, server) }
-        const times = timesWith(local, values, followed as SyncValues)
+        const times = timesWith(local, values, followed as SyncValues, previous)
         if (fields.includes("at")) {
             for (const [key, time] of Object.entries(believableTimes(values.at))) {
                 if ((local.actedAt?.[key as ActKey] ?? 0) > time) times[`actedAt.${key}`] = time
@@ -1212,11 +1230,13 @@ async function outlivesUndo(local: LibraryManga, removedAt: number): Promise<boo
     return true
 }
 
+const removedAt = (at: number, { after = -1 }: ParkedRemoval): number => Math.max(at, after + 1)
+
 // A removal parked here as the account hears of it. None for one that says no reason.
 async function removalToSend(clientId: string, at: number): Promise<Removed | undefined> {
     const [moves, removals] = [await getTombstoneMoves(), await getRemovals()]
     const removal = removals[clientId] ?? removals[moves[clientId] ?? ""]
-    if (removal) return { at, why: removal.why, seenJoined: removal.seenJoined }
+    if (removal) return { at: removedAt(at, removal), why: removal.why, seenJoined: removal.seenJoined }
     return moves[clientId] === undefined ? undefined : { at, why: "reader" }
 }
 
@@ -1234,17 +1254,17 @@ function removalParts(
     if (to !== undefined) {
         const { accountClocks, clientUpdatedAt = 0, at: times } = shown.get(clientId) ?? {}
         // One removed before that is back: this one went into it.
-        const removedAt = parked[to] ?? 0
-        const after = removedAt >= at ? removals[to] : undefined
-        if (after && !removals[clientId]) {
-            return { removed: { at: removedAt, why: after.why, seenJoined: times?.joined ?? 0 } }
+        const goneAt = parked[to] ?? 0
+        const next = goneAt >= at ? removals[to] : undefined
+        if (next && !removals[clientId]) {
+            return { removed: { at: removedAt(goneAt, next), why: next.why, seenJoined: times?.joined ?? 0 } }
         }
         return { removed: { at, why: "moved", to, seen: accountClocks?.clientUpdatedAt ?? clientUpdatedAt } }
     }
     const removal = removals[clientId]
     if (!removal) return {}
-    const { why, seenJoined, untouched: _untouched, ...read } = removal
-    return { removed: { at, why, seenJoined }, ...read }
+    const { why, seenJoined, after: _after, untouched: _untouched, ...read } = removal
+    return { removed: { at: removedAt(at, removal), why, seenJoined }, ...read }
 }
 
 // Titles whose old copy a running sync is removing from the account before it adds them again.
@@ -1584,9 +1604,14 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // What each row held when its push was built, so an answer does not undo an edit made since.
         const builtFrom = new Map<string, SyncItem>()
         // The account answered that a title pushed to it is removed there. Answers the row to add it again with, if any.
-        const followRemoval = async (server: SyncItem, tabs: ReturnType<typeof tabListing>): Promise<SyncItem[]> => {
+        // `asked`: that was such a row already.
+        const followRemoval = async (
+            server: SyncItem,
+            tabs: ReturnType<typeof tabListing>,
+            asked = false
+        ): Promise<SyncItem[]> => {
             const removed = removalOf(server)
-            if (removed) return followTold(server, removed, tabs)
+            if (removed) return followTold(server, removed, tabs, asked)
             const joined = await afterJoin(server)
             const stays = joined !== undefined && (await outlivesUndo(joined, server.clientUpdatedAt))
             const local = stays ? await db.manga.get(joined.id) : joined
@@ -1610,20 +1635,24 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         const followTold = async (
             server: SyncItem,
             removed: Removed,
-            tabs: ReturnType<typeof tabListing>
+            tabs: ReturnType<typeof tabListing>,
+            asked: boolean
         ): Promise<SyncItem[]> => {
             if (removed.why === "moved") await foldMoved(new Map([[server.clientId, server]]))
             const local = await db.manga.get(server.clientId)
             const stays = local && (await staysAfter(local, removed))
             if (!local || stays === "waits") return []
-            if (!stays) {
+            const { acts, shown } = await actsHere(local)
+            // Only the account can tell whether a title it never showed was placed here after a removal whose time had not
+            // come yet.
+            const isUnsure = !stays && !asked && !shown && removed.why !== "moved"
+            if (!stays && !isUnsure) {
                 await removeAsTold(local, removed, tabs)
                 return []
             }
             refused.add(local.id)
-            const { acts } = await actsHere(local)
             const [placedAt, joinedAt] = [acts.placed ?? 0, acts.joined ?? 0]
-            const startsOver = placedAt > removed.at && joinedAt < placedAt && !onlyMoved(local)
+            const startsOver = (isUnsure || placedAt > removed.at) && joinedAt < placedAt && !onlyMoved(local)
             const placed = (await db.manga.get(local.id)) ?? local
             const row = startsOver ? await stampFreshStart(placed) : placed
             return [{ ...toSyncItem(row), deleted: false, at: { ...acts, ...(await actsHere(row)).acts } }]
@@ -1687,7 +1716,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     if (canHaveMoved) {
                         removedSince.push(r)
                     } else if (r.reason === "deleted") {
-                        reAdds.push(...(await followRemoval(r.server, tabs)))
+                        reAdds.push(...(await followRemoval(r.server, tabs, row.deleted === false)))
                     } else if (r.reason === "held") {
                         const fields = MERGED_FIELDS.filter(field => field in row)
                         await applyServerFields(r.server, fields, sentFrom(row))

@@ -51,19 +51,28 @@ export function laterSide(
 }
 
 // The times that go with the values after a merge, for the row here, as key paths. A value made of both is later than
-// both.
+// both. One the account was told of before, as `known` says, has the time it shows now: it lowers those that had not come
+// yet, and with the old one sent again two devices would write the title in turns.
 export function timesAfter(
     mine: SyncValues,
     theirs: SyncValues,
-    after: SyncValues
+    after: SyncValues,
+    known?: KnownAccount
 ): Record<string, number | undefined> {
     const times: Record<string, number | undefined> = {}
+    const isTold = (key: keyof SentTimes) => (mine.at?.[key] ?? Infinity) <= (known?.at?.[key] ?? -1)
     for (const key of VALUE_ACTS) {
         const [at, other] = [mine.at?.[key], theirs.at?.[key]]
         const [isMine, isTheirs] = [text(key, after) === text(key, mine), text(key, after) === text(key, theirs)]
-        const both = latest(at, other)
+        const both = isMine && isTheirs && isTold(key) ? (other ?? at) : latest(at, other)
         const time = isMine ? (isTheirs ? both : at) : isTheirs ? other : both === undefined ? undefined : both + 1
         if (time !== at) times[`actedAt.${key}`] = time
+    }
+    for (const key of ["read", "joined"] as const) {
+        const [at = 0, other = 0] = [mine.at?.[key], theirs.at?.[key]]
+        // The next title joined in here has to come after one joined in there.
+        const isLater = key === "joined" && other > at
+        if (isLater || (other > 0 && other < at && isTold(key))) times[`actedAt.${key}`] = other
     }
     return times
 }
@@ -97,7 +106,29 @@ export function unsentActs(row: SyncItem, acts: SentTimes, shown: SyncValues): S
     return { ...acts, ...Object.fromEntries(undated.map(key => [key, row.clientUpdatedAt])) }
 }
 
-type ReadTimes = Pick<SyncItem, "lastReadAt" | "readingStatusUpdatedAt" | "progressResetAt">
+const READ_TIMES = ["lastReadAt", "readingStatusUpdatedAt", "progressResetAt"] as const
+type ReadTimes = { readonly [time in (typeof READ_TIMES)[number]]?: number | null | undefined }
+
+export const latestPlaced = (known: KnownAccount | undefined): number =>
+    Math.max(known?.placed ?? -1, known?.at?.placed ?? -1)
+
+// When the reader last did something with a title, as far as the account showed it here.
+export const lastShownAct = (shown: ReadTimes & { at?: SentTimes }): number =>
+    Math.max(0, ...Object.values(shown.at ?? {}), ...READ_TIMES.map(time => shown[time] ?? 0))
+
+// What the reader did here that the account has not heard of. By the rest it judged a removal before it took it, and
+// with times that need not be the ones kept here: it lowers those that had not come yet.
+export function unheardActs(
+    acts: SentTimes,
+    row: ReadTimes,
+    shown: KnownAccount | undefined
+): [acts: SentTimes, row: ReadTimes] {
+    const isNews = (at: number | null | undefined, known: number | null | undefined) => (at ?? 0) > (known ?? -1)
+    const told: SentTimes = { ...shown?.at, placed: latestPlaced(shown) }
+    const news = Object.entries(acts).filter(([key, at]) => isNews(at, told[key as keyof SentTimes]))
+    const read = READ_TIMES.filter(time => isNews(row[time], shown?.at && shown[time]))
+    return [Object.fromEntries(news), Object.fromEntries(read.map(time => [time, row[time]]))]
+}
 
 // Whether a title stays although it was removed. Any act since the removal keeps it, and so does a title joined into it
 // that the remover did not know of. A cleared library, and an id a title moved from, only keep what was put there after.
@@ -105,7 +136,7 @@ export function outlives(acts: SentTimes, row: ReadTimes, { at, why, seenJoined 
     const placed = Math.max(acts.placed ?? 0, acts.joined ?? 0)
     if (why === "clear") return placed >= at
     if (why === "moved") return placed > at
-    const since = [...Object.values(acts), row.lastReadAt, row.readingStatusUpdatedAt, row.progressResetAt]
+    const since = [...Object.values(acts), ...READ_TIMES.map(time => row[time])]
     return (acts.joined ?? 0) > seenJoined || since.some(time => typeof time === "number" && time >= at)
 }
 
