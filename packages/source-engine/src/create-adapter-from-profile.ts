@@ -641,9 +641,20 @@ export function createAdapterFromProfile(
     function listAddressIn(html: string, pageUrl: URL): URL | undefined {
         return namedList(html, pageUrl, raw => {
             const url = linkTarget(raw, pageUrl)
-            const isChapter = url && profile.match.chapter && readChapterAddress(profile.match.chapter, url.pathname)
-            return isChapter ? undefined : url
+            return url && isChapterOrStem(url.pathname) ? undefined : url
         })
+    }
+
+    // Whether an address is a chapter's, or becomes one once a script puts a number behind it. Many sites answer such a
+    // stem with some page, and one of a chapter names its neighbours. The folder of all chapters can be the list.
+    function isChapterOrStem(path: string): boolean {
+        const chapter = profile.match.chapter
+        if (!chapter) return false
+        const isOneChapter = /\/(?:chapter|episode)\/?$/i.test(path)
+        const joints = isOneChapter ? ["", "-", "_", "/"] : /[^/]$/.test(path) ? ["", "-", "_"] : []
+        return (
+            !!readChapterAddress(chapter, path) || joints.some(joint => readChapterAddress(chapter, `${path}${joint}1`))
+        )
     }
 
     return {

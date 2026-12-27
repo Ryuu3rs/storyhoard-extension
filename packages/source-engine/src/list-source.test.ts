@@ -185,3 +185,60 @@ describe("tab list source", () => {
         expect(templated.chapterListRenderUrl!("demo-title", SERIES_URL)).toBe(`${ORIGIN}/manga/demo-title/chapters`)
     })
 })
+
+describe("an address a script names", () => {
+    const tab = (extra: Record<string, unknown> = {}) =>
+        createAdapterFromProfile(profile({ listSource: "tab", ...extra }))
+    const read = (adapter: ReturnType<typeof tab>, pages: Record<string, string>) => {
+        const fetched = context(pages)
+        const input = { manga: manga(), knownLatestSortKey: 3 }
+        return adapter.listChapters(input, fetched.context).then(list => ({
+            numbers: list.map(({ sortKey }) => sortKey).sort(),
+            asked: fetched.requested.slice(1)
+        }))
+    }
+
+    // Many sites answer an address they do not know with some page, and one of a chapter names its neighbours.
+    it.each([
+        "/manga/demo-title/chapter",
+        "/manga/demo-title/chapter-",
+        "/manga/demo-title/chapter_",
+        `${ORIGIN}/manga/demo-title/chapter`
+    ])("is no list when a number behind it makes it a chapter: %s", async stem => {
+        const adapter = tab({ match: { ...BASE.match, chapter: "^/manga/([^/]+)/chapter[-_](\\d+)/?$" } })
+        const page = `<ul></ul><script>const start = "${stem}"</script>`
+        const { numbers, asked } = await read(adapter, {
+            "/manga/demo-title": page,
+            [new URL(stem, ORIGIN).pathname]: RENDERED
+        })
+        expect([numbers, asked]).toEqual([[], []])
+    })
+
+    it("is no list when it is the folder of the chapters, named for one chapter", async () => {
+        const adapter = tab({ match: { ...BASE.match, chapter: "^/manga/([^/]+)/chapter/(\\d+)/?$" } })
+        const page = `<ul></ul><script>const start = "/manga/demo-title/chapter/"</script>`
+        const { asked } = await read(adapter, { "/manga/demo-title": page, "/manga/demo-title/chapter/": RENDERED })
+        expect(asked).toEqual([])
+    })
+
+    it("does not hide the list a page names after such an address", async () => {
+        const page = `<script>const start = "/manga/demo-title/chapter"; load("/manga/demo-title/ajax/chapters/")</script>`
+        const { numbers, asked } = await read(tab(), {
+            "/manga/demo-title": page,
+            "/manga/demo-title/ajax/chapters/": RENDERED
+        })
+        expect([numbers, asked]).toEqual([[1, 2, 3], [`${ORIGIN}/manga/demo-title/ajax/chapters/`]])
+    })
+
+    it("is a list when it is the folder of all chapters", async () => {
+        const adapter = tab({
+            match: { ...BASE.match, chapter: "^/manga/([^/]+)/chapters/(\\d+)/?$" },
+            list: { itemPattern: 'href="(?<chapterUrl>/manga/{slug}/chapters/(?<chapterNumber>[0-9.]+))"' }
+        })
+        const { numbers, asked } = await read(adapter, {
+            "/manga/demo-title": `<script>load("/manga/demo-title/chapters")</script>`,
+            "/manga/demo-title/chapters": RENDERED.replaceAll("chapter-", "chapters/")
+        })
+        expect([numbers, asked]).toEqual([[1, 2, 3], [`${ORIGIN}/manga/demo-title/chapters`]])
+    })
+})
