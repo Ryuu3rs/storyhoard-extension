@@ -1,8 +1,9 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { isPageOfOneSeries, type SiteAdapter } from "@amr/source-engine"
+import { isPageOfOneSeries, withoutIssue, type SiteAdapter } from "@amr/source-engine"
 import { SourceError, UNNUMBERED_SORT_KEY, type SourceAdapter } from "@amr/source-sdk"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { isPublicCoverUrl } from "../../core/cover-url"
+import { db, type LibraryManga } from "../../core/db/database"
 import { saveResolvedChapter, titleAtAddress, type SeriesAddress } from "../../core/repositories/chapters"
 import { cacheCover } from "../../core/repositories/covers"
 import { dropPlaceholderChapter } from "../../core/repositories/titles"
@@ -104,6 +105,19 @@ function isOneSeries(source: SourceAdapter, series: SeriesAddress, url: URL, lis
     return isSure && isPageOfOneSeries(series.sourceMangaId, series.mangaUrl)
 }
 
+// The title of a series that a release up to 0.35.3 stored at the address with the word "issue" behind the series.
+async function titleBehindIssue(sourceId: string, { mangaUrl }: SeriesAddress): Promise<LibraryManga | undefined> {
+    const foldersOf = (address = "") =>
+        URL.canParse(address) ? new URL(address).pathname.split("/").filter(Boolean) : []
+    const series = foldersOf(mangaUrl).join("/")
+    const titles = await db.manga.where("sourceId").equals(sourceId).toArray()
+    return titles.find(title => {
+        const folders = foldersOf(title.mangaUrl)
+        const own = withoutIssue(folders)
+        return own.length < folders.length && own.join("/") === series
+    })
+}
+
 export type AddedSeries = { supported: false } | { supported: true; added: boolean; mangaId: string; title: string }
 
 // The reader pasted the page of a series: the title is added with nothing read. One the library has is left as it is.
@@ -114,7 +128,9 @@ export async function addBySeriesPage(pasted: URL): Promise<AddedSeries> {
     if (source?.match(url) !== "manga" || (await isPostOutsideSeries(source, url, true))) return { supported: false }
     const sourceId = source.manifest.id
     const heldAt = async (mangaInfo: SeriesAddress): Promise<AddedSeries | undefined> => {
-        const held = await titleAtAddress({ sourceId, url: url.href, mangaInfo, matchers: seriesMatchers(source) })
+        const held =
+            (await titleAtAddress({ sourceId, url: url.href, mangaInfo, matchers: seriesMatchers(source) })) ??
+            (await titleBehindIssue(sourceId, mangaInfo))
         return held && { supported: true, added: false, mangaId: held.id, title: held.title }
     }
     const named = source.parseMangaUrl?.(url) ?? undefined
