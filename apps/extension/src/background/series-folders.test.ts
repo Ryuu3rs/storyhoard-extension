@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import {
     addFrom,
     chapterOf,
@@ -41,6 +41,8 @@ const released = JSON.parse(
 let out = 5
 let listed = false
 const web = { page: folderWeb(() => out, { listed: () => listed }) }
+// The first worker of a file loads the whole background, which takes many times as long as any test here.
+beforeAll(async () => void (await startWorker(ENTRY, web)), 180_000)
 beforeEach(() => {
     vi.restoreAllMocks()
     out = 5
@@ -671,17 +673,27 @@ describe.each(FOLDED)("two titles 0.35.3 gave the name of one folder on two devi
             chapters.some(path => path.includes(series.name)) ? [[id, chapters] as const] : []
         )
 
-    const befores: [string, Partial<Record<Device, number>>][] = [
+    type Read = [Device, typeof LANTERN, number]
+    // From a page that counts nothing as read, which would leave a change of its own in the title.
+    const onlyAdds = async (worker: WholeWorker, address: string) => {
+        await worker.visit(address, { withPanel: false })
+        expect(await worker.add(address)).toMatchObject({ ok: true })
+    }
+    const cases: [string, { before?: Read[]; adds?: typeof addFrom; after?: Read[] }][] = [
         ["as they were", {}],
-        ["A further", { A: 5 }],
-        ["B further", { B: 5 }]
+        ["A further", { before: [["A", LANTERN, 5]] }],
+        ["B further", { before: [["B", HARBOR, 5]] }],
+        ["B further, then A past it", { before: [["B", HARBOR, 5]], after: [["A", LANTERN, 6]] }],
+        ["B further, and nothing on A since", { before: [["B", HARBOR, 5]], adds: onlyAdds }],
+        ["B further in the series of A, and nothing on A since", { before: [["B", LANTERN, 7]], adds: onlyAdds }]
     ]
-    const orders: [string, Device[]][] = [
-        ["B first", ["B", "A", "B", "A"]],
-        ["A twice", ["A", "B", "A", "B"]]
+    const orders: [string, (Device | "A, cut off")[]][] = [
+        ["B first", ["A", "B", "A", "B", "A"]],
+        ["A twice", ["A", "A", "B", "A", "B"]],
+        ["B between the title and the removal", ["A, cut off", "B", "A", "B", "A"]]
     ]
-    const cases = befores.flatMap(([before, reads]) => orders.map(([order, last]) => ({ before, reads, order, last })))
-    it.each(cases)("keep their own chapters when the site is added again on one ($before, $order)", async run => {
+    const runs = cases.flatMap(([read, reads]) => orders.map(([order, last]) => ({ read, ...reads, order, last })))
+    it.each(runs)("keep their own chapters when the site is added again on one (read: $read; $order)", async run => {
         out = 8
         const account = new FakeAccount()
         account.holds(structuredClone(released.account))
@@ -692,16 +704,29 @@ describe.each(FOLDED)("two titles 0.35.3 gave the name of one folder on two devi
             await act(worker)
             saved[device] = await worker.save()
         }
-        for (const [device, number] of Object.entries(run.reads) as [Device, number][])
-            await on(device, worker => read(worker, site, device === "A" ? LANTERN : HARBOR, number))
+        for (const [device, series, number] of run.before ?? [])
+            await on(device, worker => read(worker, site, series, number))
         const [had] = holdsOf(saved.B, HARBOR)
         for (const device of ["A", "B", "A"] as const) await on(device, syncs)
         await on("A", async worker => {
             await worker.ask({ type: "source:remove", id: site.host })
-            await addFrom(worker, chapterOf(site, LANTERN, 4))
+            await (run.adds ?? addFrom)(worker, chapterOf(site, LANTERN, 4))
         })
-        for (const device of ["A", ...run.last] as const) await on(device, syncs)
-
+        for (const [device, series, number] of run.after ?? [])
+            await on(device, worker => read(worker, site, series, number))
+        for (const step of run.last) {
+            if (step !== "A, cut off") {
+                await on(step, syncs)
+                continue
+            }
+            const apply = account.apply.bind(account)
+            account.apply = items => {
+                if (items.some(item => item["deleted"] === true)) throw new Error("cut off")
+                return apply(items)
+            }
+            await on("A", worker => syncs(worker).catch(() => undefined))
+            account.apply = apply
+        }
         expect(holdsOf(saved.B, HARBOR)).toEqual([had])
         const lantern = `${site.host}:manga:${idOf(shape, LANTERN)}`
         expect(titlesOn(saved.A, site).map(({ id }) => id)).toContain(lantern)
