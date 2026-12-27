@@ -133,6 +133,22 @@ function installBrowser(answers: Record<string, unknown>): Map<string, Listener[
     return listeners
 }
 
+let workers = 0
+
+// What the browser keeps for all workers, for one of them. Once the next one has started, whatever a stopped one still
+// asks for gets no answer, so it goes no further.
+function untilNextWorker<T extends object>(api: T): T {
+    const worker = workers
+    return new Proxy(api, {
+        get(target, key) {
+            const value: unknown = Reflect.get(target, key)
+            if (typeof value !== "function") return value
+            return (...args: unknown[]) =>
+                worker === workers ? Reflect.apply(value, target, args) : new Promise(() => {})
+        }
+    })
+}
+
 // Until nothing is under way: the longest pause ends after every shorter one begun before it.
 export async function quiet(): Promise<void> {
     await databaseQuiet()
@@ -161,6 +177,7 @@ export async function startWorker(
     })
 
     // A worker the browser stopped can write nothing more: the next one gets a copy of what was stored.
+    workers++
     const factory = new IDBFactory()
     Dexie.dependencies.indexedDB = factory
     await loadDatabases(factory, device?.databases ?? [])
@@ -172,11 +189,12 @@ export async function startWorker(
     const inBackground = new Map<number, string>()
     let open: { id: number; url: string; status: string } | undefined
     let panel: { url: string; detected: boolean } | undefined
+    const alarms = untilNextWorker(fakeBrowser.alarms)
     const listeners = installBrowser({
-        "storage.local": fakeBrowser.storage.local,
-        "storage.session": fakeBrowser.storage.session,
-        "alarms.get": fakeBrowser.alarms.get,
-        "alarms.create": fakeBrowser.alarms.create,
+        "storage.local": untilNextWorker(fakeBrowser.storage.local),
+        "storage.session": untilNextWorker(fakeBrowser.storage.session),
+        "alarms.get": alarms.get,
+        "alarms.create": alarms.create,
         "permissions.contains": async () => true,
         "permissions.request": async () => true,
         "permissions.getAll": async () => ({ origins: ["https://*/*"] }),
