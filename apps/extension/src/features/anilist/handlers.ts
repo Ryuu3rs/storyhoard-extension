@@ -469,7 +469,7 @@ function decideStatus(
     if (isOld && !outOfDate && config.statusPush) return { action: "none", since, leaves: there }
     const decision: StatusSyncDecision = !outOfDate
         ? resolveStatusSync({
-              local: { kind, ts: at, explicit, clearedAt: manga.readingStatus ? undefined : setAt },
+              local: { kind, ts: at, explicit, clearedAt: setAt },
               remote: { ...(status ? { status } : {}), ts: since },
               push: Boolean(config.statusPush),
               pull: Boolean(config.statusPull)
@@ -491,19 +491,21 @@ function decideStatus(
 // The title with the status of its series. The same series can be here from several sites, and those copies have one
 // entry on AniList. What goes there is the status they would have as one title: did each copy send its own, they would
 // take turns there for ever. So the last change wins, and as in one title, reading a chapter takes back what was set
-// before it, and a plan to read says nothing once a chapter was read.
+// before it, and a plan to read says nothing once a chapter was read, but takes back what that copy had before. So does
+// clearing the status of a copy that was never read.
 async function asSeries(manga: LibraryManga, anilistId: number, config: AniListConfig): Promise<LibraryManga> {
     const copies = await db.manga.filter(m => m.anilistId === anilistId && inSync(m, config)).toArray()
     const isRead = copies.some(m => !neverRead(m))
-    const statuses = copies
-        .map(statusHere)
+    const all = copies.map(statusHere)
+    const statuses = all
         .filter(({ kind, explicit }) => kind !== "unread" && (kind !== "planning" || (explicit && !isRead)))
         .sort((a, b) => b.at - a.at || Number(b.explicit) - Number(a.explicit))
     const [last] = statuses
     if (copies.length < 2 || !last) return manga
-    if (!statuses.some(it => it.explicit) && localStatusKind(manga) !== "planning") return manga
+    const isPutAside = statuses.some(it => it.explicit)
     const readingStatus = last.explicit ? last.kind : undefined
-    return { ...manga, readingStatus, readingStatusUpdatedAt: last.at } as LibraryManga
+    const readingStatusUpdatedAt = isPutAside ? last.at : Math.max(...all.map(it => it.setAt))
+    return { ...manga, readingStatus, readingStatusUpdatedAt } as LibraryManga
 }
 
 // Takes over the status the reader set on AniList, with the time it has there: it is no change made here, and loses
