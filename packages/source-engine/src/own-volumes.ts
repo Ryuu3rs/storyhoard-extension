@@ -20,6 +20,7 @@ import {
 import type { SiteProfile } from "./profile-schema"
 import { samplePathOf } from "./sample-path"
 import { foldersOfSite, type SiteAdapter } from "./series-folders"
+import { seriesNameFromSlug } from "./slug"
 
 type Title = { sourceMangaId: string; mangaUrl: string }
 // A volume that is a title of its own ("lantern-volume-2"), and the series it is of.
@@ -59,7 +60,13 @@ function withSeasonsNamed(site: SiteAdapter): SiteAdapter {
         (isSeasonOfSeries(sourceMangaId) && pieceNameOf(foldersOf(mangaUrl))) || sourceMangaId
     const titled = (manga: SourceManga): SourceManga => {
         const sourceMangaId = nameOf(manga.sourceMangaId, manga.url)
-        return { ...manga, sourceMangaId, manga: { ...manga.manga, id: `${manga.sourceId}:manga:${sourceMangaId}` } }
+        if (sourceMangaId === manga.sourceMangaId) return manga
+        // Where no page gave the name, the site calls it after that folder.
+        const isUnnamed = manga.manga.title === seriesNameFromSlug(manga.sourceMangaId)
+        const title = isUnnamed ? seriesNameFromSlug(sourceMangaId) : manga.manga.title
+        const id = `${manga.sourceId}:manga:${sourceMangaId}`
+        const named = { ...manga.manga, id, title, normalizedTitle: title.toLocaleLowerCase("en") }
+        return { ...manga, sourceMangaId, manga: named }
     }
     const renamed = (chapter: SourceChapter, from: string, to: string): SourceChapter => ({
         ...chapter,
