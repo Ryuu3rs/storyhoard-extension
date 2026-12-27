@@ -351,6 +351,60 @@ describe("the test account under rules 2", () => {
         expect(outcome(remove(130_000))).toBe("accepted")
     })
 
+    describe("a title joined at 110 s, and again by a clock ahead at 140 s", () => {
+        const remove = (seenJoined: number) => removal("x", 120_000, { at: 120_000, why: "reader", seenJoined })
+        beforeEach(() => {
+            send(whole("x", 1000))
+            for (const joined of [110_000, 140_000]) send(patch("x", 90_000, { at: { joined } }))
+            account.now = () => 101_000
+            send(rated(3, 101_000))
+        })
+
+        it("keeps the later time, and goes only with a remover that had seen it (test 28)", () => {
+            expect(shown("x")).toMatchObject({ rating: 3, at: { joined: 140_000 } })
+            expect(outcome(remove(110_000))).toBe("stale")
+            expect(outcome(remove(140_000))).toBe("accepted")
+        })
+
+        it("does not come back for a join the remover had seen (test 29)", () => {
+            send(remove(140_000))
+            const again = (joined: number) => whole("x", 121_000, { deleted: false, at: { joined, placed: 1000 } })
+            expect(outcome(again(140_000))).toBe("deleted")
+            expect(row("x").deleted).toBe(true)
+            expect(outcome(again(140_001))).toBe("accepted")
+        })
+
+        it("goes when the library is cleared after the last write", () => {
+            expect(outcome(removal("x", 102_000, { at: 101_000, why: "clear" }))).toBe("stale")
+            expect(outcome(removal("x", 102_000, { at: 102_000, why: "clear" }))).toBe("accepted")
+        })
+    })
+
+    // The account's time is 100 s, 101 s and 102 s here.
+    it.each([
+        ["read", "lastReadChapterNumber", "progressResetAt", true, 6],
+        ["read", "lastReadChapterNumber", "progressResetAt", false, 5],
+        ["listed", "latestChapterNumber", "latestResetAt", true, 6],
+        ["listed", "latestChapterNumber", "latestResetAt", false, 5]
+    ] as const)(
+        "a chapter %s after a reset ahead, and that reset sent again (%s, %s, kept as sent: %s): chapter %i",
+        (_what, field, reset, keepsResets, ending) => {
+            account.keepsResets = keepsResets
+            const chapter = (number: number, lastReadAt: number, more = {}) =>
+                patch("x", 90_000, { [field]: number, lastReadAt, ...more })
+            send(whole("x", 1000, { [field]: 9 }))
+            send(chapter(5, 130_000, { [reset]: 130_000 }))
+            account.now = () => 101_000
+            send(chapter(6, 131_000))
+            expect(shown("x")).toMatchObject({ [field]: 6, [reset]: keepsResets ? 130_000 : 100_000 })
+            account.now = () => 102_000
+            send(chapter(5, 130_000, { [reset]: 130_000 }))
+            expect(shown("x")).toMatchObject({ [field]: ending, [reset]: 130_000 })
+            send(chapter(3, 102_000, { [reset]: 102_000 }))
+            expect(shown("x")).toMatchObject(ending === 6 ? { [field]: 3, [reset]: 102_000 } : {})
+        }
+    )
+
     it("changes nothing when a message from a clock half a minute ahead comes twice", () => {
         const at = 130_000
         const messages = [

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
+import type { LibraryManga } from "../../core/db/database"
 import type { SyncItem } from "./account"
 import {
+    actsOn,
     isLaterAct,
     laterSide,
     outlives,
@@ -90,6 +92,17 @@ describe("a title that was removed", () => {
         ["moved and put there again", { placed: 101 }, "moved", true]
     ] as const)("%s", (_, acts, why, stays) => {
         expect(outlives(acts, row, { at: 100, why, seenJoined: 55 })).toBe(stays)
+    })
+
+    it("goes with a remover that had seen what was joined into it, also by a clock ahead", () => {
+        expect(outlives({ joined: 130 }, {}, { at: 100, why: "reader", seenJoined: 130 })).toBe(false)
+        expect(outlives({ joined: 130 }, {}, { at: 100, why: "clear", seenJoined: 130 })).toBe(true)
+    })
+
+    it("does not count a title as added when another was only joined into it", () => {
+        const manga = { addedAt: 1, placedAt: 130, actedAt: { joined: 130 } } as LibraryManga
+        expect(actsOn(manga, true)).toEqual({ joined: 130 })
+        expect(actsOn({ ...manga, placedAt: 140 }, true)).toEqual({ joined: 130, placed: 140 })
     })
 
     it("counts a value of no known time that the account has not seen as given with the last change", () => {

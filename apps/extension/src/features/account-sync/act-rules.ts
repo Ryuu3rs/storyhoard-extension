@@ -87,12 +87,14 @@ export function timesAfter(
 const defined = (times: { readonly [key: string]: number | undefined }): SentTimes =>
     Object.fromEntries(Object.entries(times).filter(([, time]) => time !== undefined))
 
-// When the reader did what this title holds. One the account never showed was placed here when it was added.
+// When the reader did what this title holds. One the account never showed was placed here when it was added. One that
+// another was joined into got its place with that: the account goes by the join then.
 export function actsOn(manga: LibraryManga, wasShown: boolean): SentTimes {
+    const isJoined = manga.placedAt !== undefined && manga.placedAt <= (manga.actedAt?.joined ?? -1)
     return defined({
         ...manga.actedAt,
         source: latest(manga.actedAt?.source, manga.sourceRestoredAt),
-        placed: manga.placedAt ?? (wasShown ? undefined : manga.addedAt)
+        placed: isJoined ? undefined : (manga.placedAt ?? (wasShown ? undefined : manga.addedAt))
     })
 }
 
@@ -120,13 +122,15 @@ type ReadTimes = { readonly [time in (typeof READ_TIMES)[number]]?: number | nul
 export const clockOnAccount = (shown: SyncValues | undefined): number =>
     shown?.accountClocks?.clientUpdatedAt ?? shown?.clientUpdatedAt ?? 0
 
-// When the reader last did something with a title, as far as the account showed it here.
-export const lastShownAct = (shown: SyncValues): number =>
-    Math.max(
-        0,
-        ...Object.values(shown.at ?? {}),
+// When the reader last did something with a title, as far as the account showed it here and a removal goes by its time.
+export function lastShownAct(shown: SyncValues, why: Removed["why"]): number {
+    const { joined = 0, ...acts } = shown.at ?? {}
+    return Math.max(
+        why === "reader" ? 0 : joined,
+        ...Object.values(acts),
         ...READ_TIMES.map(time => shown.accountClocks?.[time] ?? shown[time] ?? 0)
     )
+}
 
 // What the reader did here that the account has not heard of. By the rest it judged a removal before it took it, and
 // with times that need not be the ones kept here: it lowers those that had not come yet.
@@ -143,13 +147,14 @@ export function unheardActs(
 }
 
 // Whether a title stays although it was removed. Any act since the removal keeps it, and so does a title joined into it
-// that the remover did not know of. A cleared library, and an id a title moved from, only keep what was put there after.
+// that the remover did not know of, whenever that was: one they knew of never does. A cleared library, and an id a title moved from, only keep what was put there after.
 export function outlives(acts: SentTimes, row: ReadTimes, { at, why, seenJoined = 0 }: Removed): boolean {
-    const placed = Math.max(acts.placed ?? 0, acts.joined ?? 0)
+    const { joined = 0, ...others } = acts
+    const placed = Math.max(others.placed ?? 0, joined)
     if (why === "clear") return placed >= at
     if (why === "moved") return placed > at
-    const since = [...Object.values(acts), ...READ_TIMES.map(time => row[time])]
-    return (acts.joined ?? 0) > seenJoined || since.some(time => typeof time === "number" && time >= at)
+    const since = [...Object.values(others), ...READ_TIMES.map(time => row[time])]
+    return joined > seenJoined || since.some(time => typeof time === "number" && time >= at)
 }
 
 // The times that go with a changed row. `states` answers whether the row gives a value: a time never goes without it.

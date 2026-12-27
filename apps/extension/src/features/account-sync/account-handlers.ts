@@ -605,8 +605,6 @@ async function staysAfter(local: LibraryManga, removed: Removed, clock: number):
     if (await isBackAfter(local.id, clock)) return true
     const { acts, shown } = await actsHere(local)
     if (outlives(...unheardActs(acts, toSyncItem(local), shown), removed)) return true
-    // The account may have lowered the time of a title joined in, and the remover not have known of that one.
-    if (removed.why === "reader" && (acts.joined ?? 0) > (removed.seenJoined ?? 0)) return true
     if (removed.why !== "moved") return false
     if ((await getTombstoneMoves())[removed.to!] === local.id) return "waits"
     const mine = toSyncItem(local)
