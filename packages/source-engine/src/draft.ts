@@ -538,6 +538,16 @@ export function isIssueBehind(segs: readonly string[], at: number): boolean {
 export const withoutIssue = (folders: readonly string[]): readonly string[] =>
     isIssueBehind(folders, folders.length - 1) ? folders.slice(0, -1) : folders
 
+// Whether the name in front of a chapter word is that of the series where only a folder and a language stand in front of
+// it, as in "/webcomics/en/lantern-chapter-1". The folder is the series when it says the same in another way.
+function isNameBehindLanguage([folder = "", language = "", ...more]: readonly string[], name: string): boolean {
+    if (more.length > 0 || !isLanguageFolder(language) || !isNameOfSeries(name) || !isNameOfSeries(folder)) return false
+    if (NUMBER_FOLDER.test(folder) || tokenIdPattern(folder)) return false
+    const own = folder.toLowerCase()
+    const initials = own.replace(/([^-_])[^-_]*[-_]?/g, "$1")
+    return initials !== name && !`${own}-`.startsWith(`${name}-`) && !`${name}-`.startsWith(`${own}-`)
+}
+
 const isChapterWordAt = (segs: readonly string[], at: number): boolean =>
     CHAPTER_KEYWORD_SEGMENT.test(segs[at]!) && (!ISSUE_FOLDER.test(segs[at]!) || isIssueBehind(segs, at))
 
@@ -791,7 +801,9 @@ function draftShape(
         const last = (part: string): string =>
             lead ? `(?![^\\W_]|\\.|${part}*?[-_]${escapeRegex(kw)}\\d+(?![^\\W_]|\\.))` : ""
         const embedded =
-            leadTitle !== "" && !volumeLead && (ci === 0 || (ci === 1 && before !== named) || underReaderArea)
+            leadTitle !== "" &&
+            !volumeLead &&
+            (ci === 0 || (ci === 1 && before !== named) || underReaderArea || isNameBehindLanguage(inFront, named))
         if (embedded) {
             embeddedTitle = leadTitle
             slugIdx = ci

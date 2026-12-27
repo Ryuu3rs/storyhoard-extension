@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { addressesOf, read, readTo, seriesWeb, upTo, type WebSeries } from "../test-support/series-web"
-import { startWorker, type WholeWorker } from "../test-support/whole-worker"
+import { startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
 
 // As in a store build, which has no seeds of its own.
 vi.mock("../features/sources/seed-profiles", async original => ({
@@ -19,7 +19,9 @@ const FORMS: Record<string, Form> = {
     "with a title behind the number": { folder: "", ending: titled },
     "with a title and a page file": { folder: "", ending: n => `${titled(n)}.html` },
     "with a title on some of them": { folder: "", ending: n => (n % 3 === 0 ? `${n}` : titled(n)) },
-    "in one folder, with a title": { folder: "/manga", ending: titled }
+    "in one folder, with a title": { folder: "/manga", ending: titled },
+    "behind a language in a folder of the site": { folder: "/webcomics/en", ending: n => `${n}` },
+    "behind such a language, with a title": { folder: "/webcomics/en", ending: titled }
 }
 
 beforeEach(() => {
@@ -70,4 +72,25 @@ describe.each(Object.entries(FORMS))("chapters %s", (_, form) => {
                     .sort()
             )
     })
+})
+
+// 0.35.3 took the language for the series of all of them.
+it("a title 0.35.3 named after the language goes on with the series read in it, and others get their own", async () => {
+    const [lantern, harbor] = ["Lantern Keeper", "Iron Harbor"].map(title =>
+        seriesIn(FORMS["behind a language in a folder of the site"]!, title, 8)
+    ) as [WebSeries, WebSeries]
+    const web = { page: seriesWeb(HOST, () => [lantern, harbor]) }
+    const first = await startWorker(ENTRY, web)
+    await read(first, HOST, lantern, 2, 3)
+    const older = JSON.parse(
+        JSON.stringify(await first.save())
+            .replaceAll("manga:lantern-keeper", "manga:en")
+            .replaceAll('"sourceMangaId":"lantern-keeper"', '"sourceMangaId":"en"')
+            .replaceAll(`https://${HOST}/webcomics/en/lantern-keeper"`, `https://${HOST}/webcomics/en"`)
+    ) as SavedDevice
+    const worker = await startWorker(ENTRY, web, older)
+    await read(worker, HOST, lantern, 4)
+    await read(worker, HOST, harbor, 6)
+    await read(worker, HOST, lantern, 5)
+    expect(readTo(await worker.save())).toEqual({ en: 5, "iron-harbor": 6 })
 })

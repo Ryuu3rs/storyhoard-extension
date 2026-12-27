@@ -265,6 +265,7 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
     if (!page) return undefined
     const { sourceId } = page
     const written = pathOf(page.mangaUrl).split("/").at(-1)!
+    const series = seriesOf(page.mangaUrl)
     const [listed, all] = await Promise.all([
         db.chapters.where("url").equals(rawUrl).toArray(),
         db.manga.where("sourceId").equals(sourceId).toArray()
@@ -272,17 +273,22 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
     const titles = all.flatMap(title => {
         const { id, sourceMangaId, mangaUrl, lastReadChapterNumber: read = -1 } = title
         if (!sourceMangaId || !mangaUrl) return []
-        return [{ id, sourceMangaId, mangaUrl, read: isReadElsewhere(title) ? -1 : read }]
+        // Of the language folder its series is in, as 0.35.3 named one at "/webcomics/en/lantern-chapter-1".
+        const inFolder = `${pathOf(page.mangaUrl)}/`.startsWith(`${pathOf(mangaUrl)}/`)
+        const isReadIn =
+            inFolder && isLanguageFolder(sourceMangaId) && seriesReadIn(title.lastReadChapterUrl) === series
+        return [{ id, sourceMangaId, mangaUrl, isReadIn, read: isReadElsewhere(title) ? -1 : read }]
     })
     const listing = titles.filter(({ id }) => listed.some(row => row.mangaId === id))
     // The address of a title can be the folder of others: of a season of it, or of other series.
-    const series = seriesOf(page.mangaUrl)
     // The volume of a title at the end of its address, or a chapter that was once taken for one.
     const volumeOf = (address: string) =>
         /^(?:v|vol|volume)?[-_.]?\d+$/i.exec(withoutIssue(segmentsOf(address)).at(-1) ?? "")?.[0].toLowerCase()
     const volume = volumeOf(page.mangaUrl)
     const same = titles
-        .filter(({ mangaUrl }) => seriesOf(mangaUrl) === series && volumeOf(mangaUrl) === volume)
+        .filter(
+            ({ mangaUrl, isReadIn }) => isReadIn || (seriesOf(mangaUrl) === series && volumeOf(mangaUrl) === volume)
+        )
         .sort((a, b) => b.read - a.read || (a.id < b.id ? -1 : 1))
     const holding = same
         .filter(({ mangaUrl }) => `${pathOf(rawUrl)}/`.startsWith(`${pathOf(mangaUrl)}/`))

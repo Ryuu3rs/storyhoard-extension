@@ -38,7 +38,8 @@ const FLAT: [string, Address][] = [
     ["no series folder, a file", (s, n) => `/${s}-chapter-${n}.html`],
     ["no series folder, the first page", (s, n) => `/${s}-chapter-${n}/1`],
     ["the name in the folder of the site", (s, n) => `/manga/${s}-episode-${n}`],
-    ["the name behind a language", (s, n) => `/read/en/${s}-chapter-${n}`]
+    ["the name behind a language", (s, n) => `/read/en/${s}-chapter-${n}`],
+    ["the name behind a language in a folder of its own", (s, n) => `/webcomics/en/${s}-chapter-${n}`]
 ]
 const SITES: Site[] = [
     ["chapter-", (s, n) => `/manga/${s}/chapter-${n}`, ALL, ALL],
@@ -309,6 +310,29 @@ describe("a site without series folders that was added from a chapter with a tit
         const plain = drafted(`/${TITLE}-chapter-7-${post}`)
         expect(visited(plain, `/${TITLE}-chapter-8`)).toEqual([TITLE, 8])
         expect(visited(plain, chapter("the-calm"))).toBeUndefined()
+    })
+})
+
+describe("a language in front of the chapter", () => {
+    const seriesOf = (path: string) => {
+        const { folders, slug } = deriveChapterShape(path)!
+        return `/${[...folders, slug].join("/")}`
+    }
+    it.each([
+        ["/webcomics/en/lantern-keeper-chapter-1", "/webcomics/en/lantern-keeper"],
+        ["/webcomics/pt-br/lantern-keeper-chapter-1-the-calm", "/webcomics/pt-br/lantern-keeper"],
+        // The folder in front of the language is the series.
+        ["/lantern-keeper/en/chapter-1", "/lantern-keeper"],
+        ["/lantern-keeper/en/lantern-keeper-chapter-1", "/lantern-keeper"],
+        ["/lantern-keeper/en/lantern-chapter-1", "/lantern-keeper"],
+        ["/lantern/en/lantern-keeper-chapter-1", "/lantern"],
+        ["/lantern-keeper/en/lk-chapter-1", "/lantern-keeper"],
+        ["/lantern-keeper/en/season-2-chapter-1", "/lantern-keeper"],
+        ["/lantern-keeper/en/volume-2-chapter-1", "/lantern-keeper"],
+        ["/12345/en/lantern-keeper-chapter-1", "/12345"],
+        ["/webcomics/lantern-keeper/en/lk-chapter-1", "/webcomics/lantern-keeper"]
+    ])("%s is of %s", (path, series) => {
+        expect(seriesOf(path)).toBe(series)
     })
 })
 
