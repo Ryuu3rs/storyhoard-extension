@@ -103,11 +103,17 @@ export function traceGaveUp(cause: string): void {
     if (running) running.why = cause
 }
 
+// Told when the check is through with a title, and without one when its run has ended.
+let tellEnd: ((mangaId?: string) => void) | undefined
+export const onTraceEnd = (tell: typeof tellEnd): void => void (tellEnd = tell)
+export const endTraceRun = (): void => tellEnd?.()
+
 // Closes the trace of the title and answers why its check gave up, if it did.
 export function endTrace(): string | undefined {
     if (!running) return undefined
     const { mangaId, sourceId, began, steps, count, first, last, why } = running
     running = undefined
+    tellEnd?.(mangaId)
     const at = Date.now()
     if (count !== undefined)
         steps.push({ text: `${count} chapters read`, times: 1, seconds: Math.round((at - began) / 1000) })

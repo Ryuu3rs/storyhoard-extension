@@ -223,6 +223,19 @@ describe("the event log", { timeout: 120_000 }, () => {
         expect(said.at(-1)).toMatchObject({ message: "and 195 more: title added" })
     })
 
+    it("counts the titles a check changed much, in one line when its run ends", async () => {
+        await guarded(
+            () => ["list"],
+            device => void (store(device, "chapters").rows.length = 0)
+        )
+        const lines = async () => (await events()).filter(({ message }) => message.includes("chapters changed"))
+        const before = (await lines()).length
+        await worker.check()
+        const said = (await lines()).slice(before)
+        expect(said).toHaveLength(6)
+        expect(said.at(-1)).toEqual({ message: "and 19 more: chapters changed", by: "check" })
+    })
+
     it("tells the chapters a check took out of a list and put into it as one change", async () => {
         const shown = { pages: series("lantern", 6) }
         worker = await startWorker(load, { page: url => shown.pages[url] })

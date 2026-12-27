@@ -1,5 +1,5 @@
 import { isVisitRow } from "../../core/chapter-urls"
-import { tracedTitle } from "../../core/check-trace"
+import { onTraceEnd, tracedTitle } from "../../core/check-trace"
 import { db, type LibraryManga } from "../../core/db/database"
 import { nowDoing } from "../../core/doing"
 import { diag } from "../../core/log"
@@ -61,19 +61,29 @@ function writtenBy(mangaId: string, latest = ""): string {
     return nowDoing().length > 0 ? "check" : "unknown"
 }
 
-const counted = new Map<string, { lines: number; more: number; timer: ReturnType<typeof setTimeout> | undefined }>()
+type Run = { kind: string; by: string; at: number; lines: number; more: number; timer?: ReturnType<typeof setTimeout> }
+const counted = new Map<string, Run>()
 
+function tellCount(key: string): void {
+    const { more = 0, kind, by } = counted.get(key) ?? {}
+    counted.delete(key)
+    if (more > 0) diag.info("library", `and ${more} more: ${kind}`, { by })
+}
+
+// A timer only runs while there is a line to write at its end. What a check does is counted until its run ends.
 function write(kind: string, by: string, message: string, detail: Record<string, unknown>): void {
     const key = `${kind} (${by})`
-    const run = counted.get(key) ?? { lines: 0, more: 0, timer: undefined }
+    const at = Date.now()
+    const last = counted.get(key)
+    const isOn = last && (by === "check" || at - last.at < COUNT_MS)
+    const run: Run = isOn ? last : { kind, by, at, lines: 0, more: 0 }
     counted.set(key, run)
+    run.at = at
+    if (++run.lines <= IN_A_ROW) return diag.info("library", message, { ...detail, by })
+    run.more += 1
+    if (by === "check") return
     clearTimeout(run.timer)
-    run.timer = setTimeout(() => {
-        counted.delete(key)
-        if (run.more > 0) diag.info("library", `and ${run.more} more: ${kind}`, { by })
-    }, COUNT_MS)
-    if (++run.lines > IN_A_ROW) run.more += 1
-    else diag.info("library", message, { ...detail, by })
+    run.timer = setTimeout(() => tellCount(key), COUNT_MS)
 }
 
 const rowsOf = (writes: readonly RowWrite[], table: string) => writes.find(({ name }) => name === table)
@@ -117,28 +127,37 @@ function tellTitles({ before, after, whole }: RowWrite): Set<string> {
     return new Set([...gone, ...come])
 }
 
-type Changed = { by: string; was: Set<string>; now: Set<string> }
+type Changed = { at: number; by: string; was: Set<string>; now: Set<string> }
 const changed = new Map<string, Changed>()
+let isToTell = false
+const isOrdinary = ({ was, now }: Changed) => was.size === 0 && now.size <= ORDINARY_CHAPTERS
 
 function noteChapters({ before, after }: RowWrite, isOther: ReadonlySet<string>): void {
+    const at = Date.now()
+    if (!isToTell) for (const [id, { at: since }] of changed) if (at - since >= TOGETHER_MS) changed.delete(id)
     for (const id of new Set([...before.keys(), ...after.keys()])) {
         const [was, now] = [before.get(id), after.get(id)] as ({ mangaId: string } | undefined)[]
         const mangaId = (now ?? was)?.mangaId
         if (!mangaId || isOther.has(mangaId) || !was === !now) continue
-        if (changed.size === 0) setTimeout(() => void tellChapters().catch(() => undefined), TOGETHER_MS)
-        const of = changed.get(mangaId) ?? { by: writtenBy(mangaId), was: new Set(), now: new Set() }
+        const of = changed.get(mangaId) ?? { at, by: writtenBy(mangaId), was: new Set(), now: new Set() }
         changed.set(mangaId, of)
         // Gone and back again, or the other way round, is no change.
         if (was && !of.now.delete(id)) of.was.add(id)
         if (now && !of.was.delete(id)) of.now.add(id)
     }
+    // What a check changed is told when it is through with the title.
+    if (isToTell || [...changed].every(([id, change]) => id === tracedTitle() || isOrdinary(change))) return
+    isToTell = true
+    setTimeout(() => void tellChapters().catch(() => undefined), TOGETHER_MS)
 }
 
-async function tellChapters(): Promise<void> {
-    const all = [...changed]
-    changed.clear()
-    for (const [mangaId, { by, was, now }] of all) {
-        if (was.size === 0 && now.size <= ORDINARY_CHAPTERS) continue
+async function tellChapters(checked?: string): Promise<void> {
+    const all = [...changed].filter(([id]) => checked === undefined || id === checked)
+    for (const [id] of all) changed.delete(id)
+    if (checked === undefined) isToTell = false
+    for (const [mangaId, change] of all) {
+        if (isOrdinary(change)) continue
+        const { by, was, now } = change
         const title = (await db.manga.get(mangaId))?.title
         const detail = { mangaId, added: now.size, removed: was.size }
         if (title) write("chapters changed", by, `chapters changed: ${title}`, detail)
@@ -146,6 +165,14 @@ async function tellChapters(): Promise<void> {
 }
 
 export function watchLibrary(): void {
+    let told = Promise.resolve()
+    onTraceEnd(id => {
+        const tell = () => {
+            if (id !== undefined) return tellChapters(id)
+            for (const [key, { by }] of [...counted]) if (by === "check") tellCount(key)
+        }
+        told = told.then(tell).catch(() => undefined)
+    })
     watchRowWrites(writes => {
         const [titles, chapters] = [rowsOf(writes, "manga"), rowsOf(writes, "chapters")]
         const others = titles ? tellTitles(titles) : new Set<string>()

@@ -46,7 +46,7 @@ import {
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { abortAniListSync, answerStatus } from "../anilist"
 import { resolveMetadata } from "../metadata"
-import { beginTrace, endTrace, saveTraces, traceGaveUp, traceList } from "../../core/check-trace"
+import { beginTrace, endTrace, endTraceRun, saveTraces, traceGaveUp, traceList } from "../../core/check-trace"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
 import { getSettings } from "../../settings"
@@ -1328,6 +1328,7 @@ async function runUpdateCheck(
         }
 
         await saveSchedule()
+        endTraceRun()
         // A run stopped for an update goes on soon too, should that update not go in after all.
         if (updateCheckAborted || (scheduled && (capped || (budgetStopped && queue.size > 0)))) {
             await scheduleUpdateContinuation().catch(() => {})
