@@ -26,9 +26,21 @@ const ALL = Object.keys(FORMS) as Form[]
 const TITLED: Form[] = ["title", "counted", "end"]
 const UNTITLED = ALL.filter(form => !TITLED.includes(form))
 
+const PLAIN = ALL.filter(form => !["title", "counted"].includes(form))
+
 // The ways a site writes the address around it, the forms it can be added from, and the forms read whatever that was.
-// Without a series folder or a chapter word a title cannot be told from a news post or another series.
-const SITES: [string, (series: string, ending: string) => string, Form[], Form[]][] = [
+// Without a series folder or a chapter word a title cannot be told from a news post or another series, unless the site
+// was added from a chapter with one.
+type Address = (series: string, ending: string) => string
+type Site = [string, Address, Form[], Form[]]
+const FLAT: [string, Address][] = [
+    ["no series folder", (s, n) => `/${s}-chapter-${n}`],
+    ["no series folder, a file", (s, n) => `/${s}-chapter-${n}.html`],
+    ["no series folder, the first page", (s, n) => `/${s}-chapter-${n}/1`],
+    ["the name in the folder of the site", (s, n) => `/manga/${s}-episode-${n}`],
+    ["the name behind a language", (s, n) => `/read/en/${s}-chapter-${n}`]
+]
+const SITES: Site[] = [
     ["chapter-", (s, n) => `/manga/${s}/chapter-${n}`, ALL, ALL],
     ["ch-", (s, n) => `/${s}/ch-${n}`, ALL, ALL],
     ["episode_", (s, n) => `/webtoon/${s}/episode_${n}`, ALL, ALL],
@@ -37,10 +49,14 @@ const SITES: [string, (series: string, ending: string) => string, Form[], Form[]
     ["the first page", (s, n) => `/manga/${s}/chapter-${n}/1`, ALL, ALL],
     ["the first page by name", (s, n) => `/manga/${s}/chapter-${n}/page-1`, ALL, ALL],
     ["a language", (s, n) => `/en/manga/${s}/chapter-${n}`, ALL, ALL],
+    ["a volume", (s, n) => `/manga/${s}/volume-2/chapter-${n}`, ALL, ALL],
+    ["a language behind the series", (s, n) => `/read/${s}/en/chapter-${n}`, ALL, ALL],
     ["chapter/", (s, n) => `/manga/${s}/chapter/${n}`, ["whole", "half", "dot", "zero"], ALL],
     ["only the number", (s, n) => `/manga/${s}/${n}`, ["whole", "half", "dot", "zero"], UNTITLED],
-    ["no series folder", (s, n) => `/${s}-chapter-${n}`, ALL, UNTITLED],
-    ["no series folder, a file", (s, n) => `/${s}-chapter-${n}.html`, ALL, UNTITLED]
+    ...FLAT.flatMap(([name, make]): Site[] => [
+        [name, make, PLAIN, UNTITLED],
+        [`${name}, with titles`, make, ["title", "counted"], ALL]
+    ])
 ]
 
 const signals = (path: string) =>
@@ -262,6 +278,38 @@ describe("what is no chapter stays out", () => {
     )
 })
 
+describe("a site without series folders that was added from a chapter with a title", () => {
+    const site = drafted(`/${TITLE}-chapter-7-the-storm`)
+    const chapter = (post: string) => `/${TITLE}-chapter-8-${post}`
+
+    it.each([
+        ...["raw", "es", "v2", "preview", "release-date", "spoilers-and-raws", "the-calm-release-date", "out-now"],
+        ...["recap", "review", "comments", "page-2", "001.jpg", "download-zip", "the-storm-comments-2"]
+    ])("takes no news about a chapter, no other version of it and no page for one: %s", async post => {
+        expect(visited(site, chapter(post))).toBeUndefined()
+        expect(await listed(site, [chapter(post)])).toEqual([])
+    })
+
+    it.each(["the-raw-deal", "raw-power", "en-route", "final-2", "the-end", "out-of-time", "part-2-the-gate"])(
+        "reads a title with such a word: %s",
+        async post => {
+            const number = post.startsWith("part-2") ? 8.2 : 8
+            expect(visited(site, chapter(post))).toEqual([TITLE, number])
+            expect(await listed(site, [chapter(post)])).toEqual([number])
+        }
+    )
+
+    it("reads the last chapter word of an address", () => {
+        expect(visited(site, "/the-chapter-1-club-chapter-12-the-gate")).toEqual(["the-chapter-1-club", 12])
+    })
+
+    it.each(["raw", "vf", "end", "release-date"])("but one added from a %s one takes no other titles", post => {
+        const plain = drafted(`/${TITLE}-chapter-7-${post}`)
+        expect(visited(plain, `/${TITLE}-chapter-8`)).toEqual([TITLE, 8])
+        expect(visited(plain, chapter("the-calm"))).toBeUndefined()
+    })
+})
+
 describe("a site 0.35.3 stored", () => {
     it.each(STORED)("added from %s reads what the same site reads when it is added now", (ending, site) => {
         const now = drafted(`/manga/${TITLE}/${ending}`)
@@ -274,6 +322,7 @@ describe("a site 0.35.3 stored", () => {
         const now = withEveryChapterForm(site)!
         expect(visited(site, `/${OTHER}-chapter-8`)).toBeUndefined()
         expect(visited(now, `/${OTHER}-chapter-8`)).toEqual([OTHER, 8])
+        expect(visited(now, `/${OTHER}-chapter-8-the-calm`)).toEqual([OTHER, 8])
         expect(visited(now, `/${OTHER}-chapter-8-out-now`)).toBeUndefined()
     })
 

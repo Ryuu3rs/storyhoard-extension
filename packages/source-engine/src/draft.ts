@@ -330,11 +330,18 @@ const NEWS_WORD = "announcements?|previews?|teasers?|delayed|hiatus|notices?|lea
 const NEWS = "(?:release[-_]date|spoilers?)(?![a-z]).*"
 const VERSION = `(?:vf|vostfr|${LANGUAGE_WORD}|${RELEASE_WORD}|${NEWS_WORD})`
 const LAST_WORD = "(?:end|final|fin)"
+const ONLY_LAST_WORD = new RegExp(`^(?:[-_]${LAST_WORD})*$`, "i")
 const PART = "(?:part[-_])?\\d+"
 const VERSION_ENDING = new RegExp(
     `^(?:[-_](?:${PART}|${LAST_WORD}))*[-_](?:${NEWS}|(?!${LAST_WORD}(?![a-z]))${VERSION}(?:[-_]${VERSION})*(?:[-_]${NEWS}|(?:[-_]${PART})?(?:\\.\\w{1,5})?))$`,
     "i"
 )
+
+// The name of a series in front of the chapter word. Without a folder of the series a post about a chapter has the same
+// address as one with a title, and only its words tell.
+const NAME_IN_SEGMENT = "([^/\"'<>]+?)"
+const POST_ABOUT_CHAPTER =
+    /[-_](?:release[-_](?:dates?|time|schedule)|spoilers?|(?:out|available)[-_]now|recap|explained|predictions?)(?![a-z])/i
 
 // What a chapter pattern reads in an address. The pattern of a site added from a plain chapter leaves out the other
 // versions of one, for which there are too many words to say it in the pattern itself.
@@ -342,8 +349,15 @@ export function readChapterAddress(chapterMatch: string, pathname: string): RegE
     const read = new RegExp(chapterMatch, "d").exec(pathname)
     const end = read?.indices?.[2]?.[1]
     if (end === undefined || !chapterMatch.includes(CHAPTER_POST)) return read
-    return VERSION_ENDING.test(pathname.slice(end).split("/")[0]!) ? null : read
+    const ending = pathname.slice(end).split("/")[0]!
+    const isPost = chapterMatch.includes(NAME_IN_SEGMENT) && POST_ABOUT_CHAPTER.test(ending)
+    return isPost || VERSION_ENDING.test(ending) ? null : read
 }
+// Whether the words after a chapter number are a title, and nothing that every chapter or one post can end in.
+const isTitle = (words: string): boolean =>
+    OPEN_POST.test(words) &&
+    ![VERSION_ENDING, POST_ABOUT_CHAPTER, ONLY_LAST_WORD].some(ending => ending.test(words)) &&
+    !isFirstPageMarker(words)
 // In a list a chapter ending stops at the quote, query or fragment of its href. Raw spaces stay in, as in a slug written unencoded.
 const ITEM_PART = "[^/\"'#?]"
 const ITEM_CHAPTER_POST = `(?:${notAnotherPage(ITEM_PART)}[-_]${ITEM_PART}*)?`
@@ -771,6 +785,10 @@ function draftShape(
         // A volume in front of the chapter word ("/lantern/volume-3-chapter-12") is no title when a folder can be. Releases
         // up to 0.35.3 took it for one where a title can be embedded.
         const volumeLead = !asWritten && ci >= 1 && VOLUME_SEGMENT.test(leadTitle) && !READER_DIR_SEGMENT.test(before)
+        // After a series-name lead only the last chapter word of the segment is the chapter, which also keeps a
+        // segment that repeats it from being read again from every one of them.
+        const last = (part: string): string =>
+            lead ? `(?![^\\W_]|\\.|${part}*?[-_]${escapeRegex(kw)}\\d+(?![^\\W_]|\\.))` : ""
         const embedded =
             leadTitle !== "" && !volumeLead && (ci === 0 || (ci === 1 && before !== named) || underReaderArea)
         if (embedded) {
@@ -778,15 +796,21 @@ function draftShape(
             slugIdx = ci
             written = [...segs.slice(0, ci), leadTitle]
             // The words after the number are fixed here, without the decimal of "chapter-12-5.html": other words would
-            // let news posts in. The other chapters go without them.
+            // let news posts in. The other chapters go without them. Only where they are a title others have their own.
             const numberAndPost = rawNum + post
             const ruled = WHOLE_NUMBER.exec(numberAndPost)![0].length
             const words = numberAndPost.slice(Math.max(ruled, rawNum.length))
             const extension = PAGE_FILE_END.exec(words)?.[0] ?? ""
-            const title = escapeRegex(words.slice(0, words.length - extension.length))
-            const ending = (title && `(?:${title})?`) + (escapeRegex(extension) || (anyFile && `(?:${anyFile})?`))
-            chapterPieces = [`([^/"'<>]+?)[-_]${escapeRegex(kw)}(${NUMBER_AND_PART})${ending}`]
-            itemChapterPieces = [`{slug}[-_]${escapeRegex(kw)}(?<chapterNumber>${NUMBER_AND_PART})${ending}`]
+            const title = words.slice(0, words.length - extension.length)
+            const fileEnd = escapeRegex(extension) || anyFile
+            const own = (title && `(?:${escapeRegex(title)})?`) + (extension ? fileEnd : fileEnd && `(?:${fileEnd})?`)
+            const ending = (part: string, open: string): string =>
+                everyForm && title && isTitle(title) ? `(?:${fileEnd ? `${fileEnd}|` : ""}${last(part)}${open})` : own
+            const named = `[-_]${escapeRegex(kw)}`
+            chapterPieces = [`${NAME_IN_SEGMENT}${named}(${NUMBER_AND_PART})${ending("[^/]", CHAPTER_POST)}`]
+            itemChapterPieces = [
+                `{slug}${named}(?<chapterNumber>${NUMBER_AND_PART})${ending(ITEM_PART, ITEM_CHAPTER_POST)}`
+            ]
             tail = segs.slice(ci + 1)
             continue
         }
@@ -803,10 +827,6 @@ function draftShape(
         const extension = everyForm && (own || (lead && post ? "" : anyFile))
         const plain = post === "" || BARE_FILE_EXTENSION.test(post)
         const openEnding = everyForm || !plain
-        // After a series-name lead only the last chapter word of the segment is the chapter, which also keeps a
-        // segment that repeats it from being read again from every one of them.
-        const last = (part: string): string =>
-            lead ? `(?![^\\W_]|\\.|${part}*?[-_]${escapeRegex(kw)}\\d+(?![^\\W_]|\\.))` : ""
         const ending = (part: string, open: string): string =>
             !openPost
                 ? `(?:${FIRST_PAGE_MARKER})?`
