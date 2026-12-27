@@ -16,6 +16,7 @@ vi.mock("../sources/site-approvals", () => ({
 vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 const sites = await movedSites()
 const { addSite, capture, changeSource, chapterOf, db, linkTo, putTitle, reset } = sites
+const { libraryHandlers } = await import("../library/handlers")
 const { mergeMangaRecords, promoteDetectedManga } = await import("../../core/repositories/library")
 const { createBackup, exportDatabase, importDatabase, restoreTitleFromBackup } =
     await import("../../core/repositories/backups")
@@ -72,6 +73,19 @@ describe("the places a title was read at", () => {
         await putTitle(`${THREE}:manga:g`, THREE, "g", 9, { formerIds: ["x.example:manga:h"] })
         await mergeMangaRecords(A, [`${THREE}:manga:g`])
         expect((await placesOf(A))?.sort()).toEqual([A, `${THREE}:manga:g`, "x.example:manga:h"].sort())
+    })
+
+    // They go with the title. Kept with the note of its removal, they would bring it back as one.
+    it.fails("bring a removed title back as one when it is read again at two of them", async () => {
+        await changeSource(A, TWO, "garden")
+        await capture(chapterOf(TWO, "garden", 6))
+        await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: A } as never, {
+            sender: {} as never
+        })
+        await capture(chapterOf(TWO, "garden", 7))
+        expect(await db.manga.count()).toBe(1)
+        await capture(chapterOf(ONE, "quiet-garden", 8))
+        expect(await db.manga.toArray()).toMatchObject([{ lastReadChapterNumber: 8 }])
     })
 })
 

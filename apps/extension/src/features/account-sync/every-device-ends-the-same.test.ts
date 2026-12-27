@@ -1883,6 +1883,27 @@ describe("a title moved to another site on A is used at the old one on B", () =>
         },
         { open: "WEEB-143" }
     )
+
+    // The account of today says that one title was removed and another added, not that they are the same one.
+    for (const how of ["linked to another series", "merged into another title"] as const) {
+        const id = how === "merged into another title" ? "p" : RELINKED
+        scenario(
+            `a chapter read there on B, once B has heard that it was ${how}, counts in it`,
+            async random => {
+                const [a, b] = (await sharing(["A", "B"], title("p"), harbor(SITE, 2))) as [Device, Device]
+                await (id === "p" ? merge(a, "p", HARBOR) : relink(a, HARBOR))
+                vi.mocked(findSource).mockReset()
+                await syncTimes(1, a, b)
+                await openHarbor(b, true, 4)
+                await syncTimes(1, ...shuffled([a, b], random))
+                await syncTimes(2, a, b)
+                const ids = titlesEverywhere(a, b)
+                const read = everywhere(id, "lastReadChapterNumber", a, b)
+                return { right: all(ids, id === "p" ? ["p"] : ["p", id].sort()) && all(read, 4), ended: { ids, read } }
+            },
+            { open: "no ticket yet" }
+        )
+    }
 })
 
 describe("the source of a title changes", () => {
