@@ -131,6 +131,56 @@ describe("probeListTier against a script-built chapter list", () => {
         }
     )
 
+    const upTo = (last: number) =>
+        `${SHELL}${Array.from({ length: last }, (_, i) => `<a href="/manga/demo-title/chapter-${i + 1}">${i + 1}</a>`).join("")}`
+    it.each([
+        ["goes further", async () => upTo(100), "tab", 100],
+        ["shows no more", async () => upTo(63), "fetch", 63],
+        ["does not load", async () => Promise.reject(new Error("Tab load timed out")), "fetch", 63]
+    ])(
+        "looks for a list that reaches the open chapter when the plain one ends below it: the rendered page %s",
+        async (_what, rendered, tier, last) => {
+            stubFetch(() => ({ body: upTo(63) }))
+            fetchChapterHtmlViaTabMock.mockImplementation(rendered)
+
+            const decision = await probeListTier(draftedProfile(), SERIES_URL, false, 70)
+
+            expect(decision).toMatchObject({ ok: true, tier })
+            expect(decision.report!.chapters).toHaveLength(last)
+            expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(1)
+        }
+    )
+
+    it.each([
+        ["the plain list reaches the open chapter", upTo(70)],
+        ["the page's own data does", `${upTo(63)}<script>self.list=["/manga/demo-title/chapter-70"]</script>`]
+    ])("opens no tab when %s", async (_what, body) => {
+        stubFetch(() => ({ body }))
+
+        expect(await probeListTier(draftedProfile(), SERIES_URL, false, 70)).toMatchObject({ ok: true, tier: "fetch" })
+        expect(fetchChapterHtmlViaTabMock).not.toHaveBeenCalled()
+    })
+
+    // Chapters the plain page names in its data and links nowhere.
+    const inData = (...numbers: number[]) =>
+        `${SHELL}<script>self.list=${JSON.stringify(numbers.map(n => `/manga/demo-title/chapter-${n}`))}</script>`
+    const doesNotLoad = async () => Promise.reject(new Error("Tab load timed out"))
+    it.each<[string, string, () => Promise<string>, string, number]>([
+        ["one, and the page lists more", inData(1), async () => RENDERED, "tab", 3],
+        ["the first and the newest", inData(1, 50), async () => upTo(50), "tab", 50],
+        ["all of them", inData(1, 2, 3), async () => RENDERED, "fetch", 3],
+        ["all of them, while the page does not load", inData(1, 2, 3), doesNotLoad, "fetch", 3],
+        ["one, while the page does not load", inData(1), doesNotLoad, "on-visit", 1]
+    ])("holds chapters that no link names against the rendered page: %s", async (_, body, rendered, tier, count) => {
+        stubFetch(() => ({ body }))
+        fetchChapterHtmlViaTabMock.mockImplementation(rendered)
+
+        const decision = await probeListTier(draftedProfile(), SERIES_URL, false, 1)
+
+        expect(decision).toMatchObject({ ok: true, tier })
+        expect(decision.report!.chapters).toHaveLength(count)
+    })
+
     it("falls to on-visit when neither the fetch nor the rendered tab shows a list", async () => {
         stubFetch(() => ({ body: SHELL }))
         fetchChapterHtmlViaTabMock.mockResolvedValue(SHELL)

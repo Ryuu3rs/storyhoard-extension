@@ -2,6 +2,7 @@ import type { MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import {
     createBoundedRequestClient,
     matchesSourceDomain,
+    type FurtherLists,
     type SourceChallengeError,
     type SourceRequestError,
     type ResolveMangaInput,
@@ -159,6 +160,9 @@ export type UpdateCheckRequest = {
     // The site's rate limit: nothing more is sent to it for this operation.
     onRateLimit?: (error: SourceRequestError) => void
     onSend?: () => void
+    // The furthest chapter the title has, when that is not its latest one, and how far its list may be looked for.
+    known?: number | undefined
+    further?: FurtherLists | undefined
 }
 
 function createSourceContext(
@@ -742,14 +746,15 @@ export async function listMangaChapters(
         sourceMangaId,
         url: link.url
     }
-    const known = manga.latestChapterNumber
+    const known = check?.known ?? manga.latestChapterNumber
     return source.listChapters(
         {
             manga: sourceManga,
             languages: link.language ? [link.language] : [language],
             limit: 500,
             lastReadUrl: lastReadOf(manga),
-            ...(typeof known === "number" && Number.isFinite(known) ? { knownLatestSortKey: known } : {})
+            ...(typeof known === "number" && Number.isFinite(known) ? { knownLatestSortKey: known } : {}),
+            ...(check?.further ? { further: check.further } : {})
         },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit, undefined, check)
     )

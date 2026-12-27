@@ -87,6 +87,7 @@ type ClientRequest = {
     headers?: Readonly<Record<string, string>>
     body?: string
     expectJson?: boolean
+    once?: boolean | undefined
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
@@ -253,6 +254,9 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
         const controller = new AbortController()
         const timeout = setTimeout(() => controller.abort(), options.timeoutMs)
         try {
+            // The reader's session is one of this browser, so the request must not say it comes from another one: a
+            // site keeps the bot check a reader passed for the browser that passed it.
+            const { "User-Agent": _, ...ownHeaders } = init.headers ?? {}
             const send = (session: boolean) =>
                 options.fetch(url.toString(), {
                     method: init.method,
@@ -260,7 +264,7 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
                     credentials: session ? "include" : "omit",
                     ...(session ? { redirect: "manual" as const } : {}),
                     ...(init.body === undefined ? {} : { body: init.body }),
-                    ...(init.headers === undefined ? {} : { headers: init.headers })
+                    ...(init.headers === undefined ? {} : { headers: session ? ownHeaders : init.headers })
                 })
             const useSession = init.method === "GET" && sessionOrigins.has(url.origin)
             let response = await send(useSession)
@@ -342,7 +346,7 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
             try {
                 return await attemptOnce(url, init)
             } catch (error) {
-                if (rateLimited || attempt >= maxRetries || !isRetryable(error)) throw error
+                if (rateLimited || init.once || attempt >= maxRetries || !isRetryable(error)) throw error
                 const backoff = retryBaseDelayMs * 2 ** attempt + Math.floor(random() * retryBaseDelayMs)
                 attempt += 1
                 await sleep(backoff)
@@ -435,6 +439,7 @@ export function createBoundedRequestClient(options: BoundedRequestClientOptions)
                 url,
                 {
                     method: "GET",
+                    once: requestOptions?.once,
                     ...(requestOptions?.headers === undefined ? {} : { headers: requestOptions.headers })
                 },
                 true

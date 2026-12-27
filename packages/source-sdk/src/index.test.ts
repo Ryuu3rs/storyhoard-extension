@@ -302,6 +302,11 @@ describe("createBoundedRequestClient retry + rate limit", () => {
             code: "request-failed"
         })
         expect(calls).toBe(3)
+        calls = 0
+        await expect(client.getText(new URL("https://api.example.test/x"), { once: true })).rejects.toMatchObject({
+            code: "request-failed"
+        })
+        expect(calls).toBe(1)
     })
 
     it("sends nothing more once a site answered 429 to a caller that watches for it", async () => {

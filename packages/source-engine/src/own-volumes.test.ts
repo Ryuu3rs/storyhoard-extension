@@ -81,6 +81,18 @@ describe("a series whose volumes are titles of their own", () => {
             expect(read.listed).toEqual(own)
             expect(read.asked.sort()).toEqual([...asked].sort())
         })
+
+        // The other volumes have chapters of the same numbers, and more of them.
+        it("only its own chapters in the data of the page", async () => {
+            const numbers = (volume: string, to: number) =>
+                Array.from({ length: to }, (_, i) => `/manga/lantern/${volume}/${i + 1}`)
+            const inData = JSON.stringify([...numbers("volume-1", 9), ...numbers("volume-2", 5)])
+            const html = `${page(own)}<script>window.chapters=${inData}</script>`
+            const context = { request: { getText: async () => html } } as unknown as SourceContext
+            const asked = { ...input("lantern-volume-2", PAGES.volume), knownLatestSortKey: 4 }
+            const chapters = await site.listChapters(asked, context)
+            expect(chapters.map(({ url }) => new URL(url).pathname).sort()).toEqual(numbers("volume-2", 5))
+        })
     })
 
     it("reads a page in step with its length", () => {

@@ -127,6 +127,10 @@ export function withOwnVolumes(plain: SiteAdapter, profile: SiteProfile, others:
     }
     const partOf = (mangaUrl: string) => (URL.canParse(mangaUrl) ? partAt(new URL(mangaUrl)) : undefined)
     const isIn = (address: string, volume: string | undefined) => volumeFolderIn(address, isNumbered) === volume
+    const onlyIn = (input: ListChaptersInput, volume: string | undefined): ListChaptersInput => ({
+        ...input,
+        further: { ...input.further, isOwn: address => isIn(new URL(address).pathname, volume) }
+    })
     const isOfSeries = ({ manga }: ListChaptersInput) => isIn(`${manga.url}/`, undefined)
     // A page without its links into other volumes, whose chapters have the same numbers.
     const inVolume = (html: string, volume: string | undefined): string =>
@@ -161,8 +165,8 @@ export function withOwnVolumes(plain: SiteAdapter, profile: SiteProfile, others:
         }
         return saysNothing(own) ? ofSeries().catch(() => own) : own
     }
-    const asked = (input: ListChaptersInput, { series }: Part): ListChaptersInput => ({
-        ...input,
+    const asked = (input: ListChaptersInput, { series, volume }: Part): ListChaptersInput => ({
+        ...onlyIn(input, volume),
         manga: { ...input.manga, sourceMangaId: series.sourceMangaId, url: series.mangaUrl }
     })
     const named = (chapter: SourceChapter, { series }: Part, sourceMangaId: string): SourceChapter => ({
@@ -231,7 +235,9 @@ export function withOwnVolumes(plain: SiteAdapter, profile: SiteProfile, others:
                 return readPageOf(part, context, list, chapters => chapters.length === 0)
             }
             // A series lists what it has in no volume, or else everything.
-            const own = isOfSeries(input) ? await site.listChapters(input, reading(context, undefined)) : []
+            const own = isOfSeries(input)
+                ? await site.listChapters(onlyIn(input, undefined), reading(context, undefined))
+                : []
             return own.length > 0 ? own : site.listChapters(input, context)
         },
         listChaptersFromHtml: (input, html) => {

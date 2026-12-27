@@ -23,6 +23,9 @@ let cache: CacheModule
 const storage = new Map<string, unknown>()
 const SOURCE_ID = "reader.example"
 const MANGA_URL = "https://reader.example/manga/demo-title"
+const WAIT_AFTER_A_LIST = 4 * 60 * 60 * 1000
+const WAIT_AFTER_NOTHING = 23 * 60 * 60 * 1000
+const WAIT_AFTER_A_BOT_CHECK = 30 * 60 * 1000
 
 const source = {
     manifest: { id: SOURCE_ID },
@@ -107,7 +110,7 @@ describe("listChaptersViaRenderedTab", () => {
         await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)
         expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(1)
 
-        now += cache.TAB_LIST_COOLDOWN_MS - 1
+        now += WAIT_AFTER_A_LIST - 1
         expect(await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)).toBe(
             undefined
         )
@@ -125,7 +128,7 @@ describe("listChaptersViaRenderedTab", () => {
         now -= month
         await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)
         expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(2)
-        now += cache.TAB_LIST_COOLDOWN_MS - 1
+        now += WAIT_AFTER_A_LIST - 1
         expect(await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)).toBe(
             undefined
         )
@@ -149,12 +152,12 @@ describe("listChaptersViaRenderedTab", () => {
         expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledTimes(1)
     })
 
-    it("retries sooner, but not at once, after a render that listed nothing", async () => {
+    it("retries after a day, not at once, when a render listed nothing", async () => {
         fetchChapterHtmlViaTabMock.mockRejectedValue(new Error("Tab load timed out"))
         const failed = await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)
         expect(failed).toEqual([])
 
-        now += cache.TAB_LIST_RETRY_MS - 1
+        now += WAIT_AFTER_NOTHING - 1
         expect(await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)).toBe(
             undefined
         )
@@ -175,7 +178,7 @@ describe("listChaptersViaRenderedTab", () => {
         expect((error as SourceChallengeError).origin).toBe("https://reader.example")
         expect(listChaptersFromSourceHtmlMock).not.toHaveBeenCalled()
 
-        now += cache.TAB_LIST_RETRY_MS + 1
+        now += WAIT_AFTER_A_BOT_CHECK + 1
         fetchChapterHtmlViaTabMock.mockResolvedValue("<html>rendered</html>")
         const retried = await cache.listChaptersViaRenderedTab(manga("demo-title"), source, "demo-title", MANGA_URL)
         expect(retried).toHaveLength(2)

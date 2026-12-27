@@ -792,6 +792,9 @@ export function healCandidate(target: HealTarget, derived: DerivedSeedList): Sit
     return withDerivedList(identity as SiteProfile, derived)
 }
 
+const isSameRecipe = (a: StoredArchProfile, b: StoredArchProfile): boolean =>
+    canonical([a.profile, a.derivedList]) === canonical([b.profile, b.derivedList])
+
 // Store and register a repaired list, keeping the one it replaces so a repair that goes bad can be undone.
 // False when the row changed since the repair began: a profile imported or restored meanwhile always wins.
 export async function saveHealedRecipe(
@@ -810,13 +813,17 @@ export async function saveHealedRecipe(
             canonical(row.derivedList) === canonical(target.row.derivedList)
         )
     }
-    const stored = await replaceArchProfileRecipe(target.profile.id, row => {
-        if (!unchanged(row)) return undefined
-        if (target.kind === "seed") {
-            return { ...row, origin: "seed", derivedList: routed, previousDerivedList: row.derivedList }
-        }
-        return { ...row, profile: next, previousProfile: row.profile }
-    })
+    const stored = await replaceArchProfileRecipe(
+        target.profile.id,
+        row => {
+            if (!unchanged(row)) return undefined
+            if (target.kind === "seed") {
+                return { ...row, origin: "seed", derivedList: routed, previousDerivedList: row.derivedList }
+            }
+            return { ...row, profile: next, previousProfile: row.profile }
+        },
+        isSameRecipe
+    )
     return stored && registerProfile(next, target.kind === "seed" ? otherLearnedShapes(target.row, next) : [])
 }
 
@@ -826,23 +833,27 @@ export async function rollBackHealedRecipe(id: string): Promise<boolean> {
     let seed: SiteProfile | undefined
     let site: SiteProfile | undefined
     let rewritten: StoredArchProfile | undefined
-    const stored = await replaceArchProfileRecipe(id, row => {
-        seed = undefined
-        site = undefined
-        if (rowOrigin(row) === "seed") {
-            const { previousDerivedList, ...rest } = row
-            const base = previousDerivedList === undefined ? undefined : storedRowProfile(row)
-            if (!base || !withDerivedList(base, previousDerivedList)) return undefined
-            seed = base
-            rewritten = { ...rest, origin: "seed", derivedList: previousDerivedList }
-            return rewritten
-        }
-        const { previousProfile, ...rest } = row
-        if (previousProfile === undefined) return undefined
-        const candidate: StoredArchProfile = { ...rest, profile: previousProfile }
-        site = storedRowProfile(candidate)
-        return site ? candidate : undefined
-    })
+    const stored = await replaceArchProfileRecipe(
+        id,
+        row => {
+            seed = undefined
+            site = undefined
+            if (rowOrigin(row) === "seed") {
+                const { previousDerivedList, ...rest } = row
+                const base = previousDerivedList === undefined ? undefined : storedRowProfile(row)
+                if (!base || !withDerivedList(base, previousDerivedList)) return undefined
+                seed = base
+                rewritten = { ...rest, origin: "seed", derivedList: previousDerivedList }
+                return rewritten
+            }
+            const { previousProfile, ...rest } = row
+            if (previousProfile === undefined) return undefined
+            const candidate: StoredArchProfile = { ...rest, profile: previousProfile }
+            site = storedRowProfile(candidate)
+            return site ? candidate : undefined
+        },
+        isSameRecipe
+    )
     if (!stored) return false
     if (seed && rewritten) return registerSeedRow(seed, rewritten)
     if (!site || !(await holdsHostAccess(site))) return false

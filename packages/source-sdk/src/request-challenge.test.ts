@@ -115,6 +115,17 @@ describe("bounded client: session origins", () => {
         expect(fetch.mock.calls[0]?.[1]?.redirect).toBe("manual")
     })
 
+    it("names no other browser on a request that carries the session", async () => {
+        const headers = { "User-Agent": "Another browser", "Accept-Language": "en" }
+        const sentWith = async (sessionOrigins: string[]) => {
+            const fetch = vi.fn<FetchFunction>(async () => respond())
+            await client(fetch, { sessionOrigins }).getText(new URL(`${SITE}/page`), { headers })
+            return fetch.mock.calls[0]?.[1]?.headers
+        }
+        expect(await sentWith([SITE])).toEqual({ "Accept-Language": "en" })
+        expect(await sentWith([])).toEqual(headers)
+    })
+
     it("keeps every other origin cookieless, including a subdomain of the chosen one", async () => {
         const fetch = vi.fn<FetchFunction>(async () => respond())
         const c = client(fetch, { sessionOrigins: [SITE] })
