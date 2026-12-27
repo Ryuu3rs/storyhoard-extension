@@ -52,7 +52,7 @@ import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
 import { impliedSourceLink, isLaterMove, linkToKeep, onSourceOf, settledCopy } from "./title-site"
 import { sanitizeVersion } from "./versions"
-import { formerIdsAfterUndo, withPlacesRead } from "./former-ids"
+import { formerIdsAfterUndo, siteOf, withFormerId, withPlacesRead } from "./former-ids"
 
 const CLAMPED_MANGA_TIMESTAMPS = [
     "addedAt",
@@ -631,8 +631,9 @@ function titlesByFormerId(titles: readonly LibraryManga[]): Map<string, LibraryM
 }
 
 // Reads a file that is added to the library `held`. A title that got another id here since takes that one with all its
-// rows, or it would be here twice. One of another name can be a series that was only opened there. So does one of the old
-// app's file, whose title here has the id releases up to 0.35.3 gave its address (`oldIds` of the file).
+// rows, or it would be here twice. One of another name can be a series that was only opened there. So does one that got
+// its id in the file since, and one of the old app's file, whose title here has the id releases up to 0.35.3 gave its
+// address (`oldIds` of the file).
 function parseAddedData(
     value: unknown,
     held: ReadonlyMap<string, LibraryManga>
@@ -643,15 +644,23 @@ function parseAddedData(
     const readAt = titlesByFormerId(others)
     const now = new Map<string, string>()
     const wasId = new Map<string, string>()
+    const taken = new Set<string>()
+    // A detected title goes under its added site by itself.
+    const movedInFile = ({ id, formerIds = [] }: LibraryManga) =>
+        formerIds.flatMap(place => (inFile.has(place) || siteOf(place) === siteOf(id) ? [] : (held.get(place) ?? [])))
     for (const title of data.manga) {
         if (held.has(title.id)) continue
         const [first, second] = (readAt.get(title.id) ?? []).filter(own => isSameWork(own, title))
         const filed = held.get(data.oldIds[title.id] ?? "")
         const isFiled = filed && !inFile.has(filed.id) && !!filed.mangaUrl && filed.mangaUrl === title.mangaUrl
-        const own = first ? (second ? undefined : first) : isFiled ? filed : undefined
-        if (!own || wasId.has(own.id)) continue
+        const [here, another] = first ? [] : movedInFile(title).filter(own => isSameWork(own, title))
+        const own = first ? (second ? undefined : first) : isFiled ? filed : another ? undefined : here
+        if (!own || taken.has(own.id)) continue
         now.set(title.id, own.id)
-        wasId.set(own.id, title.id)
+        taken.add(own.id)
+        // The file has the later id: its copy went from the one here to where it is.
+        if (own === here) title.formerIds = withFormerId(title, title.id)
+        else wasId.set(own.id, title.id)
         title.id = own.id
     }
     if (now.size === 0) return { ...data, wasId }
