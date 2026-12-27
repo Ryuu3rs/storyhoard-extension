@@ -7,7 +7,7 @@ import {
     safeParseRuntimeRequest,
     sendRuntimeMessage
 } from "../../runtime"
-import { leftOutText } from "../../features/data-sync/left-out"
+import { leftOutText, strayText } from "../../features/data-sync/left-out"
 import { requestSyncData, syncDataSupported } from "../../features/account-sync/sync-data-permission"
 
 export const MALFORMED_LINK_TOKEN = "That doesn't look like a full link token. Copy it again from weeb.ltd/account."
@@ -154,11 +154,12 @@ class AccountStore {
                 chapters: number
                 skipped?: unknown[]
                 leftOut?: number
+                strays?: number
             }>({
                 type: "sync:pull"
             })
             const skipped = res.skipped?.length ? ` ${res.skipped.length} skipped (invalid records).` : ""
-            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.${skipped}${leftOutText(res.leftOut)}`
+            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.${skipped}${leftOutText(res.leftOut)}${strayText(res.strays)}`
             await afterPull()
             await this.loadSync()
             if (this.syncStatus?.heldBack)

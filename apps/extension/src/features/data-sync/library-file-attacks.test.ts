@@ -6,6 +6,7 @@ import { db } from "../../core/db/database"
 import { setMangaNote } from "../../core/repositories/library"
 import { changeCategories, setCategories, setOnHold, setRating, setReadingStatus } from "../../core/repositories/titles"
 import { cpuMs } from "../../test-support/cpu-time"
+import { strayText } from "./left-out"
 
 vi.stubGlobal("browser", fakeBrowser)
 vi.stubGlobal(
@@ -16,7 +17,7 @@ const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers
 
 type Row = Record<string, unknown>
 type File = { format: string; version: number; exportedAt: number; data: Record<string, Row[]> }
-type Answer = { manga: number; skipped: unknown[]; leftOut?: number }
+type Answer = { manga: number; skipped: unknown[]; leftOut?: number; strays?: number }
 
 const HOST = "https://reader-one.example"
 const TABLES = [
@@ -320,6 +321,32 @@ describe("what the reader cleared", () => {
 
     it("tells no file which tags were taken off", async () => {
         expect(JSON.stringify(await exported())).not.toContain("takenOff")
+    })
+})
+
+describe("what a file holds of titles that are nowhere", () => {
+    const stray = () => {
+        const { progress, historyEvents } = readingsOf("gone", [1, 2])
+        const made = rich()
+        made.data["progress"]!.push(...progress)
+        made.data["historyEvents"]!.push(...historyEvents)
+        made.data["chapters"]!.push(...chaptersOf("gone", 2))
+        return made
+    }
+
+    it("is left out and told", async () => {
+        const result = await bring(stray())
+        expect(await db.progress.where("mangaId").equals("reader-one:manga:gone").count()).toBe(0)
+        expect(result).toMatchObject({ manga: 3, skipped: [], strays: 6 })
+        expect(strayText(result.strays)).toBe(" 6 readings or bookmarks were left out: they belong to no title.")
+        expect(strayText(1)).toBe(" 1 reading or bookmark was left out: it belongs to no title.")
+        expect(strayText(undefined)).toBe("")
+    })
+
+    it("is no part of what is told of a whole file, nor of a title that was skipped", async () => {
+        expect(await bring(released())).not.toHaveProperty("strays")
+        await bring(rich())
+        expect(await bring(rich(), "skip")).not.toHaveProperty("strays")
     })
 })
 

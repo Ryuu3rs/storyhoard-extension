@@ -646,6 +646,8 @@ type ImportResult = {
     skipped: ImportSkip[]
     // How many single values could not be read and were left out of records that were kept.
     leftOut: number
+    // How many read marks, readings and bookmarks belong to a title that is neither in the copy nor here.
+    strays: number
     // Removals waiting to go to the account that this undid, so they must not be sent.
     undone: string[]
     // The titles put back here for good, which no longer count as moved to another id.
@@ -920,6 +922,9 @@ export async function importDatabase(
     // historyEvents' arbitrary auto-increment id, the same key really does mean "the
     // same bookmark", so bulkPut-ing it raw (last-write-wins) is correct here.
     const bookmarksToWrite = data.pageBookmarks.filter(b => isValidParent(b.mangaId))
+    const strays = [data.progress, data.historyEvents, data.pageBookmarks]
+        .flat()
+        .filter(({ mangaId }) => !validMangaIds.has(mangaId)).length
     const isDamaged = (record: object): boolean => data.leftOut.has(record)
     const leftOut = [
         ...data.manga.filter(m => !skippedIds.has(m.id)),
@@ -1057,6 +1062,7 @@ export async function importDatabase(
         chapters: chaptersToWrite.length,
         skipped: data.skipped,
         leftOut,
+        strays,
         undone: [...undone],
         placed
     }
