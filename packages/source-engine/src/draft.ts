@@ -602,7 +602,7 @@ export function nameOfPiece(name: string, mangaUrl = ""): string {
     const folders = withoutIssue(URL.canParse(mangaUrl) ? new URL(mangaUrl).pathname.split("/").filter(Boolean) : [])
     const piece = folders.at(-1) ?? ""
     const number = /\d+$/.exec(piece)?.[0]
-    if (!number || !(isPieceOfSeries(piece) || endsInVolume(folders))) return name
+    if (!number || isLanguageFolder(piece) || !(isPieceOfSeries(piece) || endsInVolume(folders))) return name
     if (new RegExp(`\\b(?:s(?:eason)?|p(?:ar)?t|v(?:ol(?:ume)?)?)[-_. ]*0*${Number(number)}(?!\\d)`, "i").test(name))
         return name
     // A number of the series itself, as in "7 Seeds", does not say which one it is.
