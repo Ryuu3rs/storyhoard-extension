@@ -29,6 +29,7 @@ import {
     withEarlierNotes,
     type SyncShadow
 } from "../../core/repositories/shadows"
+import { placeAt } from "../../core/repositories/former-ids"
 import { isDefaultStatus } from "../../core/repositories/title-fields"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
@@ -507,6 +508,9 @@ async function foldUnsentCatalogRows(): Promise<void> {
     for (const [from, to] of moves) await foldMovedTitle(from, to)
 }
 
+const placeOnAccount = ({ sourceId, sourceMangaId }: SyncItem): string | undefined =>
+    sourceId && sourceMangaId && !hasNoSite({ sourceId }) ? placeAt(sourceId, sourceMangaId) : undefined
+
 // "present" when a title with this id was added here after the caller looked, so nothing was written.
 async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boolean | "present"> {
     // A title added by its Work id alone has no site until one is found for it: its id says which Work it is, so
@@ -707,6 +711,8 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         // A copy that names another source, or one from before an undo, counts that source's chapters: this
         // device neither takes that count nor treats its own as an edit to send.
         if (item.sourceId) saved.accountSourceId = item.sourceId
+        const place = placeOnAccount(item)
+        if (place) saved.accountPlace = place
         const otherSource = isElsewhere && !takesSite
         if (otherSource || (!shadow && undone)) {
             delete changes.latestChapterNumber
@@ -1168,7 +1174,10 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const row = sent.get(clientId)
                     if (!row) continue
                     refused.delete(clientId)
-                    const shadow = liveShadow(await db.syncShadow.get(clientId))
+                    const held = await db.syncShadow.get(clientId)
+                    const shadow = liveShadow(held)
+                    const isSentHere = ADDRESS_FIELDS.some(field => field in row)
+                    const accountPlace = isSentHere ? placeOnAccount(sentFrom(row)) : held?.accountPlace
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
                     const times = believable(row)
                     const shown = {
@@ -1177,7 +1186,9 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                         ...times,
                         ...(row.patch ? { accountClocks: { ...shadow?.accountClocks, ...times.accountClocks } } : {}),
                         ...("lastReadAt" in row ? { lastReadAt: builtFrom.get(clientId)?.lastReadAt ?? null } : {}),
-                        ...sentSource
+                        ...sentSource,
+                        ...(accountPlace ? { accountPlace } : {}),
+                        ...(held?.listedPlace ? { listedPlace: held.listedPlace } : {})
                     } as SyncShadow
                     await saveSyncShadow(withEarlierNotes(shown, shadow))
                 }

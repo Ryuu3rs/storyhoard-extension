@@ -2,6 +2,7 @@ import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "..
 import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
 import { CHAPTER_TABLES } from "./chapters"
+import { formerIdsFromAccount, placeAt, type AccountPlaces } from "./former-ids"
 import { isAsImported, readerValues } from "./title-fields"
 import { impliedSourceLink, settleSite } from "./title-site"
 import { keepIdsWithTheirNumbers, keepListEnd } from "./titles"
@@ -14,12 +15,13 @@ import type { SourceLinkRecord } from "@amr/contracts"
 // `gone` marks one whose title a restore took out of the library: the account most likely still holds it, but a title
 // added here under that id since is not that copy edited.
 // `earlierNotes` are the last few notes the account showed before this one, newest last.
-export type SyncShadow = KnownAccount & {
-    clientId: string
-    accountSourceId?: string
-    gone?: true
-    earlierNotes?: string[]
-}
+export type SyncShadow = KnownAccount &
+    AccountPlaces & {
+        clientId: string
+        accountSourceId?: string
+        gone?: true
+        earlierNotes?: string[]
+    }
 
 const EARLIER_NOTES = 5
 
@@ -180,6 +182,12 @@ export async function setTimesBack(
     return { ...back, ...held }
 }
 
+// Version 0.35.3 noted only the source the account named. Where that is this title's own, so was the series.
+const placesTold = (was: SyncShadow | undefined): SyncShadow | undefined =>
+    was && !was.accountPlace && was.sourceId && was.sourceMangaId && was.accountSourceId === was.sourceId
+        ? { ...was, accountPlace: placeAt(was.sourceId, was.sourceMangaId) }
+        : was
+
 // One pulled row: re-reads inside a transaction, because a member's edit can land during a long paged
 // pull, and records what the server showed together with the merge. Returns whether the row changed.
 export async function mergeSyncedManga(
@@ -192,8 +200,14 @@ export async function mergeSyncedManga(
             const local = await db.manga.get(mangaId)
             if (!local) return false
             const patch = merge(local)
-            await db.syncShadow.put(shadow)
-            return writeSyncedValues(local, patch)
+            const was = placesTold(await db.syncShadow.get(mangaId))
+            const chapters = was?.listedPlace ? await db.chapters.where("mangaId").equals(mangaId).toArray() : []
+            const at = { ...local, ...patch }
+            const { formerIds, ...places } = formerIdsFromAccount(at, shadow.accountPlace, was, chapters)
+            await db.syncShadow.put({ ...shadow, ...places })
+            const isChanged = await writeSyncedValues(local, patch)
+            if (formerIds !== local.formerIds) await db.manga.update(mangaId, { formerIds })
+            return isChanged
         })
     )
 }

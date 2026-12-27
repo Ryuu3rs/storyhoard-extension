@@ -29,6 +29,7 @@ export async function movedSites() {
         action: { setBadgeBackgroundColor: async () => undefined, setBadgeText: async () => undefined },
         permissions: { contains: async () => true, getAll: async () => ({ origins: ["<all_urls>"] }) },
         alarms: { create: vi.fn(), clear: vi.fn() },
+        tabs: { query: async () => [] },
         storage: {
             local: {
                 get: async (key?: string | string[]) => {
@@ -82,6 +83,8 @@ export async function movedSites() {
 
     return {
         db,
+        // What the extension keeps in local storage, to give each of several devices its own.
+        stored,
         addSite,
         pageOf,
         chapterOf,

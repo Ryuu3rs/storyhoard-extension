@@ -1,0 +1,343 @@
+import "fake-indexeddb/auto"
+import { describe, expect, it, vi } from "vitest"
+import type { LibraryManga } from "../../core/db/database"
+import { FakeAccount, accountAnswer } from "../../test-support/fake-account"
+import { movedSites } from "../../test-support/moved-sites"
+
+// A title is moved to another site on one device, and read on at any site it was at on all of them. The other devices
+// keep it where they read it, and it stays one title.
+vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+vi.mock("../../settings", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../settings")>()),
+    getSettings: async () => ({ language: "en", autoAdd: true, markReadOnVisit: true, updateIntervalMinutes: 720 })
+}))
+vi.mock("../sources/site-approvals", () => ({
+    approveSiteOrigins: vi.fn(),
+    forgetSiteOrigins: vi.fn(),
+    onSiteApprovalsChanged: () => () => {},
+    holdsChosenAccess: async () => true
+}))
+vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+for (const level of ["info", "warn", "debug"] as const) vi.spyOn(console, level).mockImplementation(() => {})
+
+const { addSite, capture, changeSource, chapterOf, db, pageOf, reset, stored } = await movedSites()
+const { getProtected, setProtected } = await import("../../core/protected-store")
+const { backgroundWorkSettled } = await import("../on-page/capture")
+const { runAccountSync } = await import("./account-handlers")
+
+const HOSTS = ["one.example", "two.example", "three.example"]
+type Place = readonly [host: string, series: string]
+const START = Date.UTC(2026, 11, 1)
+const GARDEN = "one.example:manga:garden"
+const HOME: Place = ["one.example", "garden"]
+const TWO: Place = ["two.example", "garden-two"]
+const THREE: Place = ["three.example", "garden-three"]
+const HARBOR: Place = ["two.example", "harbor"]
+
+let account: FakeAccount
+const tick = () => vi.setSystemTime(Date.now() + 60_000)
+
+class Device {
+    tables: Record<string, unknown[]> = {}
+    storage: [string, unknown][] = []
+    profile: unknown = { token: "t", userId: "u1", invalid: false, lastPushAt: 0, lastSyncAt: 0, autoSync: true }
+
+    async does<T>(act: () => Promise<T>): Promise<T> {
+        tick()
+        await db.transaction("rw", db.tables, async () => {
+            for (const table of db.tables) {
+                await table.clear()
+                await table.bulkPut(this.tables[table.name] ?? [])
+            }
+        })
+        stored.clear()
+        for (const [key, value] of this.storage) stored.set(key, value)
+        await setProtected("account", this.profile)
+        const result = await act()
+        await backgroundWorkSettled()
+        for (const table of db.tables) this.tables[table.name] = await table.toArray()
+        this.storage = [...stored]
+        this.profile = await getProtected("account")
+        return result
+    }
+    reads = ([host, series]: Place, number: number) => this.does(() => capture(chapterOf(host, series, number)))
+    moves = (place: Place) => this.does(() => changeSource(GARDEN, ...place))
+    async syncs() {
+        expect((await this.does(runAccountSync)).syncProblem).toBeUndefined()
+    }
+    get titles() {
+        return this.tables["manga"] as LibraryManga[]
+    }
+    get reading() {
+        return Object.fromEntries(this.titles.map(title => [title.id, title.lastReadChapterNumber]))
+    }
+    get address() {
+        return this.titles.find(({ id }) => id === GARDEN)?.mangaUrl
+    }
+}
+
+// Version 0.35.3: a title is at its own address or under its own id, and a pull never moves it.
+class OldDevice {
+    rows = new Map<string, { place: Place; read: number; at: number; sent?: Record<string, unknown> }>()
+    cursor: string | null = null
+
+    async reads(place: Place, number: number) {
+        tick()
+        const own = place.join(":manga:")
+        const lives = [...this.rows].find(([, row]) => row.place.join() === place.join())?.[0]
+        const id = lives ?? own
+        const row = this.rows.get(id) ?? { place, read: 0 }
+        this.rows.set(id, { ...row, read: Math.max(row.read, number), at: Date.now() })
+    }
+    async moves(place: Place) {
+        tick()
+        this.rows.set(GARDEN, { ...this.rows.get(GARDEN)!, place, at: Date.now() })
+    }
+    async syncs() {
+        tick()
+        for (let more = true; more; ) {
+            const page = account.pull(this.cursor)
+            for (const item of page.items as unknown as (Record<string, unknown> & { clientId: string })[]) {
+                const row = this.rows.get(item.clientId)
+                const place = [item["sourceId"], item["sourceMangaId"]] as unknown as Place
+                const read = Math.max(row?.read ?? 0, (item["lastReadChapterNumber"] as number | null) ?? 0)
+                const sent = row?.sent ?? this.item(item.clientId, { place, read, at: 0 })
+                this.rows.set(item.clientId, { place, at: item["clientUpdatedAt"] as number, ...row, read, sent })
+            }
+            this.cursor = page.nextCursor
+            more = page.hasMore
+        }
+        for (const [id, row] of this.rows) {
+            const item = this.item(id, row)
+            const edits = Object.entries(item).filter(([field, value]) => row.sent?.[field] !== value)
+            if (edits.length === 0) continue
+            const head = { clientId: id, clientUpdatedAt: row.at }
+            const whole = { ...head, ...item, title: id, normalizedTitle: id, lastReadAt: row.at }
+            const patch = {
+                ...head,
+                clientUpdatedAt: Date.now(),
+                patch: true,
+                ...Object.fromEntries(edits),
+                lastReadAt: row.at
+            }
+            account.apply([(row.sent ? patch : whole) as never])
+            row.sent = item
+        }
+    }
+    item = (_id: string, { place, read }: { place: Place; read: number; at: number }) => ({
+        sourceId: place[0],
+        sourceMangaId: place[1],
+        mangaUrl: pageOf(...place),
+        lastReadChapterNumber: read
+    })
+    get reading() {
+        return Object.fromEntries([...this.rows].map(([id, { read }]) => [id, read]))
+    }
+}
+
+async function shared(): Promise<[Device, Device, OldDevice]> {
+    vi.useFakeTimers({ toFake: ["Date"], now: START })
+    await reset()
+    for (const host of HOSTS) addSite(host)
+    account = new FakeAccount()
+    account.now = () => Date.now()
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        const answer = HOSTS.includes(url.hostname) ? undefined : accountAnswer(account, url, init)
+        const response = new Response(JSON.stringify(answer ?? {}), { status: answer ? 200 : 404 })
+        Object.defineProperty(response, "url", { value: String(input) })
+        return response
+    })
+    const devices = [new Device(), new Device(), new OldDevice()] as [Device, Device, OldDevice]
+    await devices[0].reads(HOME, 5)
+    for (const device of devices) await device.syncs()
+    return devices
+}
+
+describe("a title moved on another device", () => {
+    it("is read on where that device moved it, and stays where it is read here", async () => {
+        const [a, b] = await shared()
+        await a.moves(TWO)
+        await a.syncs()
+        await b.syncs()
+        await b.reads(TWO, 6)
+        expect(b.reading).toEqual({ [GARDEN]: 6 })
+        expect(b.address).toBe(pageOf(...HOME))
+        await b.syncs()
+        await a.syncs()
+        expect(a.reading).toEqual({ [GARDEN]: 6 })
+        expect(a.address).toBe(pageOf(...TWO))
+    })
+
+    it("does not count a series that was picked by mistake there, once that is put right", async () => {
+        for (const right of [["two.example", "garden-two"] as Place, HOME, THREE]) {
+            const [a, b] = await shared()
+            await a.moves(HARBOR)
+            await a.syncs()
+            await b.syncs()
+            await a.moves(right)
+            await a.syncs()
+            await b.syncs()
+            await b.reads(HARBOR, 90)
+            await b.reads(right, 7)
+            expect(b.reading).toEqual({ [GARDEN]: 7, "two.example:manga:harbor": 90 })
+        }
+    })
+
+    it("does not take back a mistake put right here, also with what 0.35.3 noted of the account", async () => {
+        const [a] = await shared()
+        await a.moves(HARBOR)
+        await a.syncs()
+        for (const shadow of a.tables["syncShadow"]!) delete (shadow as { accountPlace?: string }).accountPlace
+        await a.moves(TWO)
+        for (let i = 0; i < 2; i++) await a.syncs()
+        await a.reads(HARBOR, 90)
+        expect(a.reading).toEqual({ [GARDEN]: 5, "two.example:manga:harbor": 90 })
+    })
+
+    it("counts the place that device moved it to after it was moved elsewhere here", async () => {
+        const [a, b] = await shared()
+        await a.moves(TWO)
+        await a.syncs()
+        await b.syncs()
+        await b.moves(THREE)
+        for (const device of [b, a, b]) await device.syncs()
+        await b.reads(TWO, 6)
+        await a.reads(THREE, 7)
+        expect([a.reading, b.reading]).toEqual([{ [GARDEN]: 7 }, { [GARDEN]: 6 }])
+    })
+
+    it("keeps a place it was read at here when that device moves it on", async () => {
+        const [a, b] = await shared()
+        await a.moves(TWO)
+        await a.syncs()
+        await b.syncs()
+        await b.reads(TWO, 6)
+        await a.moves(THREE)
+        await a.syncs()
+        await b.syncs()
+        await b.reads(TWO, 7)
+        await b.reads(THREE, 8)
+        expect(b.reading).toEqual({ [GARDEN]: 8 })
+    })
+
+    it("leaves a second title of 0.35.3 its own reading", async () => {
+        const [a, b, old] = await shared()
+        await a.moves(TWO)
+        for (const device of [a, b, old]) await device.syncs()
+        await old.reads(TWO, 2)
+        for (const device of [old, a, b]) await device.syncs()
+        const second = TWO.join(":manga:")
+        await b.reads(TWO, 3)
+        expect(b.reading).toEqual({ [GARDEN]: 5, [second]: 3 })
+        for (const device of [b, a, old]) await device.syncs()
+        for (const device of [a, old]) expect(device.reading).toEqual({ [GARDEN]: 5, [second]: 3 })
+    })
+})
+
+function seeded(seed: number) {
+    const random = () => {
+        seed = (seed + 0x6d2b79f5) | 0
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+    return { random, pick: <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]! }
+}
+
+// Moves, visits, wrong picks put right and syncs on two devices and one on 0.35.3, in any order. A device opens the
+// title where it read it and where the account last said it is. Then a series picked by mistake is opened on each.
+async function history(seed: number): Promise<string | undefined> {
+    const { random, pick } = seeded(seed)
+    const [a, b, old] = await shared()
+    const all = [a, b, old]
+    const names = new Map<object, string>([
+        [a, "A"],
+        [b, "B"],
+        [old, "0.35.3"]
+    ])
+    const log: string[] = []
+    let read = 5
+    const homes = new Map<object, Place>(all.map(device => [device, HOME]))
+    const places = new Map<object, Place[]>(all.map(device => [device, [HOME]]))
+    const named = new Map<object, Place>(all.map(device => [device, HOME]))
+    const heard = new Map<object, Place>()
+    const wrongPicks: Place[] = []
+    const onAccount = (): Place => {
+        const { sourceId, sourceMangaId } = account.rows.get(GARDEN)! as unknown as Record<string, string>
+        return [sourceId!, sourceMangaId!]
+    }
+    const syncs = async (device: Device | OldDevice) => {
+        log.push(`${names.get(device)} syncs`)
+        const before = onAccount()
+        if (before.join() !== named.get(device)!.join()) {
+            heard.delete(device)
+            if (!before[1].startsWith("harbor")) heard.set(device, before)
+        }
+        await device.syncs()
+        named.set(device, onAccount())
+    }
+    const moves = async (device: Device | OldDevice, place: Place) => {
+        log.push(`${names.get(device)} moves to ${place}`)
+        homes.set(device, place)
+        await device.moves(place)
+    }
+    const reads = async (device: Device | OldDevice, place: Place) => {
+        log.push(`${names.get(device)} reads ${place} ${++read}`)
+        await device.reads(place, read)
+    }
+    for (let step = 0; step < 14; step++) {
+        const device = pick(all)
+        const what = random()
+        if (what < 0.2) {
+            const place: Place = [pick(HOSTS), `garden-n${step}`]
+            // Another series of the site the title is on says that one was a mistake.
+            const [host, series] = homes.get(device)!
+            if (host === place[0])
+                places.set(
+                    device,
+                    places.get(device)!.filter(at => at.join() !== `${host},${series}`)
+                )
+            await moves(device, place)
+            places.get(device)!.push(place)
+            await reads(device, place)
+        } else if (what < 0.3 && device === a) {
+            const back = homes.get(a)!
+            const mistake: Place = [pick(HOSTS.filter(host => host !== back[0])), `harbor-w${step}`]
+            await moves(a, mistake)
+            if (random() < 0.7) await syncs(a)
+            if (random() < 0.7) await syncs(b)
+            const right: Place = [mistake[0], `garden-r${step}`]
+            await moves(a, right)
+            places.get(a)!.push(right)
+            await reads(a, right)
+            wrongPicks.push(mistake)
+        } else if (what < 0.65) await syncs(device)
+        else {
+            const place = heard.get(device)
+            const isOpenedThere = place && device !== old && random() < 0.5
+            await reads(device, isOpenedThere ? place : device === old ? homes.get(old)! : pick(places.get(device)!))
+            if (isOpenedThere) places.get(device)!.push(place)
+        }
+        const second = [a, b].find(({ titles }) => titles.length !== 1)
+        if (second) return [`a second title on ${names.get(second)}`, ...log, JSON.stringify(second.titles)].join("\n")
+    }
+    for (let round = 0; round < 3; round++) for (const device of all) await syncs(device)
+    const told = JSON.stringify(all.map(({ reading }) => reading))
+    if (told !== JSON.stringify(all.map(() => ({ [GARDEN]: read })))) return [`read ${told}`, ...log].join("\n")
+    for (const device of [a, b]) {
+        const { address } = device
+        if (address !== pageOf(...homes.get(device)!))
+            return [`${names.get(device)} is at ${address}`, ...log].join("\n")
+        for (const [i, mistake] of wrongPicks.entries()) await device.reads(mistake, 200 + i)
+        if (device.reading[GARDEN] !== read) return [`${names.get(device)} counts a mistake`, ...log].join("\n")
+    }
+    return undefined
+}
+
+it.each([0, 1, 2, 3])(
+    "moves, visits and syncs in any order leave one title with all that was read (%i)",
+    async part => {
+        for (let run = part * 6; run < part * 6 + 6; run++) expect(await history(run * 7919 + 13)).toBeUndefined()
+    }
+)

@@ -1,4 +1,4 @@
-import { isBehindSeries, isPieceOfSeries } from "@amr/source-engine"
+import { isBehindSeries, isPieceOfSeries, stripSlugHash } from "@amr/source-engine"
 import { DETECTED_SOURCE_PREFIX } from "../config"
 import type { LibraryManga } from "../db/database"
 
@@ -98,6 +98,50 @@ export function formerIdsReadAt(
     const isOlderHash = (place: string) =>
         place !== id && siteOf(place).startsWith(site) && normalizeSlug(siteOf(place).slice(site.length)) === base
     return newest([...formerIds.filter(place => !isOlderHash(place)), here])
+}
+
+// Where the account last said the title is, and the place in the list that is there only because the account said so.
+export type AccountPlaces = { accountPlace?: string; listedPlace?: string }
+
+const isPageOf = (place: string, { sourceId, url }: { sourceId: string; url: string }): boolean => {
+    const site = placeAt(siteOf(sourceId), "")
+    if (!siteOf(place).startsWith(site)) return false
+    const series = siteOf(place).slice(site.length)
+    return url
+        .split(/[/?&=#]/)
+        .some(part => part.startsWith(series) && /^(?:$|-(?:[a-z]+[-_]?)?\d)/i.test(part.slice(series.length)))
+}
+
+// The list of a title whose account names `accountPlace`, and what sync notes of it. Another device may have moved the
+// title there: it stays where it is read here, and its pages there are its own too. A place that device picked by mistake
+// goes again once the account names another one, unless it was read there (`chapters`) on this device as well.
+export function formerIdsFromAccount(
+    title: Placed,
+    accountPlace: string | undefined,
+    was: AccountPlaces & { outdated?: unknown } = {},
+    chapters: readonly { sourceId: string; url: string }[] = []
+): AccountPlaces & { formerIds: string[] | undefined } {
+    let { formerIds } = title
+    let { listedPlace } = was
+    const noted = () => ({ formerIds, ...(listedPlace ? { listedPlace } : {}) })
+    if (!accountPlace) return { ...noted(), ...(was.accountPlace ? { accountPlace: was.accountPlace } : {}) }
+    if (listedPlace && accountPlace !== was.accountPlace && !isSamePlace(listedPlace, accountPlace)) {
+        const mistake = listedPlace
+        if (!chapters.some(chapter => isPageOf(mistake, chapter)))
+            formerIds = newest((formerIds ?? []).filter(place => !isSamePlace(place, mistake)))
+        listedPlace = undefined
+    }
+    const named = (place: string) => stripSlugHash(siteOf(place)).toLowerCase()
+    const home = placeOf(title)
+    const isListed = formerIds?.some(place => isSamePlace(place, accountPlace)) ?? false
+    // One the account named before was sent from here, and can be a mistake that is put right here since.
+    const isNews = accountPlace !== was.accountPlace || was.outdated !== undefined
+    if (isNews && !isListed && namesSeries(accountPlace) && (!home || named(home) !== named(accountPlace))) {
+        const isOwn = isSamePlace(accountPlace, title.id)
+        formerIds = newest([...(formerIds ?? []), isOwn ? title.id : accountPlace])
+        if (!isOwn) listedPlace = accountPlace
+    }
+    return { ...noted(), accountPlace }
 }
 
 const placeOfChapter = (chapterId: string): string =>
