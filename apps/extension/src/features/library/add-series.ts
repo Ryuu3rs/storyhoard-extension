@@ -1,5 +1,5 @@
 import type { ChapterRecord } from "@amr/contracts"
-import { isPageOfOneSeries, withoutIssue, type SiteAdapter } from "@amr/source-engine"
+import { isPageOfOneSeries, nameOfPiece, withoutIssue, type SiteAdapter } from "@amr/source-engine"
 import { SourceError, UNNUMBERED_SORT_KEY, type SourceAdapter } from "@amr/source-sdk"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { isPublicCoverUrl } from "../../core/cover-url"
@@ -154,7 +154,9 @@ export async function addBySeriesPage(pasted: URL): Promise<AddedSeries> {
     const addedMeanwhile = await heldAt(series)
     if (addedMeanwhile) return addedMeanwhile
     const { title: shown, coverUrl } = page.manga
-    const title = isAdded ? withoutPageWords(shown, { slug: sourceMangaId, host: url.hostname }) : shown
+    const title = isAdded
+        ? nameOfPiece(withoutPageWords(shown, { slug: sourceMangaId, host: url.hostname }), mangaUrl)
+        : shown
     const chapters = list ?? []
     const mangaId = await addUnread(
         { sourceId, ...series, title, coverUrl: isPublicCoverUrl(coverUrl) ? coverUrl : undefined },
