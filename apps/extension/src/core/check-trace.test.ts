@@ -9,6 +9,7 @@ import {
     traceGaveUp,
     traceLinks,
     traceList,
+    traceLook,
     traceStep,
     traceTab,
     traceTabFailure
@@ -66,6 +67,7 @@ describe("what a check of a title went through", () => {
         traceStep("page loaded", "https://reader.example/other")
         traceTab(ADDRESS)
         traceTabFailure(new Error("Tab load timed out"))
+        traceGaveUp("timeout")
         endTrace()
         traceStep("late")
         await saveTraces()
@@ -100,6 +102,7 @@ describe("what a check of a title went through", () => {
         const check = async (id: string, cause?: string) => {
             beginTrace(id, "s1")
             if (cause) traceGaveUp(cause)
+            else traceList(numbers(1))
             endTrace()
             await saveTraces()
             passes(40 * MINUTE)
@@ -109,5 +112,48 @@ describe("what a check of a title went through", () => {
         expect((await savedTraces()).sites["s1"]!.mangaId).toBe("t1")
         await check("t3")
         expect((await savedTraces()).sites["s1"]!.mangaId).toBe("t3")
+    })
+
+    it("tells a bot check that passed and a list that came late from what was there at once", async () => {
+        const seen = async (...looks: Parameters<typeof traceLook>[0][]) => {
+            beginTrace("t1", "s1")
+            traceTab(ADDRESS)
+            for (const look of looks) traceLook(look, ADDRESS)
+            traceList(numbers(1))
+            endTrace()
+            await saveTraces()
+            return (await savedTraces()).sites["s1"]!.steps.slice(1, -1).map(step => step.replace(/ \(.*/, ""))
+        }
+        expect(await seen("shown")).toEqual([])
+        expect(await seen("check", "gone", "shown")).toEqual([
+            "bot check on the page",
+            "the page was being replaced",
+            "bot check passed by itself"
+        ])
+        expect(await seen("bare", "bare", "shown")).toEqual(["list not there yet x2", "the list came late"])
+    })
+
+    it("keeps what a site was asked last when a title only waits for its turn", async () => {
+        beginTrace("t1", "s1")
+        traceList(numbers(1, 2))
+        endTrace()
+        beginTrace("t2", "s1")
+        traceStep("no page opened for it this time")
+        endTrace()
+        await saveTraces()
+        const { sites, titles } = await savedTraces()
+        expect(sites["s1"]!.mangaId).toBe("t1")
+        expect(titles["t2"]).toEqual({ at: Date.now() })
+    })
+
+    it("keeps the title a site gave up on when others are read after it in the same check", async () => {
+        beginTrace("t1", "s1")
+        traceGaveUp("challenge")
+        endTrace()
+        beginTrace("t2", "s1")
+        traceList(numbers(1, 2))
+        endTrace()
+        await saveTraces()
+        expect((await savedTraces()).sites["s1"]!.mangaId).toBe("t1")
     })
 })

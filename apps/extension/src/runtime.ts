@@ -103,6 +103,8 @@ const shippedSchemas = {
             title: z.string().trim().min(1),
             coverUrl: z.url().optional()
         }),
+    // The series page of a title on a site the extension reads: adds the title with nothing read.
+    "library:add-series": () => z.object({ type: z.literal("library:add-series"), url: z.url() }),
     "library:quick-add": () =>
         z
             .object({

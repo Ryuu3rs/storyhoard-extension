@@ -13,7 +13,12 @@ import { sourceRegistry } from "@amr/sources"
 import { parseRuntimeRequest, type RuntimeResponse } from "../src/runtime"
 import { searchMangaStreaming } from "../src/features/sources/sources"
 import { success, failure, type HandlerContext } from "../src/background/handler-types"
-import { clearAddedBadge, ADD_BADGE_ALARM_NAME, repairSiteWideStubs } from "../src/features/on-page/capture"
+import {
+    ADD_BADGE_ALARM_NAME,
+    cleanSavedNames,
+    clearAddedBadge,
+    repairSiteWideStubs
+} from "../src/features/on-page/capture"
 import { closeTab, handleTabUpdated, listenForTabUpdates, replaceTab } from "../src/features/on-page/tab-updated"
 import { startVisits } from "../src/features/on-page/unrecorded-visits"
 import { onPermissionsAdded } from "../src/features/on-page/follow-all"
@@ -241,7 +246,7 @@ function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest()
         // Snapshot the library the first time a new version runs, so a bad update (or
         // a migration/sync that goes wrong afterwards) is always recoverable from
         // Data -> Restore. The browser can't run our code BEFORE it swaps in the new
-        // version, so this first-run snapshot is the earliest safe point. Sample cleanup, the seed and
+        // version, so this first-run snapshot is the earliest safe point. The clean-ups, the seed and
         // the genre backfill run AFTER the snapshot resolves, so it holds the untouched library and their
         // writes don't race its read of the same tables (Bug 23).
         const ended = await startStep("pre-update snapshot and clean-up", () =>
@@ -261,6 +266,7 @@ function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest()
                     // at every start, so there the samples stay until the next update.
                     if (backedUp || import.meta.env.BROWSER !== "firefox")
                         await startStep("sample library cleanup", () => removeUntouchedSamples({ backedUp }))
+                    await startStep("saved names clean-up", cleanSavedNames)
                     await migrationSeed()
                 }
             )

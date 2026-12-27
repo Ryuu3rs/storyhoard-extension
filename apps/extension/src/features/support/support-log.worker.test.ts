@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga, LogEntry } from "../../core/db/database"
+import { addedFrom, HOUR, range, siteOf, withTitlesLike, type Shelf } from "../../test-support/script-lists"
 import { startWorker, type SavedDevice, type WebPage, type WholeWorker } from "../../test-support/whole-worker"
 
 // The real background goes through what a reader reports, then the page builds the text from what is stored.
@@ -64,48 +65,115 @@ describe("the support log of a real run", { timeout: 120_000 }, () => {
             expect(text).not.toContain("reader.example")
         }
     })
+})
 
-    it("explains a site that showed a bot check in a tab and held its other titles back", async () => {
-        worker = await startWorker(load, { page: url => series("lantern", 5)[url] }, undefined, answersPages)
-        await worker.visit(chapter("lantern", 5))
-        await worker.add(chapter("lantern", 5))
-        const device = await worker.save()
-        for (const row of store(device, "archProfiles").rows as { profile: { listSource?: string } }[])
-            row.profile.listSource = "tab"
-        for (const [name, key] of [
-            ["manga", "id"],
-            ["sourceLinks", "mangaId"]
-        ] as const) {
-            const [only] = store(device, name).rows as Record<string, unknown>[]
-            const copies = Array.from({ length: 63 }, (_, n) => {
-                const copy = JSON.stringify(only).replaceAll("lantern", `lantern${n}`)
-                return { ...(JSON.parse(copy) as object), [key]: `${String(only![key])}${n}` }
-            })
-            store(device, name).rows.push(...copies)
-        }
+// A site of 64 titles that answers every request with a bot check, with the newest chapter only on an opened page.
+// `looksAt` says what a page is, look by look. The last one stays.
+type Look = "check" | "leaves" | "bare" | "list"
+async function guarded(looksAt: (name: string) => Look[], change?: (device: SavedDevice, ids: string[]) => void) {
+    const names = range(1, 64).map(n => `lantern-${n}x`)
+    const shelf: Shelf = Object.fromEntries(names.map(name => [name, { out: 10, linked: 0, rest: "page" }]))
+    const { web, site } = siteOf(shelf)
+    worker = await startWorker(load, web)
+    await addedFrom(worker, names[0]!, 10)
+    await worker.check()
+    const device = withTitlesLike(await worker.save(), names[0]!, names.slice(1))
+    const titles = store(device, "manga").rows as (LibraryManga & { sourceMangaId: string })[]
+    device.storage["tabListRenderedAt"] = Object.fromEntries(
+        titles.map(title => [`${title.sourceId}:${title.sourceMangaId}`, device.at - 4 * HOUR])
+    )
+    change?.(
+        device,
+        titles.map(({ id }) => id)
+    )
+    for (const shown of Object.values(shelf)) shown.out = 11
+    site.isGuarded = true
+    const { rendered } = web
+    const looked = new Map<string, number>()
+    web.rendered = url => {
+        const looks = looksAt(url.split("/").at(-1)!)
+        const at = looked.get(url) ?? 0
+        looked.set(url, at + 1)
+        const look = looks[Math.min(at, looks.length - 1)]
+        if (look === "check") return rendered!(url)
+        if (look === "leaves") throw new Error("Frame with ID 0 was removed.")
+        if (look === "bare") return { title: "x", links: [{ href: "https://reader.example/", text: "Home" }] }
+        site.isGuarded = false
+        const shown = rendered!(url)!
+        site.isGuarded = true
+        return shown
+    }
+    worker = await startWorker(load, web, device, answersPages)
+}
+type Rows = { waits: Record<string, string>; rests: Record<string, string> }
+const rows = async () => (await worker.ask({ type: "support:rows" })) as Rows
 
-        const gate = `<html><head><title>Just a moment...</title></head><body><a href="/a">a</a><a href="/b">b</a></body></html>`
-        let opened = ""
-        worker = await startWorker(load, { page: () => ({ title: "", links: [] }) }, device, {
-            ...answersPages,
-            "tabs.create": async ({ url }: { url: string }) => {
-                opened = url
-                return { id: 99, url }
-            },
-            "tabs.get": async (id: number) => (id === 99 ? { id, url: opened, status: "complete" } : undefined),
-            "scripting.executeScript": async ({ target }: { target: { tabId: number } }) =>
-                target.tabId === 99 ? [{ result: gate }] : [{ result: undefined }]
-        })
+describe("the support log of a site with 64 titles behind a bot check", { timeout: 180_000 }, () => {
+    it("tells of one that stays, and of the 63 titles held back for it", async () => {
+        await guarded(() => ["check"])
         await worker.check()
-
         const text = await textOf()
         expect(text).toContain("problems: needs verify: 64")
         expect(text).toContain("- Source 1: 64 title(s) - open the site once")
         expect(text).toMatch(
-            /asked .*: answered 200 .*, opened in a tab .*, page loaded .*, bot check on the page x5 \(\d+ s\), 2 links on the page/
+            /asked .*: answered 403 .*, opened in a tab .*, page loaded .*, bot check on the page x6 \(\d+ s\), 0 links on the page/
         )
-        expect(text).toMatch(/gave up: the site asks to prove you are human \| waited: \d+ s \| held back: 63/)
+        expect(text).toMatch(
+            /gave up: the site asks to prove you are human \| waited: \d+ s \| held back: 63 \| paused until/
+        )
         expect(await events()).toContainEqual(expect.objectContaining({ why: "challenge" }))
+    })
+
+    it("tells of two pages in a row that cannot be read, and of the 62 titles held back for them", async () => {
+        await guarded(() => ["leaves"])
+        await worker.check()
+        expect(worker.openedPages).toHaveLength(2)
+        const text = await textOf()
+        expect(text).toContain("problems: needs verify: 64")
+        expect(text).toMatch(/the page was being replaced x6 \(\d+ s\), the page could not be read/)
+        expect(text).toMatch(/gave up: .* \| waited: \d+ s \| held back: 62 \| paused until/)
+    })
+
+    it("tells of the only one that cannot be read, and that others wait because the pages of the day are used up", async () => {
+        let first = ""
+        await guarded(name => (name === (first ||= name) ? ["leaves"] : ["list"]))
+        await worker.check()
+        expect(worker.openedPages).toHaveLength(24)
+        const text = await textOf()
+        expect(text).toContain("problems: needs verify: 1\n")
+        expect(text).toMatch(/the page was being replaced x6 \(\d+ s\), the page could not be read/)
+        expect(text).toMatch(/gave up: the site asks .* \| waited: \d+ s \| held back: 0, its other titles go on\n/)
+        expect(text).toContain("pages used today: 24 of 24 here, 24 of 48 in all | titles waiting for one: 40")
+        expect(await events()).not.toContainEqual(expect.objectContaining({ why: "challenge" }))
+        const [waiting] = Object.keys((await rows()).waits)
+        expect(await textOf(waiting)).toContain("waits for a page, the 24 a day of its site are used up")
+    })
+
+    it("tells of a bot check that passed by itself and of a list that came late", async () => {
+        await guarded(() => ["check", "bare", "bare", "list"])
+        await worker.check()
+        const [waiting] = Object.keys((await rows()).waits)
+        expect(await textOf(waiting)).toMatch(
+            /bot check on the page \(\d+ s\), bot check passed by itself \(\d+ s\), list not there yet x2 \(\d+ s\), the list came late \(\d+ s\), \d+ links on the page/
+        )
+    })
+
+    it("tells which title is left alone for a day because its own list was bad", async () => {
+        let bad = ""
+        await guarded(
+            () => ["list"],
+            (device, ids) => {
+                bad = ids[0]!
+                const [{ sourceId }] = store(device, "manga").rows as [LibraryManga]
+                const { at } = device
+                device.storage["profileHealth"] = {
+                    [sourceId]: { state: "degraded", badRuns: 2, degradedSince: at, lastRunAt: at, bad: [bad] }
+                }
+                device.storage["updateLastChecked"] = Object.fromEntries(ids.map(id => [id, at]))
+            }
+        )
+        expect((await rows()).rests).toEqual({ [bad]: "own" })
+        expect(await textOf(bad)).toContain("left alone for a day, its own list was bad")
     })
 })
 

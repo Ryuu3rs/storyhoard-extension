@@ -136,7 +136,7 @@
     import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
-    import { aniListSyncText, dataSafety, whenText } from "../../../src/features/data-sync/data-safety"
+    import { aniListSyncText, dataSafety, GIST_HELD_BACK, whenText } from "../../../src/features/data-sync/data-safety"
     import { leftOutText } from "../../../src/features/data-sync/left-out"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
@@ -374,7 +374,8 @@
                 gist: {
                     hasToken: Boolean(account.syncStatus?.hasToken),
                     autoSync: Boolean(account.syncStatus?.autoSync),
-                    lastPushedAt: account.syncStatus?.lastPushedAt
+                    lastPushedAt: account.syncStatus?.lastPushedAt,
+                    heldBack: account.syncStatus?.heldBack
                 },
                 anilist: {
                     ...account.anilistStatus,
@@ -1156,9 +1157,13 @@
                     {account.syncStatus.lastPushedAt ? whenText(account.syncStatus.lastPushedAt, dataNow) : "Not yet"}
                 </dd>
             </dl>
+            {#if account.syncStatus.heldBack}<p class="pitch" role="status">{GIST_HELD_BACK}</p>{/if}
             <div class="acts">
                 <button type="button" class="btn-sm" onclick={() => void account.pushGist()} disabled={account.gistBusy}
                     >Push</button>
+                {#if account.syncStatus.heldBack}
+                    <button type="button" class="btn-sm" onclick={pullSync} disabled={account.gistBusy}>Pull</button>
+                {/if}
                 <button
                     type="button"
                     class="btn-sm btn-outline"

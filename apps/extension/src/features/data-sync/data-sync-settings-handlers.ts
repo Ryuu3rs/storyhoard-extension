@@ -11,15 +11,17 @@ import {
     restoreBackup
 } from "../../core/repositories/backups"
 import { getSettings, updateSettings, withSearch } from "../../settings"
-import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "./sync"
-import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
 import {
-    forgetOpened,
-    isDetectedSourceId,
-    joinOlderNames,
-    resyncStoredArchProfiles,
-    runSourceMigrationSeed
-} from "../sources"
+    exportContentSignature,
+    getSyncConfig,
+    getSyncStatus,
+    notePulled,
+    pullFromGist,
+    pushToGist,
+    setSyncConfig
+} from "./sync"
+import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
+import { forgetOpened, joinOlderNames, resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
 import { removeReturnedSamples } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 import { beginUserSourcesInit, userSourcesReady } from "../../background/user-sources-ready"
@@ -46,7 +48,7 @@ async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<type
     })
     await sources
     for (const id of await db.manga.orderBy("sourceId").uniqueKeys()) {
-        if (isDetectedSourceId(String(id))) await joinOlderNames(String(id)).catch(() => undefined)
+        await joinOlderNames(String(id)).catch(() => undefined)
     }
     return { manga, chapters, skipped, ...(leftOut > 0 ? { leftOut } : {}), ...(stayed ? { stayed } : {}) }
 }
@@ -100,13 +102,9 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     },
     "sync:config": async request => {
         const patch = Object.fromEntries(Object.entries(request.config).filter(([, v]) => v !== undefined))
-        const next = await setSyncConfig(patch)
+        await setSyncConfig(patch)
         await configureSyncAlarm()
-        return {
-            hasToken: Boolean(next.token),
-            ...(next.gistId ? { gistId: next.gistId } : {}),
-            autoSync: next.autoSync
-        }
+        return await getSyncStatus()
     },
     "sync:push": async () => {
         const envelope = await exportDatabase()
@@ -117,7 +115,10 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         // Same pre-mutation safety net as data:import - a pull overwrites/merges local
         // data too, so it deserves the same undo-via-backup guarantee.
         await createBackup("pre-sync-pull")
-        return rewriteLibrary(account => importDatabase(envelope, {}, { account }))
+        const result = await rewriteLibrary(account => importDatabase(envelope, {}, { account }))
+        // What could not be read is still only in the gist, so no automatic push may write over it.
+        if (result.skipped.length === 0 && !result.leftOut) await notePulled()
+        return result
     },
     "settings:get": async () => {
         return await getSettings()
@@ -148,7 +149,7 @@ export async function autoPush(): Promise<void | false> {
         if (config.gistId && config.lastPushedSig === `${config.gistId}:${await exportContentSignature(envelope)}`) {
             return
         }
-        await pushToGist(envelope)
+        await pushToGist(envelope, true)
     } catch (error) {
         console.warn("[StoryHoard] Auto sync push failed", error)
         return false

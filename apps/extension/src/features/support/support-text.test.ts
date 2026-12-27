@@ -51,6 +51,9 @@ const facts = (more: Partial<SupportFacts> = {}): SupportFacts => ({
     latest: {},
     stored: {},
     rules: { [SITE]: { at: NOW - 40 * 24 * HOUR, added: true } },
+    waits: {},
+    pages: { used: {}, perSite: 24, all: 0, perDay: 48 },
+    rests: {},
     ...more
 })
 const lineOf = (text: string, part: string) => text.split("\n").find(line => line.includes(part)) ?? ""
@@ -174,7 +177,85 @@ describe("a site that turned the first of its titles away", () => {
     })
 })
 
+describe("a title that was not read this time", () => {
+    const moon = title("moon", { latestChapterNumber: 5 })
+    const checked = { [moon.id]: { at: NOW } }
+    const used = { used: { [SITE]: 24 }, perSite: 24, all: 30, perDay: 48 }
+
+    it.each<[string, Partial<SupportFacts>, string]>([
+        [
+            "whose site has no page left today",
+            { waits: { [moon.id]: "site" }, pages: used },
+            "waits for a page, the 24 a day of its site are used up"
+        ],
+        [
+            "on a day without pages left",
+            { waits: { [moon.id]: "day" }, pages: { ...used, all: 48 } },
+            "waits for a page, the 48 a day of all sites are used up"
+        ],
+        [
+            "that others go before",
+            { waits: { [moon.id]: "turn" }, pages: used },
+            "waits for a page, other titles go first"
+        ],
+        ["for a reason nobody noted", {}, "no list read this time"]
+    ])("says so: one %s", (_, more, said) => {
+        const text = titleInfo(facts({ library: [moon], titles: checked, ...more }), moon.id)!
+        expect(text).toContain(`last check: 2026-12-27 12:00, ${said}`)
+    })
+
+    it("is counted at its site, with the pages that are used up", () => {
+        const library = Array.from({ length: 40 }, (_, n) => title(`t${n}`))
+        const waits = Object.fromEntries(library.map(({ id }) => [id, "site" as const]))
+        const text = supportLog(facts({ library, waits, pages: used }))
+        expect(text).toContain("pages used today: 24 of 24 here, 30 of 48 in all | titles waiting for one: 40")
+        expect(text).toContain("titles with something odd: 40")
+        expect(text).not.toContain('"Title t1"')
+    })
+
+    it("is named when it is left alone for a day for its own bad list, and only counted for its site's", () => {
+        const other = title("other")
+        const text = supportLog(facts({ library: [moon, other], rests: { [moon.id]: "own", [other.id]: "site" } }))
+        expect(text).toContain('"Title moon"')
+        expect(text).toContain("odd: left alone for a day, its own list was bad")
+        expect(text).not.toContain('"Title other"')
+        expect(titleInfo(facts({ library: [other], rests: { [other.id]: "site" } }), other.id)).toContain(
+            "odd: left alone for a day, the lists of its site were bad"
+        )
+    })
+})
+
+describe("one unreadable title of a site", () => {
+    it("holds back no other, and the log says so", () => {
+        const [bad, fine] = [title("bad"), title("fine")]
+        const steps = ["answered 403 (0 s)"]
+        const text = supportLog(
+            facts({
+                library: [bad, fine],
+                titles: { [bad.id]: { at: NOW, why: "challenge" } },
+                sites: { [SITE]: { at: NOW, mangaId: bad.id, steps, seconds: 9, why: "challenge" } },
+                status: {
+                    checked: 1,
+                    updated: 0,
+                    failed: 0,
+                    checkedAt: NOW,
+                    needsVerify: [{ sourceId: SITE, count: 1, titleIds: { [SITE]: [bad.id] } }]
+                }
+            })
+        )
+        expect(text).toContain("held back: 0, its other titles go on")
+        expect(text).not.toContain("paused until")
+    })
+})
+
 describe("the setting around it", () => {
+    it("says that the automatic save to GitHub is held back", () => {
+        const result = "held back, another device saved a newer copy"
+        expect(supportLog(facts({ gist: { on: true, at: NOW, result } }))).toContain(
+            "gist: on, last 2026-12-27 12:00, held back, another device saved a newer copy"
+        )
+    })
+
     it("is on lines of its own, under names that never change", () => {
         const text = supportLog(
             facts({
@@ -338,5 +419,76 @@ describe("what a public text never holds", () => {
         expect(text).toContain("update-check: failed for Source 1")
         expect(text).toContain("sites: paused Source 2 (why: challenge, until: 2026-12-27 12:00)")
         expect(text).toContain("browser session: on")
+    })
+})
+
+describe("what the log of failed updates kept out before", () => {
+    const status = (more: object) => facts({ status: { checked: 9, updated: 1, failed: 1, checkedAt: NOW, ...more } })
+    const event = (message: string, detail: object = {}) => ({
+        logs: [{ ts: NOW, level: "warn" as const, scope: "update-check", message, detail: JSON.stringify(detail) }]
+    })
+
+    it.each([
+        "failed, Cookie: cf_clearance=SECRETA; other=SECRETB",
+        "rejected Authorization: Bearer SECRETC",
+        "bad token=SECRETD and session_id=SECRETE",
+        "Set-Cookie: sid=SECRETF",
+        "https://reader.example/x?token=SECRETG",
+        "Request was redirected to a disallowed origin: https://hidden-mirror.example",
+        "fetch failed for https://hidden-mirror.example/manga/x"
+    ])("stays out, in the text of an event and beside it: %s", message => {
+        for (const text of [supportLog(facts(event(message))), supportLog(facts(event("failed", { message })))])
+            expect(text).not.toMatch(/SECRET[A-G]|hidden-mirror|reader\.example/)
+    })
+
+    it("stays out: the name of a site in every count of the last check", () => {
+        const counts = { shadyscans: 4, "dark.example": 2 }
+        const text = supportLog(
+            status({
+                skippedSources: counts,
+                needsRelink: counts,
+                trackingOnly: counts,
+                emptyLists: counts,
+                shortLists: counts,
+                failuresBySource: counts,
+                causesBySource: { shadyscans: { timeout: 1 } },
+                needsVerify: [
+                    { sourceId: "shadyscans", count: 3 },
+                    { sourceId: "shadyscans", count: 1 }
+                ]
+            })
+        )
+        expect(text).toContain(
+            "problems: failed: 1 | needs verify: 4 | skipped: 6 | needs relink: 6 | updates on a visit: 6 | empty list: 6 | short list: 6"
+        )
+        expect(text).not.toMatch(/shadyscans|dark\.example/)
+    })
+
+    it("stays out: the site of a title that needs a new link", () => {
+        const lost = title("lost", { sourceId: "shadyscans" })
+        const relinkTitles = [{ mangaId: lost.id, title: lost.title, sourceId: "shadyscans", reason: "bad-link" }]
+        const text = supportLog({
+            ...status({ relinkTitles, needsRelink: { shadyscans: 350 } }),
+            library: [lost]
+        })
+        expect(text).toContain("needs relink: 350")
+        expect(text).toContain("odd: the link cannot be read")
+        expect(text).not.toContain("shadyscans")
+    })
+
+    it("cannot be made up by a title or a message with a line break in it", () => {
+        const odd = { latestChapterNumber: 900, latestWas: { number: 1, left: 900 } }
+        const evil = title("evil", { title: "Evil\n- Fake Title", ...odd })
+        const text = supportLog(facts({ library: [evil], ...event("line1\nline2\n- line3") }))
+        expect(text).toContain('- "Evil - Fake Title" (Source 1)')
+        expect(text).toContain("update-check: line1 line2 - line3")
+    })
+
+    it("gets no wrong number from a broken count or time", () => {
+        const needsVerify = [{ sourceId: "a", count: Number.NaN }]
+        const text = supportLog(status({ skippedSources: { a: 2, b: Number.NaN }, needsVerify, checkedAt: Number.NaN }))
+        expect(text).toContain("problems: failed: 1 | skipped: 2")
+        expect(text).toContain("last check of all: unknown")
+        expect(text).not.toContain("NaN")
     })
 })

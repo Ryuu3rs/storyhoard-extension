@@ -28,12 +28,18 @@ const GAVE_UP: Record<string, string> = {
     parse: "the answer could not be read",
     "disallowed-origin": "the link leads to another site",
     "request-limit": "too many pages for one title",
+    empty: "the page showed no list",
+    "no-tab": "the browser opened no tab",
     other: "another error"
 }
 const RELINK: Record<string, string> = {
     "no-link": "no link saved",
     "bad-link": "the link cannot be read",
     "site-off": "its site is off"
+}
+const RESTS = {
+    own: "left alone for a day, its own list was bad",
+    site: "left alone for a day, the lists of its site were bad"
 }
 // What a line of the event log may say beside its text. Everything else in it stays out.
 const DETAILS = new Set(["prev", "latest", "was", "now", "by", "why", "added", "removed", "aborted", "until"])
@@ -68,7 +74,7 @@ const hostOf = (address: string | undefined) => {
 }
 
 function readerOf(facts: SupportFacts) {
-    const { status, titles, sites, latest, stored, logs } = facts
+    const { status, titles, sites, latest, stored, logs, waits, pages, rests } = facts
     const labelOf = new Map(facts.labels.map(({ id, position }) => [id, numberedLabel(position)]))
     const source = (id: string) => labelOf.get(id) ?? UNLISTED_SOURCE_LABEL
     const known = new Map(labelOf)
@@ -97,6 +103,12 @@ function readerOf(facts: SupportFacts) {
         !(refused(id) && titles[id]!.at >= (sites[sourceId]?.at ?? 0) - ASKED_TOGETHER_MS)
     const heldAt = (sourceId: string) =>
         facts.library.filter(title => title.sourceId === sourceId && isHeld(title)).length
+    const waitText = (id: string) => {
+        const wait = waits[id]
+        if (wait === "site") return `waits for a page, the ${pages.perSite} a day of its site are used up`
+        if (wait === "day") return `waits for a page, the ${pages.perDay} a day of all sites are used up`
+        return wait && "waits for a page, other titles go first"
+    }
     const listRow = new Map((status?.listTitles ?? []).map(row => [row.mangaId, row.kind]))
     const relink = new Map(idsOf(status?.relinkTitleIds).map(id => [id, undefined as string | undefined]))
     for (const { mangaId, reason } of status?.relinkTitles ?? []) relink.set(mangaId, reason)
@@ -146,6 +158,8 @@ function readerOf(facts: SupportFacts) {
         if (latest[id] && origin(title).from === "earlier source") found.push([4, "latest is from an earlier source"])
         if (relink.has(id)) found.push([5, RELINK[relink.get(id) ?? ""] ?? "needs a new link"])
         if (isHeld(title)) found.push([6, "held back, its site is paused"])
+        if (waits[id]) found.push([6, waitText(id)!])
+        if (rests[id]) found.push([6, RESTS[rests[id]]])
         found.sort((a, b) => a[0] - b[0])
         return { rank: found[0]?.[0] ?? Infinity, why: found.map(([, text]) => text) }
     }
@@ -163,7 +177,9 @@ function readerOf(facts: SupportFacts) {
             if (relink.has(id)) return "not checked, needs a link"
             if (title.manualTracking || title.onHold) return "not checked, turned off by the reader"
             if (listRow.get(id) === "visit") return "not checked, updates on a visit"
-            return checked ? "list read" : "unknown"
+            if (waits[id]) return waitText(id)!
+            if (!checked) return "unknown"
+            return checked.listAt === checked.at ? "list read" : "no list read this time"
         }
         const when = Math.max(facts.lastChecked[id] ?? -Infinity, checked?.at ?? -Infinity)
         const { why } = oddness(title)
@@ -204,12 +220,21 @@ function readerOf(facts: SupportFacts) {
         const hint = isAsked
             ? `: ${stoppedHere} title(s) - open the site once, then check again`
             : `: ${own.length} title(s)`
+        const waiting = own.filter(({ id }) => waits[id]).length
+        const used = pages.used[sourceId]
+        const goesOn = site?.why && own.length > 1 && heldAt(sourceId) === 0 && until <= facts.at
         const why = site?.why ?? (own.some(({ id }) => stopped.has(id)) ? "blocked" : undefined)
         return [
             `- ${source(sourceId)}${hint}`,
             ...(site ? [`  asked ${minute(site.at)}: ${site.steps.join(", ")}`] : []),
             `  gave up: ${why ? reasonOf(why) : "no"}${site ? ` | waited: ${site.seconds} s` : ""}` +
-                ` | held back: ${heldAt(sourceId)}${until > facts.at ? ` | paused until: ${minute(until)}` : ""}`,
+                ` | held back: ${heldAt(sourceId)}${goesOn ? ", its other titles go on" : ""}${until > facts.at ? ` | paused until: ${minute(until)}` : ""}`,
+            ...(waiting > 0 || used
+                ? [
+                      `  pages used today: ${used ?? 0} of ${pages.perSite} here, ${pages.all} of ${pages.perDay} in all` +
+                          ` | titles waiting for one: ${waiting}`
+                  ]
+                : []),
             `  titles: ${own.length} | kind: ${kind}${rules ? `, rules from ${day(rules.at)}` : ""}` +
                 ` | access: ${access === undefined ? "unknown" : access ? "given" : "not given"}` +
                 ` | browser session: ${isIn ? "on" : "off"}`
@@ -261,7 +286,7 @@ export function supportLog(facts: SupportFacts): string {
     if (status) {
         const counts: [string, number][] = [
             ["failed", status.failed],
-            ["needs verify", (status.needsVerify ?? []).reduce((total, { count }) => total + count, 0)],
+            ["needs verify", sum(Object.fromEntries((status.needsVerify ?? []).map(({ count }, row) => [row, count])))],
             ["skipped", sum(status.skippedSources)],
             ["needs relink", sum(status.needsRelink)],
             ["updates on a visit", sum(status.trackingOnly)],
@@ -279,14 +304,21 @@ export function supportLog(facts: SupportFacts): string {
         .map(title => ({ title, ...oddness(title) }))
         .filter(({ rank }) => Number.isFinite(rank))
         .sort((a, b) => a.rank - b.rank || (b.title.latestChapterNumber ?? 0) - (a.title.latestChapterNumber ?? 0))
-    const held = odd.filter(({ why }) => why.length === 1 && why[0]!.startsWith("held back"))
-    // The titles a paused site holds back are all alike and counted at their site.
+    const held = odd.filter(({ rank, why }) => rank === 6 && why.every(text => text !== RESTS.own))
+    // The titles that wait for their site are all alike and counted there.
     const shownTitles = odd.filter(row => !held.includes(row)).slice(0, MAX_TITLES)
     const titles = shownTitles.flatMap(({ title }) => titleLines(title))
 
     const bad = new Map<string, number>()
     for (const { id, sourceId } of library)
-        if (stopped.has(id) || facts.titles[id]?.why) bad.set(sourceId, (bad.get(sourceId) ?? 0) + 1)
+        if (
+            stopped.has(id) ||
+            facts.waits[id] ||
+            facts.rests[id] ||
+            facts.titles[id]?.why ||
+            facts.titles[id]?.count === 0
+        )
+            bad.set(sourceId, (bad.get(sourceId) ?? 0) + 1)
     const badSites = [...bad].sort((a, b) => b[1] - a[1]).map(([sourceId]) => sourceId)
     const sites = badSites.slice(0, MAX_SITES).flatMap(siteLines)
 

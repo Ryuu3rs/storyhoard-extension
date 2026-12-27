@@ -1449,6 +1449,34 @@ export async function titleOnSite(input: {
     )
 }
 
+// The title an address the reader gave or visited belongs to, wherever that title is stored.
+export async function titleAtAddress(input: Parameters<typeof titleOnSite>[0]): Promise<LibraryManga | undefined> {
+    const onSite = await titleOnSite(input)
+    if (onSite) return onSite
+    // Last, a full table scan for a title of any source whose series address this one starts with (a row
+    // with a hostname as its source id is found only here). It scales with library size and this runs on
+    // every navigation on tracked sites, so the indexed lookups above come first.
+    const { url, matchers = {} } = input
+    const series = input.mangaInfo?.sourceMangaId ?? matchers.seriesIdOf?.(url)
+    // An older title can be stored under a folder of the site, which every series there starts with.
+    const isOtherSeries = (m: LibraryManga) => {
+        const own = m.sourceId === input.sourceId ? seriesOf(m, matchers) : undefined
+        return series !== undefined && own !== undefined && own !== series
+    }
+    const all = await db.manga.toArray()
+    const under = (address: string) =>
+        all.find(
+            m =>
+                m.mangaUrl &&
+                !isSiteWideUrl(m.mangaUrl) &&
+                startsWithUrlPrefix(address, m.mangaUrl) &&
+                !isOtherSeries(m)
+        )
+    // Then at the site's other address: a title synced from a device that added the site keeps the one it
+    // was added from.
+    return under(url) ?? under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
+}
+
 // The title a series was detected with before the source read this address (the www twin of an added site, or a chapter
 // written another way). Reading goes on there, as a second title would start again without its rating, tags and history.
 // Moving it under the source is left to the add and the sync (see promoteDetectedManga).
@@ -1560,33 +1588,7 @@ export async function trackExternalChapter(input: {
                 ? given
                 : urlNumber
 
-        let manga = await titleOnSite({ ...input, url })
-        if (!manga) {
-            // Last, a full table scan for a title of any source whose series address this one starts with (a row
-            // with a hostname as its source id is found only here). It scales with library size and this runs on
-            // every navigation on tracked sites, so the indexed lookups above come first.
-            const matchers = input.matchers ?? {}
-            const series = input.mangaInfo?.sourceMangaId ?? matchers.seriesIdOf?.(url)
-            // An older title can be stored under a folder of the site, which every series there starts with.
-            const isOtherSeries = (m: LibraryManga) => {
-                const own = m.sourceId === input.sourceId ? seriesOf(m, matchers) : undefined
-                return series !== undefined && own !== undefined && own !== series
-            }
-            const all = await db.manga.toArray()
-            const under = (address: string) =>
-                all.find(
-                    m =>
-                        m.mangaUrl &&
-                        !isSiteWideUrl(m.mangaUrl) &&
-                        startsWithUrlPrefix(address, m.mangaUrl) &&
-                        !isOtherSeries(m)
-                )
-            // Then at the site's other address: a title synced from a device that added the site keeps the one it
-            // was added from.
-            manga =
-                under(url) ??
-                under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
-        }
+        let manga = await titleAtAddress({ ...input, url })
         const slug = manga ? null : deriveSlug(u)
         // The title that has the id this address would be added under is this one, wherever it is read now, unless
         // the id is only the chapter's own number.

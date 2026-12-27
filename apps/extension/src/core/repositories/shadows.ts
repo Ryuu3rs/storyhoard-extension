@@ -14,19 +14,40 @@ import type { SourceLinkRecord } from "@amr/contracts"
 // `gone` marks one whose title a restore took out of the library: the account most likely still holds it, but a title
 // added here under that id since is not that copy edited.
 // `earlierNotes` are the last few notes the account showed before this one, newest last.
+// `replacedStatus` is the reading status the account held, set at `at`, until this device sent another one at `until`.
 export type SyncShadow = KnownAccount & {
     clientId: string
     accountSourceId?: string
     gone?: true
     earlierNotes?: string[]
+    replacedStatus?: ReplacedStatus | undefined
 }
+
+export type ReplacedStatus = { status: string | null; at: number; until: number }
 
 const EARLIER_NOTES = 5
 
-export function withEarlierNotes(shadow: SyncShadow, was: SyncShadow | undefined): SyncShadow {
+// The new shadow with what the one before it still tells. A status that came from another device since makes the one
+// replaced here an old story.
+export function withEarlier(shadow: SyncShadow, was: SyncShadow | undefined): SyncShadow {
     const replaced = was?.notes && was.notes !== shadow.notes ? [was.notes] : []
     const earlierNotes = [...(was?.earlierNotes ?? []), ...replaced].slice(-EARLIER_NOTES)
-    return earlierNotes.length > 0 ? { ...shadow, earlierNotes } : shadow
+    const { replacedStatus } = (shadow.readingStatus ?? null) === (was?.readingStatus ?? null) ? (was ?? {}) : shadow
+    return {
+        ...shadow,
+        ...(earlierNotes.length > 0 ? { earlierNotes } : {}),
+        ...(replacedStatus ? { replacedStatus } : {})
+    }
+}
+
+// The status that another device can still have sent on, to AniList, after the reader set another one here: it had heard
+// of that one, and not of the change here.
+export async function replacedStatusOf(manga: LibraryManga): Promise<ReplacedStatus | undefined> {
+    const shadow = await db.syncShadow.get(manga.id)
+    if (!shadow || shadow.gone) return undefined
+    const { readingStatus: status = null, readingStatusUpdatedAt: at } = shadow
+    if (status === (manga.readingStatus ?? null)) return shadow.replacedStatus
+    return at ? { status, at, until: Date.now() } : undefined
 }
 
 // The note that a title under a new id is told apart from, `was` being what the account last showed under the old one.

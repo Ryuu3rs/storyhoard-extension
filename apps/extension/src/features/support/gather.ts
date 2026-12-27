@@ -30,6 +30,7 @@ type Connection = {
     lastSyncAt?: number
     lastPushedAt?: number
     missed?: number
+    heldBack?: boolean
 }
 
 // A fork of Firefox says its own name here. A Chromium browser only does in its user agent, if at all.
@@ -119,7 +120,11 @@ async function gather(mangaId?: string): Promise<SupportFacts> {
             at: account?.lastSyncAt,
             result: trouble ?? "ok"
         },
-        gist: { on: !!gist?.hasToken && !!gist.autoSync, at: gist?.lastPushedAt },
+        gist: {
+            on: !!gist?.hasToken && !!gist.autoSync,
+            at: gist?.lastPushedAt,
+            result: gist?.heldBack ? "held back, another device saved a newer copy" : undefined
+        },
         anilist: {
             on: !!anilist?.hasToken && !!anilist.autoSync,
             at: anilist?.lastSyncAt,

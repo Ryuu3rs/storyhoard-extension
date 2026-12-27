@@ -106,11 +106,11 @@ test("each way linking an account can fail has its own sentence, and the token s
     }
 })
 
-test("Add chapter by URL says what is wrong with a link, and a good link after it is added", async () => {
+test("Add title by URL says what is wrong with a link, and a good link after it is added", async () => {
     await goTo(app, "Library")
     await app.getByRole("button", { name: "Library tools" }).click()
-    await app.getByRole("menuitem", { name: "Add chapter by URL" }).click()
-    const field = app.getByRole("textbox", { name: "Chapter URL" })
+    await app.getByRole("menuitem", { name: "Add title by URL" }).click()
+    const field = app.getByRole("textbox", { name: "Series or chapter URL" })
     const message = app.locator(".lib-panel p.notice")
     const add = async (name, link, sentence) => {
         await field.fill(link)
@@ -119,21 +119,20 @@ test("Add chapter by URL says what is wrong with a link, and a good link after i
         await shoot(app, `add-by-link-${name}`, message)
     }
 
-    await add("not-web", "ftp://links-demo.net/chapter-3", "That is not a web link. Paste the address of a chapter.")
+    await add(
+        "not-web",
+        "ftp://links-demo.net/chapter-3",
+        "That is not a web link. Paste the address of a series page or a chapter."
+    )
     await add(
         "unknown-site",
         "https://unknown-demo.org/manga/other/chapter-1",
         "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
     )
     await add(
-        "series-page",
-        `${ORIGIN}/manga/demo-series`,
-        "This is the title's series page. Paste the address of one of its chapters."
-    )
-    await add(
         "not-a-chapter",
         `${ORIGIN}/about/us`,
-        "StoryHoard doesn't recognise this link as a chapter on this site. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add it."
+        "StoryHoard doesn't recognise this link as a series page or a chapter on this site. Open a chapter in this browser, then use the StoryHoard button in the toolbar to add it."
     )
     expect(await libraryOf(app)).toEqual([])
 
@@ -147,6 +146,16 @@ test("Add chapter by URL says what is wrong with a link, and a good link after i
     await expect(field).toHaveValue("")
     await add("already", CHAPTER, "Already in your library. This chapter is marked read.")
     expect(await libraryOf(app)).toMatchObject([{ sourceId: HOST, lastReadChapterNumber: 3 }])
+
+    const series = `${ORIGIN}/manga/demo-series`
+    await add("series-already", series, "Already in your library as “Demo Series”. Nothing was changed.")
+    expect(await libraryOf(app)).toMatchObject([{ sourceId: HOST, lastReadChapterNumber: 3 }])
+    await send(app, { type: "library:clear" })
+    await add("series-added", series, "Added “Demo Series” to your library. No chapter is marked read.")
+    await expect(field).toHaveValue("")
+    const [title] = await libraryOf(app)
+    expect(title).toMatchObject({ sourceId: HOST, title: "Demo Series", latestChapterNumber: 4 })
+    expect(title.lastReadChapterNumber).toBeUndefined()
 })
 
 test("on the www address of an added site the popup adds the title once, under the added site", async () => {

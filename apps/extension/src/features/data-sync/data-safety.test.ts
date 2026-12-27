@@ -111,6 +111,14 @@ describe("cloud copy", () => {
         expect(r.cloud.value).toMatch(/^Last push /)
     })
 
+    it("says that a push waits for the reader, however recent the last one", () => {
+        const gist = { hasToken: true, autoSync: true, lastPushedAt: NOW - HOUR, heldBack: true }
+        const r = dataSafety(input({ gist }), NOW)
+        expect(r.cloud).toMatchObject({ tone: "warn", value: "Gist push on hold" })
+        expect(r.cloud.detail).toMatch(/another device.*Pull .* or push/)
+        expect(r.services.gist).toBe("warn")
+    })
+
     it("warns while Firefox holds the data permission, however recent the last sync", () => {
         const r = dataSafety(input({ account: { linked: true, lastSyncAt: NOW - HOUR }, syncBlocked: true }), NOW)
         expect(r.cloud).toMatchObject({ tone: "warn", value: "Waiting for Firefox" })

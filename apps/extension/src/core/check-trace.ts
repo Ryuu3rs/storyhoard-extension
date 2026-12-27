@@ -21,10 +21,19 @@ const KEEP_MS = 60 * 24 * HOUR_MS
 const MAX_STEPS = 14
 
 type Step = { text: string; times: number; seconds: number }
-type Trace = { mangaId: string; sourceId: string; began: number; steps: Step[]; tab?: string } & Omit<
-    CheckedTitle,
-    "at"
->
+// What an opened page is at one look at it: a bot check, just being replaced, without what it was opened for, or done.
+export type Look = "check" | "gone" | "bare" | "shown"
+const LOOKS = { check: "bot check on the page", gone: "the page was being replaced", bare: "list not there yet" }
+
+type Trace = {
+    mangaId: string
+    sourceId: string
+    began: number
+    steps: Step[]
+    tab?: string
+    wasChecked?: boolean
+    wasBare?: boolean
+} & Omit<CheckedTitle, "at">
 
 let running: Trace | undefined
 let titles: Record<string, CheckedTitle> = {}
@@ -57,6 +66,18 @@ export function traceAnswer<T extends { status: number }>(answer: Promise<T>): P
 export function traceTab(address: string): void {
     if (running) running.tab = address
     traceStep("opened in a tab")
+}
+
+export function traceLook(saw: Look, tab: string): void {
+    if (!running || tab !== running.tab) return
+    if (saw === "check") running.wasChecked = true
+    else if (saw !== "gone" && running.wasChecked) {
+        running.wasChecked = false
+        traceStep("bot check passed by itself")
+    }
+    if (saw === "bare") running.wasBare = true
+    if (saw !== "shown") traceStep(LOOKS[saw])
+    else if (running.wasBare) traceStep("the list came late")
 }
 
 export const traceLinks = (html: string): void => traceStep(`${html.match(/<a\s/gi)?.length ?? 0} links on the page`)
@@ -96,12 +117,17 @@ export function endTrace(): string | undefined {
         ...(count !== undefined && !why ? { listAt: at, count } : {}),
         ...(first !== undefined && last !== undefined && !why ? { first, last } : {})
     }
+    // A title that only waits for its turn says nothing of the site. The one its site gave up on says more than the next
+    // one that went well. An empty list is no reason to give up on a site, but worth telling.
+    if (count === undefined && !why) return undefined
+    const trouble = why ?? (count === 0 ? "empty" : undefined)
+    if (!trouble && sites[sourceId]?.why) return undefined
     sites[sourceId] = {
         at,
         mangaId,
         steps: steps.map(({ text, times, seconds }) => `${text}${times > 1 ? ` x${times}` : ""} (${seconds} s)`),
         seconds: Math.round((at - began) / 1000),
-        ...(why ? { why } : {})
+        ...(trouble ? { why: trouble } : {})
     }
     return why
 }

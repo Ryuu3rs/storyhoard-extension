@@ -11,6 +11,11 @@ export type SupportRows = {
     stored: Record<string, { count: number; first: number; last: number }>
     // When the rules of a site that is no built-in one were made, and whether the reader added it.
     rules: Record<string, { at: number; added: boolean }>
+    // Titles that want a page in a background tab: the pages of their site or of the day are used up, or others go first.
+    waits: Record<string, "site" | "day" | "turn">
+    pages: { used: Record<string, number>; perSite: number; all: number; perDay: number }
+    // Titles that checks on the schedule leave alone for a day, for a bad list of their own or of their site.
+    rests: Record<string, "own" | "site">
 }
 
 type Counts = Record<string, number>
