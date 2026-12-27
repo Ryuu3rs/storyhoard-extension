@@ -10,6 +10,7 @@ import {
     titleForms
 } from "@amr/source-engine"
 import {
+    SHORT_ID_MIN,
     SourceChallengeError,
     SourceRequestError,
     type SourceAdapter,
@@ -291,8 +292,9 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
     await adoptFormerSeriesEntries(resolved.manga)
 
     const owned = await db.manga.get(resolved.manga.manga.id)
+    const { sortKey } = resolved.chapter
     const behindId =
-        resolved.chapter.sortKey === chapterNumberInAddress(parsedUrl)
+        sortKey >= SHORT_ID_MIN && sortKey === chapterNumberInAddress(parsedUrl)
             ? chapterBehindId(url, await db.chapters.where("mangaId").equals(resolved.manga.manga.id).toArray())
             : undefined
     if (behindId?.row) Object.assign(resolved.chapter, behindId.row)
