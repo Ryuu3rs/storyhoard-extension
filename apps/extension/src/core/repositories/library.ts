@@ -22,6 +22,7 @@ import {
     moveLatest,
     takeListEnd
 } from "./titles"
+import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
 import { liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
 import { holdPromotion } from "../promotion-lock"
@@ -712,8 +713,13 @@ async function promoteRow(
         // title the followed source already has takes what the detected copy read further, and the
         // chapters and progress it holds are carried over rather than dropped with the old row.
         await bringChapters(row, nextId, toSourceId, holds)
-        await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
-        await db.manga.update(nextId, { ...(values as Partial<LibraryManga>), listBaselinePending: true })
+        const merged = await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
+        const times = standingTimes({ ...merged, ...values }, [here, row])
+        await db.manga.update(nextId, {
+            ...(values as Partial<LibraryManga>),
+            ...(times ? { actedAt: times } : {}),
+            listBaselinePending: true
+        })
         return nextId
     }
     const removedAt = removedHere[nextId]
@@ -807,8 +813,10 @@ export async function foldMovedTitle(fromId: string, toId: string): Promise<void
                     const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(
                         field => !same(merged[field], to[field])
                     )
+                    const times = standingTimes(merged, [from, to])
                     await db.manga.update(toId, {
                         ...values,
+                        ...(times ? { actedAt: times } : {}),
                         ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
                     })
                     await deleteOwnVersion(from, fromId)
@@ -1025,6 +1033,9 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
                     updatedAt: Math.max(merged.updatedAt, options.placedAt)
                 }
             }
+            const times = standingTimes(merged, [primary, ...loserRecords], options.placedAt)
+            const joined = options.placedAt === undefined ? times : { ...times, joined: options.placedAt }
+            merged = withTimes(merged, joined)
             await db.manga.put(merged)
             return merged
         }
@@ -1082,7 +1093,9 @@ export async function applyCleanupGroup(
 // Reports the change once it commits; a title that is gone writes and reports nothing.
 export async function setMangaNote(mangaId: string, note: string | undefined): Promise<void> {
     await afterCommit(async record => {
-        const updated = await db.manga.update(mangaId, { notes: note, updatedAt: Date.now() } as Partial<LibraryManga>)
+        const now = Date.now()
+        const values = { notes: note, ...actedAt(["notes"], now), updatedAt: now }
+        const updated = await db.manga.update(mangaId, values as Partial<LibraryManga>)
         if (updated > 0) record({ table: "manga", ids: [mangaId], fields: ["notes", "updatedAt"] })
     })
 }
@@ -1357,6 +1370,7 @@ export async function mergeImportedManga(
                     patch.readingStatus
                 ) {
                     update.updatedAt = now
+                    Object.assign(update, actedAt(actsIn(patch), now))
                 }
                 const mark = untouched?.get(id)
                 if (mark) update.imported = renewedMark(mark, { ...byId.get(id)!, ...update })
@@ -1431,6 +1445,10 @@ export async function switchMangaSource(input: {
                 } as unknown as Partial<LibraryManga>)
                 await db.manga.update(input.mangaId, {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
+                } as Partial<LibraryManga>)
+                const pickedAt = input.found ? undefined : input.sourceLink.updatedAt
+                await db.manga.update(input.mangaId, {
+                    ...actedAt(["source", "manualTracking"], pickedAt)
                 } as Partial<LibraryManga>)
                 await db.sourceLinks.put(input.sourceLink)
                 if (current.imported && (!input.found || isAsImported(current))) {

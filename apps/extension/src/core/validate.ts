@@ -51,6 +51,7 @@ export const libraryMangaSchema = mangaRecordSchema
         autoAddedAt: z.number().int().nonnegative().optional(),
         placedAt: z.number().int().nonnegative().optional(),
         restoredAt: z.number().int().nonnegative().optional(),
+        actedAt: z.record(z.string(), z.number().int().nonnegative()).optional(),
         pageName: z.string().optional(),
         latestWas: z
             .strictObject({

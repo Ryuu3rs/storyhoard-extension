@@ -1,6 +1,7 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { db, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
+import { actedAt, actsIn, standingTimes } from "./act-times"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -118,6 +119,7 @@ export function captureTitle(
     for (const field of CAPTURE_KEEPS) setValue(row, field, existing[field])
     // rating is part of what a site may give; the stored one stays when the site gives none.
     if (manga.rating) row["rating"] = manga.rating
+    setValue(row, "actedAt", standingTimes(row, [existing]))
     row["addedAt"] = firstAdded([existing], manga.addedAt)
 
     const stored = existing.latestChapterNumber
@@ -300,6 +302,7 @@ export function mergeTitleRows(
     const marks = [primary, other].flatMap(copy => (copy.imported && !isAsImported(copy) ? copy.imported : []))
     const mark = marks.sort((a, b) => b.point - a.point)[0]
     setValue(row, "imported", mark && touchedMark(mark))
+    setValue(row, "actedAt", standingTimes(row, [primary, other]))
     return row as LibraryManga
 }
 
@@ -644,6 +647,7 @@ export function relinkTitle(existing: LibraryManga, site: RelinkSite, at: number
     }
     setValue(row, "coverUrl", cover)
     for (const field of RELINK_KEEPS) setValue(row, field, existing[field])
+    row["actedAt"] = { ...standingTimes(row, [existing]), source: at }
     return row as LibraryManga
 }
 
@@ -722,8 +726,13 @@ async function writeTitle(mangaId: string, patch: TitlePatch): Promise<void> {
     await trackTitles([mangaId], () => db.manga.update(mangaId, patch as Partial<LibraryManga>))
 }
 
-// The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy.
-const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({ ...patch, updatedAt: at })
+// The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy, and each
+// value with its own time.
+const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({
+    ...patch,
+    ...actedAt(actsIn(patch), at),
+    updatedAt: at
+})
 
 // The reader gave the title something its own fields do not hold.
 export async function markTouched(mangaId: string): Promise<void> {
@@ -810,7 +819,11 @@ export async function setReadingStatus(
 
 // A title whose source could not be named (a broken import) is kept as one tracked by hand.
 export async function moveToManualSource(mangaId: string): Promise<void> {
-    await writeTitle(mangaId, { sourceId: "manual", manualTracking: true })
+    await writeTitle(mangaId, {
+        sourceId: "manual",
+        manualTracking: true,
+        ...actedAt(["source", "manualTracking"], undefined)
+    })
 }
 
 export type TypedNumbers = {

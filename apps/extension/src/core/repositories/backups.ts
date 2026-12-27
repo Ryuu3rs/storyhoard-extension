@@ -42,6 +42,7 @@ import {
     readRecord
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS, isAsImported, markImported, touchedMark } from "./title-fields"
+import { standingTimes, withTimes } from "./act-times"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
 import { CHAPTER_STORES, CHAPTER_TABLES, foldRowsOnto, replaceList, rowsOfTitle, ownSeriesId } from "./chapters"
@@ -202,7 +203,15 @@ export async function exportDatabase(): Promise<LibraryExportEnvelope> {
     } as const
 }
 
-const LOCAL_ONLY_FIELDS = ["autoAddedAt", "placedAt", "restoredAt", "imported", "fileNote", "pageName"] as const
+const LOCAL_ONLY_FIELDS = [
+    "autoAddedAt",
+    "placedAt",
+    "restoredAt",
+    "actedAt",
+    "imported",
+    "fileNote",
+    "pageName"
+] as const
 
 function withoutLocalOnlyFields<T>(row: T): T {
     if (!row || typeof row !== "object" || !LOCAL_ONLY_FIELDS.some(field => field in row)) return row
@@ -773,7 +782,9 @@ export async function importDatabase(
         const importedAt = (mangaId: string) => Math.max(now, usedInFile.get(mangaId) ?? 0)
         const againImported = (row: LibraryManga): LibraryManga => {
             const mark = untouched?.get(row.id)
-            return mark ? { ...row, imported: renewedMark(mark, row, importedAt(row.id)) } : row
+            const marked = mark ? { ...row, imported: renewedMark(mark, row, importedAt(row.id)) } : row
+            const was = held.get(row.id)
+            return was ? withTimes(marked, standingTimes(marked, [was])) : marked
         }
         // An older add time from the file must not hide when the title was last put here. One added again by hand that
         // the file puts back to before its removal goes on from what it held instead of starting over.
@@ -1241,6 +1252,7 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                 const readBefore = chapters.filter(c => c.id === manga.lastReadChapterId)
                 const restored = { ...onSourceOf(manga, current, [...readBefore, ...chapters]), sourceRestoredAt: now }
                 if (current.imported) restored.imported = touchedMark(current.imported)
+                restored.actedAt = { ...standingTimes(restored, [current]), source: now, manualTracking: now }
                 // The undone source counts its own chapters, so a lower latest is a deliberate reset that sync must carry.
                 const restoredLatest = restored.latestChapterNumber
                 if (

@@ -93,6 +93,7 @@ const A_VALUES: Values = {
     sourceRestoredAt: 300,
     autoAddedAt: 200,
     placedAt: 220,
+    actedAt: { rating: 220, read: 900 },
     restoredAt: 220,
     imported: { point: 1, at: 220, as: "[]" },
     fileNote: "Notes A",
@@ -142,6 +143,7 @@ const B_VALUES: Values = {
     sourceRestoredAt: 310,
     autoAddedAt: 210,
     placedAt: 230,
+    actedAt: { rating: 230, read: 1500 },
     restoredAt: 230,
     imported: { point: 2, at: 230, as: "[]" },
     fileNote: "Notes B",
@@ -345,24 +347,28 @@ type IntentCase = {
 }
 
 const INTENT_CASES: IntentCase[] = [
-    { name: "setRating", write: id => intents.setRating(id, 2), changes: ["rating", "updatedAt"] },
+    { name: "setRating", write: id => intents.setRating(id, 2), changes: ["rating", "actedAt", "updatedAt"] },
     {
         name: "setManualTracking",
         write: id => intents.setManualTracking(id, true),
-        changes: ["manualTracking", "updatedAt"]
+        changes: ["manualTracking", "actedAt", "updatedAt"]
     },
-    { name: "setOnHold", write: id => intents.setOnHold(id, true), changes: ["onHold", "updatedAt"] },
-    { name: "setNsfw", write: id => intents.setNsfw(id, true), changes: ["nsfw", "updatedAt"] },
-    { name: "setCategories", write: id => intents.setCategories(id, ["cat-b"]), changes: ["categories", "updatedAt"] },
+    { name: "setOnHold", write: id => intents.setOnHold(id, true), changes: ["onHold", "actedAt", "updatedAt"] },
+    { name: "setNsfw", write: id => intents.setNsfw(id, true), changes: ["nsfw", "actedAt", "updatedAt"] },
+    {
+        name: "setCategories",
+        write: id => intents.setCategories(id, ["cat-b"]),
+        changes: ["categories", "actedAt", "updatedAt"]
+    },
     {
         name: "changeCategories",
         write: id => intents.changeCategories(id, { add: ["cat-b"] }),
-        changes: ["categories", "updatedAt"]
+        changes: ["categories", "actedAt", "updatedAt"]
     },
     {
         name: "setReadingPrefs",
         write: id => intents.setReadingPrefs(id, { pageFit: "height", readerTheme: undefined }),
-        changes: ["pageFit", "readerTheme", "updatedAt"]
+        changes: ["pageFit", "readerTheme", "actedAt", "updatedAt"]
     },
     {
         name: "setReadingStatus",
@@ -650,7 +656,8 @@ describe("reading a chapter (saveProgress)", () => {
                 "lastReadChapterId",
                 "lastReadAt",
                 "readingStatus",
-                "readingStatusUpdatedAt"
+                "readingStatusUpdatedAt",
+                "actedAt"
             ]),
             ...groupProblems(after!, [before, input, { readingStatusUpdatedAt: 9000 }])
         ])
@@ -750,6 +757,7 @@ describe("undoing a source change (restoreTitleFromBackup)", () => {
                 "manualTracking",
                 "chapterNumberingUnreliable",
                 "sourceRestoredAt",
+                "actedAt",
                 "lastReadChapterId",
                 "imported"
             ])
@@ -796,7 +804,8 @@ describe("visiting a chapter of a tracked title (trackExternalChapter)", () => {
                     ...READ_FIELDS,
                     "latestWas",
                     "readingStatus",
-                    "readingStatusUpdatedAt"
+                    "readingStatusUpdatedAt",
+                    "actedAt"
                 ]),
                 ...groupProblems(after, [before, read, latest, { readingStatusUpdatedAt: at }])
             ])
@@ -867,6 +876,7 @@ describe("changing a title's source (library:switch)", () => {
                 "lastReadChapterId",
                 "latestWas",
                 "manualTracking",
+                "actedAt",
                 "chapterNumberingUnreliable",
                 "imported"
             ]),
