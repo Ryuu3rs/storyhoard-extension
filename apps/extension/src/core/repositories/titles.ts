@@ -923,14 +923,20 @@ export async function setAnilistId(mangaId: string, anilistId: number): Promise<
     await writeTitle(mangaId, { anilistId })
 }
 
+// The time of a status that was only found at `at`: it follows what was last done with the title here, and gives way to
+// what the reader did anywhere since.
+export const foundAt = ({ readingStatusUpdatedAt, lastReadAt, progressResetAt }: LibraryManga, at: number): number =>
+    Math.min(at, Math.max(readingStatusUpdatedAt ?? 0, lastReadAt ?? 0, progressResetAt ?? 0) + 1)
+
 // The reader took the title off their AniList list, as the pass saw at `at`: it becomes dropped, with the status's
-// own stamp, unless the status was set after `at`. The row clock stays as it was. Tells whether it was dropped.
-export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<boolean> {
+// own stamp, unless the status was set after `at`. The row clock stays as it was. Tells whether it was dropped. `asFound`
+// stamps it right after what was last done with the title here: nobody dropped it at `at`, it was only found then.
+export async function dropRemovedFromAniList(mangaId: string, at = Date.now(), asFound = false): Promise<boolean> {
     return await trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, async () => {
             const current = await db.manga.get(mangaId)
             if (!current || statusSetAfter(current, at)) return false
-            await db.manga.update(mangaId, setStatus("dropped", at))
+            await db.manga.update(mangaId, setStatus("dropped", asFound ? foundAt(current, at) : at))
             return true
         })
     )
