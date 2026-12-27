@@ -156,7 +156,7 @@ export async function startWorker(
     // The notice names five titles at most; the log of the check that sends it names them all.
     let announced: string[] = []
     vi.spyOn(console, "debug").mockImplementation((line: string, detail: unknown) => {
-        if (line.startsWith("[AMR:update-check] run "))
+        if (line.startsWith("[StoryHoard:update-check] run "))
             announced = (detail as { updatedTitles: string[] }).updatedTitles
     })
 
