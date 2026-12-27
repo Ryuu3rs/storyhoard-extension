@@ -40,6 +40,7 @@ const { libraryHandlers } = await import("../library/handlers")
 const { readerHandlers } = await import("../on-page/handlers")
 const { backgroundWorkSettled } = await import("../on-page/capture")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+const { moveTitlesUnder } = await import("../sources")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../sources/sources")
 
 const START = 1_800_000_000_000
@@ -566,6 +567,52 @@ describe("a removal on B and another act on A", () => {
             return ends(titlesEverywhere(a, b), [])
         },
         { open: "no ticket yet", orders: [5, 6, 7, 8, 9] }
+    )
+})
+
+// All devices are synced before each step, so nothing but the clock can be in the way.
+describe("a title on A, whose clock is hours behind, that another device used a moment ago", () => {
+    const startSynced = async (random: () => number, seed: number) => {
+        const names = seed % 2 ? ["A", "B"] : ["A", "B", "C"]
+        const devices = await sharing(names, title("y"), title("x", { lastReadChapterNumber: 2 }))
+        const [a, b] = devices as [Device, Device]
+        const onA = (act: () => Promise<unknown>) => {
+            const behind = -HOUR * (2 + Math.floor(random() * 5))
+            return anHourLater(behind, act)
+        }
+        const syncs = (device: Device) => (device === a ? onA(() => sync(a)) : sync(device))
+        const settle = async () => {
+            for (let i = 0; i < 2; i++) for (const device of shuffled(devices, random)) await syncs(device)
+        }
+        return { a, b, devices, onA, settle }
+    }
+
+    scenario(
+        "is gone everywhere once A removes it",
+        async (random, seed) => {
+            const { a, b, devices, onA, settle } = await startSynced(random, seed)
+            await readTo(b, "x", 5)
+            await sync(b)
+            await onA(() => sync(a))
+            await onA(() => remove(a, "x"))
+            await settle()
+            return ends(titlesEverywhere(...devices), [])
+        },
+        { open: "no ticket yet" }
+    )
+
+    scenario(
+        "stays when A adds it again after B removed it",
+        async (random, seed) => {
+            const { a, b, devices, onA, settle } = await startSynced(random, seed)
+            await remove(b, "x")
+            await sync(b)
+            await onA(() => sync(a))
+            await onA(() => on(a, () => db.manga.put(title("x", { lastReadChapterNumber: 1 }))))
+            await settle()
+            return ends(titlesEverywhere(...devices), ["x"])
+        },
+        { open: "no ticket yet" }
     )
 })
 
@@ -1441,6 +1488,64 @@ describe("a detected title moves under its site", () => {
             }
         })
     }
+
+    it("a rating given on A after the browser stopped it while it moved the titles of the site stands", async () => {
+        await startOver()
+        const kite = { ...harbor(DETECTED, 1), id: `${DETECTED}:manga:kite`, sourceMangaId: "kite", title: "Kite" }
+        const held = { ...kite, normalizedTitle: "kite", mangaUrl: `https://${SITE}/manga/kite` }
+        const rated = { ...harbor(DETECTED, 1), rating: 3 }
+        const [a, b] = (await sharing(["A", "B"], title("y"), rated, held)) as [Device, Device]
+        await syncTimes(1, a, b)
+
+        // Nothing is written any more from the moment the second title starts to move.
+        const atSecond = db.manga.get.bind(db.manga)
+        let isStopped = false
+        const reads = vi.spyOn(db.manga, "get").mockImplementation(((id: string) => {
+            isStopped ||= id === held.id
+            if (isStopped) throw new Error("stopped")
+            return atSecond(id)
+        }) as typeof db.manga.get)
+        const store = fakeBrowser.storage.local.set.bind(fakeBrowser.storage.local)
+        const writes = vi.spyOn(fakeBrowser.storage.local, "set").mockImplementation(async items => {
+            if (isStopped) throw new Error("stopped")
+            return store(items)
+        })
+        await on(a, async () => {
+            await expect(withSiteAdded(() => moveTitlesUnder(DETECTED, SITE))).rejects.toThrow("stopped")
+            reads.mockRestore()
+            writes.mockRestore()
+        })
+        expect(titlesOf(a).map(({ id }) => id)).toContain(HARBOR)
+
+        const syncA = () => withSiteAdded(() => sync(a))
+        await on(a, () => withSiteAdded(() => moveTitlesUnder(DETECTED, SITE)))
+        await rate(a, HARBOR, 4)
+        await openHarbor(b, false, 6)
+        for (const step of [() => sync(b), syncA, () => sync(b), syncA]) await step()
+        expect(everywhere(HARBOR, "rating", a, b)).toEqual([4, 4, 4])
+        expect(everywhere(HARBOR, "lastReadChapterNumber", a, b)).toEqual([6, 6, 6])
+    })
+
+    scenario("on a device whose clock is a day behind, it is one title that all read on", async (random, seed) => {
+        const names = seed % 2 ? ["A", "B"] : ["A", "B", "C"]
+        const devices = await sharing(names, title("y"), harbor(DETECTED, 1))
+        const [a, ...others] = devices as [Device, ...Device[]]
+        const at = (device: Device, run: () => Promise<unknown>) => anHourLater(device === a ? -DAY : 0, run)
+        const syncs = (device: Device) =>
+            at(device, () => (device === a ? withSiteAdded(() => sync(device)) : sync(device)))
+        const reading = (n: number) => () => {
+            const device = others[n % others.length]!
+            return at(device, () => openHarbor(device, false, n))
+        }
+        const steps = [...[2, 3, 4].map(reading), () => at(a, () => addSite(a)), ...others.map(d => () => syncs(d))]
+        for (const step of shuffled(steps, random)) await step()
+        for (let i = 0; i < 4; i++) for (const device of shuffled(devices, random)) await syncs(device)
+        const { seq } = account
+        for (const device of devices) await syncs(device)
+        const ended = [titlesEverywhere(...devices), everywhere(HARBOR, "lastReadChapterNumber", ...devices)]
+        const right = all(ended[0]!, [HARBOR]) && all(ended[1]!, 4) && account.seq === seq
+        return { right, ended: [ended, account.seq - seq] }
+    })
 
     scenario("B adds the site later: its marks and history stay", async random => {
         const { b, syncA, settle, isOneTitle } = await movedWhileBReads(random)
