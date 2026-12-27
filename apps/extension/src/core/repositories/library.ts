@@ -22,6 +22,7 @@ import {
     moveLatest,
     takeListEnd
 } from "./titles"
+import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
 import { liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
 import { holdPromotion } from "../promotion-lock"
@@ -698,13 +699,18 @@ async function promoteRow(
     const here = await db.manga.get(nextId)
     if (here) {
         const [held, shown] = await db.syncShadow.bulkGet([row.id, nextId])
+        const isDated = held?.at !== undefined || shown?.at !== undefined
         // A copy pulled from the account keeps a value it changed later than the title here did. One left here by a pull
         // that stopped halfway gives only what the account has not seen: the title here is what became of it elsewhere.
         const values = fromSync
             ? laterCopyValues(
-                  here as unknown as SyncValues,
+                  { ...here, ...(isDated ? { at: here.actedAt } : {}) } as unknown as SyncValues,
                   liveShadow(shown),
-                  { ...row, clientUpdatedAt: row.updatedAt } as unknown as SyncValues,
+                  {
+                      ...row,
+                      clientUpdatedAt: row.updatedAt,
+                      ...(isDated ? { at: row.actedAt ?? {} } : {})
+                  } as unknown as SyncValues,
                   here.updatedAt
               )
             : liveShadow(shown) && !isRenamed
@@ -714,8 +720,13 @@ async function promoteRow(
         // title the followed source already has takes what the detected copy read further, and the
         // chapters and progress it holds are carried over rather than dropped with the old row.
         await bringChapters(row, nextId, toSourceId, holds)
-        await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
-        await db.manga.update(nextId, { ...(values as Partial<LibraryManga>), listBaselinePending: true })
+        const merged = await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
+        const times = standingTimes({ ...merged, ...values }, [here, row])
+        await db.manga.update(nextId, {
+            ...(values as Partial<LibraryManga>),
+            ...(times ? { actedAt: times } : {}),
+            listBaselinePending: true
+        })
         return nextId
     }
     const removedAt = removedHere[nextId]
@@ -766,15 +777,17 @@ type FoldedSide = { row: LibraryManga; held: SyncShadow | undefined }
 // The values of the reader's that stand when `from`, a copy of the title under an old id, goes into `to`.
 function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }: FoldedSide): Partial<LibraryManga> {
     const known = held && !held.gone ? { ...held, notes: noteBeforeMove(held, shown?.notes) ?? null } : undefined
+    const isDated = held?.at !== undefined || shown?.at !== undefined
+    const timesOf = ({ actedAt }: LibraryManga) => (isDated ? { at: actedAt ?? {} } : {})
     const standing = movedCopyValues(
         {
-            values: { ...from, notes: ownNote(from.notes, held) } as unknown as SyncValues,
+            values: { ...from, notes: ownNote(from.notes, held), ...timesOf(from) } as unknown as SyncValues,
             known,
             updatedAt: from.updatedAt,
             fromFile: !!from.notes && from.notes === from.fileNote
         },
         {
-            values: { ...to, notes: ownNote(to.notes, shown) } as unknown as SyncValues,
+            values: { ...to, notes: ownNote(to.notes, shown), ...timesOf(to) } as unknown as SyncValues,
             shown: liveShadow(shown),
             updatedAt: to.updatedAt
         },
@@ -782,13 +795,17 @@ function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }:
     )
     const values = Object.fromEntries(Object.entries(standing).map(([field, value]) => [field, value ?? undefined]))
     const { fileNote } = values["notes"] === to.notes ? to : from
-    return { ...values, fileNote } as Partial<LibraryManga>
+    // On no site a title has no manual tracking of its own to keep either.
+    const site = hasNoSite(to) && !hasNoSite(from) ? { manualTracking: from.manualTracking } : {}
+    return { ...values, ...site, fileNote } as Partial<LibraryManga>
 }
 
 // On the account the title `fromId` is `toId` now. The one there keeps its id, its address and what the account showed
 // of it. The other gives it all the reader has on this device. Nothing changes when one of the two is gone. Otherwise it
-// happens at once, so a worker stopped in between leaves both.
-export async function foldMovedTitle(fromId: string, toId: string): Promise<void> {
+// happens at once, so a worker stopped in between leaves both. `isSameSeries` unless the reader of another device merged it
+// into another title or moved it to another site: then the chapters stay apart, and only what was read here since the
+// account last showed it takes the title there further.
+export async function foldMovedTitle(fromId: string, toId: string, isSameSeries = true): Promise<void> {
     const [fromSourceId = ""] = fromId.split(":manga:")
     // A visit being recorded on the old id finishes first, or it would write the title there again.
     await holdPromotion(fromSourceId, () =>
@@ -799,18 +816,33 @@ export async function foldMovedTitle(fromId: string, toId: string): Promise<void
                     const [from, to] = await db.manga.bulkGet([fromId, toId])
                     if (!from || !to) return
                     const [held, shown] = await db.syncShadow.bulkGet([fromId, toId])
-                    if (from.sourceId === to.sourceId && to.sourceMangaId)
+                    if (isSameSeries && from.sourceId === to.sourceId && to.sourceMangaId)
                         await renameListedChapters(from, to.sourceMangaId)
                     const values = foldedValues({ row: from, held }, { row: to, held: shown })
+                    const read = from.lastReadChapterNumber ?? -1
+                    const isFurther = read > Math.max(to.lastReadChapterNumber ?? -1, held?.lastReadChapterNumber ?? -1)
+                    if (isFurther && !isSameSeries && from.sourceId !== to.sourceId) {
+                        const { lastReadChapterNumber, lastReadChapterUrl } = from
+                        const lastReadAt = maxDefined(from.lastReadAt, to.lastReadAt)
+                        const lastReadChapterId = undefined
+                        Object.assign(values, {
+                            lastReadChapterNumber,
+                            lastReadChapterUrl,
+                            lastReadAt,
+                            lastReadChapterId
+                        })
+                    }
                     // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
-                    const sameSite = from.sourceId === fromSourceId
-                    await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
+                    const sameSite = isSameSeries && from.sourceId === fromSourceId
+                    if (isSameSeries) await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
                     const merged = { ...(await mergeMangaRecords(toId, [fromId], { sameSite })), ...values }
                     const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(
                         field => !same(merged[field], to[field])
                     )
+                    const times = standingTimes(merged, [from, to])
                     await db.manga.update(toId, {
                         ...values,
+                        ...(times ? { actedAt: times } : {}),
                         ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
                     })
                     await deleteOwnVersion(from, fromId)
@@ -1027,6 +1059,9 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
                     updatedAt: Math.max(merged.updatedAt, options.placedAt)
                 }
             }
+            const times = standingTimes(merged, [primary, ...loserRecords], options.placedAt)
+            const joined = options.placedAt === undefined ? times : { ...times, joined: options.placedAt }
+            merged = withTimes(merged, joined)
             await db.manga.put(merged)
             return merged
         }
@@ -1084,7 +1119,9 @@ export async function applyCleanupGroup(
 // Reports the change once it commits; a title that is gone writes and reports nothing.
 export async function setMangaNote(mangaId: string, note: string | undefined): Promise<void> {
     await afterCommit(async record => {
-        const updated = await db.manga.update(mangaId, { notes: note, updatedAt: Date.now() } as Partial<LibraryManga>)
+        const now = Date.now()
+        const values = { notes: note, ...actedAt(["notes"], now), updatedAt: now }
+        const updated = await db.manga.update(mangaId, values as Partial<LibraryManga>)
         if (updated > 0) record({ table: "manga", ids: [mangaId], fields: ["notes", "updatedAt"] })
     })
 }
@@ -1359,6 +1396,7 @@ export async function mergeImportedManga(
                     patch.readingStatus
                 ) {
                     update.updatedAt = now
+                    Object.assign(update, actedAt(actsIn(patch), now))
                 }
                 const mark = untouched?.get(id)
                 if (mark) update.imported = renewedMark(mark, { ...byId.get(id)!, ...update })
@@ -1433,6 +1471,10 @@ export async function switchMangaSource(input: {
                 } as unknown as Partial<LibraryManga>)
                 await db.manga.update(input.mangaId, {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
+                } as Partial<LibraryManga>)
+                const pickedAt = input.found ? undefined : input.sourceLink.updatedAt
+                await db.manga.update(input.mangaId, {
+                    ...actedAt(["source", "manualTracking"], pickedAt)
                 } as Partial<LibraryManga>)
                 await db.sourceLinks.put(input.sourceLink)
                 if (current.imported && (!input.found || isAsImported(current))) {

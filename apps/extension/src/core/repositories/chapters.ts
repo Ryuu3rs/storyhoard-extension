@@ -12,6 +12,7 @@ import {
     sanitizePageText
 } from "@amr/source-sdk"
 import { trackTitles, db, type HistoryEvent, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
+import { actedAt } from "./act-times"
 import { rekeyManga } from "./library"
 import {
     captureTitle,
@@ -513,6 +514,7 @@ export async function linkMangaToUrl(
                 const imported = (await db.manga.get(mangaId))?.imported
                 await db.manga.update(mangaId, {
                     ...mangaPatch,
+                    ...actedAt(["source", "manualTracking"], mangaPatch.updatedAt),
                     latestWas: undefined,
                     ...(imported ? { imported: touchedMark(imported) } : {})
                 })
