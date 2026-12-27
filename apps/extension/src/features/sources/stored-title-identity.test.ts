@@ -131,6 +131,7 @@ const STYLES: (Named & { style: string; added?: Named; at: (name: string, n: num
         style: "a season folder",
         id: "season-2",
         series: "/toon/lantern/season-2",
+        added: { id: "lantern-season-2", series: "/toon/lantern/season-2" },
         at: (name: string, n: number) => `/toon/${name}/season-2/episode-${n}`
     },
     {

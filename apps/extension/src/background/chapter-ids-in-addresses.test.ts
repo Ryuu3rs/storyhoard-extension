@@ -31,6 +31,7 @@ type Shown = {
     beside?: boolean
     isReadable?: boolean
     without?: number
+    linked?: number
 }
 const webOf = (shown: Shown, account?: FakeAccount): Web => ({
     page: (url): WebPage | undefined => {
@@ -41,8 +42,14 @@ const webOf = (shown: Shown, account?: FakeAccount): Web => ({
             .filter(n => series !== NAME || n !== shown.without)
             .map(n => ({ href: at(n, series, base), text: `Chapter ${n}` }))
             .reverse()
-        if (id === undefined)
-            return shown.isReadable === false && series === NAME ? undefined : { title: series, links }
+        if (id === undefined) {
+            if (shown.isReadable === false && series === NAME) return undefined
+            // The page links the first chapters alone and holds the addresses of all in a script.
+            const script = `<script>var list = ${JSON.stringify(links.map(({ href }) => href))}</script>`
+            return shown.linked === undefined || series !== NAME
+                ? { title: series, links }
+                : { title: series, links: links.slice(-shown.linked), script }
+        }
         const opened = (Number(id) - base) / 3
         const near = [opened - 1, opened, opened + 1, 110].map(n => at(n, series, base))
         const onPage = shown.beside ? links.filter(({ href }) => near.includes(href)) : links
@@ -171,6 +178,13 @@ describe("a title on a site whose addresses hold ids of five digits", () => {
         60_000
     )
 
+    it("whose page links a part of the list and names the rest in a script: no id there is a chapter", async () => {
+        const worker = await followed({ listed: 116, first: OLD_SERIES, linked: 60 })
+        await worker.visit(at(50))
+        await worker.check()
+        expect(await stateOf(worker)).toEqual({ latest: 60, read: 50, marked: [50], highest: 60 })
+    }, 60_000)
+
     it("is marked read before its list could be read: the chapter gets its number from the list", async () => {
         const shown: Shown = { listed: 116, first: NEW_SERIES, isReadable: false }
         const worker = await followed(shown)
@@ -236,6 +250,20 @@ describe("a title 0.35.3 counted by those ids", () => {
         },
         60_000
     )
+
+    it("whose page links a part of the list and names the rest in a script: the latest is no id any more", async () => {
+        const left = asLeft(good[OLD_SERIES]!, "all")
+        const worker = await startWorker(ENTRY, webOf({ listed: 116, first: OLD_SERIES, linked: 60 }), left)
+        await worker.check()
+        await worker.check()
+        // Which chapters the others are, no list says: they stay as they are.
+        const { latest, marked } = await stateOf(worker)
+        expect({ latest, marked: marked.length, notices: worker.notices }).toEqual({
+            latest: 60,
+            marked: 3,
+            notices: []
+        })
+    }, 60_000)
 
     it("whose page shows only the chapters next to it: neither those nor the full list after it is news", async () => {
         const shown: Shown = { listed: 116, first: NEW_SERIES, onChapters: true, beside: true }

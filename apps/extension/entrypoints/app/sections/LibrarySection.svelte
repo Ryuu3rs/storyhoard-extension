@@ -17,6 +17,7 @@
     import { hasNoSite } from "../../../src/features/titles/find-source"
     import { readableError, readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/features/library/bulk"
+    import type { AddedSeries } from "../../../src/features/library/add-series"
     import { catchUp } from "../../../src/features/library/catch-up"
     import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"
     import { pruneSelectionToVisible } from "../../../src/features/library/library-selection"
@@ -589,12 +590,12 @@
         try {
             parsed = new URL(addUrl.trim())
         } catch {
-            addMessage = "That is not a link. Paste the address of a chapter."
+            addMessage = "That is not a link. Paste the address of a series page or a chapter."
             return
         }
         if (parsed.protocol === "http:") parsed.protocol = "https:"
         if (parsed.protocol !== "https:") {
-            addMessage = "That is not a web link. Paste the address of a chapter."
+            addMessage = "That is not a web link. Paste the address of a series page or a chapter."
             return
         }
         parsed.hostname = parsed.hostname.replace(/\.$/, "")
@@ -624,11 +625,20 @@
                 url: parsed.toString()
             })
             if (result.supported === false) {
+                const series = result.seriesPage
+                    ? await sendRuntimeMessage<AddedSeries>({ type: "library:add-series", url: parsed.toString() })
+                    : undefined
+                if (series?.supported) {
+                    addMessage = series.added
+                        ? `Added “${series.title}” to your library. No chapter is marked read.`
+                        : `Already in your library as “${series.title}”. Nothing was changed.`
+                    addUrl = ""
+                    await load()
+                    return
+                }
                 addMessage = !known
                     ? "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
-                    : result.seriesPage
-                      ? "This is the title's series page. Paste the address of one of its chapters."
-                      : "StoryHoard doesn't recognise this link as a chapter on this site. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add it."
+                    : "StoryHoard doesn't recognise this link as a series page or a chapter on this site. Open a chapter in this browser, then use the StoryHoard button in the toolbar to add it."
                 return
             }
             if (!result.tracked) {
@@ -1278,7 +1288,7 @@
                             showAddUrl = true
                             toolsOpen = false
                             void refreshAllSites()
-                        }}>Add chapter by URL</button>
+                        }}>Add title by URL</button>
                     {#if allCategories.length > 0}
                         <button
                             type="button"
@@ -1708,7 +1718,7 @@
 {#if showAddUrl}
     <div class="lib-panel">
         <div class="lib-panel-h">
-            <p class="row-label">Add chapter by URL</p>
+            <p class="row-label">Add title by URL</p>
             <button
                 type="button"
                 class="btn-sm btn-quiet"
@@ -1729,8 +1739,8 @@
                 type="url"
                 required
                 autofocus
-                aria-label="Chapter URL"
-                placeholder="Paste a chapter link..." />
+                aria-label="Series or chapter URL"
+                placeholder="Paste a series or chapter link..." />
             <button type="submit" disabled={adding}>{adding ? "Adding..." : "Add"}</button>
         </form>
         {#if addMessage}<p class="notice">{addMessage}</p>{/if}

@@ -20,6 +20,8 @@ type Form = {
     chapter?: (n: number) => string
     // What stands behind the name of a series in the one of its title: a volume is a title of its own.
     behind?: string
+    // What stands between that name and the language.
+    before?: string
 }
 const FORMS: Record<string, Form> = {
     "one page for all languages": { area: "/read", page: name => `/read/${name}` },
@@ -30,6 +32,13 @@ const FORMS: Record<string, Form> = {
         page: name => `/read/${name}`,
         chapter: n => `volume-1/${n}`,
         behind: "-volume-1"
+    },
+    "a volume in front of the language": { area: "/read", page: name => `/read/${name}`, before: "volume-1/" },
+    "a volume in front of the language, bare numbers": {
+        area: "/read",
+        page: name => `/read/${name}`,
+        chapter: n => `${n}`,
+        before: "vol-1/"
     },
     "bare numbers": { area: "/read", page: name => `/read/${name}`, chapter: n => `${n}` }
 }
@@ -46,14 +55,14 @@ const LANGUAGES = ["en", "fr"] as const
 
 describe.each(Object.entries(FORMS))(
     "a site with %s",
-    (_, { area, page, chapter = n => `chapter-${n}`, behind = "" }) => {
+    (_, { area, page, chapter = n => `chapter-${n}`, behind = "", before = "" }) => {
         const [LANTERN_ID, HARBOR_ID, ORCHARD_ID] = Object.keys(TITLES).map(name => name + behind) as [
             string,
             string,
             string
         ]
         const seriesOf = (name: Name, language: (typeof LANGUAGES)[number]): WebSeries => {
-            const inIt = (folder: string) => (n: number) => `${area}/${name}/${folder}/${chapter(n)}`
+            const inIt = (folder: string) => (n: number) => `${area}/${name}/${before}${folder}/${chapter(n)}`
             const isShared = page(name, "en") === page(name, "fr")
             const listed = LANGUAGES.filter(folder => isShared || folder === language)
             return {

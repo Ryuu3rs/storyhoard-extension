@@ -26,7 +26,7 @@ import {
     saveSyncShadow,
     saveSyncShadows,
     noteBeforeMove,
-    withEarlierNotes,
+    withEarlier,
     type SyncShadow
 } from "../../core/repositories/shadows"
 import { isDefaultStatus } from "../../core/repositories/title-fields"
@@ -80,12 +80,13 @@ import {
     followedSourceForDetected,
     isDetectedSourceId,
     isJoinedOnAccount,
+    canHaveOlderName,
     isNamedAnew,
     joinOlderNames,
     moveTitlesUnder,
     olderIdsOf
 } from "../sources"
-import { joinCutNames, nameAsOnceCut, noteTitlesRemoved, removalHeard, tabListing } from "../on-page"
+import { cleanSavedNames, isNameGivenHere, joinCutNames, noteTitlesRemoved, removalHeard, tabListing } from "../on-page"
 import { diag } from "../../core/log"
 import { fromExtensionPage, type HandlerMap } from "../../background/handler-types"
 import { communityAllowed, getCommunityProfile } from "../community"
@@ -98,6 +99,7 @@ import {
     mergePulled,
     noteAfterMove,
     ownNote,
+    READER_FIELDS,
     same,
     type KnownAccount,
     type MergedField,
@@ -347,11 +349,8 @@ let pendingRemovals: SyncItem[] | undefined
 
 async function promotePulled(detectedSourceId: string, place: string): Promise<boolean> {
     const options = { fromSync: true, removedHere: await getTombstones() }
-    const moved =
-        place === detectedSourceId
-            ? await joinOlderNames(detectedSourceId, options)
-            : await moveTitlesUnder(detectedSourceId, place, options)
-    return moved > 0
+    const moved = place === detectedSourceId ? 0 : await moveTitlesUnder(detectedSourceId, place, options)
+    return (await joinOlderNames(place, options)) + moved > 0
 }
 
 // The title a removal is about, if it stays here. When another device put it into the older title of its series, it goes
@@ -414,9 +413,31 @@ function mergeShown(
 ): { mine: SyncItem; changes: SyncValues } {
     const mine = { ...toSyncItem(local), notes: ownNote(local.notes, noted) }
     const fromFile = !!local.notes && local.notes === local.fileNote
-    const { changes } = mergePulled(mine, known, values, local.updatedAt, { ...history, fromFile })
+    const isOlder = history.isOlder || local.restoredAt !== undefined || local.imported !== undefined
+    const { changes } = mergePulled(mine, known, values, local.updatedAt, { ...history, fromFile, isOlder })
     if (!("notes" in changes) && !same(mine.notes, local.notes)) changes.notes = mine.notes
     return { mine, changes }
+}
+
+// Whether a title has another series here than the one it moved to on another device. The last chapter read comes from
+// the account, so the address and the chapters here tell.
+async function countsAnother(
+    title: LibraryManga,
+    to: string | undefined,
+    movedTo: (ids: string[]) => string | undefined
+): Promise<boolean> {
+    if (!to) return true
+    if (movedTo([whereDetected(title.id), ...detectedIdsOf(title)])) return false
+    const chapters = await db.chapters.where("mangaId").equals(title.id).toArray()
+    const urls = chapters.map(({ url }) => url)
+    return urls.length > 0 && !detectedIdsOf(title, urls).some(id => movedTo([id]) === to)
+}
+
+// Whether one of these titles goes on from the last chapter the account showed for an id of an added site. The reader
+// can have removed that one, and nothing else tells that it moved.
+async function tookReading(from: string, live: readonly LibraryManga[]): Promise<boolean> {
+    const last = (await db.syncShadow.get(from))?.lastReadChapterUrl
+    return !!last && live.some(own => own.lastReadChapterUrl === last)
 }
 
 // Titles the account shows as removed that only moved: a device that adds a site takes them from their detected id to
@@ -443,19 +464,48 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
     const folders = new Set(live.flatMap(own => olderIdsOf(own.mangaUrl, [own.lastReadChapterUrl])))
     const [moved, waiting] = [await getMovedTitles(), await getTombstoneMoves()]
     const moves = new Map<string, string>()
+    const movedTo = (ids: string[]) => ids.map(id => byId.get(id)).find(Boolean)
     for (const from of left) {
         // One the reader removed here starts over when it is read again.
         if (moved[from] === "") continue
         const title = here.get(from)
-        const to = (title ? movedFrom(whereDetected(from), title) : [from]).map(id => byId.get(id)).find(Boolean)
-        if (to) moves.set(from, to)
-        else if (title && folders.has(from)) await placeAgain(from, gone.get(from)!.clientUpdatedAt)
+        const old = whereDetected(from)
+        const to = movedTo(title ? movedFrom(old, title) : [from])
+        const isOther = title && folders.has(old) && (await countsAnother(title, to, movedTo))
+        if (isOther && (to || old === from || (await tookReading(from, live))))
+            await placeAgain(from, gone.get(from)!.clientUpdatedAt)
+        else if (to) moves.set(from, to)
     }
     await noteMovedTitles([...moves])
     for (const [from, to] of moves) {
         if (here.has(from)) await foldMovedTitle(from, to)
         else if (waiting[from] === undefined) await forgetSyncShadow(from)
         gone.delete(from)
+    }
+}
+
+// What the reader sets or reads in a title, which tells whether they did anything with it since the account showed it.
+const USED_FIELDS = [...READER_FIELDS, "categories", "lastReadChapterNumber", "lastReadAt"] as const
+
+// Titles another device removed before it could hear that they moved under their added site here. The account has not
+// shown them under the new id, so the removal is meant for that one, unless the reader used the title since. `gone` is
+// everything the account removed, without what only moved.
+async function removeMoved(gone: ReadonlyMap<string, SyncItem>, tabs = tabListing()): Promise<void> {
+    const moves = await getTombstoneMoves()
+    for (const [from, { clientUpdatedAt }] of gone) {
+        const to = moves[from]
+        if (to === undefined || !isDetectedSourceId(from) || Object.values(moves).filter(id => id === to).length > 1)
+            continue
+        const own = await db.manga.get(to)
+        const known = liveShadow(await db.syncShadow.get(from))
+        if (!own || !known || (await db.syncShadow.get(to)) || !detectedIdsOf(own).includes(from)) continue
+        const mine = { ...toSyncItem(own), notes: ownNote(own.notes, known) }
+        if (placedHereAt(own) > clientUpdatedAt || !USED_FIELDS.every(field => same(mine[field], known[field])))
+            continue
+        await backupBeforePulledDelete()
+        if (!(await removePulled(own, own.updatedAt, tabs))) continue
+        await forgetTombstones([from])
+        await forgetMovedTitles([from])
     }
 }
 
@@ -469,7 +519,7 @@ async function takeForMoved(item: SyncItem): Promise<boolean> {
     const known = await db.syncShadow.get(item.clientId)
     const values = normalizeRemote(item)
     const shown = { ...values, notes: item.notes ?? null } as SyncShadow
-    await mergeSyncedManga(own.id, withEarlierNotes(shown, known), local => {
+    await mergeSyncedManga(own.id, withEarlier(shown, known), local => {
         const { changes } = mergeShown(local, known, values, { apart: true })
         const taken = Object.fromEntries(Object.entries(changes).filter(([field]) => !SERIES_FIELDS.has(field)))
         const patch = { ...toLocalPatch(taken), ...serverValues(local, item) }
@@ -561,7 +611,7 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
     const was = await db.syncShadow.get(item.clientId)
     const shown = { ...values, ...(item.sourceId ? { accountSourceId: item.sourceId } : {}) } as SyncShadow
     let notes = values.notes ?? null
-    const changed = await mergeSyncedManga(there.id, withEarlierNotes(shown, was), local => {
+    const changed = await mergeSyncedManga(there.id, withEarlier(shown, was), local => {
         notes = noteAfterMove(ownNote(local.notes, was), was, values.notes)
         if (same(notes, local.notes)) return {}
         return { notes: notes ?? undefined }
@@ -616,7 +666,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         if (parked !== undefined && parked > item.clientUpdatedAt) {
             return (await takeNoteOfMoved(item, values, undefined))?.changed ?? false
         }
-        const detected = item.sourceId && isDetectedSourceId(item.sourceId) ? item.sourceId : undefined
+        const detected = item.sourceId && canHaveOlderName(item) ? item.sourceId : undefined
         const place = detected && (await placeOf(detected))
         const taken = parked !== undefined && place ? await takeNoteOfMoved(item, values, place) : undefined
         const created = await createFromRemote(item, { ...values, ...(taken ? { notes: taken.notes } : {}) })
@@ -644,7 +694,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         if (!present) return false
     }
     // A copy a run left under its detected id, because it stopped before the move, moves with this one.
-    if (pendingPromotions && item.sourceId && isDetectedSourceId(item.sourceId)) {
+    if (pendingPromotions && item.sourceId && canHaveOlderName(item)) {
         pendingPromotions.set(item.sourceId, await placeOf(item.sourceId))
     }
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add
@@ -671,9 +721,15 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
     const earlier = apart ? shownBefore[detectedAt] : undefined
     const known = earlier ? { ...earlier, notes: before ?? null, ...(held?.sent ? { sent: held.sent } : {}) } : held
     // Saved as the new shadow once merged; its address fields are set below.
-    const saved = withEarlierNotes({ ...values, notes: item.notes ?? null } as SyncShadow, stored)
+    const saved = withEarlier({ ...values, notes: item.notes ?? null } as SyncShadow, stored)
     return mergeSyncedManga(item.clientId, saved, local => {
-        const { mine, changes } = mergeShown(local, known, values, { before, apart }, held ?? was)
+        const { mine, changes } = mergeShown(
+            local,
+            known,
+            values,
+            { before, apart, isOlder: movedFrom.length > 0 },
+            held ?? was
+        )
         // A title keeps the address this device reads it from: moving it needs its chapters, source link and
         // reader, which a pulled row does not carry. A move or undo made here still reaches the account, so the
         // shadow keeps the account's address while a local one is pending and this device's otherwise, which
@@ -1078,6 +1134,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 for (const clientId of gone.keys()) shownGone.add(clientId)
                 await commit(() => foldMoved(gone))
                 const tabs = tabListing()
+                if (isWhole) await commit(() => removeMoved(gone, tabs))
                 for (const [id, item] of gone) await commit(() => applyRemoteItem(item, tabs, heardAt.get(id)))
             } catch (error) {
                 pendingPromotions = pendingRemovals = undefined
@@ -1100,6 +1157,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 await forgetSyncShadows(joined)
             })
             if (isWhole) await commit(foldUnsentCatalogRows)
+            await commit(cleanSavedNames)
             await commit(() => joinCutNames({ synced: true }))
             // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send
             // this run back over them.
@@ -1171,15 +1229,18 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                     const shadow = liveShadow(await db.syncShadow.get(clientId))
                     const sentSource = typeof row.sourceId === "string" ? { accountSourceId: row.sourceId } : {}
                     const times = believable(row)
+                    const { readingStatus: status = null, readingStatusUpdatedAt: at } = shadow ?? {}
+                    const isReplaced = "readingStatus" in row && !same(row.readingStatus, status)
                     const shown = {
                         ...shadow,
                         ...withoutFlags(row),
                         ...times,
                         ...(row.patch ? { accountClocks: { ...shadow?.accountClocks, ...times.accountClocks } } : {}),
                         ...("lastReadAt" in row ? { lastReadAt: builtFrom.get(clientId)?.lastReadAt ?? null } : {}),
-                        ...sentSource
+                        ...sentSource,
+                        ...(isReplaced ? { replacedStatus: at ? { status, at, until: Date.now() } : undefined } : {})
                     } as SyncShadow
-                    await saveSyncShadow(withEarlierNotes(shown, shadow))
+                    await saveSyncShadow(withEarlier(shown, shadow))
                 }
                 for (const held of result.adjusted ?? []) {
                     if (!sent.has(held.clientId) || held.server?.clientId !== held.clientId) continue
@@ -1277,8 +1338,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 clientUpdatedAt: Math.max(current.clientUpdatedAt, manga.sourceRestoredAt ?? 0),
                 ...(freshReAdds.has(manga.id) ? { deleted: false } : {})
             }
-            const cut = shadow?.title ? nameAsOnceCut(shadow.title, manga.sourceMangaId ?? "") : undefined
-            const joinedName = cut !== undefined && titleKey(cut) === titleKey(manga.title)
+            const joinedName = isNameGivenHere(manga, shadow?.title)
             let row = shadow ? buildPatch(current, shadow, now, { joinedName }) : whole
             // The account names another source and this row is not moving it, so this device's chapter count is
             // not sent to it.

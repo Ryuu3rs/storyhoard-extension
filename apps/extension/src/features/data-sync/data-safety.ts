@@ -31,7 +31,12 @@ export type SafetyInput = {
         problem?: "suspended" | "failed" | "permission" | undefined
         lastSyncAt?: number | undefined
     }
-    gist: { hasToken: boolean; autoSync: boolean; lastPushedAt?: number | undefined }
+    gist: {
+        hasToken: boolean
+        autoSync: boolean
+        lastPushedAt?: number | undefined
+        heldBack?: boolean | undefined
+    }
     anilist: { hasToken: boolean; autoSync: boolean } & AniListSyncState
     // Firefox has not granted the data permission, so no sync sends anything yet.
     syncBlocked: boolean
@@ -45,6 +50,10 @@ export type SafetyReport = {
     headline: string
     summary: string
 }
+
+export const GIST_HELD_BACK =
+    "Your gist may hold a newer copy from another device, so auto-sync did not write over it. " +
+    "Pull to add that copy here, or push to replace it."
 
 const DAY = 24 * 60 * 60 * 1000
 // The account syncs every 30 minutes, so two days without one means it has stopped.
@@ -97,7 +106,8 @@ function accountFresh(input: SafetyInput, now: number): boolean {
 }
 
 function gistFresh(input: SafetyInput, now: number): boolean {
-    return input.gist.hasToken && !input.syncBlocked && fresh(input.gist.lastPushedAt, now, GIST_STALE)
+    const { hasToken, heldBack, lastPushedAt } = input.gist
+    return hasToken && !heldBack && !input.syncBlocked && fresh(lastPushedAt, now, GIST_STALE)
 }
 
 function devicePlace(input: SafetyInput, now: number): SafetyPlace {
@@ -174,6 +184,9 @@ function cloudPlace(input: SafetyInput, now: number): CloudPlace {
             value: valid(account.lastSyncAt) ? `Last copy ${whenText(account.lastSyncAt, now)}` : "Not synced yet",
             detail: "Your weeb.ltd account has not synced lately. Try Sync now."
         }
+    }
+    if (gist.hasToken && gist.heldBack) {
+        return { setUp, tone: "warn", value: "Gist push on hold", detail: GIST_HELD_BACK }
     }
     if (gist.hasToken) {
         return {

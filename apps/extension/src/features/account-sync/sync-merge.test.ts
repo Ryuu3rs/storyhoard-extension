@@ -182,6 +182,18 @@ describe("buildPatch", () => {
         expect(patch).toMatchObject({ readingStatus: "paused", readingStatusUpdatedAt: 7000 })
     })
 
+    it.each(["paused", null])("sends when %s was set again, which is all that is new", readingStatus => {
+        const shown = { ...base, readingStatus, readingStatusUpdatedAt: 3000 }
+        expect(buildPatch({ ...shown, readingStatusUpdatedAt: 7000 }, shown, 9000)).toEqual({
+            clientId: base.clientId,
+            patch: true,
+            clientUpdatedAt: 9000,
+            readingStatus,
+            readingStatusUpdatedAt: 7000
+        })
+        expect(buildPatch({ ...shown, readingStatusUpdatedAt: 2000 }, shown, 9000)).toBeNull()
+    })
+
     it("sends a planning nobody chose as a status without a time", () => {
         const patch = buildPatch({ ...base, readingStatus: "planning" }, base, 9000)
         expect(patch).toMatchObject({ readingStatus: "planning", readingStatusUpdatedAt: 0 })
@@ -365,6 +377,37 @@ describe("mergePulled of notes written on two devices", () => {
         const [mine, theirs] = ["a".repeat(2499), "b".repeat(2499)]
         expect(pull(mine, theirs)).toHaveLength(5000)
         expect(pull(`${mine}a`, theirs, { ...base, notes: null })).toBeUndefined()
+    })
+})
+
+describe("mergePulled of tags put on two devices", () => {
+    type Known = Parameters<typeof mergePulled>[1]
+    const pull = (mine: string[], theirs: string[], known?: Known, history?: Parameters<typeof mergePulled>[4]) =>
+        mergePulled({ ...base, categories: mine }, known, { ...base, categories: theirs }, 6000, history)
+
+    it("keeps those of both when neither device had seen any, whichever is newer", () => {
+        for (const known of [undefined, { ...base, categories: null }, { ...base, categories: [] }]) {
+            expect(pull(["weekly"], ["shelf"], known).changes.categories).toEqual(["shelf", "weekly"])
+            expect(pull(["weekly"], ["shelf"], known).kept).not.toContain("categories")
+        }
+        expect(pull(["shelf", "weekly"], ["shelf"]).kept).toEqual(["categories"])
+        expect(pull([], ["shelf"]).changes.categories).toEqual(["shelf"])
+        expect(pull(["weekly"], []).kept).toEqual(["categories"])
+    })
+
+    it("lets a change stand alone once tags were shared, sent or not yet answered", () => {
+        expect(pull(["weekly"], ["shelf"], { ...base, categories: ["old"] }).kept).toEqual(["categories"])
+        const sent = { ...base, categories: null, sent: { categories: ["sent"] } }
+        expect(pull(["weekly"], ["shelf"], sent).changes.categories).toBeUndefined()
+    })
+
+    it("does not bring tags back that came with a file, a restore point or a move", () => {
+        for (const history of [{ isOlder: true }, { fromFile: true }]) {
+            const { changes, kept } = pull(["old"], ["shelf"], undefined, history)
+            expect([changes.categories, kept]).toEqual([undefined, ["categories"]])
+        }
+        const rewritten = { ...base, categories: null, outdated: "rewritten" as const }
+        expect(pull(["old"], ["shelf"], rewritten).changes.categories).toBeUndefined()
     })
 })
 
@@ -672,13 +715,25 @@ describe("movedCopyValues", () => {
         })
     })
 
-    it("joins two notes the account never saw, whole and once, up to its limit", () => {
+    it("joins two notes the account never saw, whole and once", () => {
         const notes = (one: string, other: string) =>
             fold(moved({ notes: one }, 9000, undefined), here({ notes: other }, {})).notes
         expect(notes("b", "a")).toBe("a\n\nb")
         expect(notes("a", "b")).toBe("a\n\nb")
         expect(notes("line one\n\nline two", "line two")).toBe("line one\n\nline two")
-        expect(notes("x".repeat(3000), "y".repeat(3000))).toBe("y".repeat(3000))
+    })
+
+    it("keeps two notes that are too long together for the account on this device", () => {
+        const [one, other] = ["x".repeat(3000), "y".repeat(3000)]
+        const notes = (mine: string, theirs: string, seen: object | undefined) =>
+            fold(moved({ notes: mine }, 9000, seen), here({ notes: theirs }, {})).notes
+        for (const seen of [undefined, known]) {
+            expect(notes(one, other, seen)).toBe(`${one}\n\n${other}`)
+            expect(notes(other, one, seen)).toBe(`${one}\n\n${other}`)
+        }
+        const [long, longer] = ["l".repeat(5001), "m".repeat(6000)]
+        expect(notes(longer, long, known)).toBe(`${long}\n\n${longer}`)
+        expect(notes(long, longer, { notes: long })).toBe(longer)
     })
 
     it("keeps both notes when each copy changed the one the account knew, but not the old one a file put back", () => {

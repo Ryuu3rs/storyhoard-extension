@@ -11,6 +11,8 @@ import {
     isNamedLikeAFolder,
     isNameOfSeries,
     isPieceOfSeries,
+    isSeasonOfSeries,
+    isVolumeFolder,
     languageBehindSeries,
     seriesFolderKind,
     volumeTitleOf,
@@ -220,15 +222,18 @@ export function createSiteAdapter(
         const segments = segmentsOf(url.pathname)
         const own = site && foldersAt(site, segments)
         const name = own && segments[own.length]!
-        if (!name || isPieceOfSeries(name) || endsInVolume([...own, name]) || isIssueBehind(segments, own.length))
-            return undefined
+        // A season of another series, where the site was added from one: both have their series in front.
+        const isSeason = name !== undefined && isSeasonOfSeries(name) && besideSeries(segments)
+        if (!name || (isPieceOfSeries(name) && !isSeason) || endsInVolume([...own, name])) return undefined
+        if (isIssueBehind(segments, own.length)) return undefined
         const at = new URL(url)
         at.pathname = `/${[...site!, ...segments.slice(own.length)].join("/")}`
         const kind = plain.match(at)
         // A chapter of a series that is in no folder looks like a series in one.
         if (kind === "none" || (kind === "manga" && deriveChapterShape(url.pathname))) return undefined
         const isWord = own.some((folder, i) => folder !== site![i] && seriesFolderKind(own, i) === "word")
-        return { reader: plain, url: at, own, sure: !isWord && !isNamedLikeAFolder(name) && !/^\d+$/.test(name) }
+        const isSure = isSeason || (!isWord && !isNamedLikeAFolder(name) && !/^\d+$/.test(name))
+        return { reader: plain, url: at, own, sure: isSure }
     }
     const inSiteLanguage = (url: URL): Place | undefined => {
         const both = hasOldNames ? [plain, newer] : [newer, plain]
@@ -262,7 +267,9 @@ export function createSiteAdapter(
         const without = new URL(url)
         without.pathname = `/${segments.toSpliced(at, 1).join("/")}`
         const read = inSiteLanguage(without)
-        const isItsName = read?.reader.parseMangaUrl!(read.url)?.sourceMangaId === segments[at - 1]
+        // The volume can stand in front of the language too.
+        const name = segments.slice(0, at).findLast(folder => !isVolumeFolder(folder))
+        const isItsName = read?.reader.parseMangaUrl!(read.url)?.sourceMangaId === name
         return isItsName ? { ...read!, language: segments[at]! } : behindSeries(url)
     }
     const match = (url: URL): SourcePageMatch => {

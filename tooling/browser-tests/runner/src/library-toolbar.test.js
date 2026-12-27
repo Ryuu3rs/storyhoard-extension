@@ -266,7 +266,7 @@ test("Library tools start selecting, and the contextual bar replaces the toolbar
         await page.keyboard.press("Enter")
         const menu = page.getByRole("menu", { name: "Library tools" })
         await expect(menu.getByRole("menuitem", { name: "Select titles" })).toBeFocused()
-        await expect(menu.getByRole("menuitem", { name: "Add chapter by URL" })).toBeVisible()
+        await expect(menu.getByRole("menuitem", { name: "Add title by URL" })).toBeVisible()
         await expect(menu.getByRole("menuitem", { name: "Manage tags" })).toBeVisible()
         await expect(menu.getByRole("menuitem", { name: /Find better sources/ })).toBeVisible()
         await page.keyboard.press("End")
@@ -299,8 +299,8 @@ test("Library tools start selecting, and the contextual bar replaces the toolbar
         await expect(page.getByRole("searchbox", { name: "Search library" })).toBeVisible()
 
         await tools.click()
-        await menu.getByRole("menuitem", { name: "Add chapter by URL" }).click()
-        await expect(page.getByRole("textbox", { name: "Chapter URL" })).toBeFocused()
+        await menu.getByRole("menuitem", { name: "Add title by URL" }).click()
+        await expect(page.getByRole("textbox", { name: "Series or chapter URL" })).toBeFocused()
     } finally {
         await context.close()
     }

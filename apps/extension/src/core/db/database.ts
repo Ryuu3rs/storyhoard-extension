@@ -129,9 +129,10 @@ export type LibraryManga = MangaRecord & {
     // The note a library file or restore point gave this title. While it is still the note, it may be an older one than
     // the account's, so account sync never joins the two. Local to this device.
     fileNote?: string
-    // The name this title's own page gave it where version 0.35.3 would have cut "Read" or "Online" from it. While it is
-    // still the title, a title of the same series that arrives under the cut name takes this one along (see
-    // joinCutNames). Local to this device too.
+    // The name given on this device: by the title's own page where version 0.35.3 would have cut "Read" or "Online" from
+    // it, or by taking a site's words off the saved one. While it is still the title, no visit replaces it, account sync
+    // counts it as found rather than typed, and a title of the same series that arrives under the cut name takes this
+    // one along (see joinCutNames). Local to this device too.
     pageName?: string
     // Where the site's list ended when the latest shown says something else (see LatestWas). Local to this device too.
     latestWas?: LatestWas | undefined

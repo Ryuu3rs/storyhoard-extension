@@ -1217,6 +1217,21 @@ describe("with statuses going both ways, the side changed last wins and stays", 
         }
     )
 
+    it.each(["paused", "dropped"] as const)("%s and sent, then a title that was read is set to Planning", async put => {
+        const { background, list, nextSync } = await given(BOTH, [title(1)], [[1, 11]])
+        await background.runAniListSync()
+        for (const status of [put, "planning"]) {
+            pass(HOUR)
+            await background.ask("library:status", { mangaId: ID, status })
+            await nextSync()
+        }
+        for (let i = 0; i < 2; i++) {
+            await nextSync()
+            expect(list.get(1)?.status).toBe("CURRENT")
+            expect((await background.db.manga.get(ID))?.readingStatus).toBe("planning")
+        }
+    })
+
     // AniList only says when an entry was changed, not what: that shows in the rest of it. A device that saw Reading
     // before and sees it again after a pause here may not have seen what was there in between.
     describe("what was changed on AniList after a change here that was not sent yet", () => {

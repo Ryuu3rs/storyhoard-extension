@@ -51,6 +51,7 @@ import {
     setAnilistId,
     setReadingStatus
 } from "../../core/repositories/titles"
+import { replacedStatusOf, type ReplacedStatus } from "../../core/repositories/shadows"
 import { isDefaultStatus } from "../../core/repositories/title-fields"
 
 let anilistSyncRunning = false
@@ -405,6 +406,15 @@ function statusSince(
     return isNumber && isUnchosen(status) && manga.readingStatusUpdatedAt !== at ? 0 : at
 }
 
+// Whether AniList got its status from another device that had not heard yet of the change that replaced it here: the
+// reader set it after this device last looked there, and it came there before the account knew of the later one. It is as
+// old as the reader's change then, not as the sending of it.
+const isLateSending = (entry: EntryOnAniList, seen: number | undefined, replaced: ReplacedStatus): boolean =>
+    seen !== undefined &&
+    replaced.at > seen &&
+    changedAt(entry) <= replaced.until &&
+    entry?.status === (replaced.status?.toUpperCase() ?? "CURRENT")
+
 // The status a title has here, and since when. Explicit = the RESOLVED kind is a user choice (paused/dropped/planning),
 // not the raw readingStatus field: a title marked "planning" that has since been read resolves to a DERIVED "reading",
 // which must not be treated as explicit. An explicit status stamps readingStatusUpdatedAt; a derived one is as old as the
@@ -426,18 +436,21 @@ type StatusDecision = StatusSyncDecision & {
 }
 
 // Which side's status goes over: with both directions on, the more recently changed one (last-writer). `lastSeen` is
-// what the last sync saw or left on AniList.
+// what the last sync saw or left on AniList, `replaced` the status the account had before the one set here.
 function decideStatus(
     manga: LibraryManga,
     entry: EntryOnAniList,
     config: AniListConfig,
-    lastSeen: StatusThere | undefined
+    lastSeen: StatusThere | undefined,
+    replaced: ReplacedStatus | undefined
 ): StatusDecision {
     // Which status it had in between is not known, only that this one was chosen again after it.
     const before = lastSeen && isSetBack(entry, lastSeen) ? { ...lastSeen, status: "" } : lastSeen
     const { kind, setAt, explicit, at } = statusHere(manga)
     const status = entry?.status
-    const since = status ? statusSince(manga, entry, status, before, config) : 0
+    const seenSince = status ? statusSince(manga, entry, status, before, config) : 0
+    const isLate = replaced !== undefined && isLateSending(entry, lastSeen?.seen, replaced)
+    const since = isLate ? Math.min(seenSince, replaced.at) : seenSince
     const sent = before && before.status === status ? before.sent : undefined
     const there = status ? { status, at: since, ...(sent ? { sent } : {}) } : undefined
     if (kind === "unread") return { action: "none", since, leaves: there }
@@ -456,7 +469,7 @@ function decideStatus(
     if (isOld && !outOfDate && config.statusPush) return { action: "none", since, leaves: there }
     const decision: StatusSyncDecision = !outOfDate
         ? resolveStatusSync({
-              local: { kind, ts: at, explicit, clearedAt: manga.readingStatus ? undefined : setAt },
+              local: { kind, ts: at, explicit, clearedAt: setAt },
               remote: { ...(status ? { status } : {}), ts: since },
               push: Boolean(config.statusPush),
               pull: Boolean(config.statusPull)
@@ -478,19 +491,21 @@ function decideStatus(
 // The title with the status of its series. The same series can be here from several sites, and those copies have one
 // entry on AniList. What goes there is the status they would have as one title: did each copy send its own, they would
 // take turns there for ever. So the last change wins, and as in one title, reading a chapter takes back what was set
-// before it, and a plan to read says nothing once a chapter was read.
+// before it, and a plan to read says nothing once a chapter was read, but takes back what that copy had before. So does
+// clearing the status of a copy that was never read.
 async function asSeries(manga: LibraryManga, anilistId: number, config: AniListConfig): Promise<LibraryManga> {
     const copies = await db.manga.filter(m => m.anilistId === anilistId && inSync(m, config)).toArray()
     const isRead = copies.some(m => !neverRead(m))
-    const statuses = copies
-        .map(statusHere)
+    const all = copies.map(statusHere)
+    const statuses = all
         .filter(({ kind, explicit }) => kind !== "unread" && (kind !== "planning" || (explicit && !isRead)))
         .sort((a, b) => b.at - a.at || Number(b.explicit) - Number(a.explicit))
     const [last] = statuses
     if (copies.length < 2 || !last) return manga
-    if (!statuses.some(it => it.explicit) && localStatusKind(manga) !== "planning") return manga
+    const isPutAside = statuses.some(it => it.explicit)
     const readingStatus = last.explicit ? last.kind : undefined
-    return { ...manga, readingStatus, readingStatusUpdatedAt: last.at } as LibraryManga
+    const readingStatusUpdatedAt = isPutAside ? last.at : Math.max(...all.map(it => it.setAt))
+    return { ...manga, readingStatus, readingStatusUpdatedAt } as LibraryManga
 }
 
 // Takes over the status the reader set on AniList, with the time it has there: it is no change made here, and loses
@@ -522,18 +537,18 @@ async function pullStatus(
 
 // What becomes of a series that was on the reader's AniList list and has no entry there now. "off": the reader took it
 // off, and every copy of it that was read here is dropped. "later": a copy was given a status after the round began,
-// so the next round decides. "wanted": all that is known is that the last sync had it there, and since then the reader
-// added it again or took its status back, on this device or another one. A title that came from an AniList import was
-// not added again.
+// so the next round decides. "wanted": the reader added it again or took its status back after it was last known to be
+// there, on this device or another one. A title that came from an AniList import was not added again.
 async function missingEntry(
     anilistId: number,
     config: AniListConfig,
     run: SyncRun
 ): Promise<"off" | "later" | "wanted"> {
     const copies = await db.manga.filter(m => m.anilistId === anilistId).toArray()
-    const isNew = (m: LibraryManga) => m.addedAt > run.lastEnd && m.sourceId !== "anilist.co"
-    const isBack = (m: LibraryManga) => !m.readingStatus && (m.readingStatusUpdatedAt ?? 0) > run.lastEnd
-    if (!run.onList.has(anilistId) && copies.length > 0 && (copies.every(isNew) || copies.some(isBack))) return "wanted"
+    const knownAt = run.onList.has(anilistId) ? run.startedAt : run.lastEnd
+    const isNew = (m: LibraryManga) => m.addedAt > knownAt && m.sourceId !== "anilist.co"
+    const isBack = (m: LibraryManga) => !m.readingStatus && (m.readingStatusUpdatedAt ?? 0) > knownAt
+    if (copies.length > 0 && (copies.every(isNew) || copies.some(isBack))) return "wanted"
     let dropped = true
     for (const copy of copies) {
         if (neverRead(copy) || copy.readingStatus === "dropped" || !inSync(copy, config)) continue
@@ -616,7 +631,8 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
         if (manga.readingStatus === "dropped" || (!read && config.offList?.includes(anilistId))) return done
     }
 
-    const decide = (as: LibraryManga) => decideStatus(as, entry, config, config.statuses?.[anilistId])
+    const replaced = reconcile ? await replacedStatusOf(manga) : undefined
+    const decide = (as: LibraryManga) => decideStatus(as, entry, config, config.statuses?.[anilistId], replaced)
     let decision = reconcile ? decide(manga) : undefined
     // A pause or drop there that this copy does not have may be that of another copy, from before this one was read. With
     // pull on this copy takes it over, and the next chapter read takes it back.
@@ -647,7 +663,7 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
     }
     if (progress.length > 0) result.pushed++
     if (adds) result.added++
-    return { ...done, onList: anilistId, status: decision?.leaves && { ...decision.leaves, look } }
+    return { ...done, onList: anilistId, status: decision?.leaves && { ...decision.leaves, look, seen: Date.now() } }
 }
 
 // AniList allows ~90 requests/min, and a title mostly takes two: what is there, and the change.
