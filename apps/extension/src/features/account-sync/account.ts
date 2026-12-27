@@ -223,7 +223,7 @@ async function removalsOf(mangaIds: readonly string[], why: RemovalReason): Prom
             const seenJoined = Math.max(actedAt?.joined ?? 0, shown[i]?.at?.joined ?? 0)
             const read =
                 lastReadChapterNumber === undefined ? {} : { lastReadChapterNumber, lastReadAt, progressResetAt }
-            const known = shown[i] && { after: lastShownAct(shown[i]), clock: clockOnAccount(shown[i]) }
+            const known = shown[i] && { after: lastShownAct(shown[i], why), clock: clockOnAccount(shown[i]) }
             return [mangaId, JSON.parse(JSON.stringify({ why, seenJoined, ...known, ...read })) as ParkedRemoval]
         })
     )

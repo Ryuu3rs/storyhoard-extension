@@ -2974,6 +2974,25 @@ describe("devices with clocks up to half a minute apart", () => {
     )
 
     play(
+        "a title removed after a join by a clock ahead stays when it was read on in the seconds after the removal",
+        async random => {
+            const devices = await sharing(["A", "B", "C"], title("x"), title("l"), title("y"))
+            const [a, b, c] = devices as [Device, Device, Device]
+            const onA = (act: () => Promise<unknown>) => later(1000, 30_000, act)
+            await onA(() => joins(a))
+            await onA(() => sync(a))
+            await syncTimes(1, b, c)
+            await removes(b)
+            await readTo(c, "x", 6)
+            for (const device of [...shuffled(devices, random), ...devices, ...devices])
+                await (device === a ? onA(() => sync(a)) : sync(device))
+            return ends(everywhere("x", "lastReadChapterNumber", ...devices), 6)
+        },
+        2,
+        { orders: MANY }
+    )
+
+    play(
         "whatever the three do without hearing of each other ends the same everywhere, and nobody writes on",
         async random => {
             const { devices, clocks, at, syncs, settles } = await apart(random, title("x"), title("l"), title("y"))
