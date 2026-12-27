@@ -715,6 +715,35 @@ describe("a chapter set back right after another device with a clock ahead did s
         orders: MANY
     })
 
+    // All held a reset by a right clock. Then that of A falls two hours behind, so what the others reset since has not come
+    // yet there.
+    scenario("ends the same everywhere, and quiet, once a clock has fallen behind", async random => {
+        const devices = await sharing(["A", "B", "C"], title("x", { lastReadChapterNumber: 9 }))
+        const [a, b, c] = devices as [Device, Device, Device]
+        await on(b, () => (tick(), setChapterNumbers("x", { lastReadChapterNumber: 8 })))
+        await syncTimes(2, ...devices)
+        const at = (device: Device, act: () => Promise<unknown>) => later(5000, device === a ? -2 * HOUR : 0, act)
+        const syncAll = async () => {
+            for (const device of shuffled(devices, random)) await at(device, () => sync(device))
+        }
+        const setBack = (device: Device, n: number) =>
+            at(device, () => on(device, () => setChapterNumbers("x", { lastReadChapterNumber: n })))
+        await setBack(a, 6)
+        await syncAll()
+        await setBack(c, 5)
+        await syncAll()
+        await setBack(a, 3)
+        await syncAll()
+        await setBack(a, 1)
+        await syncAll()
+        await at(b, () => readTo(b, "x", 2))
+        for (let i = 0; i < 3; i++) await syncAll()
+        const { seq } = account
+        await syncAll()
+        const ended = [...everywhere("x", "lastReadChapterNumber", ...devices), account.seq - seq]
+        return { right: ended.join() === "2,2,2,2,0", ended }
+    })
+
     scenario("ends where it was set last on a row of the day after", onLateRow("lastReadChapterNumber"))
     scenario("lists what was set last on a row of the day after", onLateRow("latestChapterNumber"))
 })
