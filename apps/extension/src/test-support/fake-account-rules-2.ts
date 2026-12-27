@@ -25,7 +25,7 @@ export type Removed = {
     seen?: number
     seenJoined?: number
 }
-type Stored = Row & { at?: Times; removed?: Removed | null; updatedAt?: number }
+type Stored = Row & { at?: Times; removed?: Removed | null; updatedAt?: number; counts?: Times }
 export type Outcome =
     | { kind: "accept"; row?: Row; adjusted: string[]; moved?: boolean }
     | { kind: "reject"; reason: "stale" | "deleted" | "held"; target?: Row }
@@ -51,6 +51,7 @@ const ALONE = ["read", "placed", "joined"]
 const UNDATED = ["coverUrl", "genres", "status", "anilistId"]
 const KEPT = ["lastReadChapterNumber", "lastReadAt", "progressResetAt"]
 const CLOCKS = ["clientUpdatedAt", "lastReadAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"]
+const RESETS = ["progressResetAt", "latestResetAt"]
 const LATEST_TIME = 253402300799999
 const SOON = 60_000
 const text = (value: unknown) => JSON.stringify(value ?? null)
@@ -103,6 +104,10 @@ function inItsTime(row: Stored | null): Stored | null {
         ...(row.removed ? { removed: { ...row.removed, at: Math.min(row.removed.at, row.updatedAt) } } : {})
     } as Stored
 }
+
+// The time a reset counts as, for an account that keeps it as it was sent.
+const countOf = (row: Stored, key: string): number =>
+    Math.min(row.counts?.[key] ?? (row[key] as number), writtenAt(row))
 
 // The same for a message to be merged into it. One with exactly a stored time is no later than that.
 function heldAgainst(row: Stored | null, item: Item): Stored | null {
@@ -183,8 +188,31 @@ export class RulesTwo {
     constructor(
         private readonly rows: Map<string, Row>,
         private readonly now: () => number,
-        private readonly write: (row: Row) => Row
+        private readonly save: (row: Row) => Row,
+        private readonly keepsResets: boolean
     ) {}
+
+    // A reset the write leaves as it was keeps the time it was sent with, beside the one it counts as.
+    private write(row: Row): Row {
+        const held = this.rows.get(row.clientId) as Stored | undefined
+        if (!this.keepsResets || !held) return this.save(row)
+        const kept = RESETS.filter(key => num(held[key]) !== null && row[key] === countOf(held, key))
+        const asSent = Object.fromEntries(kept.map(key => [key, held[key]]))
+        const counts = Object.fromEntries(kept.map(key => [key, countOf(held, key)]))
+        return this.save({ ...row, ...asSent, counts } as Row)
+    }
+
+    // A message as it is merged. The reset the row has already is no new one, whatever it counts as.
+    private asMerged(held: Stored | null, item: Item): [held: Stored | null, item: Item] {
+        const limited = item["deleted"] === true ? inItsTime(held) : heldAgainst(held, item)
+        if (!this.keepsResets || !held) return [limited, item]
+        const again = RESETS.filter(key => num(item[key]) !== null && item[key] === held[key])
+        const counted = Object.fromEntries(
+            RESETS.filter(key => num(held[key]) !== null).map(key => [key, countOf(held, key)])
+        )
+        const rest = { ...item, ...Object.fromEntries(again.map(key => [key, undefined])) } as Item
+        return [{ ...limited!, ...counted } as Stored, rest]
+    }
 
     take(sent: Item, client: string): Outcome {
         const version = Number(/^ext\/(\d+)$/.exec(client)?.[1] ?? 0)
@@ -203,9 +231,9 @@ export class RulesTwo {
     }
 
     private takeDated(sent: Item): Outcome {
-        const { item, at, removed, changed } = this.inTime(sent)
+        const { item: taken, at, removed, changed } = this.inTime(sent)
         const held = (this.rows.get(sent.clientId) ?? null) as Stored | null
-        const cur = item["deleted"] === true ? inItsTime(held) : heldAgainst(held, item)
+        const [cur, item] = this.asMerged(held, taken)
         const answer = (outcome: Outcome): Outcome =>
             outcome.kind === "accept" ? { ...outcome, adjusted: [...changed, ...outcome.adjusted] } : outcome
         if (item["deleted"] === true) return answer(this.remove(cur, item, removed))
@@ -228,7 +256,8 @@ export class RulesTwo {
         const held = this.rows.get(item.clientId) ?? null
         const was = storedTimes(held)
         const isDatedAnew = Object.entries(times).some(([key, time]) => time > (was[key] ?? -1))
-        if (held && Object.keys(newsTo(held, changes)).length === 0 && !isDatedAnew) {
+        const asCounted = held && this.keepsResets ? ({ ...held, ...pick(cur!, RESETS) } as Row) : held
+        if (held && Object.keys(newsTo(asCounted, changes)).length === 0 && !isDatedAnew) {
             const left = notTaken(sent, held, {})
             return left.length === 0
                 ? { kind: "accept", row: held, adjusted: [] }
@@ -316,17 +345,17 @@ export class RulesTwo {
 
     // A refused message still gives the marker the furthest chapter, and the title it became.
     private raise(sent: Item): void {
-        const item = counted(sent, Infinity)
-        const held = this.rows.get(item.clientId) as Stored
-        const marker = heldAgainst(held, item)!
+        const held = this.rows.get(sent.clientId) as Stored
+        const [cur, item] = this.asMerged(held, counted(sent, Infinity))
+        const marker = cur!
         if ((num(item["progressResetAt"]) ?? 0) > (num(marker["progressResetAt"]) ?? 0)) return
         const raised = newsTo(held, differing(marker, mergeProgress(marker, item)))
         delete raised["lastReadChapterUrl"]
         if (Object.keys(raised).length > 0) this.rows.set(held.clientId, { ...held, ...raised } as Row)
         const live = (this.rows.get(marker.removed?.to ?? "") ?? null) as Stored | null
-        const target = heldAgainst(live, item)
+        const [target, forTarget] = this.asMerged(live, item)
         if (!target || target.deleted) return
-        const changes = differing(target, mergeProgress(target, item))
+        const changes = differing(target, mergeProgress(target, forTarget))
         if (Object.keys(newsTo(live, changes)).length > 0)
             this.put(target, { ...target, ...changes }, timesOf(target), 0)
     }
@@ -361,9 +390,10 @@ export class RulesTwo {
     // Extension 0.35.x: its rows are merged as before, and what they change is dated for it.
     private takeOlder(sent: Item): Outcome {
         const latest = this.now() + 24 * 3_600_000
-        const item: Item = { ...sent, clientUpdatedAt: Math.min(sent.clientUpdatedAt, latest) }
+        const inDay: Item = { ...sent, clientUpdatedAt: Math.min(sent.clientUpdatedAt, latest) }
         const held = (this.rows.get(sent.clientId) ?? null) as Stored | null
-        const cur = held && item.clientUpdatedAt > held.clientUpdatedAt ? heldAgainst(held, item) : held
+        const isNewer = held && sent.clientUpdatedAt > held.clientUpdatedAt
+        const [cur, item] = isNewer ? this.asMerged(held, inDay) : [held, inDay]
         const was = held?.deleted ? inItsTime(held)!.removed : undefined
         const dated = Math.min(item.clientUpdatedAt, this.now())
         if (was?.why === "moved" && item["deleted"] === true) return { kind: "accept", row: cur!, adjusted: [] }
