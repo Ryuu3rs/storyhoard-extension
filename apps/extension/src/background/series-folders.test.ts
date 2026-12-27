@@ -644,6 +644,71 @@ describe.each(FOLDED)("the title 0.35.3 gave the name of a folder on a site it a
             ])
     })
 })
+
+// 0.35.3 added the site on A from one series and on B from another, so the account holds both as one title.
+describe.each(FOLDED)("two titles 0.35.3 gave the name of one folder on two devices (%s)", shape => {
+    const site = siteOf(shape, "added")
+    type Device = "A" | "B"
+    const swapped = (text: string) =>
+        (["name", "title", "id", "genre"] as const)
+            .flatMap(key => {
+                const [one, other] = [LANTERN[key], HARBOR[key]]
+                const isNumber = key === "id" || key === "genre"
+                const pair = isNumber ? [`/${one}/`, `/${other}/`] : [one, other]
+                return key === "title" ? [pair, pair.map(name => name.toLowerCase())] : [pair]
+            })
+            .reduce((all, [one, other]) => {
+                return all.replaceAll(one!, "@@").replaceAll(other!, one!).replaceAll("@@", other!)
+            }, text)
+    const ofHarbor = (): SavedDevice => {
+        const device = JSON.parse(swapped(JSON.stringify(released))) as SavedDevice
+        for (const store of device.databases.flatMap(({ stores }) => stores))
+            if (store.name === "syncShadow") store.rows = []
+        return { ...device, storage: {} }
+    }
+    const holdsOf = (device: SavedDevice, series: typeof LANTERN) =>
+        titlesOn(device, site).flatMap(({ id, chapters }) =>
+            chapters.some(path => path.includes(series.name)) ? [[id, chapters] as const] : []
+        )
+
+    const befores: [string, Partial<Record<Device, number>>][] = [
+        ["as they were", {}],
+        ["A further", { A: 5 }],
+        ["B further", { B: 5 }]
+    ]
+    const orders: [string, Device[]][] = [
+        ["B first", ["B", "A", "B", "A"]],
+        ["A twice", ["A", "B", "A", "B"]]
+    ]
+    const cases = befores.flatMap(([before, reads]) => orders.map(([order, last]) => ({ before, reads, order, last })))
+    it.each(cases)("keep their own chapters when the site is added again on one ($before, $order)", async run => {
+        out = 8
+        const account = new FakeAccount()
+        account.holds(structuredClone(released.account))
+        const saved: Record<Device, SavedDevice> = { A: structuredClone(released), B: ofHarbor() }
+        const on = async (device: Device, act: (worker: WholeWorker) => Promise<unknown>) => {
+            const at = Math.max(saved.A.at, saved.B.at)
+            const worker = await startWorker(ENTRY, webWith(account), { ...saved[device], at })
+            await act(worker)
+            saved[device] = await worker.save()
+        }
+        for (const [device, number] of Object.entries(run.reads) as [Device, number][])
+            await on(device, worker => read(worker, site, device === "A" ? LANTERN : HARBOR, number))
+        const [had] = holdsOf(saved.B, HARBOR)
+        for (const device of ["A", "B", "A"] as const) await on(device, syncs)
+        await on("A", async worker => {
+            await worker.ask({ type: "source:remove", id: site.host })
+            await addFrom(worker, chapterOf(site, LANTERN, 4))
+        })
+        for (const device of ["A", ...run.last] as const) await on(device, syncs)
+
+        expect(holdsOf(saved.B, HARBOR)).toEqual([had])
+        const lantern = `${site.host}:manga:${idOf(shape, LANTERN)}`
+        expect(titlesOn(saved.A, site).map(({ id }) => id)).toContain(lantern)
+        expect(holdsOf(saved.A, LANTERN).map(([id]) => id)).toEqual([lantern])
+    })
+})
+
 it("a new device follows every series of a site once it is turned on there", async () => {
     const account = new FakeAccount()
     account.holds(structuredClone(released.account))

@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
 import { fakeBrowser } from "wxt/testing"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { importAs0353 } from "../../test-support/import-as-0353"
 
 // Change source replaces the chapters of the former site. What was read there goes to the chapters of the new one. Up to
@@ -127,6 +127,8 @@ beforeEach(async () => {
     isUnderOwnId = false
     await clear()
 })
+
+afterEach(() => vi.useRealTimers())
 
 describe.each([
     ["in this version", changeSource],
@@ -425,6 +427,22 @@ describe("what was read on a source that files under its own id, in a library or
         expect(await seen()).toMatchObject(allOf("new", [1, 2, ...READ_THERE]))
     })
 
+    it("moves to the chapters an update check of that version left under the source's id", async () => {
+        isUnderOwnId = false
+        await onOldSite()
+        const there = await library()
+        await changeSource()
+        const moved = await copy()
+        await open(there)
+        await importAs0353(moved)
+        const ofNew = db.chapters.where("mangaId").equals(ID)
+        await ofNew.and(row => row.sourceId === "new").modify({ mangaId: ownId("new") })
+        await restoreSourceLink(ID)
+        expect(await seen()).toMatchObject(allOn("new"))
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "new", latestChapterId: "new:12" })
+        expect(new Set((await db.chapters.toArray()).map(row => row.sourceId))).toEqual(new Set(["new"]))
+    })
+
     it("is back with the chapters of that site after Undo of the next move", async () => {
         const backupId = await change("third")
         await titleSourcesHandlers["title:source-undo"]!({ type: "title:source-undo", mangaId: ID, backupId }, ctx)
@@ -664,5 +682,99 @@ describe.each([
         expect(progress).toEqual([...allOn("old").progress, ...others.map(number => `old:${number} 1 false`)])
         expect(stats).toMatchObject({ completedChapters: 2 })
         expect(new Set((await db.chapters.toArray()).map(row => row.sourceId))).toEqual(new Set(["old"]))
+    })
+})
+
+describe("a title that a device on version 0.35.3 follows to another site", () => {
+    // That version recorded a chapter read on a built-in site under the id of the title.
+    const visited = (n: number): ChapterRecord => ({ ...list("new", 12)[n - 1]!, id: `${ID}:ext:ch-${n}` })
+    const READ_THERE = [6, 7, 8]
+    const once = {
+        events: READ_THERE.flatMap(n => [`completed ${n}`, `started ${n}`]).sort(),
+        stats: { completedChapters: 3 }
+    }
+
+    it("counts what was read there once after it went back and files went both ways", async () => {
+        await onOldSite()
+        await clearHistory()
+        let here = await library()
+        await changeSourceAsBefore()
+        await db.chapters.bulkPut(READ_THERE.map(visited))
+        for (const n of READ_THERE) {
+            const mark = { mangaId: ID, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 4000 + n }
+            await saveProgress({ ...mark, chapterId: visited(n).id })
+        }
+        const away = await copy()
+        await changeSourceAsBefore("old")
+        const back = await copy()
+        const there = await library()
+
+        await open(here)
+        await take(away)
+        await changeSource("old")
+        await take(back)
+        expect(await seen()).toMatchObject(once)
+        const fromHere = await copy()
+        here = await library()
+
+        await open(there)
+        await importAs0353(fromHere)
+        const both = await copy()
+        await open(here)
+        for (const _ of ["first", "second"]) {
+            await take(both)
+            expect(await seen()).toMatchObject(once)
+        }
+    })
+
+    it("goes along with a move the other device made before the update put it on one site", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] })
+        const wait = () => vi.setSystemTime(Date.now() + 60_000)
+        await onOldSite()
+        const there = await library()
+        wait()
+        await changeSource()
+        const first = await copy()
+        wait()
+        await changeSource("third")
+        const [here, second] = [await library(), await copy()]
+
+        await open(there)
+        await importAs0353(first)
+        wait()
+        await restoreSourceLink(ID)
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "new" })
+        const repaired = await copy()
+        wait()
+        await take(second)
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "third" })
+        expect(await db.sourceLinks.get(ID)).toMatchObject({ sourceId: "third" })
+        await open(here)
+        await take(repaired)
+        expect(await db.manga.get(ID)).toMatchObject({ sourceId: "third" })
+    })
+})
+
+describe("two titles on one series", () => {
+    const SIDE = "side:manga:moon"
+
+    it("each keep the chapters read when a file lists them under the one that has moved away here", async () => {
+        await onOldSite()
+        await clearHistory()
+        const page = { sourceId: "old", sourceMangaId: "moon" }
+        await db.manga.put({ ...(await db.manga.get(ID))!, id: SIDE, title: "Moon Garden 2" })
+        await db.sourceLinks.put({ ...page, mangaId: SIDE, url: at("old"), addedAt: 1000, updatedAt: 3000 })
+        const here = await library()
+        const mark = { pageIndex: 0, pageCount: 1, completed: true, updatedAt: 4000 }
+        await saveProgress({ ...mark, mangaId: SIDE, chapterId: "old:2" })
+        const file = await copy()
+        await open(here)
+        await changeSource()
+        for (const _ of ["first", "second"]) {
+            await take(file)
+            expect((await seen()).events).toEqual(["completed 2", "started 2"])
+            expect(await db.chapters.get("old:2")).toMatchObject({ mangaId: SIDE, sortKey: 2 })
+            expect(await db.chapters.where("mangaId").equals(ID).count()).toBe(12)
+        }
     })
 })

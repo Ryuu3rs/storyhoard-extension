@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { UNNUMBERED_SORT_KEY } from "@amr/source-sdk"
 
 vi.stubGlobal("browser", fakeBrowser)
 
@@ -32,7 +33,7 @@ beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(START)
     fakeBrowser.reset()
-    await Promise.all([db.manga.clear(), db.backups.clear()])
+    await Promise.all([db.manga.clear(), db.chapters.clear(), db.backups.clear()])
     await db.manga.put(title())
 })
 afterEach(() => {
@@ -76,5 +77,46 @@ describe("a clock that was set back", () => {
         expect(autos).toHaveLength(7)
         expect(autos.at(-1)).toMatchObject({ createdAt: START - 300 * DAY })
         expect(autos.at(-1)?.envelope.data.manga[0]?.notes).toBe("after the clock was set back")
+    })
+})
+
+// A restore point is stored as it is and not as JSON, so its marker for no number comes back as Infinity.
+describe("a chapter without a number", () => {
+    const PROLOGUE = "s:manga:1:prologue"
+    const seed = async () => {
+        await db.manga.put(title({ lastReadChapterId: PROLOGUE, lastReadAt: 5 }))
+        await db.chapters.bulkPut(
+            [1, UNNUMBERED_SORT_KEY].map(sortKey => ({
+                id: sortKey === 1 ? "s:manga:1:1" : PROLOGUE,
+                mangaId: "s:manga:1",
+                sourceId: "s",
+                title: sortKey === 1 ? "Chapter 1" : "Prologue",
+                url: `https://reader.example/series/1/${sortKey === 1 ? 1 : "prologue"}`,
+                sortKey
+            }))
+        )
+    }
+    const clear = () => Promise.all([db.manga.clear(), db.chapters.clear()])
+    const kept = async () => ({
+        chapters: (await db.chapters.toArray()).map(chapter => chapter.id).sort(),
+        lastRead: (await db.manga.get("s:manga:1"))?.lastReadChapterId
+    })
+    const all = { chapters: ["s:manga:1:1", PROLOGUE], lastRead: PROLOGUE }
+
+    it("comes back with a restore point", async () => {
+        await seed()
+        await send({ type: "data:import", envelope: await send({ type: "data:export" }) })
+        const point = (await db.backups.toArray()).at(-1)!
+        await clear()
+        expect(await send({ type: "data:backup:restore", id: point.id })).toMatchObject({ skipped: [] })
+        expect(await kept()).toEqual(all)
+    })
+
+    it("comes back from a saved file", async () => {
+        await seed()
+        const file: unknown = JSON.parse(JSON.stringify(await send({ type: "data:export" })))
+        await clear()
+        expect(await send({ type: "data:import", envelope: file })).toMatchObject({ skipped: [] })
+        expect(await kept()).toEqual(all)
     })
 })

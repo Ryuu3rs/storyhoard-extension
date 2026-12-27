@@ -14,8 +14,10 @@ export async function clearHistory(): Promise<void> {
 type Reading = Omit<HistoryEvent, "id">
 type RowOf = (chapterId: string) => ChapterRecord | undefined
 
-// The site a chapter's id begins with, which is all that is left of a chapter without a row.
-const siteInId = (chapterId: string): string | undefined => /^(?:detected:)?[^:]+(?=:)/.exec(chapterId)?.[0]
+// The site a chapter's id begins with, which is all that is left of a chapter without a row. One recorded from a visit
+// begins with the id of its title, which can have been on another site by then.
+const siteInId = (chapterId: string): string | undefined =>
+    chapterId.includes(":ext:") ? "ext" : /^(?:detected:)?[^:]+(?=:)/.exec(chapterId)?.[0]
 
 // Which readings of a file the library does not have yet (`added`). History carries no stable natural key, so taking
 // the same file or cloud copy again would otherwise multiply events and inflate stats.
