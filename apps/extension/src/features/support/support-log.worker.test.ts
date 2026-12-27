@@ -46,22 +46,22 @@ afterEach(() => vi.unstubAllEnvs())
 describe("the support log of a real run", { timeout: 120_000 }, () => {
     it("explains a latest number that a visit read from an address", async () => {
         const web = { page: (url: string) => ({ ...series("lantern", 116), ...odd })[url] }
-        const odd = { [chapter("lantern", 57004)]: { title: "The lantern", links: [], reader: true } }
+        const odd = { [chapter("lantern", 5704)]: { title: "The lantern", links: [], reader: true } }
         worker = await startWorker(load, web, undefined, answersPages)
         await worker.visit(chapter("lantern", 115))
         await worker.add(chapter("lantern", 115))
         await worker.check()
-        await worker.visit(chapter("lantern", 57004))
+        await worker.visit(chapter("lantern", 5704))
         await worker.check()
 
         const [row] = store(await worker.save(), "manga").rows as LibraryManga[]
-        expect(row!.latestChapterNumber).toBe(57004)
+        expect(row!.latestChapterNumber).toBe(5704)
         for (const text of [await textOf(), await textOf(row!.id)]) {
-            expect(text).toMatch(/read: 57004 \| latest: 57004 \(from: visit, 2026-12-\d\d\)/)
-            expect(text).toContain("address: /manga/<word>/chapter-57004")
+            expect(text).toMatch(/read: 5704 \| latest: 5704 \(from: visit, 2026-12-\d\d\)/)
+            expect(text).toContain("address: /manga/<word>/chapter-5704")
             expect(text).toContain("list: 116 chapters, 1 to 116")
             expect(text).toContain("odd: latest is far above the end of the list")
-            expect(text).toContain("latest number jumped: The lantern (was: 116, now: 57004, by: visit)")
+            expect(text).toContain("latest number jumped: The lantern (was: 116, now: 5704, by: visit)")
             expect(text).not.toContain("reader.example")
         }
     })
