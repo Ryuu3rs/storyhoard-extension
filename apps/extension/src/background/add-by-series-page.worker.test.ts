@@ -1,7 +1,15 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../core/db/database"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
-import { rowsOf, startWorker, type SavedDevice, type WebPage, type WholeWorker } from "../test-support/whole-worker"
+import { FakeAniList } from "../test-support/fake-anilist"
+import {
+    quiet,
+    rowsOf,
+    startWorker,
+    type SavedDevice,
+    type WebPage,
+    type WholeWorker
+} from "../test-support/whole-worker"
 
 // The reader pastes the address of a title's series page into the add field. Run on the real background, on a made-up
 // site the reader added.
@@ -194,6 +202,37 @@ describe("adding a title by its series page", { timeout: 60_000 }, () => {
     })
 })
 
+// "Sync library membership" puts every title of the library on the reader's list, so there it is one still to be read.
+it.each([
+    [false, []],
+    [true, [[7, "PLANNING", 0]]]
+])(
+    "AniList gets no reading of a title added by its series page (membership synced: %s)",
+    { timeout: 60_000 },
+    async (syncMembership, entries) => {
+        const aniList = new FakeAniList()
+        const list = aniList.account("reader")
+        const worker = await start()
+        const others = globalThis.fetch
+        vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) =>
+            String(input).includes("graphql.anilist.co") ? aniList.answer(init) : others(input as string, init)
+        )
+        await worker.ask({ type: "anilist:config", config: { token: "reader", autoSync: true, syncMembership } })
+        await addSeries(worker)
+        const { db } = await import("../core/db/database")
+        await db.manga.update(ID, { anilistId: 7 })
+        const syncAniList = async () => {
+            await worker.ask({ type: "anilist:sync" })
+            await quiet()
+            return [...list].map(([id, { status, progress }]) => [id, status, progress])
+        }
+        expect(await syncAniList()).toEqual(entries)
+        expect(aniList.requests.some(({ kind }) => kind === "save")).toBe(syncMembership)
+        // The same title once a chapter of it is read, so the silence is not that of a sync that never ran.
+        await readChapter(worker, 4)
+        expect(await syncAniList()).toMatchObject([[7, expect.anything(), 4]])
+    }
+)
 describe("a title added by its series page, on two devices of one account", { timeout: 120_000 }, () => {
     it("goes to the account as not started, which is all a device on 0.35.3 gets", async () => {
         const worker = await start()
