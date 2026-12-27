@@ -113,6 +113,25 @@ describe("account store", () => {
         expect(store.gistMessage).toBe("Bad credentials")
     })
 
+    it("asks before a push by hand replaces a copy another device may have written, and only then", async () => {
+        const store = await freshStore()
+        const ask = vi.fn(() => false)
+        vi.stubGlobal("confirm", ask)
+        sendRuntimeMessage.mockResolvedValue({ gistId: "abc", hasToken: true, autoSync: true })
+
+        store.syncStatus = { hasToken: true, autoSync: true, gistId: "abc", heldBack: true }
+        await store.pushGist()
+        expect(ask).toHaveBeenCalledTimes(1)
+        expect(sendRuntimeMessage).not.toHaveBeenCalled()
+
+        ask.mockReturnValue(true)
+        await store.pushGist()
+        expect(sendRuntimeMessage).toHaveBeenCalledWith({ type: "sync:push" })
+
+        await store.pushGist()
+        expect(ask).toHaveBeenCalledTimes(2)
+    })
+
     it("asks for the data permission before linking, then clears the pasted token", async () => {
         const store = await freshStore()
         store.linkToken = "  device-token  "

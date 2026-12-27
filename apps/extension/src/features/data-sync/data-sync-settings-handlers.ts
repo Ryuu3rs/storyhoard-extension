@@ -11,7 +11,15 @@ import {
     restoreBackup
 } from "../../core/repositories/backups"
 import { getSettings, updateSettings, withSearch } from "../../settings"
-import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "./sync"
+import {
+    exportContentSignature,
+    getSyncConfig,
+    getSyncStatus,
+    notePulled,
+    pullFromGist,
+    pushToGist,
+    setSyncConfig
+} from "./sync"
 import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
 import {
     forgetOpened,
@@ -100,13 +108,9 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     },
     "sync:config": async request => {
         const patch = Object.fromEntries(Object.entries(request.config).filter(([, v]) => v !== undefined))
-        const next = await setSyncConfig(patch)
+        await setSyncConfig(patch)
         await configureSyncAlarm()
-        return {
-            hasToken: Boolean(next.token),
-            ...(next.gistId ? { gistId: next.gistId } : {}),
-            autoSync: next.autoSync
-        }
+        return await getSyncStatus()
     },
     "sync:push": async () => {
         const envelope = await exportDatabase()
@@ -117,7 +121,10 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         // Same pre-mutation safety net as data:import - a pull overwrites/merges local
         // data too, so it deserves the same undo-via-backup guarantee.
         await createBackup("pre-sync-pull")
-        return rewriteLibrary(account => importDatabase(envelope, {}, { account }))
+        const result = await rewriteLibrary(account => importDatabase(envelope, {}, { account }))
+        // What could not be read is still only in the gist, so no automatic push may write over it.
+        if (result.skipped.length === 0 && !result.leftOut) await notePulled()
+        return result
     },
     "settings:get": async () => {
         return await getSettings()
@@ -148,7 +155,7 @@ export async function autoPush(): Promise<void | false> {
         if (config.gistId && config.lastPushedSig === `${config.gistId}:${await exportContentSignature(envelope)}`) {
             return
         }
-        await pushToGist(envelope)
+        await pushToGist(envelope, true)
     } catch (error) {
         console.warn("[StoryHoard] Auto sync push failed", error)
         return false

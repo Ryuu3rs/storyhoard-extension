@@ -59,6 +59,7 @@ export type SyncStatus = {
     autoSync: boolean
     lastPushedAt?: number
     lastPulledAt?: number
+    heldBack?: boolean
 }
 
 export type AniListStatus = AniListSyncState & {
@@ -126,6 +127,9 @@ class AccountStore {
     }
 
     async pushGist(): Promise<void> {
+        const replace =
+            "Your gist may hold a newer copy from another device. Push anyway and replace it? Pull first to keep what it holds."
+        if (this.syncStatus?.heldBack && !confirm(replace)) return
         this.syncDataGranted = await requestSyncData()
         this.gistBusy = true
         this.gistMessage = ""

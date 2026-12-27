@@ -281,7 +281,8 @@ describe("autoPush guards", () => {
 
         await db.manga.update(manga.id, { updatedAt: 2 })
         await autoPush()
-        expect(fetchMock).toHaveBeenCalledTimes(2)
+        // The look at the gist, and the push itself.
+        expect(fetchMock).toHaveBeenCalledTimes(3)
         vi.unstubAllGlobals()
     })
 })
