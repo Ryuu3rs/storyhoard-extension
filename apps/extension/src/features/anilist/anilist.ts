@@ -55,11 +55,13 @@ export type AniListConfig = {
 // The id a title had here, the address of its series, which it keeps when it is filed under another id, and its name.
 export type RemovedTitle = { id: string; mangaUrl?: string | undefined; normalizedTitle?: string | undefined }
 
-// `sent`: this device put it there, when, and over which other one, if that was older. `look`: the entry it was in.
+// `sent`: this device put it there, when, and over which other one, if that was older. `look`: the entry it was in, and
+// `seen` when this device last looked at that or changed it.
 export type StatusThere = {
     status: string
     at: number
     look?: EntryLook | undefined
+    seen?: number
     sent?: { at: number; over?: string | undefined }
 }
 

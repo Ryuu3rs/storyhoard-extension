@@ -71,6 +71,10 @@ export function buildPatch(
     { joinedName = false } = {}
 ): SyncItem | null {
     const fields = dirtyFields(current, shadow)
+    // Set again to what the account shows, also after another one that it never heard of: only the time is new, and that
+    // decides which device's change is the last one.
+    const isSetAgain = isNewerStamp(current.readingStatusUpdatedAt, shadow.readingStatusUpdatedAt)
+    if (isSetAgain && !fields.includes("readingStatus")) fields.push("readingStatus")
     if (fields.length === 0) return null
     // Later than what the account holds for that clock, or it counts for nothing there.
     const after = (at: number, clock: keyof AccountClocks) =>
