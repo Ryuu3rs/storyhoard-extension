@@ -403,8 +403,8 @@ export default defineBackground(() => {
                 void whileBusy(() => run()).catch(error =>
                     console.error(`[StoryHoard] Scheduled ${name} crashed`, error)
                 )
-            if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
-                guard("update check", checkScheduledUpdates)
+            if (alarm.name === updateAlarmName) guard("update check", checkScheduledUpdates)
+            if (alarm.name === updateContinueAlarmName) guard("update check", () => checkScheduledUpdates(true))
             if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
             if (alarm.name === accountAlarmName) guard("account sync", runAccountSync)
             if (alarm.name === syncAlarmName) guard("gist auto-push", autoPush)

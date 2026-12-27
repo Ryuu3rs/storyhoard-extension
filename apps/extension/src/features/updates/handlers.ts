@@ -72,6 +72,7 @@ import {
     type FirefoxStoreUpdate
 } from "../self-update"
 import {
+    beginRound,
     HOST_MIN_GAP_MS,
     HostQueue,
     hostOf,
@@ -81,11 +82,14 @@ import {
     pruneBackoff,
     recordHostBlock,
     recordHostSuccess,
+    ROUNDS_KEY,
     runBudget,
+    runningRound,
     selectDueTitles,
     siteLookup,
     sourceKey,
     type HostBackoff,
+    type Rounds,
     type RunBudget
 } from "./update-schedule"
 import { answersInARow, askOrder, checkedAt, noteRefusal, type LastChecked, type Refused } from "./ask-order"
@@ -118,6 +122,8 @@ const capListRows = <T extends Record<string, unknown>>(rows: T[]): T[] => {
 
 let updateCheckRunning = false
 let updateCheckAborted = false
+// When the update alarm rang during a check that still runs.
+let rangAt: number | undefined
 let genreBackfillRunning = false
 let genreBackfillAborted = false
 
@@ -222,15 +228,22 @@ type Schedule = {
     lastChecked: LastChecked
     backoff: HostBackoff
     refused: Refused
+    rounds: Rounds
 }
 
 async function readSchedule(): Promise<Schedule> {
-    const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY, REFUSED_KEY])
+    const stored = await browser.storage.local.get([LAST_CHECKED_KEY, HOST_BACKOFF_KEY, REFUSED_KEY, ROUNDS_KEY])
     const read = <T extends object>(key: string) => {
         const value = stored[key]
         return (value !== null && typeof value === "object" ? { ...value } : {}) as T
     }
-    return { lastChecked: read(LAST_CHECKED_KEY), backoff: read(HOST_BACKOFF_KEY), refused: read(REFUSED_KEY) }
+    const rounds = stored[ROUNDS_KEY]
+    return {
+        lastChecked: read(LAST_CHECKED_KEY),
+        backoff: read(HOST_BACKOFF_KEY),
+        refused: read(REFUSED_KEY),
+        rounds: Array.isArray(rounds) ? [...rounds] : []
+    }
 }
 
 // The titles a check found a new chapter of and the reader was not told about yet, with the new-chapter time and the
@@ -256,11 +269,12 @@ async function announceFound(): Promise<void> {
     await notifyNewChapters(titles.flatMap(title => (title && isNews(title) ? [title.title] : [])))
 }
 
-async function writeSchedule({ lastChecked, backoff, refused }: Schedule): Promise<void> {
+async function writeSchedule({ lastChecked, backoff, refused, rounds }: Schedule): Promise<void> {
     await browser.storage.local.set({
         [LAST_CHECKED_KEY]: lastChecked,
         [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now()),
-        [REFUSED_KEY]: refused
+        [REFUSED_KEY]: refused,
+        [ROUNDS_KEY]: rounds
     })
 }
 
@@ -518,21 +532,27 @@ export function checkUpdates(sourceIds?: readonly string[], mangaIds?: readonly 
     )
 }
 
-// The alarm: only titles that are due on the user's schedule, within a budget that ends before the next run.
-export function checkScheduledUpdates() {
-    return whileBusy(goesOn => runUpdateCheck(goesOn, undefined, true))
+// The alarm: only titles that are due on the user's schedule, within a budget that ends before the next run. `goOn`:
+// not a ring of its own, but the rest of what the last one began.
+export function checkScheduledUpdates(goOn = false) {
+    return whileBusy(goesOn => runUpdateCheck(goesOn, undefined, goOn ? "rest" : "ring"))
 }
 
 async function runUpdateCheck(
     goesOn: () => void,
     sourceIds: string[] | undefined,
-    scheduled: boolean,
+    scheduled: false | "ring" | "rest",
     retryIds?: ReadonlySet<string>
 ) {
     const sourceId = sourceIds?.length === 1 ? sourceIds[0] : undefined
     // Claimed before the first await: two alarms firing together, or an alarm and "Check now", would
     // otherwise both pass the test and run the whole loop twice.
-    if (updateCheckRunning) return
+    if (updateCheckRunning) {
+        // What is due now gets its turn once the running check is through, not an interval later.
+        if (scheduled === "ring") rangAt = Date.now()
+        if (scheduled) await scheduleUpdateContinuation().catch(() => {})
+        return
+    }
     updateCheckRunning = true
     updateCheckAborted = false
     const startedAt = Date.now()
@@ -540,7 +560,24 @@ async function runUpdateCheck(
     // progress record after an unexpected mid-loop throw (Bug 8).
     let done = 0
     let total = 0
-    let schedule: Schedule = { lastChecked: {}, backoff: {}, refused: {} }
+    let schedule: Schedule = { lastChecked: {}, backoff: {}, refused: {}, rounds: [] }
+    let intervalMinutes = 0
+    // From the next ring on, a run that is still busy reads for the round that ring began.
+    const followRing = () => {
+        const now = Date.now()
+        const begun = schedule.rounds.at(-1)?.start
+        const isOver = begun !== undefined && now - begun >= intervalMinutes * 60_000
+        if (rangAt !== undefined || isOver) beginRound(schedule.rounds, now, intervalMinutes, rangAt ?? now)
+        rangAt = undefined
+    }
+    const stampRead = (id: string) => {
+        followRing()
+        schedule.lastChecked[id] = Date.now()
+    }
+    const saveSchedule = () => {
+        followRing()
+        return writeSchedule(schedule).catch(() => {})
+    }
     let scheduleLoaded = false
     let eligibleCount = 0
     let budget: RunBudget | undefined
@@ -595,7 +632,8 @@ async function runUpdateCheck(
         let language: string
         try {
             const settings = await getSettings()
-            if (scheduled && settings.updateIntervalMinutes === 0) return
+            intervalMinutes = settings.updateIntervalMinutes
+            if (scheduled && intervalMinutes === 0) return
             let all = await db.manga.toArray()
             // A count holding a site's chapter id is healed here too, so "Check now" fixes it without waiting
             // for the one-time sweep, which only runs when the library page opens.
@@ -627,6 +665,8 @@ async function runUpdateCheck(
             for (const stamps of [lastChecked, refused])
                 for (const id of Object.keys(stamps)) if (!libraryIds.has(id)) delete stamps[id]
             const now = Date.now()
+            const goesOnFrom = scheduled === "rest" ? runningRound(schedule.rounds, now, intervalMinutes) : undefined
+            beginRound(schedule.rounds, now, intervalMinutes, scheduled ? (goesOnFrom ?? startedAt) : undefined)
             // Titles an earlier run left out because their site asked for a pause are due, whenever they were read.
             const before = { ...lastChecked }
             const lastStatus = (await browser.storage.local.get("updateStatus"))["updateStatus"] as
@@ -634,7 +674,7 @@ async function runUpdateCheck(
                 | undefined
             for (const id of Object.values(lastStatus?.notReachedIds ?? {}).flat()) delete before[id]
             wanted = scheduled
-                ? selectDueTitles(manga, before, settings.updateIntervalMinutes, settings.autoPauseDays, now)
+                ? selectDueTitles(manga, before, intervalMinutes, settings.autoPauseDays, now, schedule.rounds)
                 : manga
             for (const link of await db.sourceLinks.bulkGet(wanted.map(item => item.id))) {
                 if (link) links.set(link.mangaId, link)
@@ -679,12 +719,12 @@ async function runUpdateCheck(
                 reachable.push(item)
             }
             if (scheduled) {
-                budget = runBudget(settings.updateIntervalMinutes)
+                budget = runBudget(intervalMinutes)
                 capped = reachable.length > budget.maxTitles
             }
             manga = [...settledLocally, ...reachable.slice(0, budget?.maxTitles)]
             if (scheduled && manga.length === 0) {
-                await writeSchedule(schedule).catch(() => {})
+                await saveSchedule()
                 return
             }
         } catch (error) {
@@ -874,7 +914,7 @@ async function runUpdateCheck(
                 // these titles updating nowhere and appearing in no count).
                 bumpRelink(item.sourceId, item, "no-link")
                 diag.warn("update-check", `no source link for ${item.sourceId}`, { mangaId: item.id })
-                schedule.lastChecked[item.id] = Date.now()
+                stampRead(item.id)
                 done += 1
                 continue
             }
@@ -883,13 +923,13 @@ async function runUpdateCheck(
             // like the other titles settled without a request, so they wait their turn instead of staying due.
             if (await siteIsOff(link.sourceId)) {
                 bumpRelink(link.sourceId, item, "site-off")
-                schedule.lastChecked[item.id] = Date.now()
+                stampRead(item.id)
                 done += 1
                 continue
             }
             if (isTrackingOnlySource(link.sourceId)) {
                 trackingOnlyCounts.set(link.sourceId, (trackingOnlyCounts.get(link.sourceId) ?? 0) + 1)
-                schedule.lastChecked[item.id] = Date.now()
+                stampRead(item.id)
                 done += 1
                 continue
             }
@@ -1176,7 +1216,7 @@ async function runUpdateCheck(
                     }
                 } finally {
                     if (stampChecked && !updateCheckAborted) {
-                        schedule.lastChecked[item.id] = Date.now()
+                        stampRead(item.id)
                         delete schedule.refused[item.id]
                     }
                     queue.markRequested(host, Date.now())
@@ -1191,14 +1231,14 @@ async function runUpdateCheck(
                     ) {
                         sinceFlush = 0
                         scheduleFlushedAt = Date.now()
-                        await writeSchedule(schedule).catch(() => {})
+                        await saveSchedule()
                     }
                 }
             }
             done += 1
         }
 
-        await writeSchedule(schedule).catch(() => {})
+        await saveSchedule()
         // A run stopped for an update goes on soon too, should that update not go in after all.
         if (updateCheckAborted || (scheduled && (capped || (budgetStopped && queue.size > 0)))) {
             await scheduleUpdateContinuation().catch(() => {})
@@ -1350,7 +1390,7 @@ async function runUpdateCheck(
         // swallow the error so an alarm-driven `void checkUpdates()` is not an unhandled
         // rejection (Bug 8).
         console.error("[StoryHoard] Update check aborted by an unexpected error", error)
-        if (scheduleLoaded) await writeSchedule(schedule).catch(() => {})
+        if (scheduleLoaded) await saveSchedule()
         await browser.storage.local
             .set({ updateProgress: { running: false, done, total, startedAt } satisfies UpdateProgress })
             .catch(() => {})
@@ -1358,6 +1398,7 @@ async function runUpdateCheck(
     } finally {
         updateCheckRunning = false
         updateCheckAborted = false
+        rangAt = undefined
         runBackoff = undefined
         // The clear at the background's start leaves the record alone while a check runs, also one that finds
         // nothing due and writes no progress of its own.
@@ -1509,7 +1550,8 @@ export async function checkExtensionUpdate(force = false): Promise<void> {
     const kept = await browser.storage.local.get(["extensionUpdate", EXTENSION_UPDATE_FAILED_KEY])
     const stored = kept["extensionUpdate"] as { checkedAt: number } | undefined
     const failedAt = kept[EXTENSION_UPDATE_FAILED_KEY]
-    if (!force && stored && Date.now() - stored.checkedAt < EXTENSION_UPDATE_INTERVAL_HOURS * 3_600_000) return
+    // An hour less than the alarm waits: the last look was noted a little after the alarm that began it.
+    if (!force && stored && Date.now() - stored.checkedAt < (EXTENSION_UPDATE_INTERVAL_HOURS - 1) * 3_600_000) return
     if (!force && typeof failedAt === "number" && Date.now() - failedAt < EXTENSION_UPDATE_RETRY_MS) return
     // Clear stale result before fetch so the UI never shows an outdated banner
     // while the fresh check is in-flight.

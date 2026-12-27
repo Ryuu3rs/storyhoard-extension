@@ -4052,6 +4052,15 @@ describe("scheduled slow lane for a degraded site", () => {
         expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
     })
 
+    it("takes it again at the daily run a day after the one that was noted when it ended", async () => {
+        const { checkScheduledUpdates } = await import("./handlers")
+        storageLocal.store.set("settings", { updateIntervalMinutes: 1440, autoPauseDays: 0 })
+        degradedRunAgo(24 * HOUR - 60_000)
+
+        await checkScheduledUpdates()
+
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+    })
     it("treats a broken site the same, and leaves a healthy one alone", async () => {
         const { checkScheduledUpdates } = await import("./handlers")
         storageLocal.store.set("profileHealth", {
@@ -4075,6 +4084,158 @@ describe("scheduled slow lane for a degraded site", () => {
         await checkUpdates(["slow-site"])
 
         expect(listMangaChaptersMock).toHaveBeenCalledTimes(2)
+    })
+})
+
+describe("rounds of scheduled checks", () => {
+    const MIN = 60_000
+    const DAY = 24 * 60
+    const START = Date.parse("2026-01-01T12:00:00Z")
+    let alarms: Map<string, { at: number; every?: number }>
+    let reads: Map<string, number[]>
+    let rings: number
+    let handlers: typeof import("./handlers")
+
+    beforeEach(async () => {
+        handlers = await import("./handlers")
+        alarms = new Map()
+        reads = new Map()
+        rings = 0
+        fakeClock.active = true
+        fakeClock.now = START
+        vi.spyOn(Date, "now").mockImplementation(() => fakeClock.now)
+        // @ts-expect-error -- test-only shim
+        globalThis.browser.alarms = {
+            create: async (name: string, { delayInMinutes }: { delayInMinutes: number }) =>
+                void alarms.set(name, { at: fakeClock.now + delayInMinutes * MIN })
+        }
+        listMangaChaptersMock.mockImplementation(async (item: LibraryManga) => {
+            reads.set(item.id, [...(reads.get(item.id) ?? []), fakeClock.now])
+            fakeClock.now += 500
+            // An alarm rings while a check goes on too.
+            for (const [name, { at }] of [...alarms]) if (at <= fakeClock.now) await ring(name)
+            return []
+        })
+    })
+    afterEach(() => {
+        fakeClock.active = false
+    })
+
+    async function ring(name: string): Promise<void> {
+        const { every } = alarms.get(name)!
+        if (every) {
+            alarms.set(name, { at: fakeClock.now + every, every })
+            // The background may have to start first.
+            fakeClock.now += (rings++ % 3) * 4_000
+        } else alarms.delete(name)
+        await handlers.checkScheduledUpdates(!every)
+    }
+    async function pass(minutes: number): Promise<void> {
+        const end = fakeClock.now + minutes * MIN
+        for (;;) {
+            const [next] = [...alarms].sort(([, a], [, b]) => a.at - b.at)
+            if (!next || next[1].at > end) break
+            fakeClock.now = Math.max(fakeClock.now, next[1].at)
+            await ring(next[0])
+        }
+        fakeClock.now = Math.max(fakeClock.now, end)
+    }
+    async function library(minutes: number, titles: number, sites: number, extra: Partial<LibraryManga> = {}) {
+        storageLocal.store.set("settings", { updateIntervalMinutes: minutes, autoPauseDays: 0 })
+        const ids = Array.from({ length: titles }, (_, n) => `t${n}`)
+        await db.manga.bulkPut(ids.map(id => makeManga({ id, ...extra })))
+        await db.sourceLinks.bulkPut(
+            ids.map((id, n) => ({ ...makeLink(id), url: `https://s${n % sites}.test/title/${id}` }))
+        )
+        alarms.set("check-manga-updates", { at: fakeClock.now + minutes * MIN, every: minutes * MIN })
+    }
+    // How often the titles were read: one number when all were read equally often.
+    const counts = () => [...new Set([...reads.values()].map(at => at.length))]
+    const shortestGap = () =>
+        Math.min(...[...reads.values()].flatMap(at => at.slice(1).map((time, i) => time - at[i]!))) / MIN
+
+    it.each([5, 10, 15, 30, 60, 180, 360, 720, 1440])("read every title at every ring of %i minutes", async minutes => {
+        await library(minutes, 12, 3)
+        await pass(minutes * 10.5)
+        expect(reads.size).toBe(12)
+        expect(counts()).toEqual([10])
+        expect(shortestGap()).toBeGreaterThan(minutes - 1)
+    })
+
+    it.each([
+        [5, 90],
+        [10, 200],
+        [30, 500]
+    ])(
+        "every %i minutes, with %i titles on one site, too many for one run",
+        { timeout: 60_000 },
+        async (minutes, n) => {
+            await library(minutes, n, 1)
+            await pass(minutes * 6.99)
+            expect(reads.size).toBe(n)
+            expect(counts()).toEqual([6])
+            expect(shortestGap()).toBeGreaterThan(minutes * 0.8)
+        }
+    )
+
+    it("give every title its turn when a site takes longer than the interval", { timeout: 60_000 }, async () => {
+        await library(5, 300, 1)
+        await pass(60)
+        expect(Math.max(...counts()) - Math.min(...counts())).toBeLessThanOrEqual(1)
+        expect(shortestGap()).toBeGreaterThan(5)
+        const all = [...reads.values()].flat().sort((a, b) => a - b)
+        expect(Math.min(...all.slice(1).map((at, i) => at - all[i]!))).toBeGreaterThanOrEqual(2_000)
+    })
+
+    it.each([
+        [5, 360],
+        [180, 360],
+        [360, 360],
+        [720, 720],
+        [1440, 1440]
+    ])("that begin every %i minutes read a planned title every %i", { timeout: 60_000 }, async (minutes, every) => {
+        await library(minutes, 40, 1, { readingStatus: "planning" })
+        await pass(minutes + every * 5 + 4)
+        expect(counts()).toEqual([6])
+        expect(shortestGap()).toBeGreaterThan(every - 2)
+    })
+
+    it("read each title once after the PC slept, and then at every ring again", async () => {
+        await library(60, 12, 3)
+        await pass(150)
+        fakeClock.now += 3 * DAY * MIN
+        await pass(1)
+        expect(counts()).toEqual([3])
+        await pass(120)
+        expect(counts()).toEqual([5])
+    })
+
+    it("leave out what the reader checked by hand just before", async () => {
+        await library(720, 12, 3)
+        await pass(720 + 710)
+        await handlers.checkUpdates()
+        await pass(20)
+        expect(counts(), "the ring ten minutes later").toEqual([2])
+        await pass(720)
+        expect(counts()).toEqual([3])
+    })
+
+    it("make up for a ring during a check by hand, and ask for nothing twice", async () => {
+        await library(60, 100, 1)
+        await pass(119)
+        await handlers.checkUpdates()
+        await pass(10)
+        expect(counts()).toEqual([2])
+        await pass(120)
+        expect(counts()).toEqual([4])
+    })
+
+    it("go on from the reads of a version that noted no rounds, and keep only the latest", async () => {
+        await library(60, 12, 3)
+        storageLocal.store.set("updateLastChecked", { t0: START - 59 * MIN })
+        await pass(60 * 40.5)
+        expect(counts()).toEqual([40])
+        expect((storageLocal.store.get("updateRounds") as unknown[]).length).toBeLessThan(20)
     })
 })
 
