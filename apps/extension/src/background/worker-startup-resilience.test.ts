@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { skipPauses } from "../test-support/skip-pauses"
 
 // The 5 s the worker waits for the added sources to register.
@@ -73,6 +73,12 @@ function breakExport(path: string, name: string, replacement: unknown = broke) {
         [name]: replacement
     }))
 }
+
+// The first load compiles the whole background, which is no part of what a test measures.
+beforeAll(async () => {
+    installBrowser()
+    await import("../../entrypoints/background")
+}, 180_000)
 
 beforeEach(() => {
     vi.resetModules()
