@@ -181,7 +181,7 @@ describe("a series whose name has a reading word in it", () => {
         expect(await read("4823-sword-world-online")).toBe("Sword World")
     })
 
-    it.each(["55511", "4825-sword-world-online"])(
+    it.each(["55511", "4825-sword-world-online", "sword-world-online-4826", "sword-world-online-novel"])(
         "takes the cut name when a title under it arrives later: %s",
         async slug => {
             expect(await read(slug)).toBe("Sword World Online")

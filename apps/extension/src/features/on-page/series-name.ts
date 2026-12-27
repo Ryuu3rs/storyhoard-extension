@@ -156,18 +156,26 @@ function withoutChapter(part: string, hints: SeriesTitleHints): string {
     return names.find(name => hintedSeriesTitle(name, hints) !== undefined) ?? names[0]!
 }
 
-// A heading that ends in "Online" shows the name as it is written, unless other wording of the site's is around it.
-// One that starts with "Read" shows nothing: sites head a series that way.
-const headingSpells = (name: string): boolean =>
-    /\sonline$/i.test(name) && !SITE_ONLINE.test(name) && !READING_LEAD.test(name)
+// A last "Online" or "For Free" can be the name's own, unless other wording of a site's is in front of it or around the
+// name.
+const OWN_TAIL =
+    /(?<!(?:^|\s)(?:manga|manhwa|manhua|webtoons?|comics?|novels?|read|free|online))\s(?:online|for\s+free)$/i
+const canEndIn = (name: string): boolean => OWN_TAIL.test(name) && !READING_LEAD.test(name)
+const TYPE_BEHIND = /[-_](?:manga|manhwa|manhua|webtoon|comic|novel)$/i
 
-// The address decides, and the page's heading only where the address is just a number.
+// The address decides, and the page's heading only where the address is just a number. What can be the name's own is
+// also looked for in an address with a number, a code or the type of work behind it: "<name> Online Novel" is in no
+// site's order.
 function withoutReadingWords(name: string, hints: SeriesTitleHints, isHeading: boolean): string {
-    const slug = hints.slug?.replace(NUMBER_ID, "")
-    const hinted = hintedSeriesTitle(name, hints) ?? hintedSeriesTitle(name, { slug })
+    const { slug = "" } = hints
+    const typeless = slug.replace(/[-_]\d+$/, "").replace(TYPE_BEHIND, "")
+    const hinted =
+        hintedSeriesTitle(name, hints) ??
+        hintedSeriesTitle(name, { slug: slug.replace(NUMBER_ID, "") }) ??
+        (canEndIn(name) ? (nameInAddress(name, slug) ?? nameInAddress(name, typeless)) : undefined)
     if (hinted && hasReadingWords(hinted)) return hinted
-    const isNumber = slug !== undefined && /^\d+$/.test(slug)
-    return isHeading && isNumber && headingSpells(name) ? name : cutReadingWords(name)
+    const isShown = isHeading && /^\d+$/.test(slug) && /\sonline$/i.test(name) && canEndIn(name)
+    return isShown ? name : cutReadingWords(name)
 }
 
 // The name version 0.35.3 gave a series it now names in full ("Sword World" for "Sword World Online"), or undefined
