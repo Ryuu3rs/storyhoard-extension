@@ -435,18 +435,16 @@ async function countsAnother(
     return urls.length > 0 && !detectedIdsOf(title, urls).some(id => movedTo([id]) === to)
 }
 
-// Whether one of these titles goes on from the last chapter the account showed for an id of an added site. The reader
-// can have removed that one, and nothing else tells that it moved.
-async function tookReading(from: string, live: readonly LibraryManga[]): Promise<boolean> {
-    const last = (await db.syncShadow.get(from))?.lastReadChapterUrl
-    return !!last && live.some(own => own.lastReadChapterUrl === last)
-}
+// Whether 0.35.3 can have given this title that id of an added site, which other series there can have had too.
+const isOnceNamed = ({ mangaUrl, lastReadChapterUrl }: LibraryManga, id: string): boolean =>
+    olderIdsOf(mangaUrl, [lastReadChapterUrl]).includes(whereDetected(id))
 
 // Titles the account shows as removed that only moved: a device that adds a site takes them from their detected id to
 // that site, and the account names no reason. It is a move when the site's title is here and on the account. Then it is
 // no removal here either: all the reader has under the old id goes on in that title. Takes them out of `gone`. One that
 // 0.35.3 named after a folder can count another series here than the title that moved: it stays, placed here again. An
-// added site gives such a title the name of its series as well, once it is added again.
+// added site gives such a title the name of its series as well, once it is added again. There the reader can also have
+// removed it, and it moved when the account has a title changed since that can have had its name (see leftAt).
 async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
     const rows = await db.manga.bulkGet([...gone.keys()])
     const here = new Map(rows.flatMap(title => (title ? [[title.id, title] as const] : [])))
@@ -459,11 +457,11 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
     )
     const shown = await db.syncShadow.bulkGet(onSite.map(own => own.id))
     const live = onSite.filter((_, i) => liveShadow(shown[i]))
+    const changedAt = new Map(shown.map(row => [row?.clientId, clockOnAccount(row)]))
     const ids = live.map(own => [own.id, detectedIdsOf(own)] as const)
     // The name the site gives it counts before the one its address gives.
     const byId = new Map<string, string>()
     for (const at of [1, 0]) for (const [to, from] of ids) if (from[at]) byId.set(from[at], to)
-    const folders = new Set(live.flatMap(own => olderIdsOf(own.mangaUrl, [own.lastReadChapterUrl])))
     const [moved, waiting] = [await getMovedTitles(), await getTombstoneMoves()]
     const moves = new Map<string, string>()
     const movedTo = (ids: string[]) => ids.map(id => byId.get(id)).find(Boolean)
@@ -473,9 +471,11 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
         const title = here.get(from)
         const old = whereDetected(from)
         const to = movedTo(title ? movedFrom(old, title) : [from])
-        const isOther = title && folders.has(old) && (await countsAnother(title, to, movedTo))
-        if (isOther && (to || old === from || (await tookReading(from, live))))
-            await placeAgain(from, gone.get(from)!.clientUpdatedAt)
+        const removedAt = gone.get(from)!.clientUpdatedAt
+        const others = live.filter(own => isOnceNamed(own, from))
+        const hasMoved = to || old === from || others.some(own => changedAt.get(own.id)! > removedAt)
+        if (title && others.length > 0 && hasMoved && (await countsAnother(title, to, movedTo)))
+            await placeAgain(from, removedAt)
         else if (to) moves.set(from, to)
     }
     await noteMovedTitles([...moves])
@@ -485,6 +485,9 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
         gone.delete(from)
     }
 }
+
+const clockOnAccount = (shown: KnownAccount | undefined): number =>
+    shown?.accountClocks?.clientUpdatedAt ?? shown?.clientUpdatedAt ?? 0
 
 // What the reader sets or reads in a title, which tells whether they did anything with it since the account showed it.
 const USED_FIELDS = [...READER_FIELDS, "categories", "lastReadChapterNumber", "lastReadAt"] as const
@@ -1317,6 +1320,16 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         }
 
         const movedFrom = new Map(Object.entries(moved).map(([from, to]) => [to, from]))
+        // When this title left a name that another device can have for a series of its own. It goes out as changed after
+        // that, also with nothing else to send, so that device can tell the move from a removal by the reader.
+        const renamed = Object.entries(moves).filter(([from]) => !isDetectedSourceId(from))
+        const leftAt = (title: LibraryManga) =>
+            Math.max(
+                0,
+                ...renamed.flatMap(([from, to]) =>
+                    to === title.id && isOnceNamed(title, from) ? (parked[from] ?? 0) : []
+                )
+            )
         const now = accountNow()
         const rows: SyncItem[] = []
         // A push whose answer never arrives may still have been taken, so what it holds is noted before it goes. One
@@ -1355,6 +1368,13 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             const lastShown = shadow ?? shadows.get(movedFrom.get(manga.id) ?? "")
             if (row?.notes === null && (lastShown?.notes || lastShown?.earlierNotes) && !ownNote(null, lastShown)) {
                 row = { ...row, notes: "" }
+            }
+            const left = leftAt(manga)
+            if (left > 0) {
+                const { clientId, title, normalizedTitle } = current
+                row ??= { clientId, title, normalizedTitle, patch: true, clientUpdatedAt: now }
+                const clientUpdatedAt = Math.max(row.clientUpdatedAt, left + 1, clockOnAccount(shadow) + 1)
+                row = { ...row, clientUpdatedAt }
             }
             if (row) rows.push(row)
             if (row || held?.sent) {
