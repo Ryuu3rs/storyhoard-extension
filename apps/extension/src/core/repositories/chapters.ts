@@ -1079,12 +1079,20 @@ function idsIn(listed: readonly ChapterRecord[]): Map<number, ChapterRecord> {
     return new Map([...ids].flatMap(([id, chapter]) => (chapter ? [[id, chapter] as const] : [])))
 }
 
-// Puts a title right that was read up to such an id, or has one for its latest chapter: it stands at the chapter the id is
-// of. One read further on, as its read marks say, stands there. An opened chapter says nothing of where the list ended, so
-// that latest becomes the end of this list and is no news, nor is what the next list has beyond the few chapters a page
-// can show (`isPage`). The account takes both numbers, but a reading on another device after this one stays: the read
-// position is set back as of that reading, not as of now. Runs before the rows of the list are moved and stored. Must run
-// inside a transaction over CHAPTER_TABLES.
+// Whether a number is such an id although the list has no chapter at it: its row was opened or listed at that address.
+const isIdOf = (number: number, { url, sortKey }: ChapterRecord, ids: ReadonlyMap<number, ChapterRecord>): boolean =>
+    sortKey === number && number >= ADDRESS_ID_MIN && ids.size >= MIN_IDS && url.includes(String(number))
+
+export const isIdBeside = (row: ChapterRecord, listed: readonly ChapterRecord[]): boolean =>
+    row.sortKey >= ADDRESS_ID_MIN && isIdOf(row.sortKey, row, idsIn(listed))
+
+// Puts a title right that was read up to such an id, or has one for its latest chapter. A site counts its ids up, so what
+// its list has up to the latest one was out by then, and what it has beyond is new. An opened chapter says nothing of
+// where the list ended: that latest becomes the end of this list and is no news, nor is what the next list has beyond the
+// few chapters a page can show (`isPage`) or beyond a list that stops before the latest. It was read up to the chapter
+// the id is of, or further on, as the read marks say. The account takes both numbers, but a reading on another device
+// after this one stays: the read position is set back as of that reading, not as of now. Runs before the rows of the list
+// are moved and stored. Must run inside a transaction over CHAPTER_TABLES.
 export async function putIdsRight(
     title: LibraryManga,
     stored: readonly ChapterRecord[],
@@ -1094,45 +1102,60 @@ export async function putIdsRight(
     const ids = idsIn(listed)
     if (ids.size === 0) return
     const { latestChapterId, latestWas, lastReadAt = 0, progressResetAt = 0 } = title
-    const { latestChapterNumber: shown = -1 } = title
-    // A chapter the site has taken down since, at such an address too.
-    const isGone = () =>
-        shown >= ADDRESS_ID_MIN &&
-        ids.size >= MIN_IDS &&
-        stored.some(row => row.sortKey === shown && row.url.includes(String(shown)))
-    const listedAs = ids.get(shown)
+    const { latestChapterNumber: shown = -1, lastReadChapterNumber: readTo = -1 } = title
+    const upTo = (last: number) => latestNumberedChapter([...ids].flatMap(([id, row]) => (id <= last ? [row] : [])))
+    const isUnlisted = (number: number) => !ids.has(number) && stored.some(row => isIdOf(number, row, ids))
+    const goesPast = [...ids.keys()].some(id => id > shown)
     const isOpened = latestChapterId !== undefined && isVisitRow(latestChapterId)
-    const latest = listedAs && !isOpened ? listedAs : (listedAs || isGone()) && latestNumberedChapter(listed)
+    // Not in the list: the site has taken it down since, or a page shows other chapters.
+    const isGone = isUnlisted(shown) && (goesPast || !isPage)
+    const known = ids.has(shown) || isGone ? upTo(shown) : undefined
+    const latest = known && isOpened ? latestNumberedChapter(listed) : known
     const patch: { [K in keyof LibraryManga]?: LibraryManga[K] | undefined } = {}
     if (latest) {
         Object.assign(patch, {
             latestChapterId: latest.id,
             latestChapterNumber: latest.sortKey,
             latestResetAt: Date.now(),
-            ...(isPage && isOpened ? { listBaselinePending: true } : {})
+            ...((isPage && isOpened) || (isGone && !goesPast) ? { listBaselinePending: true } : {})
         })
     }
     if (latest || ids.has(latestWas?.number ?? -1)) patch.latestWas = undefined
-    const read = ids.get(title.lastReadChapterNumber ?? -1)
-    if (read) {
-        const marks = await db.progress.bulkGet(stored.map(row => row.id))
-        const done = stored.flatMap((row, at) => {
-            const isRead = marks[at]?.completed && marks[at].updatedAt >= progressResetAt
-            const chapter = ids.get(row.sortKey) ?? row
-            return isRead && chapter.sortKey < ADDRESS_ID_MIN ? [chapter] : []
-        })
-        const to = latestNumberedChapter([read, ...done])!
+    const [listedAt, marks] = [listedAtPage(listed), await db.progress.bulkGet(stored.map(row => row.id))]
+    let doneAt = lastReadAt
+    const done = stored.flatMap((row, at) => {
+        const mark = marks[at]
+        const chapter = ids.get(row.sortKey) ?? listedAt(row) ?? row
+        if (!mark?.completed || mark.updatedAt < progressResetAt || chapter.sortKey >= ADDRESS_ID_MIN) return []
+        doneAt = Math.max(doneAt, mark.updatedAt)
+        return [chapter]
+    })
+    const [read, isReadGone] = [ids.get(readTo), isUnlisted(readTo)]
+    let to: ChapterRecord | undefined
+    if (read) to = latestNumberedChapter([read, ...done])
+    else if (isReadGone) {
+        // Only a later chapter that was read says where the title stands now.
+        const before = upTo(readTo)?.sortKey ?? Infinity
+        const later = new Set(
+            [...ids].flatMap(([id, { sortKey }]) => (id > readTo && sortKey > before ? [sortKey] : []))
+        )
+        to = latestNumberedChapter(done.filter(row => later.has(row.sortKey)))
+    } else if (progressResetAt > 0) {
+        // Another device put the position right and did not know of a chapter that was read here meanwhile.
+        to = latestNumberedChapter(done.filter(row => row.sortKey > readTo))
+    }
+    if (to)
         Object.assign(patch, {
             lastReadChapterId: to.id,
             lastReadChapterNumber: to.sortKey,
             lastReadChapterUrl: to.url,
-            progressResetAt: Math.max(lastReadAt, progressResetAt) + 1
+            ...(read || isReadGone
+                ? { progressResetAt: Math.max(lastReadAt, progressResetAt) + 1 }
+                : { lastReadAt: doneAt })
         })
-    }
     if (Object.keys(patch).length === 0) return
     await trackTitles([title.id], () => db.manga.update(title.id, { ...patch, updatedAt: Date.now() } as never))
 }
-
 // The same with the rows filed under such ids, for the list of an adapter: of its titles nothing else is put right (see
 // foldMisreadList).
 export async function foldIdRows(title: LibraryManga, listed: readonly ChapterRecord[]): Promise<void> {

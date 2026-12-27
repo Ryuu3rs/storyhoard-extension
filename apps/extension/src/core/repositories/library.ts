@@ -44,6 +44,7 @@ import {
     dropRenumberedRows,
     filedUnder,
     partsFiledWhole,
+    isIdBeside,
     putIdsRight,
     isReadOnSeries,
     isStillListedFrom,
@@ -1539,7 +1540,9 @@ export async function applyUpdateCheckResult(input: {
                 const { latestChapterNumber: shown, latestChapterId: shownId } = title
                 const { under, still, from } = compareListEnd(title, latest, held)
                 const readRow = title.lastReadChapterId && (await db.chapters.get(title.lastReadChapterId))
-                const read = readRow && isReadOnSeries(title, readRow, input.matchers) ? readRow.sortKey : undefined
+                // An id in the place of its number says nothing of where in the list the title stands.
+                const isReadHere = readRow && isReadOnSeries(title, readRow, input.matchers)
+                const read = isReadHere && !isIdBeside(readRow, chapters) ? readRow.sortKey : undefined
                 const isBelow = (known: number | undefined): known is number =>
                     input.profileListed === true &&
                     latest !== undefined &&
