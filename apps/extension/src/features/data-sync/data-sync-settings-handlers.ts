@@ -21,13 +21,7 @@ import {
     setSyncConfig
 } from "./sync"
 import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
-import {
-    forgetOpened,
-    isDetectedSourceId,
-    joinOlderNames,
-    resyncStoredArchProfiles,
-    runSourceMigrationSeed
-} from "../sources"
+import { forgetOpened, joinOlderNames, resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
 import { removeReturnedSamples } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 import { beginUserSourcesInit, userSourcesReady } from "../../background/user-sources-ready"
@@ -54,7 +48,7 @@ async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<type
     })
     await sources
     for (const id of await db.manga.orderBy("sourceId").uniqueKeys()) {
-        if (isDetectedSourceId(String(id))) await joinOlderNames(String(id)).catch(() => undefined)
+        await joinOlderNames(String(id)).catch(() => undefined)
     }
     return { manga, chapters, skipped, ...(leftOut > 0 ? { leftOut } : {}), ...(stayed ? { stayed } : {}) }
 }

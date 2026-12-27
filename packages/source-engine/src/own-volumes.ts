@@ -10,9 +10,11 @@ import {
     deriveChapterShape,
     endsInVolume,
     isNameOfSeries,
+    isSeasonOfSeries,
     nameOfPiece,
     NUMBERED_VOLUME,
     OPTIONAL_VOLUME,
+    pieceNameOf,
     volumeTitleOf
 } from "./draft"
 import type { SiteProfile } from "./profile-schema"
@@ -44,10 +46,57 @@ function hasOwnVolumes(profile: SiteProfile, chapter: string): boolean {
     return samples.some(sample => sample !== undefined && deriveChapterShape(sample)?.volume !== undefined)
 }
 
+// The same site with the series in the name of a season or part ("lantern-season-2"), which the site has under its folder
+// alone ("season-2"): every series can have one of that number, and two devices can add the site from different ones.
+function withSeasonsNamed(site: SiteAdapter): SiteAdapter {
+    const foldersOf = (mangaUrl: string) => new URL(mangaUrl).pathname.split("/").filter(Boolean)
+    // What the site calls the title at this address by itself, when that is the folder of a season.
+    const folderAt = (mangaUrl: string): string | undefined => {
+        const read = URL.canParse(mangaUrl) ? site.parseMangaUrl!(new URL(mangaUrl))?.sourceMangaId : undefined
+        return read !== undefined && isSeasonOfSeries(read) ? read : undefined
+    }
+    const nameOf = (sourceMangaId: string, mangaUrl: string): string =>
+        (isSeasonOfSeries(sourceMangaId) && pieceNameOf(foldersOf(mangaUrl))) || sourceMangaId
+    const titled = (manga: SourceManga): SourceManga => {
+        const sourceMangaId = nameOf(manga.sourceMangaId, manga.url)
+        return { ...manga, sourceMangaId, manga: { ...manga.manga, id: `${manga.sourceId}:manga:${sourceMangaId}` } }
+    }
+    const renamed = (chapter: SourceChapter, from: string, to: string): SourceChapter => ({
+        ...chapter,
+        id: chapter.id.replace(`:chapter:${from}:`, () => `:chapter:${to}:`)
+    })
+    const asked = (input: ListChaptersInput): ListChaptersInput => {
+        const folder = folderAt(input.manga.url)
+        return folder === undefined ? input : { ...input, manga: { ...input.manga, sourceMangaId: folder } }
+    }
+    const listed = (input: ListChaptersInput, chapters: SourceChapter[]): SourceChapter[] => {
+        const [from, to] = [asked(input).manga.sourceMangaId, input.manga.sourceMangaId]
+        return from === to ? chapters : chapters.map(chapter => renamed(chapter, from, to))
+    }
+    return {
+        ...site,
+        parseMangaUrl: url => {
+            const read = site.parseMangaUrl!(url)
+            return read && { ...read, sourceMangaId: nameOf(read.sourceMangaId, read.mangaUrl) }
+        },
+        resolveManga: async (input, context) => titled(await site.resolveManga(input, context)),
+        resolveChapter: async (input, context) => {
+            const resolved = await site.resolveChapter(input, context)
+            const manga = titled(resolved.manga)
+            const chapter = renamed(resolved.chapter, resolved.manga.sourceMangaId, manga.sourceMangaId)
+            return { ...resolved, manga, chapter: { ...chapter, mangaId: manga.manga.id } }
+        },
+        chapterListRenderUrl: (id, mangaUrl) => site.chapterListRenderUrl!(folderAt(mangaUrl) ?? id, mangaUrl),
+        listChapters: async (input, context) => listed(input, await site.listChapters(asked(input), context)),
+        listChaptersFromHtml: (input, html) => listed(input, site.listChaptersFromHtml!(asked(input), html))
+    }
+}
+
 // The same site with each volume a title of its own where its address says so (see ChapterShape). A site that was added by
 // a release up to 0.35.3 from a chapter in a volume names those of that series by itself. `others` are the other chapter
 // patterns of the site.
-export function withOwnVolumes(site: SiteAdapter, profile: SiteProfile, others: readonly string[] = []): SiteAdapter {
+export function withOwnVolumes(plain: SiteAdapter, profile: SiteProfile, others: readonly string[] = []): SiteAdapter {
+    const site = withSeasonsNamed(plain)
     const seriesAt = site.parseMangaUrl!
     const chapters = [profile.match.chapter ?? "", ...others]
     const isNumbered = chapters.some(chapter => chapter.includes(`/)?${NUMBERED_VOLUME}`))
@@ -141,7 +190,9 @@ export function withOwnVolumes(site: SiteAdapter, profile: SiteProfile, others: 
         seriesAt,
         match: url => {
             const kind = site.match(url)
-            const part = kind === "none" ? partAt(url) : undefined
+            // Below the volume it is a page of a chapter, which is read by the address of that chapter.
+            const isVolume = kind === "none" && endsInVolume(url.pathname.split("/").filter(Boolean))
+            const part = isVolume ? partAt(url) : undefined
             return part && site.match(new URL(part.series.mangaUrl)) === "manga" ? "manga" : kind
         },
         parseMangaUrl: url => partAt(url)?.title ?? seriesAt(url),

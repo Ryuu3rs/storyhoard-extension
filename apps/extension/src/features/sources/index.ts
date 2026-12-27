@@ -32,6 +32,7 @@ export {
     detectedPageIn,
     isDetectedSourceId,
     isJoinedOnAccount,
+    canHaveOlderName,
     isNamedAnew,
     MAX_PATH_LENGTH,
     olderIdsOf
