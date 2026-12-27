@@ -59,6 +59,8 @@ export type FurtherLook = {
     short: State["short"][string]
     // What its page showed once it was opened and read.
     page?: "more" | "nothing"
+    // A page of it came up, whatever it showed, and it was no bot check.
+    isOpened?: boolean
     read?: FurtherRead
 }
 
@@ -153,13 +155,18 @@ export async function listRenderedChapters(
     const sourceMangaId = seriesIdOf(link)
     if (!sourceMangaId) return chapters
     const above = topOf(chapters)
-    const rendered = await listChaptersViaRenderedTab(item, source, sourceMangaId, link.url, { ...turn, above }).catch(
-        error => {
-            // A page that stays on a bot check is the reader's to open only when there is no list at all.
-            if (chapters.length === 0) throw error
-            return []
-        }
-    )
+    const onOpened = () => {
+        if (look) look.isOpened = true
+    }
+    const rendered = await listChaptersViaRenderedTab(item, source, sourceMangaId, link.url, {
+        ...turn,
+        above,
+        onOpened
+    }).catch(error => {
+        // A page that stays on a bot check is the reader's to open only when there is no list at all.
+        if (chapters.length === 0) throw error
+        return []
+    })
     if (look && rendered && rendered.length > 0) look.page = "nothing"
     if (!rendered || (chapters.length > 0 && topOf(rendered) <= above)) return rendered && chapters
     if (look) look.page = "more"

@@ -6,6 +6,7 @@ import {
     type SourceAdapter,
     type SourceChapter
 } from "@amr/source-sdk"
+import { isWholeList } from "@amr/source-engine"
 import { db, trackKeys, type LibraryManga } from "../../core/db/database"
 import {
     chaptersForUpdateCheck,
@@ -85,15 +86,25 @@ async function withTabRenderSlot<T>(task: () => Promise<T>): Promise<T> {
 
 // Render the page a source's chapter list lives on in a background tab and return its HTML. The tab
 // may only stay on the source's own origins when it is a profile source.
-function renderListPage(source: SourceAdapter, sourceMangaId: string, mangaUrl: string): Promise<string> {
+function renderListPage(
+    source: SourceAdapter,
+    sourceMangaId: string,
+    mangaUrl: string,
+    isRead: (html: string) => Promise<boolean>
+): Promise<string> {
+    // The list of any other source takes requests of its own, so its page is read once.
+    const looks = source.listChaptersFromHtml ? [isRead] : []
     const url = listPageOf(source, sourceMangaId, mangaUrl)
-    return withTabRenderSlot(() => fetchChapterHtmlViaTab(url, tabOriginsForSource(source.manifest.id)))
+    return withTabRenderSlot(() => fetchChapterHtmlViaTab(url, tabOriginsForSource(source.manifest.id), ...looks))
 }
+
+// A list, and not a few chapters that a page names by the way (see isWholeList).
+const isList = (chapters: SourceChapter[]): boolean => chapters.length > 3 || isWholeList(chapters)
 
 // Read one title's chapter list by rendering its page in a background tab. Returns undefined when the title's turn has
 // not come, or the browser opened no tab, and nothing was done; otherwise the chapters the rendered page lists (empty
 // when the render or the parse found none). `above`: the highest chapter read without the page, so one that shows no more
-// counts as a miss.
+// counts as a miss. `onOpened`: the page came up, and it is no bot check.
 // Throws SourceChallengeError when the tab was still on a challenge page after waiting for it to clear,
 // because that needs the user, and an empty list would read as "the site changed".
 export async function listChaptersViaRenderedTab(
@@ -101,13 +112,23 @@ export async function listChaptersViaRenderedTab(
     source: SourceAdapter,
     sourceMangaId: string,
     mangaUrl: string,
-    { above = -1, ...pageTurn }: PageTurn & { above?: number } = {}
+    { above = -1, onOpened, ...pageTurn }: PageTurn & { above?: number; onOpened?: () => void } = {}
 ): Promise<SourceChapter[] | undefined> {
     const came = await takePage(titleKey(source.manifest.id, sourceMangaId), pageTurn)
     if (!came) return undefined
     let html: string | undefined
+    let chapters: SourceChapter[] = []
+    const read = async (page: string) => {
+        chapters = await listChaptersFromSourceHtml(manga, source.manifest.id, sourceMangaId, mangaUrl, page).catch(
+            () => []
+        )
+    }
+    const topOf = () => latestNumberedChapter(chapters)?.sortKey ?? Infinity
     try {
-        html = await renderListPage(source, sourceMangaId, mangaUrl)
+        html = await renderListPage(source, sourceMangaId, mangaUrl, async page => {
+            await read(page)
+            return chapters.length > 0 && (above < 0 ? isList(chapters) : topOf() > above)
+        })
     } catch (error) {
         if (error instanceof Error && error.name === "NO_TAB") {
             await came("unopened")
@@ -115,14 +136,15 @@ export async function listChaptersViaRenderedTab(
         }
         // The page did not load in time.
     }
+    // Nothing came up in the tab.
+    if (!html) html = undefined
+    chapters = []
     const isChallenged = html !== undefined && isChallengePage(html)
-    let chapters: SourceChapter[] = []
     if (html !== undefined && !isChallenged) {
-        chapters = await listChaptersFromSourceHtml(manga, source.manifest.id, sourceMangaId, mangaUrl, html).catch(
-            () => []
-        )
+        onOpened?.()
+        await read(html)
     }
-    const isMore = chapters.length > 0 && (latestNumberedChapter(chapters)?.sortKey ?? Infinity) > above
+    const isMore = chapters.length > 0 && topOf() > above
     if (isChallenged) await came(above < 0 ? "blocked" : "failed")
     else await came(isMore ? "more" : html === undefined ? "failed" : "nothing")
     if (isChallenged) {

@@ -822,6 +822,9 @@ async function runUpdateCheck(
         // A bot check on the page of a title that waits for an opened one. The site's others are not asked for either:
         // the next page that opens lists chapters or shows the bot check to the reader.
         const checkedByBots = new Map<string, SourceChallengeError>()
+        // By site that refuses requests with a bot check: how many opened pages in a row showed no list, nor the check. One
+        // says nothing of the site, so its other titles are still read.
+        const pagesWithoutList = new Map<string, number>()
         // sourceId -> cause -> titles, covering every title that did not get a usable chapter list, so
         // the exported log answers "what failed and why" past the 20 sampled error rows.
         const causes = new Map<string, Map<string, number>>()
@@ -1033,6 +1036,26 @@ async function runUpdateCheck(
                                 continue
                             }
                             chapters = rendered ?? chapters
+                            if (seenChallenge) {
+                                const inARow = chapters.length > 0 ? 0 : (pagesWithoutList.get(link.sourceId) ?? 0) + 1
+                                pagesWithoutList.set(link.sourceId, inARow)
+                                if (inARow === 1 && look) {
+                                    if (look.isOpened) seenChallenge = undefined
+                                    else {
+                                        bumpVerify(seenChallenge, item, link)
+                                        bumpCause(item.sourceId, updateCheckCause(seenChallenge))
+                                        noteRefusal(
+                                            schedule.refused,
+                                            item.id,
+                                            Date.now(),
+                                            (await readSites()).site(listed)
+                                        )
+                                        stampChecked = false
+                                        done += 1
+                                        continue
+                                    }
+                                }
+                            }
                         }
                     }
                     if (chapters.length === 0 && seenChallenge) throw seenChallenge
