@@ -58,4 +58,41 @@ describe("a file of the old app", () => {
         ])
         expect((await db.chapters.toArray()).map(chapter => chapter.url)).toEqual([last])
     })
+
+    describe("with titles whose addresses differ only in a part the import does not go by", () => {
+        const HOSTS = "https://reader.example"
+        const cases = {
+            "the language before the name": ["/series/en/paper-kite", "/series/en/glass-harbor"],
+            "two words before the name": ["/read/manga/paper-kite", "/read/manga/glass-harbor"],
+            "the number of the series after the question mark": ["/series.php?id=12", "/series.php?id=13"]
+        }
+        const both = ([kite, harbor]: string[]) => [
+            { n: "Paper Kite", u: `${HOSTS}${kite}`, l: `${HOSTS}/chapter-12`, cn: { name: "Chapter 12" } },
+            { n: "Glass Harbor", u: `${HOSTS}${harbor}`, l: `${HOSTS}/chapter-7`, cn: { name: "Chapter 7" } }
+        ]
+        const places = async () => (await db.manga.toArray()).map(row => [row.title, row.lastReadChapterNumber]).sort()
+
+        it.each(Object.entries(cases))("keeps each of them, in any order and again: %s", async (_, addresses) => {
+            const whole = [
+                ["Glass Harbor", 7],
+                ["Paper Kite", 12]
+            ]
+            await bring(both(addresses))
+            expect(await places()).toEqual(whole)
+            await bring(both(addresses).reverse())
+            expect(await places()).toEqual(whole)
+        })
+
+        it("puts each bookmark on its own title", async () => {
+            const [kite, harbor] = cases["the language before the name"]
+            const mark = (n: string, u: string) => ({ n, u: `${HOSTS}${u}`, c: `${HOSTS}${u}/chapter-3`, a: "2" })
+            await bring(both([kite!, harbor!]), [mark("Paper Kite", kite!), mark("Glass Harbor", harbor!)])
+            const names = new Map((await db.manga.toArray()).map(row => [row.id, row.title]))
+            const marks = await db.pageBookmarks.toArray()
+            expect(marks.map(row => [row.mangaTitle, names.get(row.mangaId)]).sort()).toEqual([
+                ["Glass Harbor", "Glass Harbor"],
+                ["Paper Kite", "Paper Kite"]
+            ])
+        })
+    })
 })

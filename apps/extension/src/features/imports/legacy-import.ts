@@ -138,17 +138,19 @@ function chapterNumberFromLabel(label: string | undefined): number | undefined {
     return first?.[1] !== undefined ? Number(first[1]) : undefined
 }
 
-function sanitizeKey(u: URL): string {
-    return `${u.hostname}${u.pathname}`.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "") || u.hostname
+function sanitizeKey(u: URL, search = ""): string {
+    return `${u.hostname}${u.pathname}${search}`.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "") || u.hostname
 }
 
 // Derives the canonical manga id (and source identity) from a manga URL + a chapter
 // URL, exactly as a library entry is keyed. Shared by convertEntry and the bookmark
 // converter so a bookmark attaches to the same manga id the import creates instead of
-// being dropped as an orphan.
+// being dropped as an orphan. The ids in `shared` stand for several series of the file, so
+// each of those is known by its whole address instead.
 function deriveMangaIdentity(
     mangaUrl: string | undefined,
-    chapterUrl: string | undefined
+    chapterUrl: string | undefined,
+    shared: ReadonlySet<string>
 ): {
     id: string
     resolvedSourceId: string
@@ -179,10 +181,36 @@ function deriveMangaIdentity(
 
     const idKey = sourceMangaId ?? sanitizeKey(mangaUrlParsed ?? primary)
     const id = `${resolvedSourceId}:manga:${idKey}`
-    return { id, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary }
+    const identity = { id, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary }
+    if (!mangaUrlParsed || isMangaDex || isWebtoons || !shared.has(id)) return identity
+    const wholeAddress = sanitizeKey(mangaUrlParsed, mangaUrlParsed.search)
+    return { ...identity, id: `${resolvedSourceId}:manga:${wholeAddress}`, sourceMangaId: undefined }
 }
 
-function convertEntry(entry: LegacyManga): {
+const addressOf = (url: URL) => `${url.pathname.replace(/\/+$/, "")}${url.search}`
+
+// The ids that entries of different names and addresses come to: a site can keep every series under one folder
+// ("/series/en/name") or one page ("/series.php?id=12"), and the id is made of a single part of the address.
+function sharedIds(entries: readonly unknown[]): Set<string> {
+    const series = new Map<string, { title: string; address: string }>()
+    const shared = new Set<string>()
+    for (const entry of entries) {
+        const converted = safeConvert(entry, (one: LegacyManga) => convertEntry(one))
+        const page = parseUrl(converted?.manga.mangaUrl)
+        if (!converted || !page) continue
+        const { id, normalizedTitle: title } = converted.manga
+        const address = addressOf(page)
+        const first = series.get(id)
+        if (!first) series.set(id, { title, address })
+        else if (first.title !== title && first.address !== address) shared.add(id)
+    }
+    return shared
+}
+
+function convertEntry(
+    entry: LegacyManga,
+    shared: ReadonlySet<string> = new Set()
+): {
     manga: LibraryManga
     sourceLink?: SourceLinkRecord
     chapter?: ChapterRecord
@@ -191,7 +219,7 @@ function convertEntry(entry: LegacyManga): {
     const title = entry.n?.trim()
     if (!title) return null
 
-    const identity = deriveMangaIdentity(entry.u, entry.l)
+    const identity = deriveMangaIdentity(entry.u, entry.l, shared)
     if (!identity) return null
     const { id, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary } = identity
     const isMangaDex = resolvedSourceId === "mangadex"
@@ -288,8 +316,8 @@ function convertEntry(entry: LegacyManga): {
 // imported title. The legacy page number `a` is 1-based (it matches the 1-based page
 // image filename, e.g. "3-<hash>.jpg"); the reader's pageIndex is 0-based, so it maps
 // to a - 1. The primary key follows the app's `${chapterId}:${pageIndex}` convention.
-function convertBookmark(bm: LegacyBookmark): PageBookmark | null {
-    const identity = deriveMangaIdentity(bm.u, bm.c)
+function convertBookmark(bm: LegacyBookmark, shared: ReadonlySet<string>): PageBookmark | null {
+    const identity = deriveMangaIdentity(bm.u, bm.c, shared)
     if (!identity || !identity.chapterUrlParsed) return null
     const { id: mangaId, chapterUrlParsed } = identity
 
@@ -340,10 +368,11 @@ export function migrateLegacyImport(raw: unknown): {
     }
 
     const byId = new Map<string, NonNullable<ReturnType<typeof convertEntry>>>()
+    const shared = sharedIds(raw.mangas)
     let skipped = 0
 
     for (const entry of raw.mangas) {
-        const converted = safeConvert(entry, convertEntry)
+        const converted = safeConvert(entry, (one: LegacyManga) => convertEntry(one, shared))
         if (!converted) {
             skipped += 1
             continue
@@ -360,7 +389,7 @@ export function migrateLegacyImport(raw: unknown): {
     const seenBookmarks = new Set<string>()
     const bookmarks: unknown[] = Array.isArray(raw.bookmarks) ? raw.bookmarks : []
     for (const bm of bookmarks) {
-        const converted = safeConvert(bm, convertBookmark)
+        const converted = safeConvert(bm, (one: LegacyBookmark) => convertBookmark(one, shared))
         if (!converted || seenBookmarks.has(converted.id)) continue
         seenBookmarks.add(converted.id)
         pageBookmarks.push(converted)
