@@ -82,10 +82,15 @@ export function storedTimes(row: Row | null): Times {
     return Object.fromEntries([...Object.keys(VALUES), ...ALONE].filter(isDated).map(key => [key, row.clientUpdatedAt]))
 }
 
-// The times of a stored row as they count when another value or a removal is held against them.
+const writtenAt = (row: Row | null): number => (row as Stored | null)?.updatedAt ?? Infinity
+
+// The times of a stored row as they count when another value or a removal is held against them, and as the next write
+// saves them. Only the last join stays as it was sent: a removal says which one its device had seen.
 function timesOf(row: Row | null): Times {
-    const latest = (row as Stored | null)?.updatedAt ?? Infinity
-    return Object.fromEntries(Object.entries(storedTimes(row)).map(([key, time]) => [key, Math.min(time, latest)]))
+    const times = Object.entries(storedTimes(row))
+    return Object.fromEntries(
+        times.map(([key, time]) => [key, key === "joined" ? time : Math.min(time, writtenAt(row))])
+    )
 }
 
 // A stored time later than the last write of its row counts as that write, and is saved so with the next one.
@@ -133,12 +138,14 @@ function readRemoved(item: Item): Removed | null {
     return { at: raw["at"], why: "moved", to: raw["to"], seen: raw["seen"], ...seenJoined }
 }
 
-const actsOf = (row: Record<string, unknown>, times: Times, latest = Infinity) => [
+// What the reader did, for a removal by hand. That goes by which join its device had seen, not by when it was.
+const actsOf = (row: Record<string, unknown>, { joined: _joined, ...times }: Times, latest = Infinity) => [
     ...Object.values(times),
     ...["lastReadAt", "readingStatusUpdatedAt", "progressResetAt"].map(key => Math.min(num(row[key]) ?? -1, latest))
 ]
 
-const placedOrJoined = (times: Times) => Math.max(times["placed"] ?? -1, times["joined"] ?? -1)
+const placedOrJoined = (times: Times, latest = Infinity) =>
+    Math.max(times["placed"] ?? -1, Math.min(times["joined"] ?? -1, latest))
 
 function mergeValues(stored: Row | null, item: Item, sent: Times) {
     const [times, asStored] = [timesOf(stored), storedTimes(stored)]
@@ -258,7 +265,7 @@ export class RulesTwo {
                 removed.why === "reader"
                     ? joinedSince || actsOf(cur, times, cur.updatedAt).some(time => time >= removed.at)
                     : removed.why === "clear"
-                      ? placedOrJoined(times) >= removed.at
+                      ? placedOrJoined(times, writtenAt(cur)) >= removed.at
                       : cur.clientUpdatedAt > removed.seen!
             return refused ? stale : mark()
         }
