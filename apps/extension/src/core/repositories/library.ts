@@ -1573,7 +1573,7 @@ export async function applyUpdateCheckResult(input: {
                     const { latestChapterId: opened } = current
                     const isFirst =
                         lastListEnd(current, stored) === undefined && (!opened || stored.some(row => row.id === opened))
-                    const isBaseline = input.profileListed === true && (current.listBaselinePending === true || isFirst)
+                    const isBaseline = current.listBaselinePending === true || (input.profileListed === true && isFirst)
                     const knownTo = Math.max(read ?? -1, ...parts.map(part => part.sortKey))
                     const isPast =
                         latest.sortKey > from ||

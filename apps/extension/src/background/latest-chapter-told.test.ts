@@ -30,13 +30,13 @@ const NAME = "Quiet Garden"
 const chapter = (n: number) => `https://reader.example/manga/quiet-garden/chapter-${n}`
 // The numbers one site lists now, on the page of the series or on its chapter pages too, and the account server beside
 // it.
-type Site = { listed: number[]; onChapters?: boolean }
+type Site = { listed: number[]; onChapters?: boolean; isDown?: boolean }
 const webOf10 = (site: Site, account?: FakeAccount, at = chapter): Web => ({
     page: url => {
         if (!url.startsWith(at(0).replace(/\/[^/]+$/, ""))) return undefined
         const links = site.listed.map(n => ({ href: at(n), text: `Chapter ${n}` })).reverse()
         const [, n] = /-(\d+)$/.exec(url) ?? []
-        if (n === undefined) return { title: NAME, links }
+        if (n === undefined) return site.isDown ? undefined : { title: NAME, links }
         return { title: `${NAME} Chapter ${n}`, links: site.onChapters ? links : [], reader: true }
     },
     ...(account ? { api: (url: URL, init: RequestInit | undefined) => accountAnswer(account, url, init) } : {})
@@ -206,6 +206,40 @@ describe.each([
         await worker.check()
         expect(worker.notices).toHaveLength(2)
     }, 60_000)
+})
+
+describe("a title added while its site could not show the list", () => {
+    it.each([
+        ["a check", false],
+        ["a check", true],
+        ["the next visit", false],
+        ["the list on a chapter page", false]
+    ])(
+        "%s reads it first (marked read by hand: %s): that is no news, and chapter 11 is told once",
+        async (by, asked) => {
+            const site: Site = { listed: upTo(10), isDown: true }
+            const worker = await startWorker(withAdapter, webOf10(site, undefined, drawn))
+            await (asked ? worker.ask({ type: "chapter:track", url: drawn(5) }) : worker.visit(drawn(5)))
+            moveClockTo(Date.now() + HOUR)
+            const reads = () => {
+                if (by === "a check") return worker.check()
+                return worker.visit(drawn(site.listed.length - 3))
+            }
+            if (by === "the list on a chapter page") site.onChapters = true
+            else site.isDown = false
+            await reads()
+            const { latestChapterNumber, latestChapterAt } = await titleOf(worker)
+            expect([worker.notices, latestChapterNumber, latestChapterAt]).toEqual([[], 10, undefined])
+
+            site.listed = upTo(11)
+            moveClockTo(Date.now() + HOUR)
+            await reads()
+            site.isDown = false
+            await worker.check()
+            expect([worker.notices.length, (await titleOf(worker)).latestChapterNumber]).toEqual([1, 11])
+        },
+        60_000
+    )
 })
 
 describe("on sites of every address form", () => {

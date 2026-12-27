@@ -324,7 +324,11 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const chapter = underTheirHalves([input.chapter], stored, input.chapters ?? [])[0]!
                 const moves = new Map(rowsRenumberedTo(chapter, stored).map(row => [row.id, chapter]))
                 const title = held && { ...held, ...followLatest(held, moves, stored) }
-                await db.manga.put(captureTitle(title, { ...input, chapter }, stored))
+                const captured = captureTitle(title, { ...input, chapter }, stored)
+                // Its list has not been read yet, and what that holds was there before.
+                await db.manga.put(
+                    title || input.chapters?.length ? captured : { ...captured, listBaselinePending: true }
+                )
                 await db.sourceLinks.put(linkAfterVisit(await db.sourceLinks.get(mangaId), input.sourceLink))
                 await db.chapters.bulkPut(
                     input.chapters ? underTheirHalves(input.chapters, stored) : [await withPlainAddress(chapter)]
@@ -1592,6 +1596,8 @@ export async function trackExternalChapter(input: {
     // Every address the source is on, and which source ids are sites the extension reads (see isOnAnotherSite).
     domains?: readonly string[]
     isSource?: (sourceId: string) => boolean
+    // The site has an adapter of its own, whose first list for a title made here is no news. An added site's never is.
+    hasAdapter?: boolean
     // False is a visit that does not count as reading: the chapter is recorded and the reading position stays.
     completed?: boolean
     // When the source adapter can parse series-level info from the chapter URL, pass it
@@ -1726,7 +1732,8 @@ export async function trackExternalChapter(input: {
                 status: "unknown",
                 addedAt: now,
                 updatedAt: now,
-                ...(input.autoAdded ? { autoAddedAt: now } : {})
+                ...(input.autoAdded ? { autoAddedAt: now } : {}),
+                ...(input.hasAdapter ? { listBaselinePending: true } : {})
             }
             const added = manga
             await trackTitles(
