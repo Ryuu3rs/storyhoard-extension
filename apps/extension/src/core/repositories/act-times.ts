@@ -41,6 +41,9 @@ export function actValue(key: ValueAct, row: object): unknown {
     return values.length === 1 ? values[0] : values
 }
 
+export const isEmptyAct = (key: ValueAct, row: object): boolean =>
+    ACT_FIELDS[key].every(field => isEmptyValue((row as Values)[field]))
+
 const isSame = (key: ValueAct, a: object, b: object) =>
     JSON.stringify(actValue(key, a)) === JSON.stringify(actValue(key, b))
 

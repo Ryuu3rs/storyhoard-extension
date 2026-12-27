@@ -1,4 +1,4 @@
-import { ACT_FIELDS, actValue, isEmptyValue, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
+import { ACT_FIELDS, actValue, isEmptyAct, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
 import type { LibraryManga } from "../../core/db/database"
 import type { Removed, SentTimes, SyncItem } from "./account"
 import type { KnownAccount, SyncValues } from "./sync-merge"
@@ -12,9 +12,6 @@ const ACT_OF: ReadonlyMap<string, ValueAct> = new Map(
 export const actOf = (field: string): ValueAct | undefined => ACT_OF.get(field)
 
 const text = (key: ValueAct, row: object): string => JSON.stringify(actValue(key, row))
-const isEmptyAct = (key: ValueAct, row: object): boolean =>
-    ACT_FIELDS[key].every(field => isEmptyValue((row as Values)[field]))
-type Values = { readonly [field: string]: unknown }
 
 // Of two values given at the same moment, whether the first stands, as the account has it.
 function outranks(key: ValueAct, a: object, b: object): boolean {

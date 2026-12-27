@@ -4,7 +4,7 @@ import { DETECTED_SOURCE_PREFIX, SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
 import { detectedSourceIdFor } from "../../core/chapter-urls"
 import { movesOf } from "../../core/repositories/backups"
-import { setTimesBack } from "../../core/repositories/shadows"
+import { forgetClearTimes, setTimesBack } from "../../core/repositories/shadows"
 import type { ActTimes } from "../../core/repositories/act-times"
 import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
@@ -148,7 +148,7 @@ export function clearAccountProfile(): Promise<AccountProfile> {
     })
 }
 
-// A different account must not inherit this device's parked removals or refused rows.
+// A different account must not inherit this device's parked removals, refused rows or cleared values.
 // Answers whether the device was on this same account before.
 export async function forgetPendingForOtherAccount(userId: string): Promise<boolean> {
     const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
@@ -163,6 +163,7 @@ export async function forgetPendingForOtherAccount(userId: string): Promise<bool
                 REFUSED_ROWS_KEY
             ])
         )
+        await forgetClearTimes()
     }
     await browser.storage.local.remove(LAST_ACCOUNT_KEY)
     return last === userId
