@@ -127,6 +127,18 @@ describe("the automatic push to a gist two devices share", () => {
         expect(await getSyncStatus()).toMatchObject({ heldBack: true })
     })
 
+    it("is told once in the event log when it is held back", async () => {
+        await autoPush()
+        await otherDeviceWrites()
+        await changeHere()
+        await autoPush()
+        await autoPush()
+        await vi.waitFor(async () => expect(await db.logs.count()).toBeGreaterThan(0))
+
+        const said = (await db.logs.toArray()).filter(({ message }) => message === "automatic GitHub save held back")
+        expect(said).toMatchObject([{ scope: "jobs", detail: JSON.stringify({ why: "newer copy" }) }])
+    })
+
     it("goes on by itself while only this device writes, with one look for each push", async () => {
         await autoPush()
         await changeHere()

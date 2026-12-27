@@ -8,7 +8,7 @@ import { chapterNumberInPath, halfNamedBy } from "../../core/chapter-number"
 import { diag } from "../../core/log"
 import type { ChapterRecord } from "@amr/contracts"
 import type { SiteAdapter } from "@amr/source-engine"
-import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
+import { ADDRESS_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
 import {
     isPostOutsideSeries,
@@ -342,7 +342,7 @@ async function recordOnSite(
     const urlNumber = chapterNumberInPath(parsedUrl.pathname)
     const labelNumber =
         request.label !== undefined &&
-        (isTextNumberedSource(source.manifest.id) || (urlNumber !== undefined && urlNumber >= OPAQUE_ID_MIN))
+        (isTextNumberedSource(source.manifest.id) || (urlNumber !== undefined && urlNumber >= ADDRESS_ID_MIN))
             ? parseChapterLabel(request.label).number
             : undefined
     // An address with no number at all is numbered from the chapter page the resolve above read.

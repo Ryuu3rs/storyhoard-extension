@@ -3,6 +3,7 @@
 // push uploads the full human-readable JSON export; pull imports it (bulkPut
 // merge). Last push wins at the gist level - per-record LWW merge is future work.
 
+import { diag } from "../../core/log"
 import { getProtected, setProtected } from "../../core/protected-store"
 import { syncDataAllowed, SyncDataPermissionError } from "../account-sync"
 
@@ -130,6 +131,8 @@ export async function pushToGist(envelope: unknown, automatic = false): Promise<
         if (automatic) {
             const look = await githubFetch(`/gists/${gistId}`, token, { method: "GET", cache: "no-store" })
             if (await holdsUnseenCopy(gistId, config, (await look.json()) as GistAnswer, signature)) {
+                if (config.heldBack !== gistId)
+                    diag.info("jobs", "automatic GitHub save held back", { why: "newer copy" })
                 await setSyncConfig({ heldBack: gistId })
                 return { gistId }
             }

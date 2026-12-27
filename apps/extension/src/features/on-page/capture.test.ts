@@ -67,6 +67,13 @@ describe("isPlaceholderTitle", () => {
         expect(isPlaceholderTitle("Spider-Man", "asm-1963")).toBe(false)
     })
 
+    it("knows a season or part named after its own folder, not after another", () => {
+        expect(isPlaceholderTitle("Season 2", "lantern-keeper-season-2")).toBe(true)
+        expect(isPlaceholderTitle("Part 3", "lantern-keeper-part-3")).toBe(true)
+        expect(isPlaceholderTitle("Season 1", "lantern-keeper-season-2")).toBe(false)
+        expect(isPlaceholderTitle("Keeper Season 2", "lantern-keeper-season-2")).toBe(false)
+    })
+
     it("recognises a placeholder made from a slug that ends in a per-series hash, with or without it", () => {
         expect(isPlaceholderTitle("lantern keeper 3f9c2b71", "lantern-keeper-3f9c2b71")).toBe(true)
         expect(isPlaceholderTitle("Lantern Keeper 3f9c2b71", "lantern-keeper-3f9c2b71")).toBe(true)

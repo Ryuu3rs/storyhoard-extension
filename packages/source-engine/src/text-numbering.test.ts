@@ -61,9 +61,10 @@ describe("deriveChapterShape with an internal-id chapter segment", () => {
         expect(looksLikeChapterUrl(CHAPTER_URL)).toBe(true)
     })
 
-    it("flags a 6-digit id at or above the opaque floor, but not an ordinary chapter number", () => {
+    it("flags an id of five digits or more, but not an ordinary chapter number", () => {
         expect(deriveChapterShape("/manga/a/chapter/123456")!.opaqueId).toBe(true)
-        expect(deriveChapterShape("/manga/a/chapter/99999")!.opaqueId).toBe(false)
+        expect(deriveChapterShape("/manga/a/chapter/57004")!.opaqueId).toBe(true)
+        expect(deriveChapterShape("/manga/a/chapter/9999")!.opaqueId).toBe(false)
         expect(deriveChapterShape("/manga/a/chapter-12")!.opaqueId).toBe(false)
         expect(deriveChapterShape("/manga/a/chapter-123456")!.opaqueId).toBe(true)
     })

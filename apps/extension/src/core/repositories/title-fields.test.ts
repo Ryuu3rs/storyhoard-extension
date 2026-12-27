@@ -1999,7 +1999,9 @@ describe("an update check writes and announces exactly what main's did (applyUpd
                 for (const [l, listed] of lists.entries())
                     for (const [r, rows] of storedRows.entries())
                         for (const profileListed of [false, true])
-                            for (const baseline of [false, true])
+                            // Main took no first list of a site with an adapter for a baseline (see
+                            // latest-chapter-told.test.ts).
+                            for (const baseline of profileListed ? [false, true] : [false])
                                 for (const snapshot of [stored, storedLatests[1]!]) {
                                     cases++
                                     const ours = await run(
@@ -2029,7 +2031,7 @@ describe("an update check writes and announces exactly what main's did (applyUpd
         } finally {
             now.mockRestore()
         }
-        expect(cases).toBe(864)
+        expect(cases).toBe(648)
         expect(mismatches.slice(0, 10).join("\n")).toBe("")
     }, 120_000)
 })

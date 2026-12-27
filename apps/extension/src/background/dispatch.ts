@@ -18,6 +18,7 @@ import { addSourceHandlers } from "../features/sources/add-source-handlers"
 import { followAllHandlers } from "../features/on-page/follow-all"
 import { handoffHandlers } from "../features/account-sync/handoff-handlers"
 import { siteSessionHandlers } from "../features/sources/site-session-handlers"
+import { supportHandlers } from "../features/support/handlers"
 import { titleSourcesHandlers } from "../features/titles/handlers"
 import { movedIds } from "../features/account-sync"
 import type { RuntimeRequest } from "../runtime"
@@ -51,6 +52,7 @@ export const handlers: HandlerMap = {
     ...followAllHandlers,
     ...handoffHandlers,
     ...siteSessionHandlers,
+    ...supportHandlers,
     ...titleSourcesHandlers
 }
 
@@ -103,5 +105,6 @@ export const handlerGroups = {
     followAllHandlers,
     handoffHandlers,
     siteSessionHandlers,
+    supportHandlers,
     titleSourcesHandlers
 }

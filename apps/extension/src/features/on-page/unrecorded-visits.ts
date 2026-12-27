@@ -8,6 +8,7 @@ import {
 } from "@amr/source-engine"
 import { chapterBehindPath, chapterUrlWithoutPage, isVisitRow } from "../../core/chapter-urls"
 import { db, type LibraryManga } from "../../core/db/database"
+import { doing } from "../../core/doing"
 import { userSourcesReady } from "../../background/user-sources-ready"
 import {
     detectedPageFor,
@@ -296,7 +297,7 @@ export async function whileRecording<T>(visit: Visit, record: (mayAdd: MayAdd) =
     const entry = { visit }
     underWay.add(entry)
     try {
-        return await record(mayAddOn(visit))
+        return await doing("visit", () => record(mayAddOn(visit)))
     } finally {
         underWay.delete(entry)
     }

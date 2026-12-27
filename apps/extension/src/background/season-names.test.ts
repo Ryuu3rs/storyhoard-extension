@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 import type { LibraryManga } from "../core/db/database"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { addFrom } from "../test-support/folder-sites"
@@ -8,6 +8,8 @@ import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } fro
 // A site with a page for each season or part of a series, all of which say only the name of the series.
 
 const ENTRY = () => import("../../entrypoints/background")
+// Loading the background is no part of a test's time.
+beforeAll(() => startWorker(ENTRY, { page: () => undefined }), 600_000)
 const HOST = "seasons.example"
 
 const pieceAt = (folder: string): WebSeries => ({
@@ -60,4 +62,84 @@ describe.each(["season", "part"])("each %s of a series on an added site", kind =
         },
         120_000
     )
+})
+
+// The page writes the name in its own way, or has a number of its own that a season can have too.
+describe.each([
+    ["The Lantern Keeper", "lantern-keeper", [1, 2, 3]],
+    ["7 Seeds", "7-seeds", [1, 2, 7]],
+    ["Lantern Keeper 2", "lantern-keeper-2", [1, 2, 3]]
+] as const)("the seasons of %s", (title, folder, numbers) => {
+    const seasons = numbers.map((n): WebSeries => {
+        const page = `/manga/${folder}/season-${n}`
+        return { title, page, chapter: at => `${page}/chapter-${at}`, out: upTo(5) }
+    })
+    const names = numbers.map(n => `${title} Season ${n}`)
+    const start = () => {
+        const account = new FakeAccount()
+        return {
+            page: seriesWeb(HOST, () => seasons),
+            api: (url: URL, init?: RequestInit) => accountAnswer(account, url, init)
+        }
+    }
+    const link = async (worker: WholeWorker) => {
+        await worker.ask({ type: "account:link", token: "made-up-token" })
+        await worker.ask({ type: "account:sync" })
+    }
+    const idsIn = (device: SavedDevice) =>
+        rowsOf<LibraryManga>(device, "manga")
+            .map(({ id }) => id.split(":manga:")[1])
+            .sort()
+
+    it("have one name each on a device that added the site and on one that only reads there", async () => {
+        const web = start()
+        const first = await startWorker(ENTRY, web)
+        for (const season of seasons) await first.visit(chapterOf(season))
+        expect(namesIn(await first.save())).toEqual(names)
+        await link(first)
+        const second = await startWorker(ENTRY, web)
+        await addFrom(second, chapterOf(seasons[1]!))
+        for (const season of seasons) await second.visit(chapterOf(season))
+        expect(namesIn(await second.save())).toEqual(names)
+        await link(second)
+        await first.ask({ type: "account:sync" })
+        for (const device of [first, second]) {
+            await device.visit(chapterOf(seasons[2]!))
+            await device.ask({ type: "account:sync" })
+            const saved = await device.save()
+            expect(namesIn(saved)).toEqual(names)
+            expect(idsIn(saved)).toEqual(numbers.map(n => `${folder}-season-${n}`))
+        }
+    }, 120_000)
+
+    it("get their name under the short id and name an earlier release gave them", async () => {
+        const web = start()
+        const before = await startWorker(ENTRY, web)
+        await addFrom(before, chapterOf(seasons[1]!))
+        const older = await before.save()
+        const [row] = rowsOf<LibraryManga>(older, "manga")
+        const short = JSON.parse(
+            JSON.stringify(older)
+                .replaceAll(`"${folder}-season-2"`, '"season-2"')
+                .replaceAll(new RegExp(`(:(?:manga|chapter):)${folder}-season-2`, "g"), "$1season-2")
+                .replaceAll(`"title":"${row!.title}"`, '"title":"Season 2"')
+                .replaceAll(`"normalizedTitle":"${row!.normalizedTitle}"`, '"normalizedTitle":"season 2"')
+        ) as SavedDevice
+        expect([namesIn(short), idsIn(short)]).toEqual([["Season 2"], ["season-2"]])
+
+        const first = await startWorker(ENTRY, web, short)
+        for (const season of seasons) await first.visit(chapterOf(season))
+        await link(first)
+        const second = await startWorker(ENTRY, web)
+        await addFrom(second, chapterOf(seasons[0]!))
+        for (const season of seasons) await second.visit(chapterOf(season))
+        await link(second)
+        await first.ask({ type: "account:sync" })
+        const ids = [`${folder}-season-${numbers[0]}`, `${folder}-season-${numbers[2]}`, "season-2"].sort()
+        for (const device of [first, second]) {
+            const saved = await device.save()
+            expect(namesIn(saved)).toEqual(names)
+            expect(idsIn(saved)).toEqual(ids)
+        }
+    }, 120_000)
 })

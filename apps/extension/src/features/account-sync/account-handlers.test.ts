@@ -58,6 +58,11 @@ function routeFetch(handlers: Record<string, (init?: RequestInit) => Response>) 
     })
 }
 
+// Until the sync under way has come that far. The limit is only there to end one that never does.
+const until = (isThere: () => boolean) =>
+    vi.waitFor(() => expect(isThere(), "the sync never came that far").toBe(true), { timeout: 25_000, interval: 5 })
+const hasAskedForRows = () => fetchMock.mock.calls.some(([url]) => String(url).includes("/api/sync/v2"))
+
 beforeEach(async () => {
     fakeBrowser.reset()
     fetchMock.mockReset()
@@ -702,7 +707,7 @@ describe("runAccountSync re-link race", () => {
         })
 
         const syncP = runAccountSync() // running=true; pushes, then parks on the gated pull
-        for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0))
+        await until(hasAskedForRows)
 
         // Re-link to a new account while the old sync is parked on the pull.
         await accountHandlers["account:link"]!({ type: "account:link", token: "new_token_111111111111" }, ctx)
@@ -721,9 +726,6 @@ describe("an account change while a sync waits on the network", () => {
     const OLD = "old_token_000000000000"
     const NEW = "new_token_111111111111"
     const bearer = (init?: RequestInit) => (init?.headers as Record<string, string>)["Authorization"]?.slice(7)
-    const settle = async () => {
-        for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0))
-    }
     function gate<T>() {
         let open!: (value: T) => void
         const promise = new Promise<T>(res => (open = res))
@@ -755,7 +757,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => calls.length > 0)
         await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
         const removed = { ...toSyncItem(manga({ id: "m1", title: "One" })), deleted: true, clientUpdatedAt: 10 }
         pull.open(json({ items: [removed], nextCursor: "c1", hasMore: false, serverTime: 9000 }))
@@ -782,7 +784,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => signals.length > 0)
         expect(signals).toHaveLength(1)
         expect(signals[0]!.aborted).toBe(false)
         await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
@@ -817,7 +819,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => pushedBy.length > 0)
         expect(pushedBy).toEqual([OLD])
         await accountHandlers["account:link"]!({ type: "account:link", token: NEW }, ctx)
         const m1 = toSyncItem((await db.manga.get("m1"))!)
@@ -859,7 +861,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => pulls.length > 0)
         await accountHandlers["account:link"]!({ type: "account:link", token: OLD }, ctx)
         const renamed = { ...toSyncItem(manga({ id: "m1", title: "Renamed elsewhere" })), clientUpdatedAt: 99 }
         oldPull.open(json({ items: [renamed], nextCursor: "c1", hasMore: false, serverTime: 9000 }))
@@ -929,7 +931,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        for (let i = 0; i < 50 && !reached; i++) await settle()
+        await until(() => reached)
         expect(reached).toBe(true)
         await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
         const atUnlink = await snapshot()
@@ -969,7 +971,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => deletesSent.length > 0)
         expect(deletesSent).toEqual([["gone"]])
         await accountHandlers["account:link"]!({ type: "account:link", token: OLD }, ctx)
         expect(Object.keys(await getTombstones())).toEqual(["gone"])
@@ -1597,7 +1599,7 @@ describe("re-link during a sync", () => {
         })
 
         const syncP = runAccountSync()
-        for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0))
+        await until(hasAskedForRows)
         await accountHandlers["account:link"]!({ type: "account:link", token: NEW }, ctx)
 
         releasePull()

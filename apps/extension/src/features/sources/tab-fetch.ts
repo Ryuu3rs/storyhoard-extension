@@ -1,4 +1,5 @@
 import { hasChallengeMarker } from "@amr/source-sdk"
+import { traceLook, traceStep, type Look } from "../../core/check-trace"
 
 // Tab IDs opened internally by fetchChapterHtmlViaTab. Excluded from the main
 // tabs.onUpdated listener so our own background tabs don't re-trigger captureChapter
@@ -254,7 +255,8 @@ const MORE_LOOKS_WHEN_BARE = 3
 async function readPage(
     tabId: number,
     allowed: string[] | undefined,
-    isRead: ((html: string) => Promise<boolean>) | undefined
+    isRead: ((html: string) => Promise<boolean>) | undefined,
+    note: (saw: Look) => void
 ): Promise<string> {
     for (let look = 0; ; look++) {
         if (allowed) await assertTabOnAllowedOrigin(tabId, allowed)
@@ -267,9 +269,11 @@ async function readPage(
             // Closed meanwhile, by the reader say.
             await browser.tabs.get(tabId)
         }
-        if (html && (await isRead?.(html))) return html
+        const isShown = html !== "" && !!(await isRead?.(html))
         const isThere = html !== "" && !hasChallengeMarker(html)
-        if (isThere && !isRead) return html
+        const isDone = isShown || (isThere && !isRead)
+        note(isDone ? "shown" : isThere ? "bare" : html ? "check" : "gone")
+        if (isDone) return html
         if (look >= (isThere ? MORE_LOOKS_WHEN_BARE : MORE_LOOKS)) {
             if (error) throw error
             return html
@@ -305,7 +309,8 @@ export async function fetchChapterHtmlViaTab(
         await updateOpenTabRecord(ids => [...ids.filter(id => id !== opened), opened])
         const allowed = allowedOrigins ? toOrigins(allowedOrigins) : undefined
         await waitForTabComplete(tabId, 25_000)
-        return await readPage(tabId, allowed, isRead)
+        traceStep("page loaded", url)
+        return await readPage(tabId, allowed, isRead, saw => traceLook(saw, url))
     } finally {
         // Clear the internal markers only AFTER the tab is actually gone - mirroring the
         // register-before-create ordering at the top. If we cleared first, a challenge that

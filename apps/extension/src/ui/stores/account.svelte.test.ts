@@ -113,6 +113,20 @@ describe("account store", () => {
         expect(store.gistMessage).toBe("Bad credentials")
     })
 
+    it("says what a pull could not read, and that the automatic save stays on hold for it", async () => {
+        const store = await freshStore()
+        sendRuntimeMessage.mockImplementation(async (message: { type: string }) =>
+            message.type === "sync:pull"
+                ? { manga: 2, chapters: 9, skipped: [{}, {}] }
+                : { hasToken: true, autoSync: true, gistId: "abc", heldBack: true }
+        )
+        await store.pullGist(async () => {})
+        expect(store.gistMessage).toBe(
+            "Pulled 2 manga and 9 chapters. 2 skipped (invalid records). " +
+                "Auto-sync stays on hold, because not all of the gist could be read. Push to replace it."
+        )
+    })
+
     it("asks before a push by hand replaces a copy another device may have written, and only then", async () => {
         const store = await freshStore()
         const ask = vi.fn(() => false)
