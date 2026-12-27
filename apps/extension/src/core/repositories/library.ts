@@ -793,7 +793,9 @@ function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }:
     )
     const values = Object.fromEntries(Object.entries(standing).map(([field, value]) => [field, value ?? undefined]))
     const { fileNote } = values["notes"] === to.notes ? to : from
-    return { ...values, fileNote } as Partial<LibraryManga>
+    // On no site a title has no manual tracking of its own to keep either.
+    const site = hasNoSite(to) && !hasNoSite(from) ? { manualTracking: from.manualTracking } : {}
+    return { ...values, ...site, fileNote } as Partial<LibraryManga>
 }
 
 // On the account the title `fromId` is `toId` now. The one there keeps its id, its address and what the account showed

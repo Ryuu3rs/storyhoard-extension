@@ -729,29 +729,47 @@ function isNewsForMoved(
     return !known || !same(value, known[field as MergedField]) || (at?.[key] ?? 0) > (known.at?.[key] ?? 0)
 }
 
-// A title from the catalog that the account was never sent is the same as the one there with its AniList number, its
-// name and a site. The account holds nothing of it to remove.
-async function foldUnsentCatalogRows(): Promise<void> {
+// A title from the catalog is the same as the only one with its AniList number, its name and a site. The one of the two
+// that the account was never sent goes into the other, which keeps its id: the account holds nothing of it to remove.
+// Both can be there as well, sent at the same moment. Only an account that hears where a removed title went keeps what
+// another device has not sent of it yet, so on another one they stay apart.
+async function foldCatalogRows(isDated: boolean): Promise<void> {
     const library = await db.manga.filter(row => row.anilistId !== undefined).toArray()
     const parked = await getTombstones()
     const catalog = library.filter(row => hasNoSite(row) && parked[row.id] === undefined)
-    const known = await db.syncShadow.bulkGet(catalog.map(row => row.id))
-    const unsent = catalog.filter((_, i) => known[i] === undefined)
-    if (unsent.length === 0) return
+    if (catalog.length === 0) return
     const nameOf = (row: LibraryManga) => `${row.anilistId} ${titleKey(row.title)}`
-    const wanted = new Set(unsent.map(nameOf))
-    const onSite = library.filter(row => !hasNoSite(row) && wanted.has(nameOf(row)))
-    const shown = await db.syncShadow.bulkGet(onSite.map(row => row.id))
-    const byName = Map.groupBy(
-        onSite.filter((_, i) => liveShadow(shown[i])),
-        nameOf
-    )
-    const moves = unsent.flatMap(row => {
-        const [own, another] = byName.get(nameOf(row)) ?? []
-        return own && !another ? [[row.id, own.id] as const] : []
-    })
+    const catalogByName = Map.groupBy(catalog, nameOf)
+    const onSite = library.filter(row => !hasNoSite(row) && catalogByName.has(nameOf(row)))
+    const siteByName = Map.groupBy(onSite, nameOf)
+    const ids = [...catalog, ...onSite].map(row => row.id)
+    const stored = await db.syncShadow.bulkGet(ids)
+    const shadows = new Map(ids.map((id, i) => [id, stored[i]]))
+    const isUnsent = ({ id }: LibraryManga) => shadows.get(id) === undefined && parked[id] === undefined
+    const isShown = ({ id }: LibraryManga) => liveShadow(shadows.get(id)) !== undefined
+    const moves: [string, string][] = []
+    for (const [name, rows] of catalogByName) {
+        const sites = siteByName.get(name) ?? []
+        const [own, another] = sites.filter(isShown)
+        for (const row of rows) {
+            const isBoth = isDated && isShown(row)
+            if (own && !another && (isUnsent(row) || isBoth)) moves.push([row.id, own.id])
+        }
+        const [row] = rows
+        if (rows.length === 1 && sites.length === 1 && isShown(row!) && isUnsent(sites[0]!))
+            moves.push([sites[0]!.id, row!.id])
+    }
     await noteMovedTitles(moves)
-    for (const [from, to] of moves) await foldMovedTitle(from, to)
+    for (const [from, to] of moves) {
+        const shown = shadows.get(from)
+        if (shown) {
+            await recordTombstone(from, to)
+            // The account has what it showed of this one under its old id only, so all of it goes into the other.
+            await forgetSyncShadow(from)
+        }
+        await foldMovedTitle(from, to)
+        if (shown) await saveSyncShadow(shown)
+    }
 }
 
 // "present" when a title with this id was added here after the caller looked, so nothing was written.
@@ -1474,7 +1492,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 await forgetTombstones(joined)
                 await forgetSyncShadows(joined)
             })
-            if (isWhole) await commit(foldUnsentCatalogRows)
+            if (isWhole) await commit(() => foldCatalogRows(rules === DATED_RULES))
             await commit(cleanSavedNames)
             await commit(() => joinCutNames({ synced: true }))
             // The pulled rows are already merged and their shadows saved, so a push failing below doesn't send

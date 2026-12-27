@@ -1952,27 +1952,55 @@ describe("a title with no site on A and with one on B", () => {
             return { right: joined && all(ended[0]!, [HARBOR_ON_SITE]) && all(ended[1]!, 5), ended }
         })
     }
+    // The one on the account keeps its id and takes the site of the other.
+    scenario("under two ids with one AniList number is one title when the catalog's was sent first", async random => {
+        const { a, b, settle } = await addedApart({ lastReadChapterNumber: 2, notes: "from A" }, false, random)
+        await rate(a, CATALOG, 4)
+        await settle()
+        const [ids, onSites] = [titlesEverywhere(a, b), sites(a, b)]
+        const fields = ["lastReadChapterNumber", "rating", "notes"]
+        const values = fields.map(field => everywhere(CATALOG, field, a, b))
+        const right =
+            all(ids, [CATALOG]) && all(onSites, [CATALOG, "demo", "https://demo.example/manga/demo:manga:d", false])
+        const wanted = [4, 4, "from A"]
+        return { right: right && values.every((held, i) => all(held, wanted[i])), ended: [ids, onSites, values] }
+    })
+    // Sent at the same moment, or by a version that did not join them. An account that names no reason for a removal
+    // could cost another device what it read in the one that goes.
     scenario(
-        "under two ids with one AniList number is one title when both were sent",
+        "under two ids with one AniList number is one title when both are on the account",
         async random => {
-            const { a, b, settle } = await addedApart({}, false, random)
+            const { a, b, settle } = await addedApart({ lastReadChapterNumber: 6 }, true, random)
+            await note(b, HARBOR_ON_SITE, "from B")
+            await sync(b)
+            const old = catalogTitle({ ...named, rating: 5, notes: "from A", updatedAt: Date.now() })
+            account.apply([toSyncItem(old)] as never)
+            const c = newDevice("C")
+            for (const device of shuffled([a, b, c], random)) await sync(device)
+            const own = titlesOf(c).find(({ anilistId }) => anilistId === 555)!.id
+            await readTo(c, own, 9)
             await settle()
-            return ends(titlesEverywhere(a, b), [HARBOR_ON_SITE])
+            await syncTimes(2, c, a, b)
+            const ids = titlesEverywhere(a, b, c)
+            const fields = ["lastReadChapterNumber", "rating", "notes"]
+            const values = fields.map(field => everywhere(HARBOR_ON_SITE, field, a, b, c))
+            const wanted = [9, 5, "from A\n\nfrom B"]
+            const right = all(ids, [HARBOR_ON_SITE]) && values.every((held, i) => all(held, wanted[i]))
+            return { right, ended: [ids, values] }
         },
-        { open: "WEEB-82", openThere: "WEEB-82" }
+        { open: "WEEB-82" }
     )
     scenario("one with another name or on two sites stays by itself", async (random, seed) => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        await syncTimes(1, a, b)
         const other = { title: "Harbor of the South", normalizedTitle: "harbor of the south" }
-        const { a, b } = await addedApart(seed % 2 ? other : {}, false, random)
-        if (seed % 2 === 0) {
-            b.stores["manga"] = [...titlesOf(b), title("s", named)]
-            a.stores["manga"] = [catalogTitle(named)]
-            a.stores["syncShadow"] = []
-            account.rows.delete(CATALOG)
-            await syncTimes(1, b, a)
-        }
-        const [catalog] = titlesOf(a).filter(({ id }) => id === CATALOG)
-        return { right: catalog !== undefined, ended: titlesEverywhere(a, b) }
+        a.stores["manga"] = [catalogTitle(seed % 2 ? { ...named, ...other } : named)]
+        const onDemo = title(HARBOR_ON_SITE, { ...named, lastReadChapterNumber: 4 })
+        b.stores["manga"] = seed % 2 ? [onDemo] : [onDemo, title("s", named)]
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        const wanted = [CATALOG, HARBOR_ON_SITE, ...(seed % 2 ? [] : ["s"])]
+        return ends(titlesEverywhere(a, b), wanted)
     })
     // An older version read the catalog title on and had not sent that. It keeps sending it under that id.
     scenario("a device on 0.35.3 that read the catalog title on keeps that reading on the account", async random => {
