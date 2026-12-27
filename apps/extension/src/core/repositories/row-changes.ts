@@ -20,6 +20,24 @@ export type Watch = {
     broad?: boolean
 }
 
+// The rows of one store before and after a write, for the event log of the support feature. `whole`: all of its rows.
+export type RowWrite = { name: string; before: Rows; after: Rows; whole: boolean }
+let watcher: ((writes: RowWrite[]) => void) | undefined
+export const watchRowWrites = (tell: typeof watcher): void => void (watcher = tell)
+
+// Once the write has committed, and outside its transaction. It can neither break nor hold up the write.
+function tellWatcher(writes: RowWrite[], outer: Transaction | undefined): void {
+    const tell = () => {
+        try {
+            Dexie.ignoreTransaction(() => watcher?.(writes))
+        } catch (error) {
+            console.warn("[StoryHoard] The event log missed a change", error)
+        }
+    }
+    if (outer) outer.on("complete", tell)
+    else tell()
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
     if (a === b) return true
     if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false
@@ -150,6 +168,10 @@ export function trackRowWrites<T>(watches: readonly Watch[], write: () => Promis
             const event = watch.broad ? { table } : changeEventFor(table, before[index]!, after[index]!)
             if (event) record(event)
         })
+        const seen = active.flatMap(({ table: { name }, broad, all }, index) =>
+            broad ? [] : [{ name, before: before[index]!, after: after[index]!, whole: !!all }]
+        )
+        if (watcher && seen.length > 0) tellWatcher(seen, outer)
         return result
     })
 }
