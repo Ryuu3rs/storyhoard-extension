@@ -67,6 +67,8 @@ async function openWithSite() {
     })
     let [worker] = context.serviceWorkers()
     worker ??= await context.waitForEvent("serviceworker")
+    // A page opened before the background listens would go unseen.
+    await worker.evaluate(() => true)
     const extensionId = new URL(worker.url()).host
     await context.route(/^https?:\/\//, route => {
         const { hostname, pathname } = new URL(route.request().url())
