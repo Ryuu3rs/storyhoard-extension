@@ -1,0 +1,1 @@
+export { supportText } from "./gather"

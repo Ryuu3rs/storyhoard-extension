@@ -39,7 +39,6 @@
     import { coverAddress, savedCoverQuery } from "../../src/ui/cover-view"
     import { hasNoSite } from "../../src/features/titles/find-source"
     import { isCheckDead } from "../../src/features/updates/update-schedule"
-    import { formatUpdateFailureLog } from "../../src/features/updates/updates-failure-log"
     import {
         COMMUNITY_DATA_PERMISSION,
         communityConfigured,
@@ -482,72 +481,6 @@
         at?: number
         checked?: number
     } | null>(null)
-    let updateLogCopyState = $state<"idle" | "ok" | "fail">("idle")
-    let updateLogCopyTimer: ReturnType<typeof setTimeout> | undefined
-    // Two clipboard writes started moments apart settle in no guaranteed order, so
-    // without this guard an earlier click could land last and silently overwrite the
-    // clipboard with a stale log (and flip the status text) after a later one.
-    let updateLogCopying = false
-    let componentAlive = true
-    async function copyUpdateFailureLog() {
-        if (updateLogCopying) return
-        const hasErrors = (updateStatus?.errors?.length ?? 0) > 0
-        const hasSkips = Object.keys(updateStatus?.skippedSources ?? {}).length > 0
-        const hasVerify = (updateStatus?.needsVerify?.length ?? 0) > 0
-        const hasRelink = Object.keys(updateStatus?.needsRelink ?? {}).length > 0
-        const hasTrackingOnly = Object.keys(updateStatus?.trackingOnly ?? {}).length > 0
-        const hasEmptyLists = Object.keys(updateStatus?.emptyLists ?? {}).length > 0
-        const hasShortLists = Object.keys(updateStatus?.shortLists ?? {}).length > 0
-        if (
-            !updateStatus ||
-            (!hasErrors &&
-                !hasSkips &&
-                !hasVerify &&
-                !hasRelink &&
-                !hasTrackingOnly &&
-                !hasEmptyLists &&
-                !hasShortLists)
-        )
-            return
-        const text = formatUpdateFailureLog(updateStatus.errors ?? [], {
-            version: browser.runtime.getManifest().version,
-            checkedAt: updateStatus.checkedAt,
-            checked: updateStatus.checked,
-            updated: updateStatus.updated,
-            failed: updateStatus.failed,
-            ...(updateStatus.failuresBySource ? { failuresBySource: updateStatus.failuresBySource } : {}),
-            ...(updateStatus.skippedSources ? { skippedSources: updateStatus.skippedSources } : {}),
-            ...(updateStatus.needsVerify
-                ? { needsVerify: updateStatus.needsVerify.map(v => ({ sourceId: v.sourceId, count: v.count })) }
-                : {}),
-            ...(updateStatus.causesBySource ? { causesBySource: updateStatus.causesBySource } : {}),
-            ...(updateStatus.needsRelink ? { needsRelink: updateStatus.needsRelink } : {}),
-            ...(updateStatus.relinkTitles ? { relinkTitles: updateStatus.relinkTitles } : {}),
-            ...(updateStatus.trackingOnly ? { trackingOnly: updateStatus.trackingOnly } : {}),
-            ...(updateStatus.emptyLists ? { emptyLists: updateStatus.emptyLists } : {}),
-            ...(updateStatus.shortLists ? { shortLists: updateStatus.shortLists } : {})
-        })
-        updateLogCopying = true
-        let outcome: "ok" | "fail"
-        try {
-            await navigator.clipboard.writeText(text)
-            outcome = "ok"
-        } catch {
-            // Surface the failure rather than silently no-op: a user who sees nothing
-            // happen might paste stale clipboard contents into a bug report as "the log".
-            outcome = "fail"
-        } finally {
-            updateLogCopying = false
-        }
-        // Torn down mid-copy: don't write state or arm a timer onDestroy can't clear.
-        if (!componentAlive) return
-        updateLogCopyState = outcome
-        if (updateLogCopyTimer) clearTimeout(updateLogCopyTimer)
-        updateLogCopyTimer = setTimeout(() => {
-            updateLogCopyState = "idle"
-        }, 1500)
-    }
-
     let checkingUpdates = $state(false)
     let detailManga = $state<LibraryManga | null>(null)
     let changeDialog = $state<{ mangaId: string; title: string; candidate: SourceCandidate | null } | null>(null)
@@ -776,8 +709,6 @@
 
     onDestroy(() => {
         unsubscribeLibraryChanges?.()
-        componentAlive = false
-        if (updateLogCopyTimer) clearTimeout(updateLogCopyTimer)
         libraryPage.disarmBulkRemove()
         // Full revoke-everything sweep so nothing leaks when the tab closes -
         // loadCachedCovers only revokes URLs for ids that drop out of the library
@@ -2170,8 +2101,6 @@
                         {relinkCount}
                         {relinkTotal}
                         {updateIntervalSelection}
-                        {updateLogCopyState}
-                        {copyUpdateFailureLog}
                         findOn={sourcesFindOn}
                         onfindstarted={() => (sourcesFindOn = null)}
                         showLibraryFor={id => {
