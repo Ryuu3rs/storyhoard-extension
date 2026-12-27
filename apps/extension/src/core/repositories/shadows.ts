@@ -5,6 +5,7 @@ import type { KnownAccount } from "../../features/account-sync/sync-merge"
 import { actedAt, actsIn, isEmptyAct, takenOffAfter, VALUE_ACTS } from "./act-times"
 import { CHAPTER_TABLES } from "./chapters"
 import { formerIdsFromAccount, placeAt, type AccountPlaces } from "./former-ids"
+import { removedPlaces } from "./removed-places"
 import { isAsImported, readerValues } from "./title-fields"
 import { impliedSourceLink, settleSite } from "./title-site"
 import { keepIdsWithTheirNumbers, keepListEnd } from "./titles"
@@ -352,18 +353,22 @@ export async function applySyncAnswer(
 // A pulled title that is not here. Returns false, writing nothing, when a title with its id was added here
 // since the caller looked: that one is merged with the pulled copy instead of replaced by it.
 export async function addSyncedManga(record: LibraryManga): Promise<boolean> {
-    return trackTitles(
+    const removed = await removedPlaces()
+    const isAdded = await trackTitles(
         [record.id],
         () =>
             db.transaction("rw", db.manga, db.sourceLinks, async () => {
                 if (await db.manga.get(record.id)) return false
                 await db.manga.put(record)
+                await removed.giveTo([record.id])
                 const link = impliedSourceLink(record)
                 if (link && !(await db.sourceLinks.get(record.id))) await db.sourceLinks.put(link)
                 return true
             }),
         ["sourceLinks"]
     )
+    await removed.settled()
+    return isAdded
 }
 
 // The link of a title that has none, or whose link names another site than its row: titles pulled from the account before

@@ -1,0 +1,101 @@
+import Dexie from "dexie"
+import { db, trackTitles, type LibraryManga } from "../db/database"
+import { formerIdsWhenBack, isBackFrom, placesWhenRemoved } from "./former-ids"
+
+// The places of titles that were removed here, by the id each had, so that one read again at any of them is one title at
+// all of them. Only for this device: the account is never told.
+export const REMOVED_PLACES_KEY = "removedTitlePlaces"
+const MAX = 1000
+type Notes = Map<string, string[]>
+
+let lock: Promise<unknown> = Promise.resolve()
+
+async function notes(): Promise<Notes> {
+    const stored: unknown = (await browser.storage.local.get(REMOVED_PLACES_KEY))[REMOVED_PLACES_KEY]
+    if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return new Map()
+    return new Map(
+        Object.entries(stored).filter(
+            (note): note is [string, string[]] =>
+                Array.isArray(note[1]) && note[1].every(place => typeof place === "string")
+        )
+    )
+}
+
+function change(edit: (held: Notes) => void): Promise<void> {
+    const next = lock.then(async () => {
+        const held = await notes()
+        edit(held)
+        if (held.size === 0) await browser.storage.local.remove(REMOVED_PLACES_KEY)
+        else await browser.storage.local.set({ [REMOVED_PLACES_KEY]: Object.fromEntries([...held].slice(-MAX)) })
+    })
+    lock = next.catch(() => undefined)
+    return next
+}
+
+// Titles the reader or the account removes. Without the note such a title only comes back as more than one.
+export async function noteRemovedPlaces(titles: readonly LibraryManga[]): Promise<void> {
+    const removed = titles.flatMap(title => {
+        const places = placesWhenRemoved(title)
+        return places ? [[title.id, places] as const] : []
+    })
+    if (removed.length === 0) return
+    await change(held => {
+        for (const [id, places] of removed) {
+            held.delete(id)
+            held.set(id, places)
+        }
+    }).catch(() => undefined)
+}
+
+// These titles are in the library.
+export async function forgetRemovedPlaces(ids: Iterable<string>): Promise<void> {
+    if ((await notes()).size > 0) await change(held => new Set(ids).forEach(id => held.delete(id)))
+}
+
+// What was removed here, for a write that adds titles. It is read before the transaction, as a wait for the browser's
+// storage would end it. `giveTo` gives the added titles that were removed their places back, in the transaction and after
+// they are stored; `settled` drops their notes after it. Inside a transaction already, as when a restore point is put back
+// whole, titles are left as they are.
+export async function removedPlaces() {
+    const held: Notes = Dexie.currentTransaction ? new Map() : await notes().catch(() => new Map())
+    const used = new Set<string>()
+    return {
+        async giveTo(added: readonly string[]): Promise<void> {
+            if (held.size === 0 || added.length === 0) return
+            const newestFirst = [...held].reverse()
+            const back = (await db.manga.bulkGet([...added])).flatMap(title =>
+                title && newestFirst.some(([id, places]) => isBackFrom(title, id, places)) ? title : []
+            )
+            if (back.length === 0) return
+            const library = new Map((await db.manga.toArray()).map(title => [title.id, title]))
+            // The one that has its id again is it, before one that is where it was.
+            for (const title of back.sort((a, b) => Number(held.has(b.id)) - Number(held.has(a.id)))) {
+                const isLeft = ([id, places]: [string, string[]]) =>
+                    !used.has(id) && !library.has(id) && isBackFrom(title, id, places)
+                const id = held.has(title.id) ? title.id : newestFirst.find(isLeft)?.[0]
+                if (id === undefined) continue
+                used.add(id)
+                const others = [...library.values()].filter(other => other.id !== title.id)
+                const formerIds = formerIdsWhenBack(title, id, held.get(id)!, others)
+                library.set(title.id, { ...title, formerIds })
+                await trackTitles([title.id], () => db.manga.update(title.id, { formerIds }))
+            }
+            for (const id of held.keys()) if (library.has(id)) used.add(id)
+        },
+        async settled(): Promise<void> {
+            if (used.size > 0) await forgetRemovedPlaces(used).catch(() => undefined)
+        }
+    }
+}
+
+// The account can tell of a title that was read again elsewhere before it tells that the old one was removed.
+export async function givePlacesToLaterTitle(gone: LibraryManga, removedAt: number): Promise<void> {
+    if (!placesWhenRemoved(gone)) return
+    const isLater = ({ addedAt, placedAt = 0 }: LibraryManga) => Math.max(addedAt, placedAt) >= removedAt
+    const removed = await removedPlaces()
+    await db.transaction("rw", db.manga, async () => {
+        const later = await db.manga.filter(isLater).toArray()
+        await removed.giveTo(later.map(title => title.id))
+    })
+    await removed.settled()
+}

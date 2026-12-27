@@ -29,6 +29,7 @@ import {
 import { humanizeSlug, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
+import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
 import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats"
@@ -130,6 +131,7 @@ async function removeFromLibraryAndAccount<T>(
             const leaving = await ids()
             const titles = (await db.manga.bulkGet([...leaving])).flatMap(row => row ?? [])
             await noteTitlesRemoved(titles).catch(() => undefined)
+            if (replacedBy === undefined) await noteRemovedPlaces(titles)
             return leaving
         },
         replacedBy,

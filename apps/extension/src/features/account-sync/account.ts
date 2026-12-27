@@ -4,6 +4,7 @@ import { DETECTED_SOURCE_PREFIX, SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
 import { detectedSourceIdFor } from "../../core/chapter-urls"
 import { movesOf } from "../../core/repositories/backups"
+import { REMOVED_PLACES_KEY } from "../../core/repositories/removed-places"
 import { forgetClearTimes, setTimesBack } from "../../core/repositories/shadows"
 import type { ActTimes } from "../../core/repositories/act-times"
 import { db, type LibraryManga } from "../../core/db/database"
@@ -160,6 +161,7 @@ export async function forgetPendingForOtherAccount(userId: string): Promise<bool
                 TOMBSTONE_MOVES_KEY,
                 REMOVALS_KEY,
                 MOVED_TITLES_KEY,
+                REMOVED_PLACES_KEY,
                 REFUSED_ROWS_KEY
             ])
         )

@@ -24,6 +24,7 @@ const { addSite, capture, changeSource, chapterOf, db, pageOf, reset, stored } =
 const { getProtected, setProtected } = await import("../../core/protected-store")
 const { backgroundWorkSettled } = await import("../on-page/capture")
 const { runAccountSync } = await import("./account-handlers")
+const { libraryHandlers } = await import("../library/handlers")
 
 const HOSTS = ["one.example", "two.example", "three.example"]
 type Place = readonly [host: string, series: string]
@@ -62,6 +63,11 @@ class Device {
     }
     reads = ([host, series]: Place, number: number) => this.does(() => capture(chapterOf(host, series, number)))
     moves = (place: Place) => this.does(() => changeSource(GARDEN, ...place))
+    removes = (mangaId: string) =>
+        this.does(async () => {
+            const request = { type: "library:remove", mangaId } as never
+            await libraryHandlers["library:remove"]!(request, { sender: {} as never })
+        })
     async syncs() {
         expect((await this.does(runAccountSync)).syncProblem).toBeUndefined()
     }
@@ -237,6 +243,96 @@ describe.each(RULES)("a title moved on another device, on an account of rules %i
         expect(b.reading).toEqual({ [GARDEN]: 5, [second]: 3 })
         for (const device of [b, a, old]) await device.syncs()
         for (const device of [a, old]) expect(device.reading).toEqual({ [GARDEN]: 5, [second]: 3 })
+    })
+})
+
+// A title both devices know at two places is removed on one and read again there at either. What each does with it after
+// that, and when each syncs, is in any order.
+describe.each(RULES)("a moved title that is removed and read again, on an account of rules %i", rules => {
+    it.each([HOME, TWO])("is one title everywhere, read again first at %s", async (...first) => {
+        for (let seed = 1; seed <= 12; seed++) {
+            const { pick } = seeded(seed * 7919)
+            const [a, b] = await shared(rules)
+            await a.moves(TWO)
+            await a.reads(TWO, 6)
+            for (const device of [a, b]) await device.syncs()
+            await b.reads(TWO, 7)
+            for (const device of [b, a]) await device.syncs()
+
+            await a.removes(GARDEN)
+            const log: string[] = []
+            if (seed % 2) await a.syncs()
+            if (seed % 3 === 0) await b.syncs()
+            let read = 8
+            await a.reads(first, read)
+            const known = new Set(rules === 2 && seed % 3 ? [a, b] : [a])
+            for (let step = 0; step < 8; step++) {
+                const device = pick([a, b])
+                if (known.has(device) && pick([true, false])) {
+                    const place = pick([HOME, TWO])
+                    await device.reads(place, ++read)
+                    log.push(`${device === a ? "A" : "B"} reads ${place} ${read}`)
+                } else {
+                    // After it heard of the removal, B has the title again once A has sent it.
+                    await a.syncs()
+                    await device.syncs()
+                    if (device === b) known.add(b)
+                    log.push(`${device === a ? "A" : "B"} syncs`)
+                }
+            }
+            for (const device of [a, b, a, b]) await device.syncs()
+            const wanted = { [first.join(":manga:")]: read }
+            expect([a.reading, b.reading], [`seed ${seed}`, ...log].join("\n")).toEqual([wanted, wanted])
+            expect(JSON.stringify([...account.rows.values()])).not.toMatch(/formerIds|removedTitlePlaces/)
+        }
+    })
+
+    it.each([HOME, TWO])("is one title when B reads on before it hears of the removal, A at %s", async (...first) => {
+        for (const isSentFirst of [true, false]) {
+            const [a, b] = await shared(rules)
+            await a.moves(TWO)
+            await a.reads(TWO, 6)
+            for (const device of [a, b, a]) await device.syncs()
+            await a.removes(GARDEN)
+            if (isSentFirst) await a.syncs()
+            await a.reads(first, 8)
+            await b.reads(HOME, 9)
+            for (const device of [a, b, a, b, a, b]) await device.syncs()
+            // With one time for a whole title the removal takes along what was read under the old id (WEEB-142).
+            const read = rules === 1 && first[0] === TWO[0] ? 8 : 9
+            const wanted = { [first.join(":manga:")]: read }
+            expect([a.reading, b.reading]).toEqual([wanted, wanted])
+        }
+    })
+    // Neither can know of the other's. Each going into the other would lose both.
+    it.fails("is one title when both read it again, each somewhere else, before they hear of each other", async () => {
+        const [a, b] = await shared(rules)
+        await a.moves(TWO)
+        await a.reads(TWO, 6)
+        for (const device of [a, b, a]) await device.syncs()
+        await a.removes(GARDEN)
+        for (const device of [a, b]) await device.syncs()
+        await a.reads(HOME, 8)
+        await b.reads(TWO, 9)
+        for (const device of [a, b, a, b, a]) await device.syncs()
+        for (const { titles } of [a, b]) expect(titles).toHaveLength(1)
+    })
+
+    it("is one title on a device that hears of the new one before the removal", async () => {
+        const [a, b] = await shared(rules)
+        await a.moves(TWO)
+        await a.reads(TWO, 6)
+        for (const device of [a, b, a]) await device.syncs()
+        await a.removes(GARDEN)
+        await a.reads(TWO, 7)
+        await a.syncs()
+        const told = [GARDEN, TWO.join(":manga:")].map(id => account.rows.get(id)!)
+        const [last, first] = [Math.max(...told.map(row => row.seq)), Math.min(...told.map(row => row.seq))]
+        told[0]!.seq = last
+        told[1]!.seq = first
+        await b.syncs()
+        await b.reads(HOME, 8)
+        expect(b.reading).toEqual({ [TWO.join(":manga:")]: 8 })
     })
 })
 
