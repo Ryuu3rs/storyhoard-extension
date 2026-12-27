@@ -245,6 +245,23 @@ function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {
     })
 }
 
+// A page that hangs, in a loop of its own script or behind a dialog, never answers a look. A look at any other page
+// ends within the ten seconds it takes at most.
+const LOOK_TIMEOUT_MS = 25_000
+const HANGS = "Tab read timed out"
+
+async function inTime<T>(look: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(HANGS)), LOOK_TIMEOUT_MS)
+    })
+    try {
+        return await Promise.race([look, limit])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
 // How often a page is looked at again, at least five seconds apart: while a bot check stands there, or the page is just
 // being replaced, and while it does not show yet what it was opened for.
 const MORE_LOOKS = 5
@@ -263,9 +280,10 @@ async function readPage(
         let html = ""
         let error: unknown
         try {
-            html = await extractHtml(tabId, allowed)
+            html = await inTime(extractHtml(tabId, allowed))
         } catch (failure) {
             error = failure
+            if ((failure as Error).message === HANGS) throw failure
             // Closed meanwhile, by the reader say.
             await browser.tabs.get(tabId)
         }

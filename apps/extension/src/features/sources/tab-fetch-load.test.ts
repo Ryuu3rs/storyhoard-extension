@@ -75,6 +75,20 @@ describe("looking at a page again", () => {
         expect(await reading([gone], listsChapters)).toEqual([gone.message, 6])
     })
 
+    it("closes the tab of a page that hangs while it is read, and does not look again", async () => {
+        const fake = stubBrowser({ status: "complete", url: PAGE })
+        fake.executeScript.mockImplementation(() => new Promise(() => {}))
+        const ended = vi.fn()
+        void fetchChapterHtmlViaTab(PAGE, OWN, listsChapters).catch((error: Error) => ended(error.message))
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect(ended).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(40_000)
+        expect(ended).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("timed out"))
+        expect(fake.executeScript).toHaveBeenCalledTimes(1)
+        expect(browser.tabs.remove).toHaveBeenCalledExactlyOnceWith(7)
+        expect(vi.getTimerCount()).toBe(0)
+    })
+
     it("stops when the tab is closed or moves to another site between two looks", async () => {
         for (const isClosed of [true, false]) {
             const fake = stubBrowser({ status: "complete", url: PAGE })
