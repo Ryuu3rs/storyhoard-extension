@@ -71,23 +71,24 @@ export function outranks(a: unknown, b: unknown): boolean {
 const groupOf = (key: string, row: Record<string, unknown>) =>
     VALUES[key]!.length === 1 ? (row[VALUES[key]![0]!] ?? null) : VALUES[key]!.map(field => row[field] ?? null)
 
-// The times of a stored row. Written since by code that does not know them, everything counts as done at the row clock.
-export function timesOf(row: Row | null): Times {
+// Written since by code that does not know the times, everything counts as done at the row clock, but not a clear that
+// nobody is known to have made.
+function storedTimes(row: Row | null): Times {
     const { at } = (row ?? {}) as Partial<Stored>
     if (!row || !at) return {}
     const { clock, ...times } = at
     if (clock === row.clientUpdatedAt) return times
-    return Object.fromEntries(
-        [...Object.keys(VALUES), ...ALONE.filter(key => key in times)].map(key => [key, row.clientUpdatedAt])
-    )
+    const isDated = (key: string) => key in times || VALUES[key]?.some(field => !isEmpty(row[field]))
+    return Object.fromEntries([...Object.keys(VALUES), ...ALONE].filter(isDated).map(key => [key, row.clientUpdatedAt]))
 }
 
-function comparedTimes(row: Row | null): Times {
+// The times of a stored row as they count, for the merge as well as for an answer.
+export function timesOf(row: Row | null): Times {
     const latest = (row as Stored | null)?.updatedAt ?? Infinity
-    return Object.fromEntries(Object.entries(timesOf(row)).map(([key, time]) => [key, Math.min(time, latest)]))
+    return Object.fromEntries(Object.entries(storedTimes(row)).map(([key, time]) => [key, Math.min(time, latest)]))
 }
 
-// A stored time later than the last write of its row counts as that write.
+// A stored time later than the last write of its row counts as that write, and is saved so with the next one.
 function inItsTime(row: Stored | null): Stored | null {
     if (row?.updatedAt === undefined) return row
     const late = CLOCKS.slice(1).filter(key => (num(row[key]) ?? 0) > row.updatedAt!)
@@ -122,7 +123,7 @@ const actsOf = (row: Record<string, unknown>, times: Times, latest = Infinity) =
 const placedOrJoined = (times: Times) => Math.max(times["placed"] ?? -1, times["joined"] ?? -1)
 
 function mergeValues(stored: Row | null, item: Item, sent: Times) {
-    const times = comparedTimes(stored)
+    const times = timesOf(stored)
     const columns: Record<string, unknown> = {}
     const newer = !stored || item.clientUpdatedAt > stored.clientUpdatedAt
     for (const [key, fields] of Object.entries(VALUES)) {
@@ -183,9 +184,8 @@ export class RulesTwo {
         if (item["patch"] === true && !cur) return { kind: "unknown" }
         if (cur?.deleted) return answer(this.meetMarker(cur, item, at))
         if (cur && item["patch"] !== true && item["deleted"] !== false) {
-            return notTaken(item, cur, {}).length === 0
-                ? answer({ kind: "accept", row: cur, adjusted: [] })
-                : { kind: "reject", reason: "stale" }
+            const other = notTaken(item, this.rows.get(cur.clientId)!, {})
+            if (notTaken(item, cur, {}).some(field => other.includes(field))) return { kind: "reject", reason: "stale" }
         }
         return answer(this.merge(cur, item, at))
     }
@@ -199,7 +199,11 @@ export class RulesTwo {
         Object.assign(columns, mergeProgress(cur, item), mergeLatest(cur, item), mergeReadingStatus(cur, status))
         const changes = differing(cur, columns)
         const left = notTaken(sent, cur, columns)
-        if (cur && Object.keys(changes).length === 0 && text(times) === text(comparedTimes(cur)))
+        // What is stored already is no change, also where it is a time that has not come yet and counts as less.
+        const held = this.rows.get(item.clientId) ?? null
+        const [was, counts] = [storedTimes(held), timesOf(held)]
+        const isDatedAnew = Object.entries(times).some(([key, time]) => time !== was[key] && time !== counts[key])
+        if (cur && Object.keys(differing(held, changes)).length === 0 && !isDatedAnew)
             return left.length === 0
                 ? { kind: "accept", row: cur, adjusted: [] }
                 : { kind: "reject", reason: left.some(field => field in WIPED_BY_PROGRESS) ? "held" : "stale" }
@@ -219,6 +223,7 @@ export class RulesTwo {
         const stale: Outcome = { kind: "reject", reason: "stale" }
         if (!cur) return mark()
         if (!removed) {
+            if (cur.removed?.why === "moved") return done()
             if (clock === cur.clientUpdatedAt && cur.deleted) return done()
             return clock > cur.clientUpdatedAt ? mark() : stale
         }
@@ -227,7 +232,7 @@ export class RulesTwo {
             if (back && !cur.deleted) return { ...stale, target: back }
         }
         if (!cur.deleted) {
-            const times = comparedTimes(cur)
+            const times = timesOf(cur)
             const joinedSince = (times["joined"] ?? 0) > (removed.seenJoined ?? 0)
             const refused =
                 removed.why === "reader"
@@ -286,7 +291,7 @@ export class RulesTwo {
         const raised = differing(marker, mergeProgress(marker, item))
         delete raised["lastReadChapterUrl"]
         if (Object.keys(raised).length > 0) this.rows.set(marker.clientId, { ...marker, ...raised } as Row)
-        const target = this.rows.get(marker.removed?.to ?? "")
+        const target = inItsTime((this.rows.get(marker.removed?.to ?? "") ?? null) as Stored | null)
         if (!target || target.deleted) return
         const changes = differing(target, mergeProgress(target, item))
         if (Object.keys(changes).length > 0) this.put(target, { ...target, ...changes }, timesOf(target), 0)
@@ -323,9 +328,11 @@ export class RulesTwo {
     private takeOlder(sent: Item): Outcome {
         const latest = this.now() + 24 * 3_600_000
         const item: Item = { ...sent, clientUpdatedAt: Math.min(sent.clientUpdatedAt, latest) }
-        const cur = (this.rows.get(sent.clientId) ?? null) as Stored | null
+        const held = (this.rows.get(sent.clientId) ?? null) as Stored | null
+        const cur = held && item.clientUpdatedAt > held.clientUpdatedAt ? inItsTime(held) : held
         const was = cur?.deleted ? cur.removed : undefined
         const dated = Math.min(item.clientUpdatedAt, this.now())
+        if (was?.why === "moved" && item["deleted"] === true) return { kind: "accept", row: cur!, adjusted: [] }
         if (cur && was && item["deleted"] !== true) {
             if (was.why !== "moved" && item["patch"] !== true && item["deleted"] === false) {
                 if (item.clientUpdatedAt > was.at)

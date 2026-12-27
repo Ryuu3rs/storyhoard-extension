@@ -216,6 +216,88 @@ describe("the test account under rules 2", () => {
         expect(outcome(patch("x", 3000, { rating: 4, at: { rating: 1500 } }))).toBe("stale")
     })
 
+    it("answers with the times it goes by after its old rules wrote the row", () => {
+        const at = { rating: 900, notes: 900, joined: 900 }
+        send(whole("x", 1000, { rating: 5, notes: null, categories: null, title: "X", at }))
+        account.rules = 1
+        send(patch("x", 2000, { coverUrl: "https://covers.test/1" }))
+        account.rules = 2
+        const all = { title: 2000, rating: 2000, notes: 2000, joined: 2000 }
+        expect(shown("x")["at"]).toEqual(all)
+        expect(account.pull(null, NEW).items[0]).toMatchObject({ at: all })
+        const [refused] = send(patch("x", 1500, { rating: 1, at: { rating: 1500 } })).rejected!
+        expect(refused).toMatchObject({ reason: "stale", server: { at: all } })
+        expect(outcome(patch("x", 1500, { notes: "a", at: { notes: 1500 } }))).toBe("stale")
+        expect(outcome(patch("x", 1500, { categories: ["a"], at: { categories: 1500 } }))).toBe("accepted")
+        send(removal("x", 3000, { at: 3000, why: "reader", seenJoined: 1000 }))
+        expect(row("x").deleted).toBe(false)
+    })
+
+    it("keeps a note that filled a cleared one when the clear is sent again", () => {
+        const clear = patch("x", 1100, { notes: null, at: { notes: 1100 } })
+        send(whole("x", 1000, { notes: "old", at: { notes: 900 } }))
+        send(clear)
+        send(patch("x", 1200, { notes: "filled" }))
+        for (const again of [clear, clear]) {
+            const before = row("x")
+            expect(outcome(again)).toBe("stale")
+            expect(row("x")).toEqual(before)
+        }
+        expect(shown("x")).toMatchObject({ notes: "filled", at: { notes: 1100 } })
+    })
+
+    it.each([
+        ["a patch", { patch: true }],
+        ["a whole row", { title: "x", normalizedTitle: "x" }]
+    ])("stores the later time of an equal value from %s", (_what, more) => {
+        send(whole("x", 1000, { rating: 4, notes: "a", at: { rating: 900 } }))
+        const same = { clientId: "x", clientUpdatedAt: 1000, rating: 4, notes: "a", ...more }
+        expect(outcome({ ...same, at: { rating: 1500, notes: 1400 } })).toBe("accepted")
+        expect(shown("x")).toMatchObject({ clientUpdatedAt: 1500, at: { rating: 1500, notes: 1400 } })
+        const before = row("x")
+        expect(outcome({ ...same, at: { rating: 1500, notes: 1400 } })).toBe("accepted")
+        expect(outcome({ ...same, at: { rating: 1200 } })).toBe("accepted")
+        expect(outcome(patch("x", 1600, { rating: 3, at: { rating: 1300 } }))).toBe("stale")
+        expect(row("x")).toEqual(before)
+    })
+
+    it("still knows where a title moved after an older device removed the old one", () => {
+        send(whole("n", 1000, { lastReadChapterNumber: 5, lastReadAt: 1000 }))
+        send(removal("x", 1100, { at: 1100, why: "moved", to: "n", seen: 1000 }))
+        const before = row("x")
+        for (const client of ["ext/1", "", NEW]) expect(outcome(removal("x", 5000), client)).toBe("accepted")
+        expect(row("x")).toEqual(before)
+        send(patch("x", 6000, { lastReadChapterNumber: 9, lastReadAt: 6000 }), "ext/1")
+        expect(shown("n")).toMatchObject({ lastReadChapterNumber: 9 })
+    })
+
+    it("saves a time that has not come yet as the last write when it writes the row again", () => {
+        const ahead = 100_000 + 3_600_000
+        send(whole("x", 1000, { lastReadChapterNumber: 5, lastReadAt: ahead, progressResetAt: ahead }), "ext/1")
+        expect(row("x")).toMatchObject({ progressResetAt: ahead })
+        account.now = () => 200_000
+        send(patch("x", 2000, { rating: 3 }), "ext/1")
+        account.now = () => 300_000
+        send(patch("x", 3000, { notes: "a", at: { notes: 3000 } }))
+        expect(row("x")).toMatchObject({ progressResetAt: 100_000, lastReadAt: 100_000 })
+        send(patch("x", 4000, { lastReadChapterNumber: 2, lastReadAt: 250_000, progressResetAt: 250_000 }))
+        expect(shown("x")).toMatchObject({ lastReadChapterNumber: 2, progressResetAt: 250_000 })
+    })
+
+    it("changes nothing when a message from a clock half a minute ahead comes twice", () => {
+        const at = 130_000
+        const messages = [
+            whole("x", at, { rating: 5, lastReadChapterNumber: 3, lastReadAt: at, at: { rating: at } }),
+            patch("x", at + 1, { rating: 4, at: { rating: at + 1 } })
+        ]
+        for (const message of messages) {
+            send(message)
+            const before = row("x")
+            expect(outcome(message)).toBe("accepted")
+            expect(row("x")).toEqual(before)
+        }
+    })
+
     it("refuses two messages for one title in one request", () => {
         const answer = account.apply([removal("x", 1000), whole("x", 1100, { deleted: false })], NEW)
         expect(answer.invalid?.length).toBe(2)
