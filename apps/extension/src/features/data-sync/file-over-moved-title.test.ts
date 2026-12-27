@@ -328,4 +328,25 @@ describe("a library an earlier version mixed", () => {
         expect(await restoreSourceLink(ID)).toMatchObject({ sourceId: "old" })
         expect(await db.chapters.count()).toBe(22)
     })
+
+    it("does not get the other site back from a file written while it was mixed", async () => {
+        await mixed()
+        const file = await exported()
+        await restoreSourceLink(ID)
+        expect(await sites()).toEqual(all("new"))
+        await imported(file)
+        expect(await sites()).toEqual(all("new"))
+        expect(await db.manga.get(ID)).toMatchObject({ lastReadChapterNumber: 5, lastReadChapterId: "new:ch:5" })
+        expect(await db.chapters.count()).toBe(12)
+    })
+
+    it("keeps both sites when nothing tells which one is right", async () => {
+        await mixed()
+        await db.sourceLinks.put({ ...link("third"), updatedAt: Date.now() + 1000 })
+        await db.chapters.bulkPut(list("third", 3).map(row => ({ ...row, mangaId: ID })))
+        const before = [await db.manga.get(ID), await db.chapters.toArray(), await db.progress.toArray()]
+        expect(await restoreSourceLink(ID)).toMatchObject({ sourceId: "third" })
+        expect([await db.manga.get(ID), await db.chapters.toArray(), await db.progress.toArray()]).toEqual(before)
+        expect(await db.historyEvents.count()).toBe(1)
+    })
 })
