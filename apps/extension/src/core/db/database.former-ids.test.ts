@@ -84,4 +84,39 @@ describe("updating a library of version 0.35.3", () => {
         db.close()
         vi.restoreAllMocks()
     })
+
+    it("finds the same places in a library with many chapters read, without reading them all", async () => {
+        const series = Array.from({ length: 40 }, (_, n) => n)
+        const places = (n: number): string[] => {
+            const site = "one.example"
+            if (n % 4 === 0) return [`${site}:manga:tale-${n}`]
+            if (n % 4 === 1) return [`old.example:manga:tale-${n}`]
+            if (n % 4 === 2) return [`detected:old.example:manga:tale-${n}`, `older.example:manga:tale-${n}`]
+            return [`${site}:manga:tale-${n}`, `later.example:manga:tale-${n}`]
+        }
+        const chapter = (place: string, k: number) =>
+            place.startsWith("detected:") ? `${place}:ext:ch-${k}` : `${place.replace(":manga:", ":chapter:")}:${k}`
+        const read = series.flatMap(n =>
+            places(n).flatMap(place =>
+                Array.from({ length: 30 }, (_, k) => ({ mangaId: `t:manga:${n}`, chapterId: chapter(place, k), place }))
+            )
+        )
+        const isMarked = ({ place }: { place: string }) => !place.startsWith("later")
+        const bare = Array.from({ length: 30 }, (_, k) => ({
+            mangaId: "t:manga:1",
+            chapterId: `old.example:chapter:${k}`
+        }))
+        await released({
+            manga: series.map(n => title(`t:manga:${n}`, "one.example", { sourceMangaId: `tale-${n}` })),
+            progress: [...read.filter(isMarked), ...bare].map(({ mangaId, chapterId }) => ({ mangaId, chapterId })),
+            historyEvents: read.map(({ mangaId, chapterId }) => ({ mangaId, chapterId }))
+        })
+        const db = new AmrDatabase()
+        const found = Object.fromEntries((await db.manga.toArray()).map(({ id, formerIds }) => [id, formerIds]))
+        for (const n of series) {
+            const wanted = places(n).filter(place => !place.startsWith("one."))
+            expect(found[`t:manga:${n}`] ?? [], String(n)).toEqual(wanted)
+        }
+        db.close()
+    })
 })

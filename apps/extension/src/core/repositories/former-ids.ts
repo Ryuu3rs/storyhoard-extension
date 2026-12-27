@@ -1,5 +1,6 @@
 import { isBehindSeries, isPieceOfSeries, stripSlugHash } from "@amr/source-engine"
 import { DETECTED_SOURCE_PREFIX } from "../config"
+import type { Table } from "dexie"
 import type { LibraryManga } from "../db/database"
 
 // The places a title was read at before it moved (`formerIds`). A place is a series on a site, written as the id a title
@@ -147,6 +148,49 @@ export function formerIdsFromAccount(
 const placeOfChapter = (chapterId: string): string =>
     /^(.+?):ext:/.exec(chapterId)?.[1] ?? chapterId.replace(/^(.+?):chapter:(.+):[^:]+$/, "$1:manga:$2")
 
+type Reading = { mangaId: string; chapterId: string }
+const ROWS_PER_TITLE = 10
+const ROWS_AT_ONCE = 1000
+
+// What was read at places where no title is, out of tables with an index on `chapterId`. A table that holds many rows for
+// every title is asked for one row of each series, and for the others of the few series that count. A place that one
+// table shows a title was read at is not looked up in the next.
+export async function readingElsewhere(
+    tables: readonly Pick<Table<Reading>, "count" | "toArray" | "where">[],
+    titles: readonly Placed[]
+): Promise<Reading[]> {
+    const ids = new Set(titles.map(title => title.id))
+    const known = new Set([...ids, ...titles.flatMap(title => placeOf(title) ?? [])])
+    const elsewhere: Reading[] = []
+    for (const table of tables) {
+        if ((await table.count()) <= ROWS_PER_TITLE * titles.length) {
+            elsewhere.push(...(await table.toArray()))
+            continue
+        }
+        for (let after = ""; ; ) {
+            const id: unknown = (await table.where("chapterId").above(after).first())?.chapterId
+            if (typeof id !== "string") break
+            const series = /^.+?:ext:/.exec(id)?.[0] ?? /^.+:/.exec(id)?.[0] ?? id
+            const place = placeOfChapter(id)
+            // The chapters of a site that numbers them all alike name no series, and can stand before some that do.
+            if (place === id) {
+                const next = (await table.where("chapterId").above(after).limit(ROWS_AT_ONCE).toArray()).filter(
+                    row => typeof row.chapterId === "string"
+                )
+                elsewhere.push(...next.filter(row => namesSeries(placeOfChapter(row.chapterId))))
+                after = next.at(-1)!.chapterId
+                continue
+            }
+            if (!known.has(place) && namesSeries(place)) {
+                const rows = await table.where("chapterId").startsWith(series).toArray()
+                elsewhere.push(...rows)
+                if (rows.some(row => ids.has(row.mangaId))) known.add(place)
+            }
+            after = series + "\uffff" > id ? series + "\uffff" : id
+        }
+    }
+    return elsewhere
+}
 // Version 0.35.3 kept no list, but what was read elsewhere still has the ids of the site it was read on. The titles of
 // `titles` that have such a place, with it. On the site a title is on, another series can be one filed there by mistake.
 export function withPlacesRead<T extends Placed>(

@@ -6,7 +6,7 @@ import type { SourcePref } from "../source-labels"
 import { trackRowWrites } from "../repositories/row-changes"
 import type { SyncShadow } from "../repositories/shadows"
 import { exportDatabase } from "../repositories/backups"
-import { withPlacesRead } from "../repositories/former-ids"
+import { readingElsewhere, withPlacesRead } from "../repositories/former-ids"
 
 export interface CoverCacheRecord {
     mangaId: string
@@ -506,15 +506,14 @@ export class AmrDatabase extends Dexie {
             syncShadow: "clientId"
         })
         // The places a title was read at before it moved (see LibraryManga.formerIds). Version 0.35.3 kept them only in the
-        // ids of what was read, and the first change of source takes those along, so this cannot wait. Three reads and one
-        // write, back to back (see version 8).
+        // ids of what was read, and the first change of source takes those along, so this cannot wait. Nothing but the
+        // database is waited for (see version 8).
         this.version(16)
             .stores({ manga: "id, normalizedTitle, sourceId, addedAt, updatedAt, *formerIds" })
             .upgrade(async tx => {
                 const titles = await tx.table("manga").toArray()
-                const progress = await tx.table("progress").toArray()
-                const history = await tx.table("historyEvents").toArray()
-                const moved = withPlacesRead(titles, [...progress, ...history])
+                const read = await readingElsewhere([tx.table("progress"), tx.table("historyEvents")], titles)
+                const moved = withPlacesRead(titles, read)
                 if (moved.length > 0) await tx.table("manga").bulkPut(moved)
             })
         // Choke-point tripwire for the same leak class: a future unguarded aggregation
