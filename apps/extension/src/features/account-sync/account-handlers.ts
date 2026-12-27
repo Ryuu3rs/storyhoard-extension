@@ -921,13 +921,17 @@ async function takeNoteOfMoved(item: SyncItem, values: SyncValues, site: string 
 
 // A reset that has not come yet counts from when the account showed it here first. With a later time it would beat one
 // made elsewhere since, and with a new one each time it would take back what was read here in between.
+// One that only a clock behind here takes for later counts as it is, or an earlier one of this device would beat it.
 async function withKnownResets(item: SyncItem | undefined): Promise<SyncItem | undefined> {
-    const late = item?.at ? RESET_STAMPS.filter(stamp => item.accountClocks?.[stamp] !== undefined) : []
+    const isAsked = item && (item.at || clockBehind > 0)
+    const late = isAsked ? RESET_STAMPS.filter(stamp => item.accountClocks?.[stamp] !== undefined) : []
     if (!item || late.length === 0) return item
     const known = await db.syncShadow.get(item.clientId)
+    const present = Date.now() - aheadOfAccount
     const resets = late.map(stamp => {
-        const isKnown = known?.accountClocks?.[stamp] === item.accountClocks![stamp]
-        return [stamp, (isKnown && known?.[stamp]) || Math.min(item[stamp]!, Date.now() - aheadOfAccount)]
+        const held = item.accountClocks![stamp]!
+        const isKnown = known?.accountClocks?.[stamp] === held
+        return [stamp, held <= present ? held : (isKnown && known?.[stamp]) || present]
     })
     return { ...item, ...Object.fromEntries(resets) }
 }
