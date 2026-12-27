@@ -45,6 +45,10 @@ export function chapterNumberKey(written: string): string {
 // reaches 100_000 chapters. Mirrors the MangaHub internal-id floor used when tracking external chapters.
 export const OPAQUE_ID_MIN = 100_000
 
+// An address alone is not taken for a chapter number from here up: a site that counts all its chapters in one row has
+// ids of this size too ("/chapter/57004" for chapter 116). A page can still name a chapter this high.
+export const ADDRESS_ID_MIN = 10_000
+
 // The words that stand in front of a chapter's number in an address, as regex source for a pattern that ignores case.
 export const CHAPTER_WORDS = "chapter|chap|ch|episode|ep|issue"
 

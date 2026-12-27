@@ -10,7 +10,7 @@ import {
     ADDRESS_DECIMAL,
     CHAPTER_WORDS,
     LANGUAGE_WORD,
-    OPAQUE_ID_MIN,
+    ADDRESS_ID_MIN,
     RELEASE_WORD,
     parseChapterLabel,
     type ChapterLabelKind
@@ -637,7 +637,7 @@ export type ChapterShape = {
     itemTextPattern: string
     // The address drafted from: of the first page, when it is a later page of the chapter.
     firstPage: string
-    // True when the URL's chapter segment is an internal id (an integer at or above OPAQUE_ID_MIN), not
+    // True when the URL's chapter segment is an internal id (an integer at or above ADDRESS_ID_MIN), not
     // a chapter number, so the real number has to come from the page text.
     opaqueId: boolean
     slug: string
@@ -748,7 +748,7 @@ function draftShape(
         const { lead, kw, post, num: rawNum } = m.groups as { lead: string; kw: string; post: string; num: string }
         // A page of the chapter (its comments, page 2) is not a chapter, whatever form the address takes.
         if (!isChapterPost(post)) return undefined
-        opaqueId = Number.parseFloat(rawNum.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
+        opaqueId = Number.parseFloat(rawNum.replace(/[_-]/, ".")) >= ADDRESS_ID_MIN
         const leadTitle = lead.slice(0, -1)
         const before = ci >= 1 ? segs[ci - 1]!.toLowerCase() : ""
         const named = leadTitle.toLowerCase()
@@ -836,7 +836,7 @@ function draftShape(
             if (isWritten && asWritten) continue
             written = segs.slice(0, isWritten ? k + 1 : k)
             slugIdx = nameAt(k)
-            opaqueId = longId || !!tokenId || Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
+            opaqueId = longId || !!tokenId || Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= ADDRESS_ID_MIN
             const idPattern = tokenId ?? (opaqueId ? OPAQUE_ID : NUMBER)
             const open = everyForm && !opaqueId
             const word = behindPattern(segs.slice(slugIdx + 1, k)) + escapeRegex(segs[k]!)
@@ -892,7 +892,7 @@ function draftShape(
         if (NUMERIC_SEGMENT.test(idSegment) && segs.slice(0, last - 1).some(seg => READER_DIR_SEGMENT.test(seg))) {
             written = segs.slice(0, last)
             slugIdx = nameAt(last)
-            opaqueId = Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= OPAQUE_ID_MIN
+            opaqueId = Number.parseFloat(idSegment.replace(/[_-]/, ".")) >= ADDRESS_ID_MIN
             const idPattern = opaqueId ? OPAQUE_ID : NUMBER_AND_PART
             const between = behindPattern(segs.slice(slugIdx + 1, last))
             chapterPieces = [`${between}(${idPattern})`]

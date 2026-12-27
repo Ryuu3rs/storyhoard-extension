@@ -7,6 +7,7 @@
 // needs those is out of scope by design (council hard-ban B1).
 
 import {
+    ADDRESS_ID_MIN,
     OPAQUE_ID_MIN,
     SourceError,
     UNNUMBERED_SORT_KEY,
@@ -101,11 +102,11 @@ function slugTitle(slug: string): string {
     return sanitizePageText(seriesNameFromSlug(slug)) || sanitizePageText(slug)
 }
 
-// A number an address spells out, unless it is an internal id: no real series reaches OPAQUE_ID_MIN
-// chapters, and some sites put a site-wide chapter id where the number would be ("/chapter-664275").
-function chapterNumberFromUrl(url: URL, profile: SiteProfile): string | undefined {
+// A number an address spells out, unless it can be an internal id: some sites put a site-wide chapter id where the
+// number would be ("/chapter-664275"). `idsFrom`: how high it has to be to count as one.
+function chapterNumberFromUrl(url: URL, profile: SiteProfile, idsFrom = ADDRESS_ID_MIN): string | undefined {
     const number = profile.match.chapter ? addressNumberText(profile.match.chapter, url.pathname) : undefined
-    return number === undefined || Number.parseFloat(number) >= OPAQUE_ID_MIN ? undefined : number
+    return number === undefined || Number.parseFloat(number) >= idsFrom ? undefined : number
 }
 
 // The number of a chapter link in a list: read from its address like a visit to it, or as the list pattern captured it
@@ -116,7 +117,7 @@ function chapterNumberFromLink(raw: string | undefined, chapterUrl: string, prof
     const { chapter } = profile.match
     const read = chapter ? new RegExp(chapter).exec(url.pathname)?.[2] : undefined
     if (chapter && read !== undefined && !readChapterAddress(chapter, url.pathname)) return undefined
-    if (read === raw) return chapterNumberFromUrl(url, profile)
+    if (read === raw) return chapterNumberFromUrl(url, profile, OPAQUE_ID_MIN)
     return raw.replace(/^(\d+)[-_](\d+)$/, "$1.$2")
 }
 
@@ -384,25 +385,37 @@ export function createAdapterFromProfile(
         // One address is one chapter: a picture or "Latest" can link to it too, and only another link name it a half.
         const halfAt = new Map<string, string>()
         const pageOf = (url: string) => url.replace(/\/$/, "")
+        // Addresses that hold a number as high as an id, by the number their links name.
+        const namedAt = new Map<string, string>()
+        let areIds: boolean | undefined
         const links = items.flatMap(({ m, chapterUrl }, i) => {
             const ownUrl = chapterUrl ? ownChapterUrl(chapterUrl) : undefined
             if (!ownUrl) return []
+            const raw = m.groups?.chapterNumber
             const read = textNumbered
                 ? chapterNumberFromText(m.groups?.chapterText)
-                : chapterNumberFromLink(m.groups?.chapterNumber, ownUrl, profile)
-            if (!read) return []
+                : chapterNumberFromLink(raw, ownUrl, profile)
+            const mayBeId = !textNumbered && Number.parseFloat(raw ?? "") >= ADDRESS_ID_MIN
+            if (!read && !mayBeId) return []
             if (!textNumbered) {
                 const start = m.index + m[0].length
                 const end = Math.min(items[i + 1]?.m.index ?? page.length, start + MAX_LINK_TEXT)
                 const words = LINK_TEXT.exec(page.slice(start, end))?.[1] ?? ""
                 const label = decodeHtmlEntities(words.replace(TAGS_AND_SPACES, " "))
-                const half = halfOf(ownUrl, Number(read)) ?? halfNamedBy?.(label, ownUrl, Number(read))
-                if (half !== undefined) halfAt.set(pageOf(ownUrl), String(half))
+                const named = mayBeId ? chapterNumberFromText(label) : undefined
+                if (named !== undefined) {
+                    areIds = areIds !== false && Number(named) !== Math.trunc(Number.parseFloat(raw!))
+                    if (!namedAt.has(pageOf(ownUrl))) namedAt.set(pageOf(ownUrl), named)
+                }
+                const half = read && (halfOf(ownUrl, Number(read)) ?? halfNamedBy?.(label, ownUrl, Number(read)))
+                if (half) halfAt.set(pageOf(ownUrl), String(half))
             }
-            return [{ m, ownUrl, read }]
+            return [{ m, ownUrl, read, mayBeId }]
         })
-        for (const { m, ownUrl, read } of links) {
-            const numStr = halfAt.get(pageOf(ownUrl)) ?? read
+        for (const { m, ownUrl, mayBeId, ...link } of links) {
+            const page = pageOf(ownUrl)
+            const numStr = mayBeId && areIds ? namedAt.get(page) : (halfAt.get(page) ?? link.read)
+            if (!numStr) continue
             const listed = seen.get(chapterNumberKey(numStr))
             const isOwnForm =
                 listed && isInAnotherFile(itemPattern, listed.url) && !isInAnotherFile(itemPattern, ownUrl)

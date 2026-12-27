@@ -43,6 +43,7 @@ import {
     dropRenumberedRows,
     filedUnder,
     partsFiledWhole,
+    putIdsRight,
     isReadOnSeries,
     isStillListedFrom,
     replaceList,
@@ -1515,6 +1516,7 @@ export async function applyUpdateCheckResult(input: {
                     ? await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                     : []
                 const chapters = underTheirHalves(await filedUnder(input.mangaId, input.chapters), stored)
+                if (input.profileListed) await putIdsRight(current, stored, chapters)
                 const parts = partsFiledWhole(stored, chapters)
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
                 if (input.profileListed) await foldMisreadList(current, stored, chapters)
