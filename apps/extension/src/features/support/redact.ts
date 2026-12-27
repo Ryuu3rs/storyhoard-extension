@@ -55,7 +55,8 @@ export function redactor({
         )
     return {
         line: raw => {
-            const text = ids ? flatten(raw).replace(ids, id => byId.get(id.toLowerCase()) ?? "[site]") : flatten(raw)
+            const bare = flatten(raw).replace(/[^\s"'(),]+:(?:manga|chapter):[^\s"'(),]+/g, "[title]")
+            const text = ids ? bare.replace(ids, id => byId.get(id.toLowerCase()) ?? "[site]") : bare
             return keys(
                 cleaned(text)
                     .replace(/\b(?:set-)?cookie\b\s*[:=].*$/gi, "[hidden]")
