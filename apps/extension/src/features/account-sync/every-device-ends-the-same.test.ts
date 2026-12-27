@@ -38,6 +38,7 @@ const { libraryHandlers } = await import("../library/handlers")
 const { readerHandlers } = await import("../on-page/handlers")
 const { backgroundWorkSettled } = await import("../on-page/capture")
 const { dataSyncSettingsHandlers } = await import("../data-sync/data-sync-settings-handlers")
+const { titleSourcesHandlers } = await import("../titles/handlers")
 const { resolveChapterUrl, findSource, listChaptersForSource } = await import("../sources/sources")
 
 const START = 1_800_000_000_000
@@ -2057,7 +2058,52 @@ describe("one value changed on both devices", () => {
     )
 })
 
+// What B sets on x and sends, at any time while A takes x out and brings it back as it was before.
+describe("a title A removed and brought back before its next sync keeps what B set on it", () => {
+    const old = () => title("x", { rating: 2, notes: "old" })
+    const ends = async (random: () => number, a: Device, b: Device, ...bringBack: (() => Promise<unknown>)[]) => {
+        const onA = [() => remove(a, "x"), ...bringBack]
+        const onB = [() => rate(b, "x", 5), () => note(b, "x", "from B"), () => sync(b)]
+        while (onA.length + onB.length > 0) {
+            const next = random() < onA.length / (onA.length + onB.length) ? onA : onB
+            await next.shift()!()
+        }
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        const ended = [everywhere("x", "rating", a, b), everywhere("x", "notes", a, b), titlesEverywhere(a, b)]
+        return { right: all(ended[0]!, 5) && all(ended[1]!, "from B") && all(ended[2]!, ["x"]), ended }
+    }
+    scenario("by hand and then from a library file", async random => {
+        const [a, b] = (await sharing(["A", "B"], old(), title("y"))) as [Device, Device]
+        const file = await on(a, exportDatabase)
+        const addAgain = () => on(a, () => (tick(), db.manga.put(title("x"))))
+        return ends(random, a, b, addAgain, () => importFile(a, file))
+    })
+    scenario("with the undo of a source change", async random => {
+        const [a, b] = (await sharing(["A", "B"], old(), title("y"))) as [Device, Device]
+        const backupId = await on(a, () => (tick(), createBackup("pre-source-change")))
+        const undo = { type: "title:source-undo", mangaId: "x", backupId }
+        return ends(random, a, b, () => on(a, () => (tick(), send(titleSourcesHandlers, undo))))
+    })
+})
+
 describe("a library file imported on A", () => {
+    scenario("from before A added the site of a title brings no second one", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"), harbor(DETECTED, 3))) as [Device, Device]
+        const file = await on(a, exportDatabase)
+        await readTo(b, HARBOR_DETECTED, 7)
+        await addSite(a)
+        const steps = [
+            () => sync(b),
+            () => withSiteAdded(() => sync(a)),
+            () => withSiteAdded(() => importFile(a, file))
+        ]
+        for (const step of shuffled(steps, random)) await step()
+        const taken = titlesOf(a).map(({ id }) => id)
+        for (const device of [a, b, a, b]) await (device === a ? withSiteAdded(() => sync(a)) : sync(b))
+        const ended = [taken, everywhere(HARBOR, "lastReadChapterNumber", a), titlesEverywhere(a, b)]
+        return { right: !taken.includes(HARBOR_DETECTED) && all(ended[1]!, 7) && all(ended[2]!, [HARBOR, "t"]), ended }
+    })
     // One the undo takes out here comes back from the account as long as WEEB-104 is open.
     const withoutUntouched = (...devices: Device[]) =>
         titlesEverywhere(...devices).map(ids => ids.filter(id => id !== "untouched"))

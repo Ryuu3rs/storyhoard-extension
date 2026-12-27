@@ -1,0 +1,172 @@
+import "fake-indexeddb/auto"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { movedSites } from "../../test-support/moved-sites"
+
+vi.mock("../updates/notifications", () => ({ notifyNewChapters: vi.fn() }))
+vi.mock("../../settings", async importOriginal => ({
+    ...(await importOriginal<typeof import("../../settings")>()),
+    getSettings: async () => ({ language: "en", autoAdd: true, markReadOnVisit: true, updateIntervalMinutes: 720 })
+}))
+vi.mock("../sources/site-approvals", async importOriginal => ({
+    ...(await importOriginal<typeof import("../sources/site-approvals")>()),
+    approveSiteOrigins: vi.fn(),
+    forgetSiteOrigins: vi.fn(),
+    onSiteApprovalsChanged: () => () => {},
+    holdsChosenAccess: async () => true
+}))
+vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
+const sites = await movedSites()
+const { addSite, capture, changeSource, chapterOf, db, linkTo, putTitle, reading, reset } = sites
+const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
+const { titleSourcesHandlers } = await import("../titles/handlers")
+const { createBackup, exportDatabase } = await import("../../core/repositories/backups")
+const { removeManga } = await import("../../core/repositories/library")
+const ctx = { sender: {} as never }
+
+const [ONE, TWO, THREE] = ["one.example", "two.example", "three.example"] as const
+const A = `${ONE}:manga:quiet-garden`
+const B = `${TWO}:manga:garden`
+const NAME = { title: "Quiet Garden", normalizedTitle: "quiet garden" }
+
+const exported = async () => structuredClone(await exportDatabase())
+const imported = (envelope: unknown, resolutions = {}) =>
+    dataSyncSettingsHandlers["data:import"]!({ type: "data:import", envelope, resolutions } as never, ctx)
+const preview = (envelope: unknown) =>
+    dataSyncSettingsHandlers["data:import:preview"]!({ type: "data:import:preview", envelope } as never, ctx)
+const undo = (mangaId: string, backupId: number) =>
+    titleSourcesHandlers["title:source-undo"]!({ type: "title:source-undo", mangaId, backupId }, ctx)
+// The titles that what was read and marked belongs to.
+const owners = async () => {
+    const rows = [...(await db.progress.toArray()), ...(await db.historyEvents.toArray())]
+    return new Set([...rows, ...(await db.pageBookmarks.toArray())].map(row => row.mangaId))
+}
+async function bookmark(mangaId: string) {
+    const chapterId = `${mangaId}:ext:ch-6`
+    const page = { chapterTitle: "6", chapterUrl: chapterOf(ONE, "quiet-garden", 6), mangaTitle: "x", addedAt: 5 }
+    await db.pageBookmarks.put({ id: `${chapterId}:2`, mangaId, chapterId, pageIndex: 2, ...page })
+}
+
+beforeEach(async () => {
+    await reset()
+    for (const host of [ONE, TWO, THREE]) addSite(host)
+    await putTitle(A, ONE, "quiet-garden", 5, { ...NAME, notes: "from the start", addedAt: 10, updatedAt: 10 })
+    await capture(chapterOf(ONE, "quiet-garden", 6))
+    await bookmark(A)
+})
+
+describe("a file with a title the library has under another id by now", () => {
+    it("is about that title: nothing comes back beside it, and nothing of either is lost", async () => {
+        const file = await exported()
+        const id = await linkTo(A, TWO, "garden")
+        expect(id).toBe(B)
+        await capture(chapterOf(TWO, "garden", 9))
+        await db.pageBookmarks.clear()
+
+        for (const _ of ["first", "again"]) {
+            await imported(file)
+            expect(await reading()).toEqual({ [B]: 9 })
+            expect(await db.manga.get(B)).toMatchObject({
+                sourceId: TWO,
+                sourceMangaId: "garden",
+                notes: "from the start"
+            })
+            expect(await owners()).toEqual(new Set([B]))
+            expect(await db.pageBookmarks.count()).toBe(1)
+        }
+        // An import leaves only the sites that are stored.
+        addSite(ONE)
+        await capture(chapterOf(ONE, "quiet-garden", 10))
+        expect(await reading()).toEqual({ [B]: 10 })
+    })
+
+    it("asks about that title, and skips it when told to", async () => {
+        const file = await exported()
+        await linkTo(A, TWO, "garden")
+        await db.manga.update(B, { notes: "later" })
+        expect(await preview(file)).toMatchObject([{ mangaId: B }])
+        await imported(file, { [B]: "skip" })
+        expect(await db.manga.toArray()).toMatchObject([{ id: B, notes: "later" }])
+    })
+
+    it("keeps a series apart that was only opened there, once picked by mistake", async () => {
+        const iron = `${TWO}:manga:iron-harbor`
+        const other = { title: "Iron Harbor", normalizedTitle: "iron harbor" }
+        await putTitle(iron, TWO, "iron-harbor", 30, other)
+        const file = await exported()
+        await removeManga(iron)
+        await changeSource(A, TWO, "iron-harbor")
+        await capture(chapterOf(TWO, "iron-harbor", 7))
+        await changeSource(A, THREE, "garden")
+        expect((await db.manga.get(A))!.formerIds).toContain(iron)
+
+        await imported(file)
+        expect(await reading()).toEqual({ [A]: 7, [iron]: 30 })
+    })
+
+    it("adds both titles of a file that has the two, and one that two titles were read at", async () => {
+        const before = await exported()
+        await linkTo(A, TWO, "garden")
+        const after = await exported()
+        const both = { ...after, data: { ...after.data, manga: [...before.data.manga, ...after.data.manga] } }
+        await imported(both)
+        expect(Object.keys(await reading()).sort()).toEqual([A, B])
+
+        await db.manga.delete(A)
+        await putTitle(`${THREE}:manga:g`, THREE, "g", 2, { ...NAME, formerIds: [A] })
+        await imported(before)
+        expect(Object.keys(await reading()).sort()).toEqual([A, `${THREE}:manga:g`, B])
+    })
+
+    it("does not change a restore point, which brings back what was there", async () => {
+        const point = await createBackup("auto")
+        await linkTo(A, TWO, "garden")
+        await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id: point }, ctx)
+        expect(await reading()).toEqual({ [A]: 6 })
+    })
+})
+
+describe("the undo of a source change", () => {
+    it("brings a title that was removed meanwhile back with all it had, and as old as it was", async () => {
+        const point = await createBackup("pre-source-change")
+        const [title, read] = [(await db.manga.get(A))!, await db.progress.count()]
+        await changeSource(A, TWO, "garden")
+        await removeManga(A)
+        await undo(A, point)
+        expect(await db.manga.toArray()).toMatchObject([
+            { id: A, sourceId: ONE, notes: "from the start", lastReadChapterNumber: 6, updatedAt: title.updatedAt }
+        ])
+        expect(read).toBeGreaterThan(0)
+        expect(await db.progress.count()).toBe(read)
+        expect(await db.historyEvents.count()).toBeGreaterThan(0)
+        expect(await db.pageBookmarks.count()).toBe(1)
+        expect(await db.chapters.where("mangaId").equals(A).count()).toBeGreaterThan(0)
+    })
+
+    it("leaves the other titles of the restore point as they are now", async () => {
+        await putTitle(B, TWO, "iron-harbor", 2, { title: "Iron Harbor", normalizedTitle: "iron harbor" })
+        const point = await createBackup("pre-source-change")
+        await db.manga.update(B, { lastReadChapterNumber: 40, notes: "later" })
+        await putTitle(`${THREE}:manga:new`, THREE, "new", 1)
+        await removeManga(A)
+        await undo(A, point)
+        expect(await reading()).toEqual({ [A]: 6, [B]: 40, [`${THREE}:manga:new`]: 1 })
+    })
+
+    it.each([
+        ["its old", A],
+        ["its new", B]
+    ])("starts no second title when it has another id since, asked by %s one", async (_, asked) => {
+        const point = await createBackup("pre-source-change")
+        await changeSource(A, THREE, "garden")
+        await linkTo(A, TWO, "garden")
+        await undo(asked, point)
+        expect(await reading()).toEqual({ [B]: 6 })
+        expect(await owners()).toEqual(new Set([B]))
+    })
+
+    it("still says when the restore point does not have the title", async () => {
+        const point = await createBackup("pre-source-change")
+        await expect(undo(`${THREE}:manga:new`, point)).rejects.toThrow("not in the restore point")
+        await expect(undo(A, point + 1)).rejects.toThrow("no longer available")
+    })
+})
