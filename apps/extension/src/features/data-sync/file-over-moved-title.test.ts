@@ -19,7 +19,7 @@ const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers
 const ctx = { sender: {} as never }
 
 const ID = "old:manga:moon"
-type Site = "old" | "new"
+type Site = "old" | "new" | "third"
 const at = (site: Site, page = "") => `https://${site}.example/moon${page}`
 
 const title = (over: Partial<LibraryManga> = {}): LibraryManga => ({
@@ -343,7 +343,7 @@ describe("a library an earlier version mixed", () => {
     it("keeps both sites when nothing tells which one is right", async () => {
         await mixed()
         await db.sourceLinks.put({ ...link("third"), updatedAt: Date.now() + 1000 })
-        await db.chapters.bulkPut(list("third", 3).map(row => ({ ...row, mangaId: ID })))
+        await db.chapters.bulkPut(list("third", 3))
         const before = [await db.manga.get(ID), await db.chapters.toArray(), await db.progress.toArray()]
         expect(await restoreSourceLink(ID)).toMatchObject({ sourceId: "third" })
         expect([await db.manga.get(ID), await db.chapters.toArray(), await db.progress.toArray()]).toEqual(before)
