@@ -13,7 +13,7 @@ import { LAB_BUILD } from "../../build-flavor"
 import { db, trackKeys, trackTitles, type LibraryManga } from "../../core/db/database"
 import { createBackup } from "../../core/repositories/backups"
 import { SAMPLE_ID_PREFIX, hasSampleCover, isStillSample } from "../../core/sample-rows"
-import { workKeyOf } from "../../core/work-identity"
+import { workKeysOf } from "../../core/work-identity"
 
 export const SAMPLE_CLEANUP_FLAG = "sampleCleanupV1"
 
@@ -58,8 +58,8 @@ export async function isUntouchedSample(manga: LibraryManga): Promise<boolean> {
         db.workOverrides.toArray()
     ])
     if (progress + history + bookmarks + downloads > 0) return false
-    const workKey = workKeyOf(manga, manga.id)
-    return !overrides.some(o => o.preferredSourceId && (o.members.includes(workKey) || o.members.includes(manga.id)))
+    const keys = [...workKeysOf(manga, manga.id), manga.id]
+    return !overrides.some(o => o.preferredSourceId && keys.some(key => o.members.includes(key)))
 }
 
 async function sourceStillUsed(sourceId: string): Promise<boolean> {

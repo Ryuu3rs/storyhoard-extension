@@ -5,7 +5,7 @@ import { normalizeTitle } from "@amr/normalize"
 import { db, type LibraryManga } from "../../core/db/database"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { applyUpdateCheckResult, useListedLatest } from "../../core/repositories/library"
-import { isTakenBack, recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
+import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
     clampIdSizedChapterNumbers,
@@ -14,6 +14,7 @@ import {
 import { restoreSourceLink } from "../../core/repositories/shadows"
 import {
     chaptersForLanguage,
+    chaptersOfOwnSite,
     checkSourcePermission,
     detectedTitleLinks,
     followMovedSeries,
@@ -332,6 +333,9 @@ const linkRows = new KeyedView<SourceLinkRecord>({
 
 const detectedLinks = new ViewSummary([titleRows], async () => detectedTitleLinks((await titleRows.read()).values()))
 
+const linkOfItsSite = (title: LibraryManga, link: SourceLinkRecord | undefined) =>
+    link?.sourceId === title.sourceId ? link : undefined
+
 // The checkable titles whose site is off, in title id order. Worked out again only when a title or a link
 // changed (reading just those again), when site access is added or removed, or when the registry's adapters
 // change.
@@ -342,7 +346,7 @@ const siteOffTitles = new ViewSummary([titleRows, linkRows], async (): Promise<S
     for (const id of [...titles.keys()].sort()) {
         const item = asChecked(titles.get(id)!, detected)
         if (!isCheckable(item)) continue
-        const link = detected.get(id) ?? links.get(id) ?? (await restoreSourceLink(id))
+        const link = detected.get(id) ?? linkOfItsSite(item, links.get(id)) ?? (await restoreSourceLink(id))
         if (link && (await siteIsOff(link.sourceId))) {
             rows.push({ mangaId: id, title: item.title, sourceId: link.sourceId, reason: "site-off" })
         }
@@ -636,10 +640,10 @@ async function runUpdateCheck(
                 if (link) links.set(link.mangaId, link)
             }
             for (const [id, link] of detected) links.set(id, link)
-            // A title synced before its link was written gets the link back here, before it is sorted, so the
-            // request it will make counts against the budget and waits its turn on its real host.
+            // A title without the link of its own site gets it here, before it is sorted, so the request it will
+            // make counts against the budget and waits its turn on its real host.
             for (const item of wanted) {
-                if (links.has(item.id)) continue
+                if (detected.has(item.id) || linkOfItsSite(item, links.get(item.id))) continue
                 const restored = await restoreSourceLink(item.id)
                 if (restored) links.set(item.id, restored)
             }
@@ -1754,11 +1758,8 @@ async function newChaptersFor(mangaId: string) {
     // language as "new". chaptersForLanguage keeps untagged chapters and falls back to the
     // full list when nothing matches, so single-language sources are unaffected.
     const { language } = await getSettings()
-    const stored = await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey")
-    const all = chaptersForLanguage(
-        stored.filter(row => !isTakenBack(manga, row)),
-        language
-    )
+    const rows = await db.chapters.where("mangaId").equals(mangaId).sortBy("sortKey")
+    const all = chaptersForLanguage(chaptersOfOwnSite(manga, rows), language)
     const sinceKey = manga.lastReadChapterNumber ?? -1
     // isNumberedChapter first - Infinity > sinceKey is always true, so an unguarded
     // filter reports every unnumbered chapter as "new" on every single check, forever.

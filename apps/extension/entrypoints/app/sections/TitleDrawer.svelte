@@ -2,6 +2,7 @@
     import { onDestroy, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
     import { caughtUpLine, effectiveReadingStatus, neverRead } from "../../../src/features/library/reading-status"
+    import { statusRequests, type StatusChoice } from "../../../src/features/library/status-choice"
     import { readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import type { TagChange } from "../../../src/core/tags"
@@ -366,24 +367,12 @@
         }
     }
 
-    // The detail-modal Status buttons, kept mutually exclusive: On Hold sets the onHold flag and
-    // clears any stored override; the others clear onHold and set (or clear, for Reading) the
-    // readingStatus. Reading = the default derived state.
-    async function detailSetStatus(manga: LibraryManga, kind: "reading" | "on-hold" | "dropped" | "planning") {
+    // The detail-modal Status buttons. Reading = the default derived state.
+    async function detailSetStatus(manga: LibraryManga, choice: StatusChoice) {
         const before = statusChange
         const change = (async () => {
             await before
-            if (kind === "on-hold") {
-                await sendRuntimeMessage({ type: "library:status", mangaId: manga.id, status: null })
-                await sendRuntimeMessage({ type: "library:hold", mangaId: manga.id, onHold: true })
-            } else {
-                await sendRuntimeMessage({ type: "library:hold", mangaId: manga.id, onHold: false })
-                await sendRuntimeMessage({
-                    type: "library:status",
-                    mangaId: manga.id,
-                    status: kind === "reading" ? null : kind
-                })
-            }
+            for (const request of statusRequests(manga.id, choice)) await sendRuntimeMessage(request)
         })()
         statusChange = settledOrLate(change)
         try {

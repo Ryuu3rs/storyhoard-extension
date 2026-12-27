@@ -88,7 +88,7 @@ describe("account store", () => {
             message.type === "sync:push"
                 ? { gistId: "abc" }
                 : message.type === "sync:pull"
-                  ? { manga: 2, chapters: 9 }
+                  ? { manga: 2, chapters: 9, leftOut: 1 }
                   : { hasToken: true, autoSync: false, gistId: "abc" }
         )
         await store.pushGist()
@@ -101,7 +101,9 @@ describe("account store", () => {
             busyDuringReload = store.gistBusy
         })
         expect(busyDuringReload).toBe(true)
-        expect(store.gistMessage).toBe("Pulled 2 manga and 9 chapters.")
+        expect(store.gistMessage).toBe(
+            "Pulled 2 manga and 9 chapters. 1 value could not be read and was left out; its title was kept."
+        )
         expect(store.gistBusy).toBe(false)
 
         sendRuntimeMessage.mockRejectedValue(new Error("Bad credentials"))

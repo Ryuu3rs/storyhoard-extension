@@ -683,6 +683,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
             ((local.sourceRestoredAt ?? 0) > item.clientUpdatedAt ||
                 (!!item.sourceId && item.sourceId !== local.sourceId))
         const remoteIsNewer = item.clientUpdatedAt > local.updatedAt
+        const isElsewhere = !!item.sourceId && item.sourceId !== local.sourceId
         // A copy on no site decides neither the address nor the manual tracking of one that has a site. It holds no
         // chapters to move, so here it takes the account's site, unless the reader took the title off that site.
         const nowhere = hasNoSite(local)
@@ -690,7 +691,8 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         const isEdited = (field: (typeof SITE_FIELDS)[number]) =>
             shadow ? !same(mine[field], shadow[field]) : oneSite ? !nowhere || undone : !remoteIsNewer || undone
         const takesSite = oneSite && nowhere && !!values.mangaUrl && !undone && !ADDRESS_FIELDS.some(isEdited)
-        for (const field of oneSite ? SITE_FIELDS : ADDRESS_FIELDS) {
+        // Whether a title is left out of the checks goes with the site it is on.
+        for (const field of isElsewhere ? SITE_FIELDS : ADDRESS_FIELDS) {
             delete changes[field]
             if (same(mine[field], values[field])) continue
             if (takesSite) {
@@ -705,7 +707,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         // A copy that names another source, or one from before an undo, counts that source's chapters: this
         // device neither takes that count nor treats its own as an edit to send.
         if (item.sourceId) saved.accountSourceId = item.sourceId
-        const otherSource = !!item.sourceId && item.sourceId !== local.sourceId && !takesSite
+        const otherSource = isElsewhere && !takesSite
         if (otherSource || (!shadow && undone)) {
             delete changes.latestChapterNumber
             // A move or undo waiting to go out sends its count with it; otherwise the count stays this device's.
@@ -740,8 +742,8 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[], sentF
         const otherSource = !!server.sourceId && server.sourceId !== local.sourceId
         const taken: Record<string, unknown> = {}
         for (const field of fields) {
-            // A chapter count held for another source is not this device's to follow.
-            if (field === "latestChapterNumber" && otherSource) continue
+            // A chapter count and a mark against checks held for another source are not this device's to follow.
+            if ((field === "latestChapterNumber" || field === "manualTracking") && otherSource) continue
             if (field in values) taken[field] = values[field as keyof SyncValues]
         }
         // The link belongs to the number, so a number the server kept brings the link it keeps for it.
@@ -969,7 +971,7 @@ export async function runAccountSync(): Promise<AccountProfile> {
 export async function hearOtherDevices(oldMs = 0): Promise<void> {
     const { token, autoSync, invalid, lastSyncAt } = await getAccountProfile()
     const isOld = Math.abs(Date.now() - lastSyncAt) >= oldMs
-    if (token && autoSync && !invalid && isOld) await (running ??= syncUntilCurrent())
+    if (token && autoSync && !invalid && isOld) await (running ??= whileBusy(() => syncUntilCurrent()))
 }
 
 // The titles removed here of which the account, and so the reader's other devices, still has to hear, and when each was

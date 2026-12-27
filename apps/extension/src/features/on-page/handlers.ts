@@ -3,11 +3,10 @@ import { isPublicCoverUrl } from "../../core/cover-url"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
 import { trackExternalChapter } from "../../core/repositories/chapters"
 import { chapterUrlWithoutPage, humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
-import { listVersionsByWork } from "../../core/repositories/versions"
-import { listWorkOverrides } from "../../core/repositories/sources"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { chapterNumberInPath, halfNamedBy } from "../../core/chapter-number"
 import { diag } from "../../core/log"
+import type { ChapterRecord } from "@amr/contracts"
 import type { SiteAdapter } from "@amr/source-engine"
 import { OPAQUE_ID_MIN, parseChapterLabel } from "@amr/source-sdk"
 import { workKeyOf } from "../../core/work-identity"
@@ -18,6 +17,7 @@ import {
     chapterListForUrl,
     chapterShownAt,
     chaptersForLanguage,
+    chaptersFromPage,
     DETECTED_SOURCE_PREFIX,
     detectedPageFor,
     detectedPageIn,
@@ -44,6 +44,7 @@ import {
     rankWorkVersions,
     recordMirrorVersions,
     shouldShowBetterHint,
+    storedSitesOf,
     versionIdFor,
     withDerivedCanonical,
     type VersionCtx
@@ -147,15 +148,11 @@ async function storedChapterAt(url: string) {
     const source = page && findSource(page)
     const title = source && (await titleAt(source, url))
     if (!page || !title) return rows[0]
+    const own = rows.find(row => row.mangaId === title.id)
     const num = source.chapterNumberOf?.(page) ?? chapterNumberInPath(page.pathname)
-    return (
-        rows.find(row => row.mangaId === title.id) ??
-        (await db.chapters
-            .where("mangaId")
-            .equals(title.id)
-            .filter(c => c.sortKey === num && Number.isFinite(num))
-            .first())
-    )
+    if (own || !Number.isFinite(num)) return own
+    const ofTitle = await db.chapters.where("mangaId").equals(title.id).toArray()
+    return chaptersFromPage(title, source, url, ofTitle).find(c => c.sortKey === num)
 }
 
 // ARCH TRACK A: build the ranking context from the user's settings. preferredLanguages is the
@@ -261,7 +258,11 @@ async function recordDetectedList(request: {
         return none
     // A chapter the added site has listed already is not listed again by a page the site cannot read.
     const rows = await db.chapters.where("mangaId").equals(manga.id).toArray()
-    const listed = new Set(rows.filter(r => r.sourceId !== page.sourceId && !isVisitRow(r.id)).map(r => r.sortKey))
+    const isListed = (row: ChapterRecord) =>
+        row.sourceId !== page.sourceId &&
+        !isVisitRow(row.id) &&
+        !isOnAnotherSite(manga, { ...row, isSource: isReadSource })
+    const listed = new Set(rows.filter(isListed).map(row => row.sortKey))
     const chapters = chaptersFromObservedList({
         sourceId: page.sourceId,
         match: page.match,
@@ -471,7 +472,8 @@ export const readerHandlers: HandlerMap = {
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none
-        const all = await db.chapters.where("mangaId").equals(chRecord.mangaId).sortBy("sortKey")
+        const rows = await db.chapters.where("mangaId").equals(chRecord.mangaId).sortBy("sortKey")
+        const all = chaptersFromPage(manga, findSource(new URL(url)), url, rows)
         // Step prev/next within a single language so on a multi-language source (MangaDex
         // serves the same chapter in several languages) "next" lands on the next chapter in
         // that language, never a different translation. Prefer the user's language; if the
@@ -742,15 +744,10 @@ export const readerHandlers: HandlerMap = {
         if (!chRecord) return none
         const manga = await db.manga.get(chRecord.mangaId)
         if (!manga) return none
-        const workKey = workKeyOf(manga, manga.id)
-        const versions = await listVersionsByWork(workKey)
+        const { versions, pins } = await storedSitesOf(manga)
         if (versions.length < 2) return none // cold start / single version: never nag
-        const overrides = await listWorkOverrides()
-        const pref = overrides.find(
-            o => o.preferredSourceId && (o.members.includes(workKey) || o.members.includes(manga.id))
-        )
         const ctx = withDerivedCanonical(versions, await buildVersionCtx(manga.lastReadChapterNumber))
-        const { best } = rankWorkVersions(versions, ctx, pref?.preferredSourceId, await getRankedSourceOrder())
+        const { best } = rankWorkVersions(versions, ctx, pins[0]?.preferredSourceId, await getRankedSourceOrder())
         const current =
             versions.find(v => v.id === versionIdFor(manga.sourceId, manga.sourceMangaId, manga.id)) ??
             versions.find(v => v.sourceId === manga.sourceId)

@@ -24,24 +24,31 @@ import {
     sourceLinkRecordSchema,
     readingProgressSchema
 } from "@amr/contracts"
-import { isNumberedChapter } from "@amr/source-sdk"
-import { chapterPage } from "../chapter-urls"
 import { type SourcePref, sanitizeSourceName } from "../source-labels"
 import { isPublicCoverUrl } from "../cover-url"
 import { normalizeTitle } from "@amr/normalize"
+import { isNumberedChapter } from "@amr/source-sdk"
 import { isDistinctiveName } from "../name-key"
-import { isDifferentWork, titleKey, workKeyOf } from "../work-identity"
+import { hasNoSite, isDifferentWork, titleKey, workKeyOf } from "../work-identity"
 import {
+    type ReadRecord,
+    type RecordSchema,
+    isBlank,
     libraryMangaSchema,
     envelopeStructureSchema,
     importChapterSchema,
     historyEventSchema,
-    pageBookmarkSchema
+    pageBookmarkSchema,
+    readRecord
 } from "../validate"
 import { FIELD_GROUPS, RESET_STAMPS, isAsImported, markImported, touchedMark } from "./title-fields"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
-import { mergeTitleRows } from "./titles"
+import { isOnAnotherSite, mergeTitleRows } from "./titles"
+import { CHAPTER_STORES, CHAPTER_TABLES, foldRowsOnto, replaceList, rowsOfTitle, ownSeriesId } from "./chapters"
+import { matchReadings } from "./history"
 import { incomingArchProfileRow } from "./sources"
+import { restoreSourceLink } from "./shadows"
+import { impliedSourceLink, isLaterMove, linkToKeep, onSourceOf, settledCopy } from "./title-site"
 import { sanitizeVersion } from "./versions"
 
 const CLAMPED_MANGA_TIMESTAMPS = [
@@ -278,59 +285,17 @@ function classifyIssue(issue: { code?: string; message: string } | undefined): I
 
 type ParsedRecord<T> = { index: number; value: T }
 
-// Optional (or defaulted) manga fields that can be dropped to rescue a row. Required identity
-// fields are absent on purpose: a row without a valid id/title/sourceId is genuinely unusable.
-const STRIPPABLE_MANGA_FIELDS = new Set([
-    "coverUrl",
-    "description",
-    "rating",
-    "authors",
-    "status",
-    "sourceMangaId",
-    "mangaUrl",
-    "latestChapterId",
-    "lastReadChapterId",
-    "latestChapterNumber",
-    "lastReadChapterNumber",
-    "latestChapterAt",
-    "lastReadAt",
-    "manualTracking",
-    "categories",
-    "nsfw",
-    "notes",
-    "genres",
-    "anilistId",
-    "metadataUpdatedAt",
-    "noGapContinuous",
-    "onHold",
-    "readingStatus",
-    "readingStatusUpdatedAt",
-    "readingDirection",
-    "pageFit",
-    "chapterNumberingUnreliable",
-    "listBaselinePending",
-    "sourceRestoredAt",
-    "autoAddedAt",
-    "placedAt",
-    "restoredAt",
-    "pageName",
-    "latestWas"
-])
+// A value and the time that says when it was set or taken back. The time alone would say it was cleared then.
+const TIME_OF_VALUE = [
+    ["readingStatus", "readingStatusUpdatedAt"],
+    ["lastReadChapterNumber", "progressResetAt"],
+    ["latestChapterNumber", "latestResetAt"]
+] as const
 
 // sourceUrl is opened and fetched, so anything other than a web URL or the app's own amr:
 // placeholder (tracking-only rows) is replaced rather than kept as a clickable script/data URL.
 function isSafeSourceUrl(value: string): boolean {
     return value === "" || isHttpUrl(value) || value.startsWith("amr:")
-}
-
-function cleanStringList(row: Record<string, unknown>, key: string, keepEmpty: boolean): void {
-    const value = row[key]
-    if (value === undefined) return
-    const kept = Array.isArray(value)
-        ? value.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-        : []
-    if (kept.length > 0 || keepEmpty) row[key] = kept
-    else delete row[key]
 }
 
 // A cover a row may keep: a public https address, an inlined image, or a file bundled with the extension.
@@ -339,26 +304,27 @@ function isKeptCover(url: string): boolean {
     return isPublicCoverUrl(url)
 }
 
-// Rows written by another app's importer, an older build, or a hand-edited file can carry one
-// optional field the schema rejects (a file:// cover, a blank category, a fractional AniList id).
-// Rejecting the whole row would lose the title and cascade-drop its progress, so the bad field
-// is dropped instead and the row kept.
-export function sanitizeMangaRow(raw: unknown): unknown {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw
+// Rows written by another app's importer, an older build, or a hand-edited file can carry an optional value that
+// cannot be read or must not be kept (a file:// cover, a blank category, a fractional AniList id). That value is
+// left out and the title kept: refusing the title would also drop its progress and history.
+function readMangaRow(raw: unknown): ReadRecord<z.infer<typeof libraryMangaSchema>> {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return readRecord(libraryMangaSchema, raw)
     const row: Record<string, unknown> = { ...(raw as Record<string, unknown>) }
-    cleanStringList(row, "categories", false)
-    cleanStringList(row, "genres", false)
-    cleanStringList(row, "authors", true)
     const now = Date.now()
     for (const key of CLAMPED_MANGA_TIMESTAMPS) {
         const value = row[key]
         if (typeof value === "number" && value > now + CLOCK_SKEW_MS) row[key] = now
     }
-    if (row["mangaUrl"] !== undefined && !(typeof row["mangaUrl"] === "string" && isHttpUrl(row["mangaUrl"]))) {
+    let refused = 0
+    if (!(typeof row["mangaUrl"] === "string" && isHttpUrl(row["mangaUrl"]))) {
+        if (!isBlank(row["mangaUrl"])) refused += 1
         delete row["mangaUrl"]
     }
     // <img> loads a cover on every view, so a backup must not point one at the user's own network.
-    if (typeof row["coverUrl"] === "string" && !isKeptCover(row["coverUrl"])) delete row["coverUrl"]
+    if (typeof row["coverUrl"] === "string" && !isKeptCover(row["coverUrl"])) {
+        if (!isBlank(row["coverUrl"])) refused += 1
+        delete row["coverUrl"]
+    }
     if (typeof row["sourceUrl"] === "string" && !isSafeSourceUrl(row["sourceUrl"])) {
         const normalized =
             typeof row["normalizedTitle"] === "string" && row["normalizedTitle"].trim()
@@ -367,17 +333,28 @@ export function sanitizeMangaRow(raw: unknown): unknown {
                   ? normalizeTitle(row["title"])
                   : ""
         row["sourceUrl"] = `amr:import:${encodeURIComponent(normalized)}`
+        refused += 1
     }
-    for (let attempt = 0; attempt < STRIPPABLE_MANGA_FIELDS.size; attempt++) {
-        const result = libraryMangaSchema.safeParse(row)
-        if (result.success) break
-        const bad = result.error.issues
-            .map(issue => issue.path[0])
-            .filter((key): key is string => typeof key === "string" && STRIPPABLE_MANGA_FIELDS.has(key) && key in row)
-        if (bad.length === 0) break
-        for (const key of bad) delete row[key]
-    }
-    return row
+    const read = readRecord(libraryMangaSchema, row)
+    const leftOut = read.leftOut + refused
+    const kept = read.row as Record<string, unknown>
+    const lost = TIME_OF_VALUE.filter(([value]) => !isBlank(row[value]) && kept[value] === undefined)
+    if (lost.length === 0) return { ...read, leftOut }
+    for (const [, time] of lost) delete row[time]
+    return { ...readRecord(libraryMangaSchema, row), leftOut }
+}
+
+export const sanitizeMangaRow = (raw: unknown): unknown => readMangaRow(raw).row
+
+// What was lost while reading a file: whole records, and how many single values were left out of each one it kept.
+type Losses = { skipped: ImportSkip[]; leftOut: Map<object, number> }
+
+const itemsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+
+function splitBy<T>(items: readonly T[], isFirst: (item: T) => boolean): [T[], T[]] {
+    const [first, second]: [T[], T[]] = [[], []]
+    for (const item of items) (isFirst(item) ? first : second).push(item)
+    return [first, second]
 }
 
 // Parses one table's array record-by-record instead of through a single z.array(...)
@@ -390,20 +367,20 @@ export function sanitizeMangaRow(raw: unknown): unknown {
 function parseTable<T>(
     table: ImportTable,
     items: unknown,
-    recordSchema: z.ZodType<T>,
+    read: (raw: unknown) => ReadRecord<T>,
     idKeys: string[],
-    skipped: ImportSkip[]
+    losses: Losses
 ): ParsedRecord<T>[] {
-    if (!Array.isArray(items)) return []
     const out: ParsedRecord<T>[] = []
-    items.forEach((raw, index) => {
-        const result = recordSchema.safeParse(raw)
+    itemsOf(items).forEach((raw, index) => {
+        const { result, leftOut } = read(raw)
         if (result.success) {
+            if (leftOut > 0) losses.leftOut.set(result.data as object, leftOut)
             out.push({ index, value: result.data })
         } else {
             const issue = result.error.issues[0]
             const id = extractId(raw, ...idKeys)
-            skipped.push({
+            losses.skipped.push({
                 table,
                 index,
                 ...(id ? { id } : {}),
@@ -417,6 +394,7 @@ function parseTable<T>(
 
 function parseImportData(value: unknown): {
     exportedAt: number | undefined
+    leftOutOfFile: number
     manga: LibraryManga[]
     sourceLinks: SourceLinkRecord[]
     chapters: ChapterRecord[]
@@ -427,42 +405,35 @@ function parseImportData(value: unknown): {
     versions: VersionRecord[]
     workOverrides: WorkOverride[]
     sourcePrefs: SourcePref[]
-    skipped: ImportSkip[]
-} {
+} & Losses {
     // Structure-only check: right format marker, right version, `data` is an object.
     // This is the only thing allowed to hard-fail the whole import - genuinely wrong
     // files (some other tool's export, a future version this build doesn't know about)
     // should still be rejected outright.
-    const structure = envelopeStructureSchema.safeParse(value)
+    const { result: structure, leftOut: leftOutOfFile } = readRecord(envelopeStructureSchema, value)
     if (!structure.success) {
         const issue = structure.error.issues[0]
         const where = issue && issue.path.length > 0 ? ` at ${issue.path.join(".")}` : ""
         throw new Error(`Import file is invalid${where}: ${issue?.message ?? "unrecognized format"}`)
     }
     const data = structure.data.data as Record<string, unknown>
-    const skipped: ImportSkip[] = []
+    const losses: Losses = { skipped: [], leftOut: new Map() }
+    const { skipped } = losses
+    const table = <T>(name: ImportTable, schema: RecordSchema<T>, ...idKeys: string[]) =>
+        parseTable(name, data[name], raw => readRecord(schema, raw), idKeys, losses)
 
-    const rawManga = Array.isArray(data["manga"])
-        ? (data["manga"] as unknown[]).map(row => sanitizeMangaRow(withoutLocalOnlyFields(row)))
-        : data["manga"]
-    const mangaParsed = parseTable("manga", rawManga, libraryMangaSchema, ["id"], skipped)
-    const sourceLinksParsed = parseTable(
-        "sourceLinks",
-        data["sourceLinks"],
-        sourceLinkRecordSchema,
-        ["mangaId"],
-        skipped
+    const mangaParsed = parseTable(
+        "manga",
+        data["manga"],
+        raw => readMangaRow(withoutLocalOnlyFields(raw)),
+        ["id"],
+        losses
     )
-    const chaptersParsed = parseTable("chapters", data["chapters"], importChapterSchema, ["id"], skipped)
-    const progressParsed = parseTable("progress", data["progress"], readingProgressSchema, ["chapterId"], skipped)
-    const historyEventsParsed = parseTable(
-        "historyEvents",
-        data["historyEvents"],
-        historyEventSchema,
-        ["chapterId"],
-        skipped
-    )
-    const pageBookmarksParsed = parseTable("pageBookmarks", data["pageBookmarks"], pageBookmarkSchema, ["id"], skipped)
+    const sourceLinksParsed = table("sourceLinks", sourceLinkRecordSchema, "mangaId")
+    const chaptersParsed = table("chapters", importChapterSchema, "id")
+    const progressParsed = table("progress", readingProgressSchema, "chapterId")
+    const historyEventsParsed = table("historyEvents", historyEventSchema, "chapterId")
+    const pageBookmarksParsed = table("pageBookmarks", pageBookmarkSchema, "id")
 
     // Referential integrity: a manga record that failed validation can still have
     // dependent chapters/sourceLinks/progress/history/bookmarks elsewhere in the
@@ -498,8 +469,7 @@ function parseImportData(value: unknown): {
     // ARCH TRACK A (experimental): imported source profiles are opaque {id, profile, importedAt}
     // records with no manga foreign key, so they skip the orphan logic. Kept leniently; each is
     // re-validated against the engine schema when re-registered.
-    const archProfilesRaw = Array.isArray(data["archProfiles"]) ? (data["archProfiles"] as unknown[]) : []
-    const archProfilesParsed = archProfilesRaw
+    const archProfilesParsed = itemsOf(data["archProfiles"])
         .filter(
             (p): p is StoredArchProfile =>
                 !!p && typeof p === "object" && typeof (p as { id?: unknown }).id === "string"
@@ -514,38 +484,31 @@ function parseImportData(value: unknown): {
     // lastSeenAt (NaN sorts/merges), or a non-http url (the panel's "Open best" navigates to it, so
     // a javascript: url would execute on click). A hard count cap bounds a bloated file; invalid
     // rows are dropped (the pool is a rebuildable cache).
-    const MAX_VERSIONS = 50_000
-    const MAX_OVERRIDES = 50_000
-    const MAX_SOURCE_PREFS = 5_000
-    const versionsRaw = Array.isArray(data["versions"]) ? (data["versions"] as unknown[]).slice(0, MAX_VERSIONS) : []
-    const versionsParsed = versionsRaw
-        .map(v => versionRecordImportSchema.safeParse(v))
-        .filter((r): r is { success: true; data: VersionRecord } => r.success)
-        .map(r => r.data)
-    const overridesRaw = Array.isArray(data["workOverrides"])
-        ? (data["workOverrides"] as unknown[]).slice(0, MAX_OVERRIDES)
-        : []
-    const overridesParsed = overridesRaw
-        .map(o => workOverrideImportSchema.safeParse(o))
-        .filter((r): r is { success: true; data: WorkOverride } => r.success)
-        .map(r => r.data)
-
-    const sourcePrefsRaw = Array.isArray(data["sourcePrefs"])
-        ? (data["sourcePrefs"] as unknown[]).slice(0, MAX_SOURCE_PREFS)
-        : []
+    const capped = <T>(items: unknown, max: number, schema: RecordSchema<T>): T[] =>
+        itemsOf(items)
+            .slice(0, max)
+            .flatMap(raw => {
+                const { result, leftOut } = readRecord(schema, raw)
+                if (!result.success) return []
+                if (leftOut > 0) losses.leftOut.set(result.data as object, leftOut)
+                return [result.data]
+            })
+    const versionsParsed = capped(data["versions"], 50_000, versionRecordImportSchema) as VersionRecord[]
+    const overridesParsed = capped(data["workOverrides"], 50_000, workOverrideImportSchema) as WorkOverride[]
     const sourcePrefsById = new Map<string, SourcePref>()
-    for (const raw of sourcePrefsRaw) {
-        const parsed = sourcePrefImportSchema.safeParse(raw)
-        if (!parsed.success) continue
-        const { sourceId, position, ranked, updatedAt } = parsed.data
-        const name = sanitizeSourceName(parsed.data.name)
-        sourcePrefsById.set(sourceId, {
+    for (const pref of capped(data["sourcePrefs"], 5_000, sourcePrefImportSchema)) {
+        const { sourceId, position, ranked, updatedAt } = pref
+        const name = sanitizeSourceName(pref.name)
+        const row = {
             sourceId,
             position,
             updatedAt,
             ...(name !== undefined ? { name } : {}),
             ...(ranked === true ? { ranked } : {})
-        })
+        }
+        const leftOut = losses.leftOut.get(pref)
+        if (leftOut) losses.leftOut.set(row, leftOut)
+        sourcePrefsById.set(sourceId, row)
     }
 
     // A repeated id writes one row (bulkPut, last wins), so collapse it here to keep the
@@ -555,6 +518,7 @@ function parseImportData(value: unknown): {
 
     return {
         exportedAt: structure.data.exportedAt,
+        leftOutOfFile,
         manga: [...mangaById.values()],
         sourceLinks: dropOrphans("sourceLinks", sourceLinksParsed) as SourceLinkRecord[],
         chapters: dropOrphans("chapters", chaptersParsed) as ChapterRecord[],
@@ -565,7 +529,7 @@ function parseImportData(value: unknown): {
         versions: versionsParsed,
         workOverrides: overridesParsed,
         sourcePrefs: [...sourcePrefsById.values()],
-        skipped
+        ...losses
     }
 }
 
@@ -575,16 +539,60 @@ function parseImportData(value: unknown): {
 // further chapter position wins whole (a file from before a source change keeps the live position), the later
 // reset stamps and read/latest times are kept, the status comes with its stamp. Notes are joined, without
 // repeating a note one side already holds, so a note written elsewhere is never dropped.
-function mergeManga(existing: LibraryManga, imported: LibraryManga): LibraryManga {
+// When the two are not on the same site and series page, everything that belongs to the site comes from the one that is
+// kept (`site`, with its chapter list).
+function mergeManga(
+    existing: LibraryManga,
+    imported: LibraryManga,
+    site?: { of: LibraryManga; list: readonly ChapterRecord[] }
+): LibraryManga {
+    const sameSource = existing.sourceId === imported.sourceId || site?.of === imported
     const filled: Record<string, unknown> = { ...imported, ...existing }
     for (const group of FIELD_GROUPS) for (const field of group.fields) delete filled[field]
     for (const field of [...RESET_STAMPS, "latestWas", "manualTracking"]) delete filled[field]
-    return {
+    const merged = {
         ...(filled as LibraryManga),
-        ...mergeTitleRows(existing, imported, { sameSource: existing.sourceId === imported.sourceId }),
+        ...mergeTitleRows(existing, imported, { sameSource }),
         updatedAt: Math.max(existing.updatedAt, imported.updatedAt)
     }
+    return site ? onSourceOf(site.of, merged, site.list) : merged
 }
+
+const byId = <T extends { id: string }>(rows: readonly (T | undefined)[]): Map<string, T> =>
+    new Map(rows.flatMap(row => (row ? [[row.id, row]] : [])))
+
+// Progress isn't covered by mergeManga's position rules. Take the fresher record by updatedAt, but ratchet `completed`
+// one-way: a chapter marked completed locally must never regress to incomplete from an import (matching saveProgress's
+// own ratchet), even if the imported record is newer.
+function fresherProgress(held: ReadingProgress | undefined, p: ReadingProgress): ReadingProgress {
+    if (!held) return p
+    const base = p.updatedAt >= held.updatedAt ? p : held
+    const completed = held.completed || p.completed
+    return base === held && completed === held.completed ? held : { ...base, completed }
+}
+
+// The chapter list of each title in a file, and the chapters it read that are in no list of its own (`elsewhere`): two
+// titles can be on one series, and a title can have left one. Up to version 0.35.3 the chapters of some sources stayed
+// under the source's own id of the series, which need not be a title (see filedUnder). They go to the one that is there.
+async function chaptersByTitle({ manga, chapters, progress, historyEvents }: ReturnType<typeof parseImportData>) {
+    const titles = new Set([...manga.map(title => title.id), ...(await db.manga.toCollection().primaryKeys())])
+    const onSeries = new Map(manga.map(title => [ownSeriesId(title), title.id]))
+    for (const row of chapters) if (!titles.has(row.mangaId)) row.mangaId = onSeries.get(row.mangaId) ?? row.mangaId
+    const rows = byId(chapters)
+    const read = new Map<string, ChapterRecord>()
+    for (const { mangaId, chapterId } of [...progress, ...historyEvents]) {
+        const row = rows.get(chapterId)
+        if (row && row.mangaId !== mangaId) read.set(`${mangaId} ${chapterId}`, { ...row, mangaId })
+    }
+    const ofTitle = (row: ChapterRecord) => row.mangaId
+    return { rows, lists: Map.groupBy(chapters, ofTitle), elsewhere: Map.groupBy(read.values(), ofTitle) }
+}
+
+const isOnOtherPage = (a: LibraryManga, b: LibraryManga): boolean =>
+    a.sourceId !== b.sourceId || (!!a.sourceMangaId && !!b.sourceMangaId && a.sourceMangaId !== b.sourceMangaId)
+
+const findsItsSite = (existing: LibraryManga, imported: LibraryManga): boolean =>
+    hasNoSite(existing) && !hasNoSite(imported)
 
 export async function previewImport(value: unknown): Promise<ImportConflict[]> {
     const data = parseImportData(value)
@@ -612,6 +620,8 @@ type ImportResult = {
     manga: number
     chapters: number
     skipped: ImportSkip[]
+    // How many single values could not be read and were left out of records that were kept.
+    leftOut: number
     // Removals waiting to go to the account that this undid, so they must not be sent.
     undone: string[]
     // The titles put back here for good, which no longer count as moved to another id.
@@ -725,10 +735,19 @@ export async function importDatabase(
     { before, account = NO_ACCOUNT, point }: { before?: LibraryBefore; account?: AccountSide; point?: number } = {}
 ): Promise<ImportResult> {
     const data = parseImportData(value)
+    const { rows: rowsInFile, lists: listsInFile, elsewhere } = await chaptersByTitle(data)
     const placed: string[] = []
 
     const skippedIds = new Set<string>()
     const mangaToWrite: LibraryManga[] = []
+    // A title's row, source link and chapter list come from one side, or it would mix two sites. `linkedHere` keep
+    // the link they have, `listedHere` keep their chapter list too, and `movedByFile` leave theirs for the file's.
+    // `unlisted` are the file's rows that do not belong to the list that stays.
+    const linkedHere = new Set<string>()
+    const listedHere = new Set<string>()
+    const movedByFile = new Set<string>()
+    const unlisted = new Map<string, ChapterRecord[]>()
+    const linksInFile = new Map(data.sourceLinks.map(link => [link.mangaId, link]))
 
     const ids = data.manga.map(m => m.id)
     const inFile = new Set(ids)
@@ -738,7 +757,12 @@ export async function importDatabase(
     const undone = undoneRemovals(account, held, after, written, before?.since, before?.since ?? data.exportedAt)
 
     if (data.manga.length > 0) {
+        for (const link of await db.sourceLinks.bulkGet(ids)) {
+            if (!link || resolutions[link.mangaId] === "skip") continue
+            if (held.get(link.mangaId)?.sourceId !== link.sourceId) await restoreSourceLink(link.mangaId)
+        }
         const existing = await db.manga.bulkGet(ids)
+        const links = await db.sourceLinks.bulkGet(ids)
         const isFollowedElsewhere = await followedElsewhere(account, held, inFile, undone)
         const now = Date.now()
         const changed =
@@ -764,16 +788,45 @@ export async function importDatabase(
             const ex = existing[i]
             // Default to merge (not overwrite) so read progress is never silently lost
             // when no explicit resolution is chosen. Within one source mergeManga keeps the
-            // further chapter position of the two; when the live title moved to another source
-            // since the file (Change source keeps the id), the numbers do not compare and the
-            // live source's position stays. The progress table below is merged separately by
-            // updatedAt recency, since it isn't covered by mergeManga.
+            // further chapter position of the two. When the two are on different sites (Change
+            // source keeps the id) the later move wins: from the file it brings its position
+            // along, and against an older file the live source's position stays. The progress
+            // table below is merged separately by updatedAt recency, since it isn't covered by
+            // mergeManga.
             const resolution = ex ? (resolutions[im.id] ?? "merge") : "overwrite"
+            const read = elsewhere.get(im.id) ?? []
             if (resolution === "skip") {
                 skippedIds.add(im.id)
             } else if (resolution === "merge" && ex) {
-                mangaToWrite.push(againImported(keepPlacement(mergeManga(ex, im), ex)))
+                const rows = listsInFile.get(im.id) ?? []
+                const settled = settledCopy(im, linksInFile.get(im.id), rows)
+                const copy = settled?.title ?? im
+                const link = settled?.link ?? linksInFile.get(im.id) ?? impliedSourceLink(copy)
+                if (link) linksInFile.set(im.id, link)
+                const [listed, others] = splitBy(rows, row => !settled || !isOnAnotherSite(copy, row))
+                others.push(...read.filter(row => isOnAnotherSite(copy, row)))
+                let site: Parameters<typeof mergeManga>[2]
+                if (!isOnOtherPage(ex, copy)) {
+                    if (links[i]?.sourceId === ex.sourceId || (link && isOnAnotherSite(copy, link))) {
+                        linkedHere.add(im.id)
+                    }
+                    unlisted.set(im.id, others)
+                } else if (findsItsSite(ex, copy) || isLaterMove(ex, links[i], copy, link)) {
+                    movedByFile.add(im.id)
+                    unlisted.set(im.id, others)
+                    site = { of: copy, list: listed }
+                } else {
+                    listedHere.add(im.id)
+                    unlisted.set(im.id, [...rows, ...read])
+                    site = { of: ex, list: await rowsOfTitle(ex) }
+                }
+                mangaToWrite.push(againImported(keepPlacement(mergeManga(ex, copy, site), ex)))
             } else {
+                if (ex && isOnOtherPage(ex, im)) movedByFile.add(im.id)
+                unlisted.set(
+                    im.id,
+                    read.filter(row => isOnAnotherSite(im, row))
+                )
                 const was = held.get(im.id)
                 const mark = before?.imported?.[im.id]
                 if (mark) im.imported = mark
@@ -806,8 +859,11 @@ export async function importDatabase(
     for (const m of mangaToWrite) validMangaIds.add(m.id)
     const isValidParent = (mangaId: string): boolean => !skippedIds.has(mangaId) && validMangaIds.has(mangaId)
 
-    const sourceLinksToWrite = data.sourceLinks.filter(sl => isValidParent(sl.mangaId))
-    const chaptersToWrite = data.chapters.filter(ch => isValidParent(ch.mangaId))
+    const sourceLinksToWrite = [...linksInFile.values()]
+        .filter(({ mangaId }) => isValidParent(mangaId) && !linkedHere.has(mangaId) && !listedHere.has(mangaId))
+        .map(link => linkToKeep(link))
+    const notListed = new Set([...unlisted.values()].flat())
+    const chaptersToWrite = data.chapters.filter(row => isValidParent(row.mangaId) && !notListed.has(row))
     const candidateProgress = data.progress.filter(p => isValidParent(p.mangaId))
     // Drop the auto-increment id from imported history events - a backup from a
     // different profile has its own id sequence starting at 1, so bulkPut-ing those
@@ -820,12 +876,22 @@ export async function importDatabase(
     // historyEvents' arbitrary auto-increment id, the same key really does mean "the
     // same bookmark", so bulkPut-ing it raw (last-write-wins) is correct here.
     const bookmarksToWrite = data.pageBookmarks.filter(b => isValidParent(b.mangaId))
+    const isDamaged = (record: object): boolean => data.leftOut.has(record)
+    const leftOut = [
+        ...data.manga.filter(m => !skippedIds.has(m.id)),
+        ...[data.sourceLinks, data.chapters, data.progress, data.historyEvents, data.pageBookmarks].flatMap(rows =>
+            (rows as { mangaId: string }[]).filter(row => isValidParent(row.mangaId))
+        ),
+        ...data.versions,
+        ...data.workOverrides,
+        ...data.sourcePrefs
+    ].reduce((sum, record) => sum + (data.leftOut.get(record) ?? 0), data.leftOutOfFile)
 
     await trackStores(
         storesWithRows([
-            ["sourceLinks", sourceLinksToWrite],
-            ["chapters", chaptersToWrite],
-            ["progress", candidateProgress],
+            ["sourceLinks", [...sourceLinksToWrite, ...movedByFile]],
+            ["chapters", [...chaptersToWrite, ...movedByFile, ...notListed]],
+            ["progress", [...candidateProgress, ...historyToWrite]],
             ["historyEvents", historyToWrite],
             ["pageBookmarks", bookmarksToWrite],
             ["workOverrides", data.workOverrides],
@@ -836,18 +902,7 @@ export async function importDatabase(
         () =>
             db.transaction(
                 "rw",
-                [
-                    db.manga,
-                    db.sourceLinks,
-                    db.chapters,
-                    db.progress,
-                    db.historyEvents,
-                    db.pageBookmarks,
-                    db.archProfiles,
-                    db.versions,
-                    db.workOverrides,
-                    db.sourcePrefs
-                ],
+                [...CHAPTER_TABLES, db.sourceLinks, db.archProfiles, db.versions, db.workOverrides, db.sourcePrefs],
                 async () => {
                     if (mangaToWrite.length > 0) {
                         await trackTitles(
@@ -855,61 +910,61 @@ export async function importDatabase(
                             () => db.manga.bulkPut(mangaToWrite)
                         )
                     }
-                    if (sourceLinksToWrite.length > 0) await db.sourceLinks.bulkPut(sourceLinksToWrite)
-                    // Read before the file's rows take the place of the library's.
+                    // Told apart before the file's rows take the place of the library's.
                     const stored = historyToWrite.length > 0 ? await db.historyEvents.toArray() : []
-                    const heldRows = await db.chapters.bulkGet(stored.map(h => h.chapterId))
-                    if (chaptersToWrite.length > 0) await db.chapters.bulkPut(chaptersToWrite)
-                    if (candidateProgress.length > 0) {
-                        // Progress isn't covered by mergeManga's position rules. Take the fresher
-                        // record by updatedAt, but ratchet `completed` one-way: a chapter marked
-                        // completed locally must never regress to incomplete from an import (matching
-                        // saveProgress's own ratchet), even if the imported record is newer.
-                        const existingProgress = await db.progress.bulkGet(candidateProgress.map(p => p.chapterId))
-                        const progressToWrite: ReadingProgress[] = []
-                        candidateProgress.forEach((p, i) => {
-                            const existing = existingProgress[i]
-                            if (!existing) {
-                                progressToWrite.push(p)
-                                return
-                            }
-                            const base = p.updatedAt >= existing.updatedAt ? p : existing
-                            const completed = existing.completed || p.completed
-                            if (base === existing && completed === existing.completed) return // no change
-                            progressToWrite.push({ ...base, completed })
-                        })
-                        if (progressToWrite.length > 0) await db.progress.bulkPut(progressToWrite)
+                    const readIds = new Set([...stored, ...historyToWrite].map(reading => reading.chapterId))
+                    const rowsHere = byId(await db.chapters.bulkGet([...readIds]))
+                    const { added, gone, sameAs } = matchReadings(
+                        historyToWrite,
+                        stored,
+                        id => rowsInFile.get(id),
+                        id => rowsHere.get(id)
+                    )
+                    if (movedByFile.size > 0) await db.sourceLinks.bulkDelete([...movedByFile])
+                    if (sourceLinksToWrite.length > 0) await db.sourceLinks.bulkPut(sourceLinksToWrite)
+                    // A record that lost a value never takes the place of a whole one.
+                    const damaged = chaptersToWrite.filter(isDamaged).map(row => row.id)
+                    const storedIds = new Set(await db.chapters.where("id").anyOf(damaged).primaryKeys())
+                    const wholeChapters = chaptersToWrite.filter(row => !isDamaged(row) || !storedIds.has(row.id))
+                    if (wholeChapters.length > 0) await db.chapters.bulkPut(wholeChapters)
+                    if (candidateProgress.length > 0 || sameAs.size > 0) {
+                        const ids = [...candidateProgress.map(p => p.chapterId), ...sameAs.keys(), ...sameAs.values()]
+                        const held = (await db.progress.bulkGet([...new Set(ids)])).flatMap(p => p ?? [])
+                        const heldIds = new Map(held.map(p => [p.chapterId, p]))
+                        const merged = new Map<string, ReadingProgress>()
+                        // What another title of the library read of a chapter stays: see foldRowsOnto.
+                        const isTaken = (id: string, p: ReadingProgress) => {
+                            const owner = heldIds.get(id)?.mangaId ?? p.mangaId
+                            return owner !== p.mangaId && validMangaIds.has(owner)
+                        }
+                        for (const p of [...held, ...candidateProgress]) {
+                            const same = sameAs.get(p.chapterId) ?? p.chapterId
+                            const id = isTaken(same, p) ? p.chapterId : same
+                            if (!isTaken(id, p)) merged.set(id, fresherProgress(merged.get(id), p))
+                        }
+                        await db.progress.bulkDelete([...sameAs.keys()].filter(id => !merged.has(id)))
+                        await db.progress.bulkPut(
+                            [...merged].flatMap(([chapterId, p]) =>
+                                p === heldIds.get(chapterId) ? [] : { ...p, chapterId }
+                            )
+                        )
                     }
-                    if (historyToWrite.length > 0) {
-                        // History carries no stable natural key, so re-importing the same backup or a
-                        // routine sync:pull (both merge without clearing) would multiply events and
-                        // inflate stats. An event of the file is a stored one of the same title, type and moment
-                        // when it names the same chapter: by its id, or by its page or number, as the library can
-                        // hold that chapter under another id by now. Without a chapter row only the id can tell.
-                        // Two events of the file are the same by id only, so a stored event stands for one of
-                        // them, and for the one with its own id when the file has that.
-                        const namesOf = (h: Omit<HistoryEvent, "id">, row?: ChapterRecord) =>
-                            [h.chapterId]
-                                .concat((row && chapterPage(row.url)) ?? [])
-                                .concat(isNumberedChapter(row?.sortKey) ? String(row!.sortKey) : [])
-                                .map(name => `${h.mangaId}|${h.type}|${h.occurredAt}|${name}`)
-                        const inFile = new Set(historyToWrite.flatMap(h => namesOf(h)))
-                        const known = new Map<string, string[]>()
-                        stored.forEach((h, at) => {
-                            const names = namesOf(h, inFile.has(namesOf(h)[0]!) ? undefined : heldRows[at])
-                            for (const name of names) known.set(name, names)
-                        })
-                        const fileRows = new Map(data.chapters.map(row => [row.id, row]))
-                        const historyDeduped = historyToWrite.filter(h => {
-                            const names = namesOf(h, fileRows.get(h.chapterId))
-                            if (!inFile.delete(names[0]!)) return false
-                            const same = names.map(name => known.get(name)).find(Boolean)
-                            for (const name of same ?? []) known.delete(name)
-                            return !same
-                        })
-                        if (historyDeduped.length > 0) await db.historyEvents.bulkAdd(historyDeduped)
-                    }
+                    if (gone.length > 0) await db.historyEvents.bulkDelete(gone.map(reading => reading.id!))
+                    if (added.length > 0) await db.historyEvents.bulkAdd(added)
                     if (bookmarksToWrite.length > 0) await db.pageBookmarks.bulkPut(bookmarksToWrite)
+                    // The rows of the site a title is not on, now that everything read of them is in.
+                    const fromFile = new Set(chaptersToWrite.map(row => row.id))
+                    for (const title of mangaToWrite) {
+                        const others = unlisted.get(title.id) ?? []
+                        const isMoved = movedByFile.has(title.id)
+                        if (others.length === 0 && !isMoved) continue
+                        const rows = await rowsOfTitle(held.get(title.id) ?? title)
+                        const known = new Set(rows.map(row => row.id))
+                        const [listed, left] = splitBy(rows, row => !isMoved || fromFile.has(row.id))
+                        const old = [...left, ...others.filter(row => !known.has(row.id))]
+                        const isLastRead = (row: ChapterRecord) => row.id === title.lastReadChapterId
+                        await db.chapters.bulkPut(await foldRowsOnto(title, old, listed, isLastRead))
+                    }
                     // ARCH TRACK A (experimental): imported source profiles round-trip through backup.
                     // last-write-wins on id (a profile id is stable), same as bookmarks.
                     if (data.archProfiles.length > 0) {
@@ -926,7 +981,7 @@ export async function importDatabase(
                         const existing = await db.versions.bulkGet(data.versions.map(v => v.id))
                         const toWrite = data.versions.filter((v, i) => {
                             const ex = existing[i]
-                            return !ex || v.lastSeenAt >= ex.lastSeenAt
+                            return !ex || (!isDamaged(v) && v.lastSeenAt >= ex.lastSeenAt)
                         })
                         if (toWrite.length > 0) await db.versions.bulkPut(toWrite.map(sanitizeVersion))
                     }
@@ -934,7 +989,7 @@ export async function importDatabase(
                         const existing = await db.workOverrides.bulkGet(data.workOverrides.map(o => o.id))
                         const toWrite = data.workOverrides.filter((o, i) => {
                             const ex = existing[i]
-                            return !ex || o.updatedAt >= ex.updatedAt
+                            return !ex || (!isDamaged(o) && o.updatedAt >= ex.updatedAt)
                         })
                         if (toWrite.length > 0) await db.workOverrides.bulkPut(toWrite)
                     }
@@ -942,7 +997,7 @@ export async function importDatabase(
                         const existing = await db.sourcePrefs.bulkGet(data.sourcePrefs.map(p => p.sourceId))
                         const toWrite = data.sourcePrefs.filter((p, i) => {
                             const ex = existing[i]
-                            return !ex || p.updatedAt >= ex.updatedAt
+                            return !ex || (!isDamaged(p) && p.updatedAt >= ex.updatedAt)
                         })
                         if (toWrite.length > 0) await db.sourcePrefs.bulkPut(toWrite)
                     }
@@ -953,6 +1008,7 @@ export async function importDatabase(
         manga: mangaToWrite.length,
         chapters: chaptersToWrite.length,
         skipped: data.skipped,
+        leftOut,
         undone: [...undone],
         placed
     }
@@ -985,12 +1041,13 @@ export async function createBackup(reason: LibraryBackup["reason"], marksAdded =
     return id!
 }
 
-// Each envelope is a whole library, so retention reads only index keys and never loads one. One
-// transaction, so a backup added between the two reads cannot be counted in the wrong pool.
+// Each envelope is a whole library, so retention reads only keys and never loads one. The id always counts up while
+// the clock can be set back, so the id says which are newest and the one just made is always kept. One transaction,
+// so a backup added between the two reads cannot be counted in the wrong pool.
 async function pruneBackups(): Promise<void> {
     await db.transaction("rw", db.backups, async () => {
         const autoIds = new Set(await db.backups.where("reason").equals("auto").primaryKeys())
-        const newestFirst = await db.backups.orderBy("createdAt").reverse().primaryKeys()
+        const newestFirst = await db.backups.reverse().primaryKeys()
         const autos = newestFirst.filter(id => autoIds.has(id))
         const safety = newestFirst.filter(id => !autoIds.has(id))
         const stale = [...autos.slice(AUTO_MAX), ...safety.slice(SAFETY_MAX)]
@@ -1031,7 +1088,7 @@ export async function libraryChangeSignature(): Promise<string> {
     return `${all.length}:${maxUpdatedAt}:${maxMetadataUpdatedAt}:${hash >>> 0}`
 }
 
-// Built from the two index cursors alone, so listing never loads an envelope.
+// Newest first by id, as in pruneBackups. Built from the two index cursors alone, so listing never loads an envelope.
 export async function listBackups(): Promise<BackupSummary[]> {
     return db.transaction("r", db.backups, async () => {
         const reasons = new Map<number, LibraryBackup["reason"]>()
@@ -1039,14 +1096,11 @@ export async function listBackups(): Promise<BackupSummary[]> {
             reasons.set(cursor.primaryKey as number, reason as LibraryBackup["reason"])
         })
         const summaries: BackupSummary[] = []
-        await db.backups
-            .orderBy("createdAt")
-            .reverse()
-            .eachKey((createdAt, cursor) => {
-                const id = cursor.primaryKey as number
-                summaries.push({ id, createdAt: createdAt as number, reason: reasons.get(id)! })
-            })
-        return summaries
+        await db.backups.orderBy("createdAt").eachKey((createdAt, cursor) => {
+            const id = cursor.primaryKey as number
+            summaries.push({ id, createdAt: createdAt as number, reason: reasons.get(id)! })
+        })
+        return summaries.sort((a, b) => b.id - a.id)
     })
 }
 
@@ -1087,29 +1141,56 @@ async function clearImportableTables(): Promise<void> {
     )
 }
 
-// The fields a source change writes (library:switch). Undoing one puts back only these.
-const SOURCE_FIELDS = [
-    "sourceId",
-    "sourceUrl",
-    "sourceMangaId",
-    "mangaUrl",
-    "latestChapterId",
-    "latestChapterNumber",
-    "latestChapterAt",
-    "latestWas",
-    "manualTracking",
-    "chapterNumberingUnreliable"
-] as const satisfies ReadonlyArray<keyof LibraryManga>
+// What was read goes along to another site and back by the number of the chapter. Where the list that is back has a
+// number more than once (uploads, languages, seasons), the restore point (`before`) tells which chapter of it was read.
+// What was read since goes to the one read last before, so a chapter still counts once.
+async function returnToReadChapters(
+    listed: readonly ChapterRecord[],
+    before: { progress: readonly ReadingProgress[]; historyEvents: readonly HistoryEvent[] }
+): Promise<void> {
+    const byNumber = Map.groupBy(
+        listed.filter(row => isNumberedChapter(row.sortKey)),
+        row => row.sortKey
+    )
+    const shared = [...byNumber.values()].filter(rows => rows.length > 1).flat()
+    if (shared.length === 0) return
+    const numberOf = new Map(shared.map(row => [row.id, row.sortKey]))
+    const ids = [...numberOf.keys()]
 
-// The read chapter's id belongs to the source it was read on. After the old chapter list is back, it
-// points at that list's chapter of the same number, or is dropped and the number alone carries progress.
-function restoredReadChapterId(current: LibraryManga, chapters: readonly ChapterRecord[]): string | undefined {
-    if (current.lastReadChapterId && chapters.some(c => c.id === current.lastReadChapterId)) {
-        return current.lastReadChapterId
+    const marks = new Map<string, ReadingProgress>()
+    const lastOf = new Map<number | undefined, ReadingProgress>()
+    for (const mark of before.progress) {
+        const number = numberOf.get(mark.chapterId)
+        if (number === undefined) continue
+        marks.set(mark.chapterId, mark)
+        lastOf.set(number, fresherProgress(lastOf.get(number), mark))
     }
-    const number = current.lastReadChapterNumber
-    if (number === undefined) return undefined
-    return chapters.find(c => c.sortKey === number)?.id
+    const chapterOf = (id: string) => lastOf.get(numberOf.get(id))?.chapterId ?? id
+    const here = (await db.progress.bulkGet(ids)).flatMap(mark => mark ?? [])
+    for (const mark of here) {
+        const last = lastOf.get(numberOf.get(mark.chapterId))
+        if (last && mark.updatedAt <= last.updatedAt && (last.completed || !mark.completed)) continue
+        const chapterId = chapterOf(mark.chapterId)
+        marks.set(chapterId, { ...fresherProgress(marks.get(chapterId), mark), chapterId })
+    }
+    // A number without a mark was cleared from the history since.
+    const kept = new Set(here.map(mark => numberOf.get(mark.chapterId)))
+    await db.progress.bulkDelete(here.map(mark => mark.chapterId))
+    await db.progress.bulkPut([...marks.values()].filter(mark => kept.has(numberOf.get(mark.chapterId))))
+
+    const momentOf = ({ chapterId, type, occurredAt }: HistoryEvent) =>
+        `${numberOf.get(chapterId)}|${type}|${occurredAt}`
+    const readAt = Map.groupBy(
+        before.historyEvents.filter(event => numberOf.has(event.chapterId)),
+        momentOf
+    )
+    const events = await db.historyEvents.where("chapterId").anyOf(ids).toArray()
+    await db.historyEvents.bulkPut(
+        events.map(event => {
+            const was = readAt.get(momentOf(event))?.pop()
+            return { ...event, chapterId: was?.chapterId ?? chapterOf(event.chapterId) }
+        })
+    )
 }
 
 // Puts one title's source back the way a backup had it: the source fields, source link and chapter list.
@@ -1123,11 +1204,11 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
     const manga = data.manga.find(m => m.id === mangaId)
     if (!manga) throw new Error("That title was not in the restore point")
     const link = data.sourceLinks.find(l => l.mangaId === mangaId)
-    const chapters = data.chapters.filter(c => c.mangaId === mangaId)
+    const chapters = (await chaptersByTitle(data)).lists.get(mangaId) ?? []
     await trackTitles(
         [mangaId],
         () =>
-            db.transaction("rw", [db.manga, db.sourceLinks, db.chapters, db.versions], async () => {
+            db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks, db.versions], async () => {
                 const now = Date.now()
                 const current = await db.manga.get(mangaId)
                 // The source being undone stays one of the title's other sources only if it already was one at the
@@ -1149,34 +1230,28 @@ export async function restoreTitleFromBackup(backupId: number, mangaId: string):
                         db.versions.put({ ...back, observedVia: "own-source" })
                     )
                 }
-                await db.chapters.where("mangaId").equals(mangaId).delete()
-                await db.chapters.bulkPut(chapters)
+                await replaceList(current ?? manga, await rowsOfTitle(current ?? manga), chapters)
+                await returnToReadChapters(chapters, data)
                 await db.sourceLinks.delete(mangaId)
                 if (link) await db.sourceLinks.put({ ...link, updatedAt: now })
                 if (!current) {
                     await db.manga.put({ ...manga, updatedAt: now })
                     return
                 }
-                const restored: Record<string, unknown> = { ...current, sourceRestoredAt: now }
-                if (current.imported) restored["imported"] = touchedMark(current.imported)
-                for (const field of SOURCE_FIELDS) {
-                    if (manga[field] === undefined) delete restored[field]
-                    else restored[field] = manga[field]
-                }
-                const readChapterId = restoredReadChapterId(current, chapters)
-                if (readChapterId) restored["lastReadChapterId"] = readChapterId
-                else delete restored["lastReadChapterId"]
+                const readBefore = chapters.filter(c => c.id === manga.lastReadChapterId)
+                const restored = { ...onSourceOf(manga, current, [...readBefore, ...chapters]), sourceRestoredAt: now }
+                if (current.imported) restored.imported = touchedMark(current.imported)
                 // The undone source counts its own chapters, so a lower latest is a deliberate reset that sync must carry.
-                const restoredLatest = restored["latestChapterNumber"]
+                const restoredLatest = restored.latestChapterNumber
                 if (
                     current.latestChapterNumber !== undefined &&
-                    (typeof restoredLatest !== "number" || restoredLatest < current.latestChapterNumber)
+                    (restoredLatest === undefined || restoredLatest < current.latestChapterNumber)
                 ) {
-                    restored["latestResetAt"] = now
+                    restored.latestResetAt = now
                 }
-                await db.manga.put(restored as LibraryManga)
+                await db.manga.put(restored)
             }),
-        ["sourceLinks", "chapters"]
+        [...CHAPTER_STORES, "sourceLinks"]
     )
 }
 
@@ -1206,6 +1281,12 @@ async function withOtherTitles(
     })
     const kept = new Set(manga.map(title => title.id))
     const stays = <T extends { mangaId: string }>(list: readonly T[]) => list.filter(row => kept.has(row.mangaId))
+    const progress = stays(uses.progress)
+    const historyEvents = stays(uses.historyEvents as readonly HistoryEvent[])
+    const pageBookmarks = stays(uses.pageBookmarks)
+    // Its chapters can also be rows of the series it is on, or of another title there (see chaptersByTitle).
+    const series = new Set([...kept, ...manga.map(ownSeriesId).filter(id => !inPoint.has(id))])
+    const used = new Set([...progress, ...historyEvents, ...pageBookmarks].map(row => row.chapterId))
     const works = new Set(manga.flatMap(title => [title.id, workKeyOf(title, title.id)]))
     const added = <T extends { id: string }>(inData: readonly T[] | undefined, list: readonly T[]): T[] => {
         const known = new Set(inData?.map(row => row.id))
@@ -1221,10 +1302,13 @@ async function withOtherTitles(
                 ...data,
                 manga: [...data.manga, ...manga],
                 sourceLinks: [...data.sourceLinks, ...stays(await db.sourceLinks.toArray())],
-                chapters: [...data.chapters, ...stays(await db.chapters.toArray())],
-                progress: [...data.progress, ...stays(uses.progress)],
-                historyEvents: [...data.historyEvents, ...stays(uses.historyEvents as readonly HistoryEvent[])],
-                pageBookmarks: [...data.pageBookmarks, ...stays(uses.pageBookmarks)],
+                chapters: [
+                    ...data.chapters,
+                    ...(await db.chapters.toArray()).filter(row => series.has(row.mangaId) || used.has(row.id))
+                ],
+                progress: [...data.progress, ...progress],
+                historyEvents: [...data.historyEvents, ...historyEvents],
+                pageBookmarks: [...data.pageBookmarks, ...pageBookmarks],
                 archProfiles: added(
                     data.archProfiles,
                     (await db.archProfiles.toArray()).filter(site => sites.has(site.id))

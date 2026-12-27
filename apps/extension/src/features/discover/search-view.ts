@@ -105,6 +105,18 @@ export function ownedEntry<T>(title: CatalogTitle, index: LibraryIndex<T>): T | 
     return undefined
 }
 
+type OnSeries = { sourceId: string; sourceMangaId?: string | undefined }
+
+// Whether the series of a site's search hit is in the library: under the id that site gives a title, or as a title
+// moved there, which keeps the id of the site it came from.
+export function isResultOwned(
+    { sourceId, sourceMangaId }: Required<OnSeries>,
+    library: readonly ({ id: string } & OnSeries)[]
+): boolean {
+    const id = `${sourceId}:manga:${sourceMangaId}`
+    return library.some(m => m.id === id || (m.sourceId === sourceId && m.sourceMangaId === sourceMangaId))
+}
+
 export function libraryEntryFor<T extends IndexedEntry>(title: CatalogTitle, library: readonly T[]): T | undefined {
     return ownedEntry(title, indexLibrary(library))
 }
