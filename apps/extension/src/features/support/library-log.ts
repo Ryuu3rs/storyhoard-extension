@@ -44,6 +44,7 @@ const ASKED_BY: Partial<Record<RuntimeRequest["type"], string>> = {
     "source:add-found": "added by the reader",
     "source:turn-on": "site turned on",
     "chapter:track": "visit",
+    "library:add-series": "pasted series page",
     "work:track-detected": "visit",
     "work:record-chapter-list": "visit",
     "page:capture": "visit",

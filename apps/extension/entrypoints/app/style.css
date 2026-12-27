@@ -2808,6 +2808,9 @@ button:disabled {
     cursor: pointer;
     text-decoration: underline;
 }
+.link-btn:hover:not(:disabled) {
+    background: none;
+}
 
 @media (max-width: 560px) {
     .podium {
