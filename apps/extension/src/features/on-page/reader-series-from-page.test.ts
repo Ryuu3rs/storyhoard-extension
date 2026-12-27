@@ -63,7 +63,8 @@ vi.stubGlobal("browser", {
 
 const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
-const { captureChapter } = await import("./capture")
+const { backgroundWorkSettled, captureChapter } = await import("./capture")
+const { resolveMangaMetadata } = await import("../sources/sources")
 vi.spyOn(await import("../updates/chapter-cache"), "scheduleChapterListRefresh").mockImplementation(() => {})
 
 const mangaId = `${SOURCE_ID}:manga:${SERIES_ID}`
@@ -130,6 +131,16 @@ describe("Mark read on a title the library does not keep, with auto-add off", ()
 
         expect(result).toMatchObject({ supported: true, tracked: true, created: true, mangaId })
         expect((await db.manga.get(mangaId))?.lastReadChapterNumber).toBe(42)
+    })
+
+    it("then gives it the name and the cover its series page has", async () => {
+        const popup = { sender: { url: "chrome-extension://ext/popup.html" } } as never
+        const coverUrl = "https://idonly.example/covers/42.jpg"
+        vi.mocked(resolveMangaMetadata).mockResolvedValueOnce({ title: "Demo Title", coverUrl })
+        await readerHandlers["chapter:track"]!({ type: "chapter:track", url: chapterUrl }, popup)
+        await backgroundWorkSettled()
+
+        expect(await db.manga.get(mangaId)).toMatchObject({ title: "Demo Title", coverUrl })
     })
 
     it("says the address named no series when the chapter page could not be read", async () => {

@@ -39,7 +39,14 @@ export {
     type SiteAdapter
 } from "./series-folders"
 export { withOwnVolumes } from "./own-volumes"
-export { hintedSeriesTitle, isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
+export {
+    hasTitlePadding,
+    hintedSeriesTitle,
+    isTitlePadding,
+    tidySeriesTitle,
+    titleForms,
+    type SeriesTitleHints
+} from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
 export {
     draftProfileFromSignals,

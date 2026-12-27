@@ -3,7 +3,7 @@ import Dexie from "dexie"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
-import type { LibraryManga } from "../db/database"
+import type { LibraryManga, VersionRecord, WorkOverride } from "../db/database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
@@ -15,6 +15,7 @@ const { saveResolvedChapter } = await import("./chapters")
 const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeRelinkedTitle, mergeTitleRows, recordRead } =
     await import("./titles")
 const { libraryMangaSchema } = await import("../validate")
+const { workKeyOf } = await import("../work-identity")
 const intents = await import("./titles")
 
 const HOST = "https://reader.example.invalid"
@@ -1137,5 +1138,110 @@ describe("what the metadata pass gives a title", () => {
         await db.manga.put(title("t"))
         await intents.recordMetadataLookup("t", {}, 4000)
         expect(await row()).toEqual(title("t", { metadataUpdatedAt: 4000 }))
+    })
+})
+
+describe("a title that gets its real name back (takeCleanName)", () => {
+    const SAVED = "[Manga]: Manga Night Walker Read"
+    const saved = (id = "demo:manga:a", more: Partial<LibraryManga> = {}) =>
+        title(id, { title: SAVED, normalizedTitle: SAVED.toLowerCase(), ...more })
+    const real = { title: "Night Walker", normalizedTitle: "night walker" }
+    const OLD = "title:manga manga night walker read"
+    const NEW = "title:night walker"
+    const site = (sourceId: string, workKey: string): VersionRecord => ({
+        id: `${sourceId}:x`,
+        workKey,
+        sourceId,
+        sourceMangaId: "x",
+        url: `https://${sourceId}.example.invalid/x`,
+        languages: ["en"],
+        health: "unknown",
+        numberingKind: "chapter",
+        lastSeenAt: 1,
+        observedVia: "mirror-check"
+    })
+    const pin = (workKey: string, preferredSourceId: string): WorkOverride => ({
+        id: `prefer:${workKey}`,
+        type: "merge",
+        members: [workKey],
+        preferredSourceId,
+        updatedAt: 5
+    })
+    const filed = async () => ({
+        sites: (await db.versions.toArray()).map(row => [row.sourceId, row.workKey]).sort(),
+        pins: await db.workOverrides.toArray()
+    })
+    const clean = (id = "demo:manga:a") => intents.takeCleanName(id, { title: SAVED }, real)
+
+    beforeEach(() => db.workOverrides.clear())
+
+    it("keeps its other sites and the one its reader prefers", async () => {
+        await db.manga.put(saved())
+        await db.versions.bulkPut([site("second", OLD), site("third", OLD), site("other", "title:tide singer")])
+        await db.workOverrides.bulkPut([pin(OLD, "second"), pin("title:tide singer", "other")])
+        expect(workKeyOf(saved())).toBe(OLD)
+        expect(await clean()).toBe(true)
+        expect(await filed()).toEqual({
+            sites: [
+                ["other", "title:tide singer"],
+                ["second", NEW],
+                ["third", NEW]
+            ],
+            pins: [pin(NEW, "second"), pin("title:tide singer", "other")]
+        })
+        expect(await db.manga.get("demo:manga:a")).toEqual({ ...saved(), ...real, pageName: "Night Walker" })
+    })
+
+    it("also what was filed under its name before its AniList number was known", async () => {
+        await db.manga.put(saved(undefined, { anilistId: 7 }))
+        await db.versions.bulkPut([site("second", OLD), site("third", "anilist:7")])
+        await db.workOverrides.put(pin(OLD, "second"))
+        await clean()
+        expect(await filed()).toEqual({
+            sites: [
+                ["second", NEW],
+                ["third", "anilist:7"]
+            ],
+            pins: [pin(NEW, "second")]
+        })
+    })
+
+    it("takes the place of the name the account made out of the old one, and leaves the account's cover", async () => {
+        const shown = { displayTitle: "[Manga] Night Walker" }
+        const cover = { displayCoverUrl: `${HOST}/fixed.jpg` }
+        await db.manga.put(saved(undefined, { ...shown, ...cover }))
+        expect(await intents.takeCleanName("demo:manga:a", { title: SAVED, ...shown }, real)).toBe(true)
+        const row = await db.manga.get("demo:manga:a")
+        expect(row).toEqual({ ...saved(), ...real, ...cover, pageName: "Night Walker" })
+    })
+
+    it("does not trade the site already preferred under the real name", async () => {
+        await db.manga.bulkPut([saved(), title("demo:manga:b")])
+        await db.versions.put(site("second", OLD))
+        await db.workOverrides.bulkPut([pin(OLD, "second"), pin(NEW, "third")])
+        await clean()
+        expect(await filed()).toEqual({ sites: [["second", NEW]], pins: [pin(OLD, "second"), pin(NEW, "third")] })
+    })
+
+    it("leaves them where they are until the last title under the old name has the new one", async () => {
+        await db.manga.bulkPut([saved(), saved("demo:manga:b")])
+        await db.versions.put(site("second", OLD))
+        await db.workOverrides.put(pin(OLD, "second"))
+        await clean()
+        expect(await filed()).toEqual({ sites: [["second", OLD]], pins: [pin(OLD, "second")] })
+        await clean("demo:manga:b")
+        expect(await filed()).toEqual({ sites: [["second", NEW]], pins: [pin(NEW, "second")] })
+    })
+
+    it.each([
+        ["the account has a name for by now", saved(undefined, { displayTitle: "My Walker" })],
+        ["that has another name by now", title("demo:manga:a", { title: "Walker of Nights" })],
+        ["that is gone", undefined]
+    ])("writes nothing for a title %s", async (_, row) => {
+        if (row) await db.manga.put(row)
+        await db.workOverrides.put(pin(OLD, "second"))
+        expect(await clean()).toBe(false)
+        expect(await db.manga.toArray()).toEqual(row ? [row] : [])
+        expect((await filed()).pins).toEqual([pin(OLD, "second")])
     })
 })

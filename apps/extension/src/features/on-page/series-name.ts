@@ -5,13 +5,18 @@
 // moment...") being taken for the series.
 
 import {
+    hasTitlePadding,
     hintedSeriesTitle,
     isTitlePadding,
+    seriesSlugKey,
     stripSlugHash,
     tidySeriesTitle,
+    titleForms,
     type SeriesTitleHints
 } from "@amr/source-engine"
+import type { LibraryManga } from "../../core/db/database"
 import { sanitizePageText } from "../../core/page-text"
+import { titleKey } from "../../core/work-identity"
 
 export type PageNameSignals = {
     ogTitle?: string | undefined
@@ -135,8 +140,9 @@ const READING_LEAD = /^read\s+(?!(?:or|and)\s)/i
 const READING_TAIL = /\s+(?:online(?:\s+free)?|for\s+free)$/i
 const hasReadingWords = (name: string): boolean => /^read\s/i.test(name) || READING_TAIL.test(name)
 const cutReadingWords = (name: string): string => name.replace(READING_LEAD, "").replace(READING_TAIL, "").trim()
-// A site's own page heading: "<name> Manga Online", "<name> Read Online".
-const SITE_ONLINE = /(?:^|\s)(?:manga|manhwa|manhua|webtoons?|comics?|novels?|read|free)\s+online$/i
+// A site's own page heading: "<name> Manga Online", "<name> Read Online for Free".
+const SITE_ONLINE =
+    /(?:^|\s)(?:manga|manhwa|manhua|webtoons?|comics?|novels?|read|free)\s+online(?:\s+(?:for\s+)?free)?$/i
 // The number some sites put in front of a slug ("4821-sword-world-online").
 const NUMBER_ID = /^\d+[-_](?=.*\p{L})/u
 
@@ -150,18 +156,26 @@ function withoutChapter(part: string, hints: SeriesTitleHints): string {
     return names.find(name => hintedSeriesTitle(name, hints) !== undefined) ?? names[0]!
 }
 
-// A heading that ends in "Online" shows the name as it is written, unless other wording of the site's is around it.
-// One that starts with "Read" shows nothing: sites head a series that way.
-const headingSpells = (name: string): boolean =>
-    /\sonline$/i.test(name) && !SITE_ONLINE.test(name) && !READING_LEAD.test(name)
+// A last "Online" or "For Free" can be the name's own, unless other wording of a site's is in front of it or around the
+// name.
+const OWN_TAIL =
+    /(?<!(?:^|\s)(?:manga|manhwa|manhua|webtoons?|comics?|novels?|read|free|online))\s(?:online|for\s+free)$/i
+const canEndIn = (name: string): boolean => OWN_TAIL.test(name) && !READING_LEAD.test(name)
+const TYPE_BEHIND = /[-_](?:manga|manhwa|manhua|webtoon|comic|novel)$/i
 
-// The address decides, and the page's heading only where the address is just a number.
+// The address decides, and the page's heading only where the address is just a number. What can be the name's own is
+// also looked for in an address with a number, a code or the type of work behind it: "<name> Online Novel" is in no
+// site's order.
 function withoutReadingWords(name: string, hints: SeriesTitleHints, isHeading: boolean): string {
-    const slug = hints.slug?.replace(NUMBER_ID, "")
-    const hinted = hintedSeriesTitle(name, hints) ?? hintedSeriesTitle(name, { slug })
+    const { slug = "" } = hints
+    const typeless = slug.replace(/[-_]\d+$/, "").replace(TYPE_BEHIND, "")
+    const hinted =
+        hintedSeriesTitle(name, hints) ??
+        hintedSeriesTitle(name, { slug: slug.replace(NUMBER_ID, "") }) ??
+        (canEndIn(name) ? (nameInAddress(name, slug) ?? nameInAddress(name, typeless)) : undefined)
     if (hinted && hasReadingWords(hinted)) return hinted
-    const isNumber = slug !== undefined && /^\d+$/.test(slug)
-    return isHeading && isNumber && headingSpells(name) ? name : cutReadingWords(name)
+    const isShown = isHeading && /^\d+$/.test(slug) && /\sonline$/i.test(name) && canEndIn(name)
+    return isShown ? name : cutReadingWords(name)
 }
 
 // The name version 0.35.3 gave a series it now names in full ("Sword World" for "Sword World Online"), or undefined
@@ -174,6 +188,17 @@ export function nameAsOnceCut(name: string, slug: string): string | undefined {
         .replace(READING_TAIL, "")
         .trim()
     return cut && cut !== name ? cut : undefined
+}
+
+// Whether the title's name was given on this device, out of its page or its old name, or cut from the one the account
+// has (`accountName`). No reader chose such a name.
+export function isNameGivenHere(
+    title: Pick<LibraryManga, "title" | "pageName" | "sourceMangaId">,
+    accountName?: string
+): boolean {
+    if (title.pageName !== undefined && title.pageName === title.title) return true
+    const cut = accountName ? nameAsOnceCut(accountName, title.sourceMangaId ?? "") : undefined
+    return cut !== undefined && titleKey(cut) === titleKey(title.title)
 }
 
 // The keys a part naming the site itself has: og:site_name, and the host with and without its suffix.
@@ -300,4 +325,74 @@ export function seriesNameFromPage(
         }
     }
     return undefined
+}
+
+const plain = (value: string): string => value.normalize("NFKD").replace(/\p{M}+/gu, "")
+
+function holdsWords(text: string, name: string): boolean {
+    const words = new Set(wordsOf(plain(text)))
+    return wordsOf(plain(name)).every(word => words.has(word))
+}
+const spells = (text: string, name: string): boolean => keyOf(plain(text)).includes(keyOf(plain(name)))
+
+// The name the title's own address spells, also without the number or the code a site puts around it.
+function nameInAddress(title: string, slug: string): string | undefined {
+    for (const form of [slug, slug.replace(NUMBER_ID, ""), slug.replace(/[-_]\d+$/, ""), seriesSlugKey(slug)]) {
+        const name = hintedSeriesTitle(title, { slug: form })
+        if (name) return name
+    }
+    return undefined
+}
+
+// The folders in front ("manga/lantern-keeper") name no series.
+const lastFolder = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
+
+// Whether the address is this name and nothing more, but for the number or code around it.
+export const isAddressOf = (name: string, path: string): boolean => nameInAddress(name, lastFolder(path)) === name
+
+// Whether the words left of the name and right of it are a site's, though the page is not at hand: words on both sides,
+// or two on one side in a site's order ("<name> Manga Online", "Read Manga <name>"). In "<name> Online Manga" the first
+// can be the name's.
+const areSiteWords = (before: string, after: string): boolean =>
+    (before !== "" && after !== "") || SITE_ONLINE.test(after) || /^read\s+\S/i.test(before)
+
+// The real name in a stored one that still has a site's words around it ("[Manga]: Manga Lantern Keeper Read"), or
+// undefined when nothing shows which words are the site's. A tag is never part of a name. A bare word can be ("Sword
+// World Online"), so without the page the address has to spell what is left of a tagged name, or of one with more words
+// around it. On its page, the main heading has to name the series without words that a share title there has.
+export function nameInSiteWords(
+    stored: string,
+    { slug: path, host }: { slug: string; host: string },
+    page?: PageNameSignals
+): string | undefined {
+    const slug = lastFolder(path)
+    const bare = tidySeriesTitle(stored)
+    const tagged = bare !== stored.trim()
+    const spelled = nameInAddress(bare, slug)
+    if (spelled) {
+        const [before = "", after = ""] = bare.split(spelled)
+        if (tagged || areSiteWords(before, after)) return spelled
+    }
+
+    const heading = page?.heading ?? ""
+    const address = decodeSlug(slug)
+    const isShown = [address, heading].some(text => spells(text, bare))
+    if (tagged && (isShown || !hasTitlePadding(bare))) return bare
+    if (!page || isShown) return undefined
+    const shared = [page.ogTitle, page.docTitle].flatMap(text => (text ?? "").split(SEPARATOR))
+    if (!tagged && !shared.some(part => spells(part, bare))) return undefined
+    // An address that has no word of the saved name says as little about the heading as a number.
+    const isNamed = slugWords(slug).some(word => holdsWords(bare, word))
+    const name = seriesNameFromPage({ heading, siteName: page.siteName }, { slug: isNamed ? slug : "0", host })
+    if (!name || !hintedSeriesTitle(bare, { slug: wordsOf(name).join("-") })) return undefined
+    // Every word of the name that the heading writes stays, a last "Online" as well. In a site's own wording ("<name>
+    // Manga Online", or "Read <name> Online") the address has to have such words too. Where the address does not name the
+    // series, the saved name has to be worded that way as well: "Read" and "Online" can be the name's own.
+    const isFramed = (form: string): boolean =>
+        READING_LEAD.test(bare) &&
+        !/^read\s/i.test(form) &&
+        [heading, bare].every(text => keyOf(plain(text)).endsWith(keyOf(plain(form))))
+    const isWording = (form: string): boolean =>
+        SITE_ONLINE.test(form) || (READING_LEAD.test(heading) && hasReadingWords(form) && (isNamed || isFramed(form)))
+    return titleForms(bare).find(form => spells(heading, form) && (spells(address, form) || !isWording(form)))
 }

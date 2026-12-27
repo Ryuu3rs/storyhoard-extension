@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import { db, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
+import { db, trackKeys, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
@@ -16,7 +16,8 @@ import {
     type TitleField
 } from "./title-fields"
 import { MAX_GAP } from "../chapter-urls"
-import { hasNoSite } from "../work-identity"
+import { hasNoSite, workKeyOf } from "../work-identity"
+import { putVersions } from "./versions"
 
 type Fields = Record<string, unknown>
 
@@ -998,4 +999,47 @@ export async function setSeriesDetails(mangaId: string, { name, coverUrl }: Seri
 // given back later, it is no longer the page's and stays.
 export async function takeSeriesName(mangaId: string, name: TitleName): Promise<void> {
     await writeTitle(mangaId, { ...name, pageName: undefined })
+}
+
+// What is filed under a title's name goes along to its new one: the other sites the series is on, and the one its
+// reader prefers. While another title still has the old name they stay with that one, and a site already preferred
+// under the new name counts.
+async function refile(oldName: string, newName: string): Promise<void> {
+    const [from, to] = [workKeyOf({ title: oldName }), workKeyOf({ title: newName })]
+    if (from === to) return
+    const sites = await db.versions.where("workKey").equals(from).toArray()
+    const preferred = (await db.workOverrides.toArray()).filter(row => row.preferredSourceId)
+    const moving = preferred.find(row => row.members.includes(from))
+    if (sites.length === 0 && !moving) return
+    if ((await db.manga.toArray()).some(({ title }) => workKeyOf({ title }) === from)) return
+    await putVersions(sites.map(row => ({ ...row, workKey: to })))
+    if (!moving || preferred.some(row => row.members.includes(to))) return
+    const moved = {
+        ...moving,
+        id: moving.id.replace(from, to),
+        members: moving.members.map(member => (member === from ? to : member))
+    }
+    await trackKeys("workOverrides", [moving.id, moved.id], async () => {
+        await db.workOverrides.delete(moving.id)
+        await db.workOverrides.put(moved)
+    })
+}
+
+// The real name of a title saved with a site's words around it, kept as a name given on this device (see pageName). The
+// account's own name for the title was made out of the old one and goes with it, as it does on the account. False, with
+// nothing written, when either name is not the one in `saved` by now or the title is gone.
+export async function takeCleanName(
+    mangaId: string,
+    saved: Pick<LibraryManga, "title" | "displayTitle">,
+    name: TitleName
+): Promise<boolean> {
+    return db.transaction("rw", [db.manga, db.versions, db.workOverrides], async () => {
+        const row = await db.manga.get(mangaId)
+        if (!row || row.title !== saved.title || row.displayTitle !== saved.displayTitle) return false
+        // No catalog knew the old name, so one that has a cover may be asked again without the usual wait.
+        const lookup = row.coverUrl ? {} : { metadataUpdatedAt: undefined }
+        await writeTitle(mangaId, { ...name, ...lookup, pageName: name.title, displayTitle: undefined })
+        await refile(row.title, name.title)
+        return true
+    })
 }

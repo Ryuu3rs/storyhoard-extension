@@ -208,6 +208,41 @@ describe("seriesNameFromPage", () => {
         expect(seriesNameFromPage({}, at)).toBeUndefined()
     })
 
+    describe("an 'Online' or 'For Free' at the end of a new title's name", () => {
+        const named = (slug: string, ogTitle: string, heading = "") =>
+            seriesNameFromPage({ ogTitle, heading }, { slug, host: "reader.example" })
+
+        it.each([
+            ["blade-song-online-4821", "Blade Song Online"],
+            ["4821-blade-song-online", "Blade Song Online"],
+            ["blade-song-online-3f9c2b71", "Blade Song Online"],
+            ["harbor-of-glass-online-novel", "Harbor of Glass Online"],
+            ["harbor-of-glass-online-manga-4821", "Harbor of Glass Online"],
+            ["dream-for-free-4821", "Dream For Free"],
+            ["dream-for-free-manga", "Dream For Free"]
+        ])("stays at %s, which has it", (slug, name) => {
+            expect(named(slug, `${name} Chapter 2`)).toBe(name)
+            expect(named(slug, `${name} Chapter 2`, `${name} Chapter 2`)).toBe(name)
+            expect(named(slug, `Read ${name} Manga Online for Free`, name)).toBe(name)
+        })
+
+        it.each([
+            ["lantern-keeper-4821", "Lantern Keeper Online"],
+            ["lantern-keeper-novel", "Lantern Keeper Online"],
+            ["read-lantern-keeper-online-4821", "Read Lantern Keeper Online"],
+            ["read-lantern-keeper-online-novel", "Read Lantern Keeper Online"],
+            ["lantern-keeper-online-free-4821", "Lantern Keeper Online Free"]
+        ])("goes at %s from '%s', where it is the site's", (slug, title) => {
+            expect(named(slug, `${title} Chapter 2`)).toBe("Lantern Keeper")
+        })
+
+        it("goes when the heading leaves it out, whatever the address has", () => {
+            expect(named("lantern-keeper-online-4821", "Lantern Keeper Online", "Lantern Keeper")).toBe(
+                "Lantern Keeper"
+            )
+        })
+    })
+
     describe("a share title padded with a type tag and reading words", () => {
         const padded = {
             ogTitle: "[Manga]: Manga The Shepherd Wizard Read",
