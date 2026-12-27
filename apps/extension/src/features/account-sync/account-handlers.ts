@@ -969,7 +969,7 @@ export async function runAccountSync(): Promise<AccountProfile> {
 export async function hearOtherDevices(oldMs = 0): Promise<void> {
     const { token, autoSync, invalid, lastSyncAt } = await getAccountProfile()
     const isOld = Math.abs(Date.now() - lastSyncAt) >= oldMs
-    if (token && autoSync && !invalid && isOld) await (running ??= syncUntilCurrent())
+    if (token && autoSync && !invalid && isOld) await (running ??= whileBusy(() => syncUntilCurrent()))
 }
 
 // The titles removed here of which the account, and so the reader's other devices, still has to hear, and when each was
