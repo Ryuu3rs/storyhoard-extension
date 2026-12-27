@@ -80,8 +80,26 @@ describe("a title that was read at three places and is removed", () => {
         await readsOnEverywhere()
     })
 
-    it("is one title when nothing was read where it was last", async () => {
+    it.each([
+        ["before", true],
+        ["after", false]
+    ])("is not a series that was only picked for it, read %s the title itself", async (_when, isFirst) => {
+        const other: Place = [TWO, "iron-harbor"]
+        await changeSource(A, ...other)
+        await remove()
+        if (isFirst) await read(other, 30)
+        await read(HOME, 8)
+        await read(other, 31)
+        await read(THIRD, 9)
+        expect((await titles()).map(row => [row.id, row.lastReadChapterNumber])).toEqual([
+            [A, 9],
+            [idOf(other), 31]
+        ])
+    })
+
+    it("is one title when only its last read chapter says that it was read where it was last", async () => {
         await changeSource(A, THREE, "g-2")
+        await db.manga.update(A, { lastReadChapterUrl: chapterOf(THREE, "g-2", 7) })
         await remove()
         await read([THREE, "g-2"], 8)
         await read(HOME, 9)

@@ -79,11 +79,14 @@ export const formerIdsAfterUndo = (title: Placed, before: Placed): string[] | un
         ...(title.formerIds ?? []).filter(place => place !== title.id && !isSamePlace(place, placeOf(title)))
     ])
 
-// All places of a title that is removed: with the one it lived at, also when nothing was read there. Undefined for one
-// that never had another than the one it is named after.
-export function placesWhenRemoved(title: Placed): string[] | undefined {
+// All places of a title that is removed, with the one it lived at when it was read there. A series that was only picked for
+// it can be a mistake, and removing the title is one way to put that right. Undefined for one that never had another place
+// than the one it is named after.
+export function placesWhenRemoved(title: Placed & Pick<LibraryManga, "lastReadChapterUrl">): string[] | undefined {
+    const { sourceId, lastReadChapterUrl: url, formerIds = [] } = title
     const home = placeOf(title)
-    const places = [...(title.formerIds ?? []), ...(home && namesSeries(home) ? [home] : [])]
+    const isReadAtHome = home && namesSeries(home) && url && isPageOf(home, { sourceId, url })
+    const places = [...formerIds, ...(isReadAtHome ? [home] : [])]
     return places.some(place => !isSamePlace(place, title.id)) ? newest(places) : undefined
 }
 
