@@ -23,8 +23,9 @@ export type ProfileRunObservation = { checked: number; empty: number; short: num
 const DAY_MS = 24 * 60 * 60 * 1000
 const BAD_RUNS_TO_DEGRADE = 2
 const BROKEN_AFTER_MS = 7 * DAY_MS
-// A degraded site is still read, but on scheduled runs only once a day, so it stops costing every run.
-export const SLOW_LANE_MS = DAY_MS
+// A degraded site is still read, but on scheduled runs only once a day, so it stops costing every run. An hour less: a
+// run is noted when it ends, and with a daily schedule the next one would always come just too early.
+export const SLOW_LANE_MS = DAY_MS - 60 * 60 * 1000
 // A healed list that goes bad again this soon was the wrong list, so the one before it comes back.
 const ROLLBACK_WINDOW_RUNS = 3
 

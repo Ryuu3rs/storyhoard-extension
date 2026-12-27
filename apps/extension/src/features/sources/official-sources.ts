@@ -112,16 +112,18 @@ export async function getCachedOfficialSites(): Promise<OfficialSite[]> {
 // Fetch the public feed and cache it. Zod-validated and size-capped (R4/R5); a non-OK status, a
 // validation failure, or a network error all leave the existing cache untouched so a bad or hostile
 // response can only ever fall back to known-good data, never corrupt it. No ETag is kept or sent back:
-// the feed is small and read daily, and a stored server-chosen value would work like a cookie.
-export async function refreshOfficialSites(): Promise<void> {
+// the feed is small and read daily, and a stored server-chosen value would work like a cookie. Answers false when it got
+// no list.
+export async function refreshOfficialSites(): Promise<void | false> {
     try {
         const res = await fetch(`${SITE_BASE}${FEED_PATH}`, { credentials: "omit" })
-        if (!res.ok) return
+        if (!res.ok) return false
         const parsed = feedSchema.safeParse(await res.json())
-        if (!parsed.success) return
+        if (!parsed.success) return false
         const cache: OfficialSitesCache = { sites: parsed.data.sites, fetchedAt: Date.now() }
         await browser.storage.local.set({ [CACHE_KEY]: cache })
     } catch {
         // keep the existing cache
+        return false
     }
 }

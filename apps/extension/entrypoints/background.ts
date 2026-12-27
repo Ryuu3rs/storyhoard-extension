@@ -43,6 +43,8 @@ import {
     accountAlarmName,
     analyticsAlarmName,
     officialSitesAlarmName,
+    alarmsLost,
+    noteJobRun,
     configureAccountAlarm,
     configureUpdateAlarm,
     scheduleUpdateContinuation,
@@ -194,10 +196,15 @@ function acceptSearchPort(port: Port): void {
     })
 }
 
+let alarmsArmed = false
+
+// Once in the life of a background, whichever event asks first.
 function armAlarms(): void {
+    if (alarmsArmed) return
+    alarmsArmed = true
     void startStep("update alarm", configureUpdateAlarm)
-    // An update drops every alarm, and Firefox drops them whenever the browser closes. A new one waits a whole period,
-    // so the titles that were due meanwhile are checked in a minute. With checks off the step above takes this back.
+    // An update drops every alarm, and Firefox drops them whenever the browser closes. A new one waits for the next
+    // round, so titles that were due meanwhile are checked in a minute. With checks off the step above takes this back.
     void startStep("due update check", scheduleUpdateContinuation)
     void startStep("sync alarm", configureSyncAlarm)
     void startStep("community alarm", configureCommunityAlarm)
@@ -337,7 +344,6 @@ export default defineBackground(() => {
     void startStep("install listener", () =>
         browser.runtime.onInstalled.addListener(details => {
             armAlarms()
-            void startStep("official-sites refresh", refreshOfficialSites)
             if (details.reason === "install") {
                 // H34 onboarding funnel + welcome flow, on a genuine first install only (never a browser
                 // or shared-module update). openWelcomeOnInstall is itself gated on the linkHandoff flag
@@ -382,7 +388,6 @@ export default defineBackground(() => {
         browser.runtime.onStartup.addListener(() => {
             void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
             armAlarms()
-            void startStep("official-sites refresh", refreshOfficialSites)
             askStore()
             onceUpdated(genreBackfill)
             onceUpdated(migrationSeed)
@@ -391,6 +396,11 @@ export default defineBackground(() => {
             void startStep("added badge clear", clearAddedBadge)
         })
     )
+
+    // Turned off and on again in the browser, StoryHoard starts without either event and without its alarms.
+    void startStep("lost alarms", async () => {
+        if (await alarmsLost()) armAlarms()
+    })
 
     void startStep("alarm listener", () =>
         browser.alarms.onAlarm.addListener(alarm => {
@@ -403,16 +413,21 @@ export default defineBackground(() => {
                 void whileBusy(() => run()).catch(error =>
                     console.error(`[StoryHoard] Scheduled ${name} crashed`, error)
                 )
-            if (alarm.name === updateAlarmName || alarm.name === updateContinueAlarmName)
-                guard("update check", checkScheduledUpdates)
-            if (alarm.name === communityAlarmName) guard("community sync", runCommunitySync)
-            if (alarm.name === accountAlarmName) guard("account sync", runAccountSync)
-            if (alarm.name === syncAlarmName) guard("gist auto-push", autoPush)
+            const rangAt = Date.now()
+            const job = (name: string, run: () => Promise<unknown>) =>
+                guard(name, async () => {
+                    if ((await run()) !== false) await noteJobRun(alarm.name, rangAt)
+                })
+            if (alarm.name === updateAlarmName) guard("update check", checkScheduledUpdates)
+            if (alarm.name === updateContinueAlarmName) guard("update check", () => checkScheduledUpdates(true))
+            if (alarm.name === communityAlarmName) job("community sync", runCommunitySync)
+            if (alarm.name === accountAlarmName) job("account sync", runAccountSync)
+            if (alarm.name === syncAlarmName) job("gist auto-push", autoPush)
             if (alarm.name === anilistAlarmName) guard("AniList sync", runDueAniListSync)
-            if (alarm.name === extensionUpdateAlarmName) guard("extension-update check", checkExtensionUpdate)
-            if (alarm.name === backupAlarmName) guard("auto-backup", runAutoBackup)
-            if (alarm.name === analyticsAlarmName) guard("usage analytics", runAnalyticsAlarm)
-            if (alarm.name === officialSitesAlarmName) guard("official-sites refresh", refreshOfficialSites)
+            if (alarm.name === extensionUpdateAlarmName) job("extension-update check", checkExtensionUpdate)
+            if (alarm.name === backupAlarmName) job("auto-backup", runAutoBackup)
+            if (alarm.name === analyticsAlarmName) job("usage analytics", runAnalyticsAlarm)
+            if (alarm.name === officialSitesAlarmName) job("official-sites refresh", refreshOfficialSites)
             if (alarm.name === ADD_BADGE_ALARM_NAME) guard("badge clear", clearAddedBadge)
         })
     )

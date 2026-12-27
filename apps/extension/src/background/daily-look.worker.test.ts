@@ -15,6 +15,7 @@ afterEach(() => vi.unstubAllEnvs())
 describe("the daily look for a new version", { timeout: 60_000 }, () => {
     it.each([
         ["asks a day later, and keeps what an earlier look found when the network is away", 25 * HOUR, undefined, 1],
+        ["asks at the next alarm, a day after the one that began the last look", 24 * HOUR - MINUTE, undefined, 1],
         ["asks nobody within a day", HOUR, undefined, 0],
         ["asks nobody within the hour after a look that failed", 25 * HOUR, MINUTE, 0]
     ])("%s", async (_name, foundAgo, failedAgo, asks) => {
