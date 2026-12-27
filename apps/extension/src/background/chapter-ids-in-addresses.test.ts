@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import type { ListChaptersInput } from "@amr/source-sdk"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import {
     rowsOf,
@@ -77,7 +78,33 @@ const stateOf = async (worker: WholeWorker) => {
     )
     return { latest, read, marked: marked.toSorted((a, b) => a! - b!), highest: Math.max(...numberOf.values()) }
 }
+// The same site read by an adapter that came with the extension, which numbers the chapters by the words of the links.
+const withAdapter = async () => {
+    const { createAdapterFromProfile, PROFILE_FORMAT_2 } = await import("@amr/source-engine")
+    const { sourceRegistry } = await import("@amr/sources")
+    const listChapters = async ({ manga: { sourceMangaId: slug, manga } }: ListChaptersInput) => {
+        const html = await (await fetch(`https://ids.example/manga/${slug}`)).text()
+        return [...html.matchAll(/"([^"]+\/chapter\/\d+)"[^>]*>Chapter (\d+)/g)].map(([, url, n]) => ({
+            ...{ id: `demo:chapter:${slug}:${n}`, mangaId: manga.id, sourceId: "demo", language: "en" },
+            ...{ sourceChapterId: `${slug}:${n}`, title: `Chapter ${n}`, url: url!, sortKey: Number(n) }
+        }))
+    }
+    const demo = createAdapterFromProfile({
+        ...{ profileFormat: PROFILE_FORMAT_2, id: "demo", name: "Site demo", engine: "generic" },
+        ...{ numberingKind: "chapter", languages: ["en"], capabilities: ["manga", "chapters"] },
+        ...{ origin: "https://ids.example", domains: ["ids.example"], origins: ["https://ids.example/*"] },
+        requestRateLimit: { requests: 50, intervalMs: 1000 },
+        match: { manga: "^/manga/([a-z0-9-]+)/?$", chapter: "^/manga/([a-z0-9-]+)/chapter/([0-9]+)/?$" },
+        series: { urlTemplate: "/manga/{slug}", titlePattern: "<title>(?<title>[^<]+)</title>" }
+    })
+    sourceRegistry.register({ ...demo, listChapters })
+    return ENTRY()
+}
+// How the site of the title is read: by what its page showed when a series of it was added, or by an adapter.
+const ADAPTER = 0
+const entryFor = (first: number) => (first === ADAPTER ? withAdapter : ENTRY)
 const followed = async (shown: Shown, account?: FakeAccount) => {
+    if (shown.first === ADAPTER) return startWorker(withAdapter, webOf(shown, account))
     const worker = await startWorker(ENTRY, webOf(shown, account))
     await worker.visit(at(5, "first", shown.first))
     expect(await worker.add(at(5, "first", shown.first))).toMatchObject({ ok: true })
@@ -160,7 +187,7 @@ describe("a title 0.35.3 counted by those ids", () => {
     let good: Record<number, SavedDevice>
     beforeAll(async () => {
         good = {}
-        for (const first of [OLD_SERIES, NEW_SERIES]) {
+        for (const first of [OLD_SERIES, NEW_SERIES, ADAPTER]) {
             const worker = await followed({ listed: 116, first })
             for (const n of [108, 109, 110]) await worker.visit(at(n))
             await worker.check()
@@ -171,15 +198,15 @@ describe("a title 0.35.3 counted by those ids", () => {
 
     it.each(
         (["all", "opened", "numbers"] as const).flatMap(how =>
-            [OLD_SERIES, NEW_SERIES].flatMap(first =>
+            [OLD_SERIES, NEW_SERIES, ADAPTER].flatMap(first =>
                 (["a check", "a chapter page"] as const).map(finder => [how, first, finder] as const)
             )
         )
     )(
-        "%s chapters, its site added from ids like %s: %s puts it right, keeps what was read and tells nothing",
+        "%s chapters, its site added from ids like %s (0: read by an adapter): %s puts it right and tells nothing",
         async (how, first, finder) => {
             const shown: Shown = { listed: 116, first, onChapters: finder === "a chapter page" }
-            const worker = await startWorker(ENTRY, webOf(shown), asLeft(good[first]!, how))
+            const worker = await startWorker(entryFor(first), webOf(shown), asLeft(good[first]!, how))
             expect(await stateOf(worker)).toMatchObject({ read: idOf(IDS, 110) })
             if (finder === "a check") await worker.check()
             else await worker.visit(at(108))
@@ -195,13 +222,20 @@ describe("a title 0.35.3 counted by those ids", () => {
         60_000
     )
 
-    it("whose latest chapter the site has put at another address since: the latest is what the site lists", async () => {
-        const left = asLeft(good[NEW_SERIES]!, "all")
-        const worker = await startWorker(ENTRY, webOf({ listed: 116, first: NEW_SERIES, without: 116 }), left)
-        await worker.check()
-        expect(await stateOf(worker)).toMatchObject({ latest: 115, read: 110, marked: [108, 109, 110] })
-        expect(worker.notices).toEqual([])
-    }, 60_000)
+    it.each([
+        ["an added site", NEW_SERIES],
+        ["a site with an adapter", ADAPTER]
+    ])(
+        "whose latest chapter %s has put at another address since: the latest is what it lists",
+        async (_, first) => {
+            const left = asLeft(good[first]!, "all")
+            const worker = await startWorker(entryFor(first), webOf({ listed: 116, first, without: 116 }), left)
+            await worker.check()
+            expect(await stateOf(worker)).toMatchObject({ latest: 115, read: 110, marked: [108, 109, 110] })
+            expect(worker.notices).toEqual([])
+        },
+        60_000
+    )
 
     it("whose page shows only the chapters next to it: neither those nor the full list after it is news", async () => {
         const shown: Shown = { listed: 116, first: NEW_SERIES, onChapters: true, beside: true }
@@ -212,51 +246,56 @@ describe("a title 0.35.3 counted by those ids", () => {
         expect(worker.notices).toEqual([])
     }, 60_000)
 
-    it("on two devices, in any order: both and the account end right, and no reading goes back", async () => {
-        type Step = "check" | "sync" | "read"
-        const steps: [device: number, step: Step][] = [
-            [0, "check"],
-            [0, "sync"],
-            [1, "check"],
-            [1, "sync"],
-            [1, "read"]
-        ]
-        let state = 7
-        const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x80000000
-        for (let round = 0; round < 6; round++) {
-            const order = steps.toSorted(() => random() - 0.5)
-            const account = new FakeAccount()
-            const web = webOf({ listed: 116, first: NEW_SERIES, onChapters: round % 2 === 1 }, account)
-            const kinds = [
-                asLeft(good[NEW_SERIES]!, "all"),
-                asLeft(good[NEW_SERIES]!, round < 3 ? "numbers" : "opened")
+    it.each([
+        ["an added site", NEW_SERIES],
+        ["a site with an adapter", ADAPTER]
+    ])(
+        "on two devices with %s, in any order: both and the account end right, no reading goes back",
+        async (_, first) => {
+            type Step = "check" | "sync" | "read"
+            const steps: [device: number, step: Step][] = [
+                [0, "check"],
+                [0, "sync"],
+                [1, "check"],
+                [1, "sync"],
+                [1, "read"]
             ]
-            const devices: SavedDevice[] = []
-            let now = 0
-            const on = async (device: number, work: (worker: WholeWorker) => Promise<unknown>) => {
-                const from = devices[device] ?? kinds[device]!
-                const worker = await startWorker(ENTRY, web, { ...from, at: Math.max(now, from.at) })
-                await work(worker)
-                devices[device] = await worker.save()
-                now = devices[device].at
-                return stateOf(worker)
+            let state = 7
+            const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x80000000
+            for (let round = 0; round < 6; round++) {
+                const order = steps.toSorted(() => random() - 0.5)
+                const account = new FakeAccount()
+                const web = webOf({ listed: 116, first, onChapters: round % 2 === 1 }, account)
+                const kinds = [asLeft(good[first]!, "all"), asLeft(good[first]!, round < 3 ? "numbers" : "opened")]
+                const devices: SavedDevice[] = []
+                let now = 0
+                const on = async (device: number, work: (worker: WholeWorker) => Promise<unknown>) => {
+                    const from = devices[device] ?? kinds[device]!
+                    const worker = await startWorker(entryFor(first), web, { ...from, at: Math.max(now, from.at) })
+                    await work(worker)
+                    devices[device] = await worker.save()
+                    now = devices[device].at
+                    return stateOf(worker)
+                }
+                for (const device of [0, 1]) await on(device, worker => worker.ask(LINK).then(() => worker.ask(SYNC)))
+                for (const [device, step] of order) {
+                    await on(device, worker =>
+                        step === "check" ? worker.check() : step === "sync" ? worker.ask(SYNC) : worker.visit(at(112))
+                    )
+                }
+                for (const device of [0, 1, 0, 1])
+                    await on(device, worker => worker.check().then(() => worker.ask(SYNC)))
+                const ends = [await on(0, async () => {}), await on(1, async () => {})]
+                const [row] = [...account.live().values()].filter(row => row["sourceMangaId"] === NAME)
+                const right = { latest: 116, read: 112 }
+                expect({ order, ends, row }).toMatchObject({
+                    ...{ order, ends: [right, right] },
+                    row: { latestChapterNumber: 116, lastReadChapterNumber: 112 }
+                })
             }
-            for (const device of [0, 1]) await on(device, worker => worker.ask(LINK).then(() => worker.ask(SYNC)))
-            for (const [device, step] of order) {
-                await on(device, worker =>
-                    step === "check" ? worker.check() : step === "sync" ? worker.ask(SYNC) : worker.visit(at(112))
-                )
-            }
-            for (const device of [0, 1, 0, 1]) await on(device, worker => worker.check().then(() => worker.ask(SYNC)))
-            const ends = [await on(0, async () => {}), await on(1, async () => {})]
-            const [row] = [...account.live().values()].filter(row => row["sourceMangaId"] === NAME)
-            const right = { latest: 116, read: 112 }
-            expect({ order, ends, row }).toMatchObject({
-                ...{ order, ends: [right, right] },
-                row: { latestChapterNumber: 116, lastReadChapterNumber: 112 }
-            })
-        }
-    }, 240_000)
+        },
+        240_000
+    )
 })
 
 describe("a number that high that is right", () => {
@@ -285,13 +324,20 @@ describe("a number that high that is right", () => {
         60_000
     )
 
-    it("typed by the reader stays, and so does what the reader typed as read", async () => {
-        const worker = await followed({ listed: 116, first: NEW_SERIES })
-        await worker.visit(at(110))
-        const { id } = titleIn(await worker.save())
-        const typed = { latestChapterNumber: 57001 + 1, lastReadChapterNumber: 57001 + 1 }
-        await worker.ask({ type: "library:numbers", mangaId: id, ...typed })
-        await worker.check()
-        expect(titleIn(await worker.save())).toMatchObject(typed)
-    }, 60_000)
+    it.each([
+        ["an added site", NEW_SERIES],
+        ["a site with an adapter", ADAPTER]
+    ])(
+        "typed by the reader on %s stays, and so does what the reader typed as read",
+        async (_, first) => {
+            const worker = await followed({ listed: 116, first })
+            await worker.visit(at(110))
+            const { id } = titleIn(await worker.save())
+            const typed = { latestChapterNumber: 57001 + 1, lastReadChapterNumber: 57001 + 1 }
+            await worker.ask({ type: "library:numbers", mangaId: id, ...typed })
+            await worker.check()
+            expect(titleIn(await worker.save())).toMatchObject(typed)
+        },
+        60_000
+    )
 })

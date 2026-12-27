@@ -36,6 +36,7 @@ import {
     remapExternalChapterProgress,
     canonicalChapterIn,
     fixupDanglingChapterIds,
+    foldIdRows,
     foldMisreadList,
     foldVisitRows,
     followRenumbered,
@@ -1517,6 +1518,7 @@ export async function applyUpdateCheckResult(input: {
                     : []
                 const chapters = underTheirHalves(await filedUnder(input.mangaId, input.chapters), stored)
                 if (input.profileListed) await putIdsRight(current, stored, chapters)
+                else await foldIdRows(current, chapters)
                 const parts = partsFiledWhole(stored, chapters)
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
                 if (input.profileListed) await foldMisreadList(current, stored, chapters)

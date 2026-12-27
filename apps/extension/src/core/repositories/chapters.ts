@@ -1133,6 +1133,19 @@ export async function putIdsRight(
     await trackTitles([title.id], () => db.manga.update(title.id, { ...patch, updatedAt: Date.now() } as never))
 }
 
+// The same with the rows filed under such ids, for the list of an adapter: of its titles nothing else is put right (see
+// foldMisreadList).
+export async function foldIdRows(title: LibraryManga, listed: readonly ChapterRecord[]): Promise<void> {
+    const [listedAt, ids] = [listedAtPage(listed), idsIn(listed)]
+    if (ids.size === 0) return
+    const stored = await chaptersOf(title.id)
+    await putIdsRight(title, stored, listed)
+    await moveOntoListed(title, stored, row => {
+        const chapter = listedAt(row)
+        return chapter && ids.get(row.sortKey) === chapter ? chapter : undefined
+    })
+}
+
 function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
     const byPage = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
     return ({ url }) => (URL.canParse(url) ? byPage.get(chapterPage(url)) : undefined)
