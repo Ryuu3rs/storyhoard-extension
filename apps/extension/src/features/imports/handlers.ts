@@ -246,7 +246,11 @@ export const importHandlers: HandlerMap = {
                     ...(manga.anilistId !== undefined ? { anilistId: manga.anilistId } : {})
                 })
                 if (result.confidence !== "high" || !result.best) continue
-                await switchSource(buildAdoptRequest(manga.id, result.best, false), { found: true })
+                // The reader can have picked a site while the search ran.
+                await switchSource(buildAdoptRequest(manga.id, result.best, false), {
+                    onlyIf: entryNeedsSource,
+                    found: true
+                })
                 resolved++
             } catch {
                 // Leave this row as a tracking entry; auto-resolve is best-effort.
