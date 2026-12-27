@@ -1,5 +1,5 @@
 import type { PushResult, SyncItem } from "../features/account-sync/account"
-import { RulesTwo, timesOf, type Removed } from "./fake-account-rules-2"
+import { RulesTwo, storedTimes, type Removed } from "./fake-account-rules-2"
 
 // An in-memory account that applies the server's merge rules for rows, patches and deletes (weeb-ltd
 // lib/sync/merge-rules.ts), so held and adjusted answers come from the same decisions the real account makes.
@@ -233,7 +233,7 @@ export class FakeAccount {
                 ...(dated && removed ? { removed } : {})
             } as SyncItem
         }
-        const times = dated ? timesOf(row) : {}
+        const times = dated ? storedTimes(row) : {}
         return {
             lastReadChapterUrl: null,
             ...rest,
