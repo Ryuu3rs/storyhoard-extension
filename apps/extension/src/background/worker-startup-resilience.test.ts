@@ -62,7 +62,7 @@ async function ask(listeners: Map<string, Listener[]>, message: unknown) {
 function loggedFailure(step: string): boolean {
     return vi
         .mocked(console.error)
-        .mock.calls.some(([line]) => typeof line === "string" && line.includes(`[AMR:startup] ${step} failed`))
+        .mock.calls.some(([line]) => typeof line === "string" && line.includes(`[StoryHoard:startup] ${step} failed`))
 }
 
 let mocked: string[] = []
