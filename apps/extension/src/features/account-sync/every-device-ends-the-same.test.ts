@@ -576,6 +576,29 @@ describe("a detected title B removes while A, which has not heard of it, adds it
         { orders: Array.from({ length: 12 }, (_, i) => i) }
     )
 
+    // The account has one time for each title, and for the old one that is the move's by now. Were the title removed under
+    // its new id as well, a third device that read it between the removal and the move would lose it. So it comes back.
+    scenario("is back with all its values when A had sent the move first", async (random, seed) => {
+        const set = { rating: 2, notes: "ours", categories: ["shelf"] }
+        const names = seed % 3 ? ["A", "B"] : ["A", "B", "C"]
+        const devices = await sharing(names, title("y"), { ...harbor(DETECTED, 9), ...set })
+        const [a, b, ...others] = devices as [Device, Device, ...Device[]]
+        const syncs = (device: Device) => (device === a ? withSiteAdded(() => sync(device)) : sync(device))
+        for (const step of shuffled([() => remove(b, HARBOR_DETECTED), () => addSite(a)], random)) {
+            tick(HOUR)
+            await step()
+        }
+        await syncs(a)
+        for (const device of [...shuffled([b, ...others], random), ...devices, ...devices]) await syncs(device)
+        const ended = [
+            titlesEverywhere(...devices),
+            ...Object.keys(set).map(field => everywhere(HARBOR, field, ...devices)),
+            everywhere(HARBOR, "lastReadChapterNumber", ...devices)
+        ]
+        const wanted = [[HARBOR], ...Object.values(set), 9]
+        return { right: ended.every((values, i) => all(values, wanted[i])), ended }
+    })
+
     const uses = {
         rated: { act: (a: Device) => rate(a, HARBOR, 5), field: "rating", value: 5 },
         "read on": { act: (a: Device) => openHarbor(a, true, 12), field: "lastReadChapterNumber", value: 12 },
