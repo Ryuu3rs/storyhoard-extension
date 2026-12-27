@@ -582,6 +582,20 @@ export const endsInVolume = (folders: readonly string[]): boolean => isVolumeAt(
 export const volumeTitleOf = (series: string, volume: string): string =>
     `${series}-${/^\d/.test(volume) ? "volume-" : ""}${volume.toLowerCase()}`
 
+// The id of a volume, season or part that is a title of its own, with its series in it ("lantern-keeper-season-2"), as
+// every series can have one of that number. Undefined for the folders of anything else.
+export function pieceNameOf(address: readonly string[]): string | undefined {
+    const folders = withoutIssue(address)
+    const piece = folders.at(-1) ?? ""
+    const isVolume = endsInVolume(folders)
+    if (!isVolume && (!isPieceOfSeries(piece) || isLanguageFolder(piece))) return undefined
+    const at = folders.slice(0, -1).findLastIndex(folder => !isBehindSeries(folder))
+    if (at < 0) return undefined
+    const series = pieceNameOf(folders.slice(0, at + 1)) ?? folders[at]!
+    if (series === folders[at] && isNamedLikeAFolder(series)) return undefined
+    return isVolume ? volumeTitleOf(series, piece) : `${series}-${piece}`
+}
+
 // The name a page shows, with the volume, season or part that the title at this address is. Many sites show that of the
 // series alone, and the library puts titles of one name together.
 export function nameOfPiece(name: string, mangaUrl = ""): string {
@@ -615,6 +629,9 @@ export function isNamedLikeAFolder(name: string): boolean {
     const folders = [READER_DIR_SEGMENT, PLACE_FOLDER, LANGUAGE_FOLDER, NON_READER_SEGMENT]
     return isPieceOfSeries(name) || folders.some(kind => kind.test(name))
 }
+
+// A season or part of a series, which is a title of its own whatever its chapters look like.
+export const isSeasonOfSeries = (folder: string): boolean => SEASON_SEGMENT.test(folder) || PART_SEGMENT.test(folder)
 
 export const isNameOfSeries = (folder: string): boolean => !isNamedLikeAFolder(folder) && !GENRE_FOLDER.test(folder)
 

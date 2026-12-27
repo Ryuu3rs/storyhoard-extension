@@ -80,6 +80,7 @@ import {
     followedSourceForDetected,
     isDetectedSourceId,
     isJoinedOnAccount,
+    canHaveOlderName,
     isNamedAnew,
     joinOlderNames,
     moveTitlesUnder,
@@ -347,11 +348,8 @@ let pendingRemovals: SyncItem[] | undefined
 
 async function promotePulled(detectedSourceId: string, place: string): Promise<boolean> {
     const options = { fromSync: true, removedHere: await getTombstones() }
-    const moved =
-        place === detectedSourceId
-            ? await joinOlderNames(detectedSourceId, options)
-            : await moveTitlesUnder(detectedSourceId, place, options)
-    return moved > 0
+    const moved = place === detectedSourceId ? 0 : await moveTitlesUnder(detectedSourceId, place, options)
+    return (await joinOlderNames(place, options)) + moved > 0
 }
 
 // The title a removal is about, if it stays here. When another device put it into the older title of its series, it goes
@@ -616,7 +614,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         if (parked !== undefined && parked > item.clientUpdatedAt) {
             return (await takeNoteOfMoved(item, values, undefined))?.changed ?? false
         }
-        const detected = item.sourceId && isDetectedSourceId(item.sourceId) ? item.sourceId : undefined
+        const detected = item.sourceId && canHaveOlderName(item) ? item.sourceId : undefined
         const place = detected && (await placeOf(detected))
         const taken = parked !== undefined && place ? await takeNoteOfMoved(item, values, place) : undefined
         const created = await createFromRemote(item, { ...values, ...(taken ? { notes: taken.notes } : {}) })
@@ -644,7 +642,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         if (!present) return false
     }
     // A copy a run left under its detected id, because it stopped before the move, moves with this one.
-    if (pendingPromotions && item.sourceId && isDetectedSourceId(item.sourceId)) {
+    if (pendingPromotions && item.sourceId && canHaveOlderName(item)) {
         pendingPromotions.set(item.sourceId, await placeOf(item.sourceId))
     }
     // Removed and added again here before a sync: the account's copy is of the old title, which the re-add

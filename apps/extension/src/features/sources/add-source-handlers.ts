@@ -59,11 +59,11 @@ import {
 import { recordTombstone } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab, joinOpenTabs } from "../on-page"
 import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
-import { chapterShownAt, detectedSourceIdFor, olderNamesOn, siteIdForHost } from "./detected-site"
+import { canHaveOlderName, chapterShownAt, detectedSourceIdFor, olderNamesOn, siteIdForHost } from "./detected-site"
 import { readingEveryForm } from "./every-chapter-form"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
-import { db } from "../../core/db/database"
+import { db, type LibraryManga } from "../../core/db/database"
 import { promoteDetectedManga, type PromotedIdentity, type PromoteOptions } from "../../core/repositories/library"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { deleteArchProfile, putArchProfile } from "../../core/repositories/sources"
@@ -1006,17 +1006,20 @@ async function turnOnFromPage(
 // A linked account still holds each title under its detected id, so the old id goes out as a removal or the
 // next sync would bring it back as a second source for the same site.
 // isNew: the site was added now. A title it had before it was removed can be named after the language or volume it was
-// read in, which is not the name the site gives now.
+// read in, which is not the name the site gives now. A season keeps the name it has: another device can have it so.
 export async function carryDetectedTitlesOver(url: URL, sourceId: string, isNew = false): Promise<number> {
     let moved = 0
     try {
         moved += await moveTitlesUnder(detectedSourceIdFor(url.hostname), sourceId)
-        if (isNew) moved += await moveTitlesUnder(sourceId, sourceId, { only: isNamedByFolder })
+        if (isNew) moved += await moveTitlesUnder(sourceId, sourceId, { only: isRenamedOnAdd })
+        await joinOlderNames(sourceId)
     } catch (error) {
         console.warn("[StoryHoard] Moving detected titles to the followed site failed", error)
     }
     return moved
 }
+
+const isRenamedOnAdd = (title: LibraryManga) => isNamedByFolder(title) && !canHaveOlderName(title)
 
 // Moves the titles a site has under one source id to the ids the site gives them now. The account keeps the old ones
 // until told so, and a device that has not added the site would pull both.
@@ -1028,7 +1031,8 @@ export function moveTitlesUnder(from: string, to: string, options: PromoteOption
 // olderNamesOn.
 export async function joinOlderNames(sourceId: string, options: PromoteOptions = {}, joined?: string): Promise<number> {
     const older = await olderNamesOn(sourceId, joined)
-    return older.size > 0 ? moveTitles(sourceId, sourceId, (_, { id }) => older.get(id), options) : 0
+    const only = ({ id }: LibraryManga) => older.has(id)
+    return older.size > 0 ? moveTitles(sourceId, sourceId, (_, { id }) => older.get(id), { ...options, only }) : 0
 }
 
 async function moveTitles(

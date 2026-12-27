@@ -16,7 +16,7 @@ type Form = {
     // The address of a chapter as the site links it, and that of one of its later pages.
     chapter: (n: number) => string
     page: (n: number, page: number) => string
-    // The volume all of them are in, which is a title of its own.
+    // The volume or season all of them are in, which is a title of its own.
     piece?: string
 }
 const FORMS: Record<string, Form> = {
@@ -36,6 +36,11 @@ const FORMS: Record<string, Form> = {
         piece: "volume-2",
         chapter: n => `volume-2/${n}`,
         page: (n, page) => `volume-2/${n}/page-${page}`
+    },
+    "a number behind a chapter in a season": {
+        piece: "season-2",
+        chapter: n => `season-2/${n}`,
+        page: (n, page) => `season-2/${n}/${page}`
     }
 }
 const BARE = Object.keys(FORMS).filter(form => form.startsWith("two bare"))
@@ -46,7 +51,11 @@ const PAGES = 40
 
 let form: Form
 const idOf = (series: string) => (form.piece ? `${series}-${form.piece}` : series)
-const nameOf = (series: string) => (form.piece ? `${series} Volume 2` : series)
+// What a season is called is not told here.
+const nameOf = (series: string) => {
+    if (form.piece?.startsWith("season")) return expect.any(String)
+    return form.piece ? `${series} Volume 2` : series
+}
 let out = 88
 // What a chapter page says of itself: its own label, only its links to other chapters, or nothing.
 let says: "label" | "links" | "nothing"
@@ -147,7 +156,7 @@ describe.each(Object.entries(FORMS))("a site that writes its pages with %s", (_,
         out = 88
         const { status, announced } = await worker.check()
         expect(status).toMatchObject({ failed: 0, emptyLists: {} })
-        expect(announced).toContain(nameOf("Iron Harbor"))
+        expect(announced).toContainEqual(nameOf("Iron Harbor"))
         const device = await worker.save()
         expect(titlesOf(device)).toEqual([
             [`${HOST}:manga:${idOf("iron-harbor")}`, nameOf("Iron Harbor"), 83],

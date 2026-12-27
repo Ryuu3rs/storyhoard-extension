@@ -7,15 +7,12 @@ import {
     addressNumberText,
     chapterOfPage,
     deriveChapterShape,
-    endsInVolume,
-    isBehindSeries,
     isLanguageFolder,
-    isNamedLikeAFolder,
     isNonReaderHost,
-    isPieceOfSeries,
+    isSeasonOfSeries,
+    pieceNameOf,
     readChapterAddress,
     showsLaterPage,
-    volumeTitleOf,
     withoutIssue,
     type CaptureSignals,
     type ChapterShape
@@ -119,25 +116,12 @@ export function detectedPageFor(rawUrl: string, firstPage?: string): DetectedPag
 
 const pathOf = (address: string): string => new URL(address).pathname.replace(/\/+$/, "")
 
-// The id of a volume, season or part that is a title of its own, with its series in it ("lantern-keeper-season-2"), as
-// every series can have one of that number. Undefined for the folders of anything else.
-function pieceNameOf(address: readonly string[]): string | undefined {
-    const folders = withoutIssue(address)
-    const piece = folders.at(-1) ?? ""
-    const isVolume = endsInVolume(folders)
-    if (!isVolume && (!isPieceOfSeries(piece) || isLanguageFolder(piece))) return undefined
-    const at = folders.slice(0, -1).findLastIndex(folder => !isBehindSeries(folder))
-    if (at < 0) return undefined
-    const series = nameIn(folders.slice(0, at), folders[at]!)
-    if (series === folders[at] && isNamedLikeAFolder(series)) return undefined
-    return isVolume ? volumeTitleOf(series, piece) : `${series}-${piece}`
-}
 const nameIn = (folders: readonly string[], slug: string): string => pieceNameOf([...folders, slug]) ?? slug
 const nameOf = ({ folders, slug, volume, writtenSeries }: ChapterShape): string =>
     volume === undefined ? nameIn(folders, slug) : (pieceNameOf(foldersOf(writtenSeries)) ?? volume)
 
 // The names a title of a site can have where the site is not added: the one it has here, and the one its address or a
-// chapter of it gives. An added site can name a season after its folder alone, as releases up to 0.35.3 named every title.
+// chapter of it gives. A site added by a release up to 0.35.3 has a season under the name of its folder alone.
 export function detectedNamesOf(
     { sourceMangaId, mangaUrl }: { sourceMangaId?: string | null | undefined; mangaUrl?: string | null | undefined },
     chapters: readonly (string | null | undefined)[] = []
@@ -206,10 +190,18 @@ function isReadElsewhere({ mangaUrl, lastReadChapterUrl }: ReadTitle): boolean {
     return read !== undefined && read !== seriesOf(mangaUrl!)
 }
 
-// Whether a title of a site that is not added is named by its series and not, as releases up to 0.35.3 did, by the last
-// folder of its address: the volume, season, part or language behind the series, or the word "issue".
-export function isNamedAnew({ sourceId, sourceMangaId = "", mangaUrl = "" }: LibraryManga): boolean {
-    if (!isDetectedSourceId(sourceId) || !URL.canParse(mangaUrl)) return false
+// Whether a title can be on two devices under two names: any on a site that is not added, and a season or part on one
+// that is. The other titles of an added site take their new name when it is added again.
+export const canHaveOlderName = ({ sourceId, mangaUrl }: { sourceId?: string | null; mangaUrl?: string | null }) =>
+    isDetectedSourceId(sourceId ?? "") ||
+    (URL.canParse(mangaUrl ?? "") && isSeasonOfSeries(segmentsOf(mangaUrl!).at(-1) ?? ""))
+
+// Whether such a title is named by its series and not, as releases up to 0.35.3 did, by the last folder of its address:
+// the volume, season, part or language behind the series, or the word "issue".
+export function isNamedAnew({ id, sourceId, sourceMangaId = "", mangaUrl = "" }: LibraryManga): boolean {
+    if (!canHaveOlderName({ sourceId, mangaUrl }) || !URL.canParse(mangaUrl)) return false
+    // An added site writes the new name into a title that keeps its older id.
+    if (id === olderIdOf({ sourceId, mangaUrl })) return false
     const folders = segmentsOf(mangaUrl)
     return folders.slice(0, -1).includes(sourceMangaId) || pieceNameOf(folders) === sourceMangaId
 }
