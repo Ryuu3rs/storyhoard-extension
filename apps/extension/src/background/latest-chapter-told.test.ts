@@ -246,16 +246,16 @@ describe.each([
     ["a site the reader added", chapter],
     ["a site with an adapter", drawn]
 ])("on %s a wrong chapter 40 was opened and is taken down", (_, at) => {
-    const wrongOpened = async (web: Web, site: Site, saved?: SavedDevice) => {
-        const worker = await startWorker(at === chapter ? ENTRY : withAdapter, web, saved)
-        if (!saved) await worker.visit(at(7))
-        if (!saved && at === chapter) expect(await worker.add(at(7))).toMatchObject({ ok: true })
+    const wrongOpened = async (web: Web, site: Site, isChecked = true) => {
+        const worker = await startWorker(at === chapter ? ENTRY : withAdapter, web)
+        await worker.visit(at(7))
+        if (at === chapter) expect(await worker.add(at(7))).toMatchObject({ ok: true })
         await worker.check()
         site.listed = [...upTo(10), 40]
         await worker.check()
         await worker.visit(at(40))
         site.listed = upTo(10)
-        await worker.check()
+        if (isChecked) await worker.check()
         worker.notices.length = 0
         return worker
     }
@@ -286,6 +286,17 @@ describe.each([
         },
         60_000
     )
+
+    it("and chapter 11 is there by the check that finds it gone: 11 and 12 are told, each once", async () => {
+        const site: Site = { listed: upTo(10) }
+        const worker = await wrongOpened(webOf10(site, undefined, at), site, false)
+        for (const n of [11, 12]) {
+            site.listed = upTo(n)
+            await worker.check()
+            await worker.check()
+            expect(worker.notices).toHaveLength(n - 10)
+        }
+    }, 60_000)
 
     it("on two devices, in any order: each tells the chapter that comes next once, and a typed 10 stays", async () => {
         let state = 5

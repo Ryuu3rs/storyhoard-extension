@@ -1554,8 +1554,16 @@ export async function applyUpdateCheckResult(input: {
                     !chapters.some(row => row.sortKey >= number)
                 // The latest went below the chapter that was read after that reading.
                 const isLowered = (title.latestResetAt ?? 0) > (title.lastReadAt ?? 0) && isTakenDown(read)
+                // Gone and followed by a new chapter in one list: the latest that was none held that one back. On an
+                // added site the reader takes such a number back himself (see useListedLatest), unless it was read.
+                const isReplaced =
+                    latest !== undefined &&
+                    isTakenDown(shown) &&
+                    (!input.profileListed || read === shown) &&
+                    goesOn(chapters, latest, held, [shownId, title.latestWas?.id])
                 const isReadGone =
                     isLowered ||
+                    (isReplaced && read === shown) ||
                     (still === undefined && (under?.number ?? Infinity) < (read ?? -1) && isTakenDown(read))
                 // The check began before the account gave the number shown: the chapter is news here all the same.
                 const isGivenSince =
@@ -1588,7 +1596,7 @@ export async function applyUpdateCheckResult(input: {
                 } else if (isKnownEnd || isOlder) {
                     const kept = still ?? (latest && isTakenAway(title, latest) && { latestWas: undefined })
                     if (kept) await db.manga.update(input.mangaId, kept)
-                } else if (latest && !isBelow(from)) {
+                } else if (latest && (isReplaced || !isBelow(from))) {
                     // What the first list of a title holds was there before it was added.
                     const { latestChapterId: opened } = current
                     const isFirst =
@@ -1597,6 +1605,7 @@ export async function applyUpdateCheckResult(input: {
                     const knownTo = Math.max(isReadGone ? -1 : (read ?? -1), ...parts.map(part => part.sortKey))
                     const isPast =
                         latest.sortKey > from ||
+                        isReplaced ||
                         (!input.profileListed && goesOn(chapters, latest, held, [shownId, title.latestWas?.id]))
                     // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
                     // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
