@@ -46,6 +46,7 @@ import {
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { abortAniListSync, answerStatus } from "../anilist"
 import { resolveMetadata } from "../metadata"
+import { beginTrace, endTrace, endTraceRun, saveTraces, traceGaveUp, traceList } from "../../core/check-trace"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
 import { getSettings } from "../../settings"
@@ -533,6 +534,9 @@ export function checkScheduledUpdates(goOn = false) {
     return whileBusy(goesOn => runUpdateCheck(goesOn, undefined, goOn ? "rest" : "ring"))
 }
 
+const logPause = (sourceId: string, why?: string, until?: number) =>
+    diag.warn("sites", `paused ${sourceId}`, { why, until })
+
 async function runUpdateCheck(
     goesOn: () => void,
     sourceIds: string[] | undefined,
@@ -545,6 +549,7 @@ async function runUpdateCheck(
     if (updateCheckRunning) {
         // What is due now gets its turn once the running check is through, not an interval later.
         if (scheduled === "ring") rangAt = Date.now()
+        if (scheduled === "ring") diag.info("jobs", "scheduled check waits: another check still runs")
         if (scheduled) await scheduleUpdateContinuation().catch(() => {})
         return
     }
@@ -571,6 +576,7 @@ async function runUpdateCheck(
     }
     const saveSchedule = () => {
         followRing()
+        void saveTraces().catch(() => {})
         return writeSchedule(schedule).catch(() => {})
     }
     let scheduleLoaded = false
@@ -986,6 +992,7 @@ async function runUpdateCheck(
             let isWaiting = false
             {
                 await writeProgress(item.title)
+                beginTrace(item.id, link.sourceId)
                 const host = hostOf(link.url) ?? pulled.host
                 let stampChecked = true
                 let isLeftOut = false
@@ -1083,6 +1090,7 @@ async function runUpdateCheck(
                                 if (inARow === 1 && look) {
                                     if (look.isOpened) seenChallenge = undefined
                                     else {
+                                        traceGaveUp(updateCheckCause(seenChallenge))
                                         bumpVerify(seenChallenge, item, link)
                                         bumpCause(item.sourceId, updateCheckCause(seenChallenge))
                                         noteRefusal(
@@ -1100,6 +1108,7 @@ async function runUpdateCheck(
                         }
                     }
                     if (chapters.length === 0 && seenChallenge) throw seenChallenge
+                    traceList(chapters)
                     const profileListed = isProfileSource(link.sourceId)
                     if (chapters.length === 0 && profileListed) {
                         readIds.add(item.id)
@@ -1120,6 +1129,7 @@ async function runUpdateCheck(
                     // unaffected. The full `chapters` list is still persisted below, so switching
                     // the preferred language later re-exposes the other languages.
                     const localized = await chaptersForUpdateCheck(item.id, chapters, language, profileListed)
+                    traceList(localized)
                     // Prefer the highest NUMBERED chapter - an unguarded reduce over every
                     // sortKey lets a single unnumbered chapter (Infinity) win the "latest"
                     // contest and become latestChapterId/sourceUrl, pointing the manga at a
@@ -1231,6 +1241,7 @@ async function runUpdateCheck(
                 } catch (error) {
                     isWaiting = false
                     const challenge = error instanceof SourceChallengeError ? error : seenChallenge
+                    traceGaveUp(updateCheckCause(challenge ?? error))
                     const limit = error instanceof SourceRequestError && error.status === 429 ? error : undefined
                     // A scheduled run drops the other titles of the host without asking for them. They were stopped too.
                     const stopped = [item]
@@ -1286,6 +1297,8 @@ async function runUpdateCheck(
                         diag.warn("update-check", `failed for ${item.sourceId}`, { mangaId: item.id, message })
                     }
                 } finally {
+                    const why = endTrace()
+                    if (newlyBlocked) logPause(link.sourceId, why, schedule.backoff[host]?.until)
                     // The next check the reader starts asks for it first, one on the schedule in its usual turn. One left
                     // out there goes before those that were read, but not in the run that goes on with the rest soon.
                     if (isWaiting && scheduled) total -= 1
@@ -1315,6 +1328,7 @@ async function runUpdateCheck(
         }
 
         await saveSchedule()
+        endTraceRun()
         // A run stopped for an update goes on soon too, should that update not go in after all.
         if (updateCheckAborted || (scheduled && (capped || (budgetStopped && queue.size > 0)))) {
             await scheduleUpdateContinuation().catch(() => {})

@@ -51,8 +51,6 @@
         onOpenTitle: (mangaId: string) => void
         // Opens the title's own page on its site, not its latest chapter.
         onOpenSeries: (mangaId: string) => void
-        onCopyLog: () => void
-        copyLabel: string
         // The title's name in the library now; the status keeps the name it had when the check ran.
         titleOf: (mangaId: string) => string | undefined
         // False until the library's first list has answered: before that titleOf knows no title at all.
@@ -69,8 +67,6 @@
         onSetSiteSession,
         onOpenTitle,
         onOpenSeries,
-        onCopyLog,
-        copyLabel,
         titleOf,
         libraryLoaded,
         onStopChecking,
@@ -629,20 +625,15 @@
                 {nothingToFix ? "Last check" : `${plural(problemCount, "title")} couldn't update`}
             </h2>
         </div>
-        <div class="fixit-head-actions">
-            {#if !nothingToFix}
+        {#if !nothingToFix}
+            <div class="fixit-head-actions">
                 <button
                     type="button"
                     class="btn-sm btn-outline"
                     aria-expanded={!collapsed}
                     onclick={() => (collapsed = !collapsed)}>{collapsed ? "Show" : "Hide list"}</button>
-            {/if}
-            <button
-                type="button"
-                class="btn-sm btn-outline"
-                title="Copies a support-safe summary: your titles, but no source site names"
-                onclick={onCopyLog}>{copyLabel}</button>
-        </div>
+            </div>
+        {/if}
     </div>
 
     {#if !collapsed}

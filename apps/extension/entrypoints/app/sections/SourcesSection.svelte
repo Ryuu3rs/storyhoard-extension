@@ -88,6 +88,7 @@
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources, type AddedSource } from "../../../src/ui/stores/sources.svelte"
     import FixIt from "../FixIt.svelte"
+    import SupportCopy from "../SupportCopy.svelte"
 
     let {
         sourcesPage = $bindable(),
@@ -107,8 +108,6 @@
         relinkCount,
         relinkTotal,
         updateIntervalSelection,
-        updateLogCopyState,
-        copyUpdateFailureLog,
         findOn,
         onfindstarted,
         showLibraryFor
@@ -130,8 +129,6 @@
         relinkCount: number
         relinkTotal: number
         updateIntervalSelection: number
-        updateLogCopyState: "idle" | "ok" | "fail"
-        copyUpdateFailureLog: () => Promise<void>
         findOn: string | null
         onfindstarted: () => void
         showLibraryFor: (sourceId: string) => void
@@ -546,6 +543,7 @@
                         {lastCheckLine || "No update check has run yet. Run Check all on Activity first."}
                     </p>
                 </header>
+                <SupportCopy label="Copy for support" />
                 {#if updateStatus}
                     <FixIt
                         status={updateStatus}
@@ -556,12 +554,6 @@
                         onSetSiteSession={(origin, enabled) => void setSiteSession(origin, enabled)}
                         onOpenTitle={id => nav.openTitle(id)}
                         onOpenSeries={openSeriesPage}
-                        onCopyLog={() => void copyUpdateFailureLog()}
-                        copyLabel={updateLogCopyState === "ok"
-                            ? "Copied ✓"
-                            : updateLogCopyState === "fail"
-                              ? "Copy failed"
-                              : "Copy for support"}
                         titleOf={id => libraryTitleById.get(id)}
                         {libraryLoaded}
                         onStopChecking={stopChecking}

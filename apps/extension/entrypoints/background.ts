@@ -96,7 +96,10 @@ import { assertSenderMayRequest, fromExtensionOrigin } from "../src/background/s
 import { closeLeftoverInternalTabs, hiddenTabOpen } from "../src/features/sources/tab-fetch"
 import { lockStorageToExtension } from "../src/background/storage-access"
 import { protectedStoreReady } from "../src/core/protected-store"
+import { doing } from "../src/core/doing"
 import { diag } from "../src/core/log"
+import { askedBy, watchLibrary } from "../src/features/support/library-log"
+import { noteStart } from "../src/features/support/starts"
 import { installWorkerPerf, markGateOpen, perfMark, recordHandler } from "../src/dev/perf/harness"
 
 // One startup step. A step that throws (an API this browser does not have, a listener it rejects) or whose
@@ -130,7 +133,8 @@ function answerMessage(message: unknown, sender: HandlerContext["sender"]): Prom
             // never rejects and opens after a timeout, so a failed or stuck registration still answers.
             await userSourcesReady()
             const started = import.meta.env.PERF_HARNESS ? performance.now() : 0
-            const run = () => answerRequest(request, { sender })
+            const run = () => doing(askedBy(request.type), () => answerRequest(request, { sender }))
+            void startStep("start record", () => noteStart("page"))
             // "Update now" waits for every other request, so it must not wait for itself.
             const data = await (request.type === "extension-update:install" ? run() : whileBusy(run))
             if (import.meta.env.PERF_HARNESS) recordHandler(request.type, performance.now() - started, data, true)
@@ -233,6 +237,7 @@ let storeAsked = false
 // its end.
 function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest().version }): Promise<boolean> {
     updateSteps ??= (async () => {
+        if (!left.tries) void startStep("start record", () => noteStart("update"))
         void startStep("stale analytics install id", dropStaleAnalyticsInstallId)
         void startStep("usage window restart", restartUsageWindowOnUpdate)
         void startStep("open chapter panels", renewOpenPanels)
@@ -282,6 +287,7 @@ export default defineBackground(() => {
 
     void startStep("change notices to pages", () => forwardChangesToPages(changeBus))
     void startStep("settled-title watch", watchSettledTitles)
+    void startStep("library log", watchLibrary)
     void startStep("storage lock", lockStorageToExtension)
     void startStep("protected store", protectedStoreReady)
     // The in-memory registry is rebuilt on every worker start (including an idle wake), so profile
@@ -350,6 +356,8 @@ export default defineBackground(() => {
     void startStep("install listener", () =>
         browser.runtime.onInstalled.addListener(details => {
             armAlarms()
+            if (details.reason === "install" || details.reason === "update")
+                void startStep("start record", () => noteStart(details.reason as "install", details.previousVersion))
             if (details.reason === "install") {
                 // H34 onboarding funnel + welcome flow, on a genuine first install only (never a browser
                 // or shared-module update). openWelcomeOnInstall is itself gated on the linkHandoff flag
@@ -392,6 +400,7 @@ export default defineBackground(() => {
     // next extension update.
     void startStep("browser startup listener", () =>
         browser.runtime.onStartup.addListener(() => {
+            void startStep("start record", () => noteStart("browser start"))
             void startStep("leftover fetch tabs", closeLeftoverInternalTabs)
             armAlarms()
             askStore()
@@ -416,13 +425,15 @@ export default defineBackground(() => {
             // so one flaky read is logged, not thrown into the SW's global handler. `whileBusy` hands on an argument,
             // which the work of an alarm must not take for one of its own.
             const guard = (name: string, run: () => Promise<unknown>) =>
-                void whileBusy(() => run()).catch(error =>
+                void whileBusy(() => doing(name, run)).catch(error =>
                     console.error(`[StoryHoard] Scheduled ${name} crashed`, error)
                 )
+            void startStep("start record", () => noteStart("alarm"))
             const rangAt = Date.now()
             const job = (name: string, run: () => Promise<unknown>) =>
                 guard(name, async () => {
                     if ((await run()) !== false) await noteJobRun(alarm.name, rangAt)
+                    else diag.info("jobs", `${name} did not finish`)
                 })
             if (alarm.name === updateAlarmName) guard("update check", checkScheduledUpdates)
             if (alarm.name === updateContinueAlarmName) guard("update check", () => checkScheduledUpdates(true))
@@ -470,7 +481,7 @@ export default defineBackground(() => {
     // internally.
     void startStep("tab update listener", () =>
         listenForTabUpdates((tabId, changeInfo, tab) => {
-            void whileBusy(() => handleTabUpdated(tabId, changeInfo, tab)).catch(error => {
+            void whileBusy(() => doing("visit", () => handleTabUpdated(tabId, changeInfo, tab))).catch(error => {
                 console.warn("[StoryHoard] Tab update handling failed", error)
             })
         })

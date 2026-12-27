@@ -25,6 +25,7 @@
     import CoverLoader from "../CoverLoader.svelte"
     import FindSource from "../FindSource.svelte"
     import ShortListNote from "../ShortListNote.svelte"
+    import SupportCopy from "../SupportCopy.svelte"
     import TitleSources from "../TitleSources.svelte"
 
     const settings = $derived(settingsStore.value)
@@ -720,6 +721,7 @@
                         }}>
                         Merge into…
                     </button>
+                    <SupportCopy mangaId={detailManga.id} label="Copy support info" plain />
                     <button
                         type="button"
                         class="btn-sm btn-text-danger detail-remove"

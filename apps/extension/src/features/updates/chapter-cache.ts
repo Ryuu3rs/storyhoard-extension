@@ -7,6 +7,7 @@ import {
     type SourceChapter
 } from "@amr/source-sdk"
 import { isWholeList } from "@amr/source-engine"
+import { traceGaveUp, traceLinks, traceStep, traceTab, traceTabFailure } from "../../core/check-trace"
 import { db, trackKeys, type LibraryManga } from "../../core/db/database"
 import {
     chaptersForUpdateCheck,
@@ -115,7 +116,8 @@ export async function listChaptersViaRenderedTab(
     { above = -1, onOpened, ...pageTurn }: PageTurn & { above?: number; onOpened?: () => void } = {}
 ): Promise<SourceChapter[] | undefined> {
     const came = await takePage(titleKey(source.manifest.id, sourceMangaId), pageTurn)
-    if (!came) return undefined
+    if (!came) return void traceStep("no page opened for it this time")
+    traceTab(listPageOf(source, sourceMangaId, mangaUrl))
     let html: string | undefined
     let chapters: SourceChapter[] = []
     const read = async (page: string) => {
@@ -131,13 +133,16 @@ export async function listChaptersViaRenderedTab(
         })
     } catch (error) {
         if (error instanceof Error && error.name === "NO_TAB") {
+            traceGaveUp("no-tab")
             await came("unopened")
             return undefined
         }
         // The page did not load in time.
+        traceTabFailure(error)
     }
     // Nothing came up in the tab.
     if (!html) html = undefined
+    else traceLinks(html)
     chapters = []
     const isChallenged = html !== undefined && isChallengePage(html)
     if (html !== undefined && !isChallenged) {
