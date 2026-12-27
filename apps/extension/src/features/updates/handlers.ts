@@ -1305,7 +1305,9 @@ async function runUpdateCheck(
                     else if (isWaiting) stampChecked = false
                     if (stampChecked && !updateCheckAborted) {
                         stampRead(item.id)
-                        if (isLeftOut) schedule.lastChecked[item.id] = startedAt
+                        // Not before its round began, or that run would take it for a title of the round before.
+                        if (isLeftOut)
+                            schedule.lastChecked[item.id] = Math.max(startedAt, schedule.rounds.at(-1)?.from ?? 0)
                         delete schedule.refused[item.id]
                     }
                     queue.markRequested(host, Date.now())
