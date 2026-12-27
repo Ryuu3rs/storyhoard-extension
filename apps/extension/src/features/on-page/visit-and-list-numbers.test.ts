@@ -65,6 +65,31 @@ describe("a visit and a chapter list number one address the same way", () => {
         }
     )
 
+    it("opening an address whose number is a short id by the list marks the chapter the list has there", async () => {
+        const series = { sourceId: "s", mangaInfo: { sourceMangaId: "demo", mangaUrl: url("") } }
+        const items = [110, 111, 112, 113].map(n => ({ url: url(`chapter/${5000 + n * 3}`), text: `Chapter ${n}` }))
+        const listed = chaptersFromObservedList({
+            ...{ sourceId: "s", match: () => "chapter", allowedOrigins: [ORIGIN], numberFromUrl: true },
+            ...{
+                sourceMangaId: "demo",
+                mangaId: MANGA_ID,
+                items: [{ url: url("chapter/5342"), text: "Next" }, ...items]
+            }
+        })
+        expect(listed.map(c => c.sortKey)).toEqual([110, 111, 112, 113])
+        const { mangaId } = await trackExternalChapter({ ...series, url: url("chapter/5330") })
+        await recordObservedChapters({ mangaId, chapters: listed })
+        expect(await db.manga.get(mangaId)).toMatchObject({ latestChapterNumber: 113, lastReadChapterNumber: 110 })
+
+        expect(await trackExternalChapter({ ...series, url: url("chapter/5336") })).toMatchObject({
+            chapterNumber: 112
+        })
+        expect(await trackExternalChapter({ ...series, url: url("chapter/5342") })).toMatchObject({
+            chapterNumber: null
+        })
+        expect(await db.manga.get(mangaId)).toMatchObject({ latestChapterNumber: 113, lastReadChapterNumber: 112 })
+    })
+
     it.each([
         ["/manga/demo/chapter-12-5", 12.5],
         ["/manga/demo/chapter_10_5", 10.5],
