@@ -75,8 +75,7 @@ describe("the places a title was read at", () => {
         expect((await placesOf(A))?.sort()).toEqual([A, `${THREE}:manga:g`, "x.example:manga:h"].sort())
     })
 
-    // They go with the title. Kept with the note of its removal, they would bring it back as one.
-    it.fails("bring a removed title back as one when it is read again at two of them", async () => {
+    it("bring a removed title back as one when it is read again at two of them", async () => {
         await changeSource(A, TWO, "garden")
         await capture(chapterOf(TWO, "garden", 6))
         await libraryHandlers["library:remove"]!({ type: "library:remove", mangaId: A } as never, {

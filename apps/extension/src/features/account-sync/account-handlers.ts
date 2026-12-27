@@ -32,6 +32,7 @@ import {
     type SyncShadow
 } from "../../core/repositories/shadows"
 import { placeAt } from "../../core/repositories/former-ids"
+import { forgetRemovedPlaces, givePlacesToLaterTitle, noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { isDefaultStatus, touchedMark } from "../../core/repositories/title-fields"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
@@ -353,9 +354,19 @@ async function backupBeforePulledDelete(): Promise<void> {
     backedUpThisSync = true
 }
 
-async function removePulled(local: LibraryManga, deletedAt: number, tabs = tabListing()): Promise<boolean> {
+// `removedAt` is when the title was removed. One added since at one of its places is that title, read again there.
+async function removePulled(
+    local: LibraryManga,
+    deletedAt: number,
+    tabs = tabListing(),
+    removedAt = deletedAt
+): Promise<boolean> {
     await noteTitlesRemoved([local], tabs).catch(() => undefined)
-    return await removeSyncedMangaUnlessNewer(local.id, deletedAt)
+    await noteRemovedPlaces([local])
+    const isRemoved = await removeSyncedMangaUnlessNewer(local.id, deletedAt)
+    if (isRemoved) await givePlacesToLaterTitle(local, removedAt)
+    else await forgetRemovedPlaces([local.id])
+    return isRemoved
 }
 
 async function followedSiteOf(sourceId: string | null | undefined): Promise<string | undefined> {
@@ -591,7 +602,7 @@ async function removeAsTold(
         await recordTombstones([local.id], undefined, removed.at, why)
     }
     await forgetSyncShadow(local.id)
-    return removePulled(local, Math.max(removed.at, local.updatedAt), tabs)
+    return removePulled(local, Math.max(removed.at, local.updatedAt), tabs, removed.at)
 }
 
 // The reader removed a title on one device that had another id on the other: the removal is about the title `to` too,
@@ -603,7 +614,7 @@ async function removeWhereMoved(to: string, removed: Removed, tabs: ReturnType<t
     if (outlives(latestActs(acts, believableTimes(shown?.at)), toSyncItem(own), removed)) return
     await backupBeforePulledDelete()
     await recordTombstones([own.id], undefined, removed.at, removed.why === "clear" ? "clear" : "reader")
-    await removePulled(own, Math.max(removed.at, own.updatedAt), tabs)
+    await removePulled(own, Math.max(removed.at, own.updatedAt), tabs, removed.at)
 }
 
 // The title that `id` is here now.
@@ -660,6 +671,16 @@ async function hasOlderCopy(own: LibraryManga, movedFrom: string): Promise<boole
     ])
     const others = older.filter(id => id !== own.id && id !== movedFrom)
     return (await db.manga.where("id").anyOf(others).count()) > 0
+}
+
+// A title the reader removed here and read again at another of its places has a new id. One that another device used
+// since the removal stays on the account under the old id: that goes into the new one, as when the reader merges them.
+async function takeForReadAgain(item: SyncItem): Promise<boolean> {
+    if (!item.at || (await getMovedTitles())[item.clientId] !== "") return false
+    const [title, another] = await db.manga.where("formerIds").equals(item.clientId).toArray()
+    if (!title || another) return false
+    await recordTombstone(item.clientId, title.id)
+    return takeForMoved(item)
 }
 
 // Titles another device removed before it could hear that they moved under their added site here. The account has not
@@ -924,6 +945,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
         if (!removal && stillUndone === undefined && parked !== undefined && parked > item.clientUpdatedAt) {
             return (await takeNoteOfMoved(item, values, undefined))?.changed ?? false
         }
+        if (await takeForReadAgain(item)) return true
         const detected = item.sourceId && canHaveOlderName(item) ? item.sourceId : undefined
         const place = detected && (await placeOf(detected))
         const taken = parked !== undefined && place ? await takeNoteOfMoved(item, values, place) : undefined
@@ -1647,7 +1669,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
             // The delete wins here on addedAt, so an older edit still goes; only an edit made
             // after this decision, during the backup, keeps the title.
             const decidedAt = Math.max(server.clientUpdatedAt ?? Date.now(), local.updatedAt)
-            await removePulled(local, decidedAt, tabs)
+            await removePulled(local, decidedAt, tabs, server.clientUpdatedAt)
             return []
         }
         // The same when the account says why it is removed.

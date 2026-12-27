@@ -17,6 +17,7 @@ import { stripSlugHash } from "@amr/source-engine"
 import { trackTitles, db, type HistoryEvent, type LibraryManga, trackKeys, TITLE_STORES } from "../db/database"
 import { actedAt } from "./act-times"
 import { rekeyManga } from "./library"
+import { removedPlaces } from "./removed-places"
 import {
     captureTitle,
     followLatest,
@@ -317,7 +318,8 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
     // Asked in the write itself when the title is not in the library: false leaves it out.
     mayCreate?: () => boolean
 }): Promise<T | false> {
-    return await trackTitles(
+    const removed = await removedPlaces()
+    const saved = await trackTitles(
         [input.manga.id],
         () =>
             db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
@@ -335,6 +337,7 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 await db.manga.put(
                     title || input.chapters?.length ? captured : { ...captured, listBaselinePending: true }
                 )
+                if (!held) await removed.giveTo([mangaId])
                 await db.sourceLinks.put(linkAfterVisit(await db.sourceLinks.get(mangaId), input.sourceLink))
                 await db.chapters.bulkPut(
                     input.chapters ? underTheirHalves(input.chapters, stored) : [await withPlainAddress(chapter)]
@@ -343,6 +346,8 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
             }),
         ["sourceLinks", "chapters"]
     )
+    await removed.settled()
+    return saved
 }
 
 // Persists the reader's freshly-resolved chapter, and (only if the library entry
@@ -1815,6 +1820,7 @@ export async function trackExternalChapter(input: {
     // names no series to file the chapter under.
     reason?: "not-kept" | "unnamed"
 }> {
+    const removed = await removedPlaces()
     const result = await db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
         const now = Date.now()
         const url = chapterUrlWithoutPage(input.url)
@@ -1920,6 +1926,7 @@ export async function trackExternalChapter(input: {
                         addedAt: now,
                         updatedAt: now
                     })
+                    await removed.giveTo([added.id])
                 },
                 ["sourceLinks"]
             )
@@ -2106,6 +2113,7 @@ export async function trackExternalChapter(input: {
         }
         return answer
     })
+    await removed.settled()
     // Outside the transaction (storage is not a Dexie table, and touching it inside would commit the
     // txn early): the first genuine user add fires the onboarding funnel event, once ever.
     if (result.created) void recordFirstTitleAdded()

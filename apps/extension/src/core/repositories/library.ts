@@ -26,6 +26,7 @@ import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
 import { joinShadows, liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
 import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
+import { removedPlaces } from "./removed-places"
 import { holdPromotion } from "../promotion-lock"
 import {
     laterCopyValues,
@@ -1258,7 +1259,8 @@ export async function mergeImportedManga(
 ): Promise<ImportPlan> {
     const { dryRun = false, mergeMatches = false, raiseProgress = false, point } = options
     const stores = [db.manga, db.chapters, db.progress, db.historyEvents, db.pageBookmarks, db.workOverrides]
-    return db.transaction("rw", stores, async () => {
+    const removed = await removedPlaces()
+    const plan = await db.transaction("rw", stores, async () => {
         const all = await db.manga.toArray()
         const byId = new Map(all.map(m => [m.id, m]))
         // A lab sample is not the user's title: it never stands in for one they import, so the import gets its
@@ -1409,9 +1411,12 @@ export async function mergeImportedManga(
                 await db.manga.update(id, update)
             }
             if (toWrite.size > 0) await db.manga.bulkPut([...toWrite.values()].map(row => markImported(row, point)))
+            await removed.giveTo([...toWrite.keys()])
             return { rows, counts }
         })
     })
+    await removed.settled()
+    return plan
 }
 
 // Additive import used by single-title adds and the AniList list import: new rows only, an existing

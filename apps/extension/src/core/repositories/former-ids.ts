@@ -15,6 +15,7 @@ export const placeAt = (sourceId: string, seriesId: string): string => `${source
 export const siteOf = (sourceId: string): string =>
     sourceId.startsWith(DETECTED_SOURCE_PREFIX) ? sourceId.slice(DETECTED_SOURCE_PREFIX.length) : sourceId
 const isSamePlace = (a: string, b: string | undefined): boolean => b !== undefined && siteOf(a) === siteOf(b)
+const withoutHash = (place: string): string => stripSlugHash(siteOf(place)).toLowerCase()
 
 // A title that never moved has no list.
 function newest(places: Iterable<string>): string[] | undefined {
@@ -78,6 +79,40 @@ export const formerIdsAfterUndo = (title: Placed, before: Placed): string[] | un
         ...(title.formerIds ?? []).filter(place => place !== title.id && !isSamePlace(place, placeOf(title)))
     ])
 
+// All places of a title that is removed: with the one it lived at, also when nothing was read there. Undefined for one
+// that never had another than the one it is named after.
+export function placesWhenRemoved(title: Placed): string[] | undefined {
+    const home = placeOf(title)
+    const places = [...(title.formerIds ?? []), ...(home && namesSeries(home) ? [home] : [])]
+    return places.some(place => !isSamePlace(place, title.id)) ? newest(places) : undefined
+}
+
+// Whether a title that is new here is the removed one `id` that was at `places`. An added site can have changed the hash
+// behind the name of its series since.
+export function isBackFrom(title: Placed, id: string, places: readonly string[]): boolean {
+    const home = placeOf(title)
+    if (!home || title.id === id) return title.id === id
+    const isAlike = (place: string) =>
+        !home.startsWith(DETECTED_SOURCE_PREFIX) && withoutHash(place) === withoutHash(home)
+    return [id, ...places].some(place => isSamePlace(place, home) || isAlike(place))
+}
+
+// The list of such a title: what it has, and the places of the removed one that are no place of a title in `others`.
+export function formerIdsWhenBack(
+    title: Placed,
+    id: string,
+    places: readonly string[],
+    others: readonly Placed[]
+): string[] | undefined {
+    const taken = new Set(
+        others.flatMap(other => [other.id, placeOf(other) ?? other.id, ...(other.formerIds ?? [])].map(siteOf))
+    )
+    const back = [...(title.id === id ? [] : [id]), ...places].filter(
+        place => namesSeries(place) && !isSamePlace(place, placeOf(title)) && !taken.has(siteOf(place))
+    )
+    return newest([...back, ...(title.formerIds ?? [])])
+}
+
 // The list with a place that is a new name of one the title was read at.
 export const withFormerId = ({ formerIds = [] }: Placed, place: string): string[] | undefined =>
     newest([...formerIds, place])
@@ -132,12 +167,16 @@ export function formerIdsFromAccount(
             formerIds = newest((formerIds ?? []).filter(place => !isSamePlace(place, mistake)))
         listedPlace = undefined
     }
-    const named = (place: string) => stripSlugHash(siteOf(place)).toLowerCase()
     const home = placeOf(title)
     const isListed = formerIds?.some(place => isSamePlace(place, accountPlace)) ?? false
     // One the account named before was sent from here, and can be a mistake that is put right here since.
     const isNews = accountPlace !== was.accountPlace || was.outdated !== undefined
-    if (isNews && !isListed && namesSeries(accountPlace) && (!home || named(home) !== named(accountPlace))) {
+    if (
+        isNews &&
+        !isListed &&
+        namesSeries(accountPlace) &&
+        (!home || withoutHash(home) !== withoutHash(accountPlace))
+    ) {
         const isOwn = isSamePlace(accountPlace, title.id)
         formerIds = newest([...(formerIds ?? []), isOwn ? title.id : accountPlace])
         if (!isOwn) listedPlace = accountPlace

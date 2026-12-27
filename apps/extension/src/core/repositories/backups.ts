@@ -53,6 +53,7 @@ import { restoreSourceLink } from "./shadows"
 import { impliedSourceLink, isLaterMove, linkToKeep, onSourceOf, settledCopy } from "./title-site"
 import { sanitizeVersion } from "./versions"
 import { formerIdsAfterUndo, siteOf, withFormerId, withPlacesRead } from "./former-ids"
+import { removedPlaces } from "./removed-places"
 
 const CLAMPED_MANGA_TIMESTAMPS = [
     "addedAt",
@@ -1030,6 +1031,7 @@ export async function importDatabase(
         ...data.sourcePrefs
     ].reduce((sum, record) => sum + (data.leftOut.get(record) ?? 0), data.leftOutOfFile)
 
+    const removed = await removedPlaces()
     await trackStores(
         storesWithRows([
             ["sourceLinks", [...sourceLinksToWrite, ...movedByFile]],
@@ -1052,6 +1054,7 @@ export async function importDatabase(
                             mangaToWrite.map(row => row.id),
                             () => db.manga.bulkPut(mangaToWrite)
                         )
+                        await removed.giveTo(mangaToWrite.map(row => row.id).filter(id => !held.has(id)))
                     }
                     // Told apart before the file's rows take the place of the library's.
                     const stored = historyToWrite.length > 0 ? await db.historyEvents.toArray() : []
@@ -1151,6 +1154,7 @@ export async function importDatabase(
                 }
             )
     )
+    await removed.settled()
     return {
         manga: mangaToWrite.length,
         chapters: chaptersToWrite.length,
