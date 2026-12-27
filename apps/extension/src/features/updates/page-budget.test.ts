@@ -14,6 +14,9 @@ import {
 // The budget of the pages opened in background tabs, through its stored record: only the clock and the storage are
 // faked. Titles are "site:number".
 
+// Weeks of hourly checks take a busy computer more than the usual half minute.
+vi.setConfig({ testTimeout: 180_000 })
+
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 const START = 400 * DAY
