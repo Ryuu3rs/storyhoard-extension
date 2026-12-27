@@ -1,9 +1,9 @@
 import "fake-indexeddb/auto"
 import type { ChapterRecord } from "@amr/contracts"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { changeBus, type ChangeBatch } from "../events"
 import { db, type LibraryManga } from "../db/database"
-import { trackRowWrites } from "./row-changes"
+import { trackRowWrites, watchRowWrites } from "./row-changes"
 
 const A = "src-a:manga:a"
 const B = "src-a:manga:b"
@@ -151,5 +151,48 @@ describe("trackRowWrites", () => {
         )
         expect(ran).toBe(true)
         expect(emitted()).toEqual([])
+    })
+})
+
+describe("watchRowWrites", () => {
+    afterEach(() => watchRowWrites(undefined))
+
+    it("is told of the writes of one transaction in their order, by one listener for all of them", async () => {
+        const told: unknown[] = []
+        watchRowWrites(([write]) => void told.push((write?.after.get(A) as LibraryManga | undefined)?.rating))
+        let listeners = 0
+        await db.transaction("rw", db.manga, async tx => {
+            for (const rating of [1, 2, 3, 4, 5]) {
+                await trackRowWrites([{ table: db.manga, keys: [A] }], () => db.manga.update(A, { rating }))
+            }
+            const { complete } = tx.on as unknown as { complete: { subscribers: unknown[] } }
+            listeners = complete.subscribers.length
+            expect(told).toEqual([])
+        })
+        expect(told).toEqual([1, 2, 3, 4, 5])
+        // One for each change notice, and one for the watcher.
+        expect(listeners).toBe(6)
+    })
+
+    it("is told nothing of a transaction that was rolled back, and cannot fail one", async () => {
+        let times = 0
+        watchRowWrites(() => {
+            times += 1
+            throw new Error("log broken")
+        })
+        const write = () => trackRowWrites([{ table: db.manga, keys: [A] }], () => db.manga.update(A, { rating: 1 }))
+        const undone = db.transaction("rw", db.manga, async () => {
+            await write()
+            throw new Error("rolled back")
+        })
+        await expect(undone).rejects.toThrow("rolled back")
+        expect(times).toBe(0)
+
+        const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        await db.transaction("rw", db.manga, write)
+        expect(times).toBe(1)
+        expect((await db.manga.get(A))?.rating).toBe(1)
+        expect(emitted()).toHaveLength(1)
+        warned.mockRestore()
     })
 })
