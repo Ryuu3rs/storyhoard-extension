@@ -73,7 +73,7 @@ const groupOf = (key: string, row: Record<string, unknown>) =>
 
 // Written since by code that does not know the times, everything counts as done at the row clock, but not a clear that
 // nobody is known to have made.
-function storedTimes(row: Row | null): Times {
+export function storedTimes(row: Row | null): Times {
     const { at } = (row ?? {}) as Partial<Stored>
     if (!row || !at) return {}
     const { clock, ...times } = at
@@ -82,8 +82,8 @@ function storedTimes(row: Row | null): Times {
     return Object.fromEntries([...Object.keys(VALUES), ...ALONE].filter(isDated).map(key => [key, row.clientUpdatedAt]))
 }
 
-// The times of a stored row as they count, for the merge as well as for an answer.
-export function timesOf(row: Row | null): Times {
+// The times of a stored row as they count when another value or a removal is held against them.
+function timesOf(row: Row | null): Times {
     const latest = (row as Stored | null)?.updatedAt ?? Infinity
     return Object.fromEntries(Object.entries(storedTimes(row)).map(([key, time]) => [key, Math.min(time, latest)]))
 }
@@ -92,8 +92,26 @@ export function timesOf(row: Row | null): Times {
 function inItsTime(row: Stored | null): Stored | null {
     if (row?.updatedAt === undefined) return row
     const late = CLOCKS.slice(1).filter(key => (num(row[key]) ?? 0) > row.updatedAt!)
-    return { ...row, ...Object.fromEntries(late.map(key => [key, row.updatedAt])) } as Stored
+    return {
+        ...row,
+        ...Object.fromEntries(late.map(key => [key, row.updatedAt])),
+        ...(row.removed ? { removed: { ...row.removed, at: Math.min(row.removed.at, row.updatedAt) } } : {})
+    } as Stored
 }
+
+// The same for a message to be merged into it. One with exactly a stored time is no later than that.
+function heldAgainst(row: Stored | null, item: Item): Stored | null {
+    const same = CLOCKS.slice(1).filter(key => row && num(item[key]) !== null && item[key] === row[key])
+    return row && ({ ...inItsTime(row), ...Object.fromEntries(same.map(key => [key, row[key]])) } as Stored)
+}
+
+// What of the changes the row does not say already. Only a later time is news without another value.
+const newsTo = (held: Row | null, changes: Record<string, unknown>) =>
+    Object.fromEntries(
+        Object.entries(differing(held, changes)).filter(
+            ([key, value]) => !held || !CLOCKS.includes(key) || (num(value) ?? -1) > (num(held[key]) ?? -1)
+        )
+    )
 
 function readTimes(item: Item): Times {
     if (!isRecord(item["at"])) return {}
@@ -123,7 +141,7 @@ const actsOf = (row: Record<string, unknown>, times: Times, latest = Infinity) =
 const placedOrJoined = (times: Times) => Math.max(times["placed"] ?? -1, times["joined"] ?? -1)
 
 function mergeValues(stored: Row | null, item: Item, sent: Times) {
-    const times = timesOf(stored)
+    const [times, asStored] = [timesOf(stored), storedTimes(stored)]
     const columns: Record<string, unknown> = {}
     const newer = !stored || item.clientUpdatedAt > stored.clientUpdatedAt
     for (const [key, fields] of Object.entries(VALUES)) {
@@ -142,7 +160,9 @@ function mergeValues(stored: Row | null, item: Item, sent: Times) {
                 ? theirs !== undefined || newer
                 : theirs === undefined
                   ? !outranks(then, null)
-                  : theirs > mine || (theirs === mine && outranks(now, then))
+                  : theirs === mine || theirs === asStored[key]
+                    ? outranks(now, then)
+                    : theirs > mine
         if (!taken) continue
         for (const field of stated) columns[field] = item[field]
         if (theirs !== undefined) times[key] = theirs
@@ -177,15 +197,15 @@ export class RulesTwo {
 
     private takeDated(sent: Item): Outcome {
         const { item, at, removed, changed } = this.inTime(sent)
-        const cur = inItsTime((this.rows.get(sent.clientId) ?? null) as Stored | null)
+        const held = (this.rows.get(sent.clientId) ?? null) as Stored | null
+        const cur = item["deleted"] === true ? inItsTime(held) : heldAgainst(held, item)
         const answer = (outcome: Outcome): Outcome =>
             outcome.kind === "accept" ? { ...outcome, adjusted: [...changed, ...outcome.adjusted] } : outcome
         if (item["deleted"] === true) return answer(this.remove(cur, item, removed))
         if (item["patch"] === true && !cur) return { kind: "unknown" }
         if (cur?.deleted) return answer(this.meetMarker(cur, item, at))
         if (cur && item["patch"] !== true && item["deleted"] !== false) {
-            const other = notTaken(item, this.rows.get(cur.clientId)!, {})
-            if (notTaken(item, cur, {}).some(field => other.includes(field))) return { kind: "reject", reason: "stale" }
+            if (notTaken(item, held, {}).length > 0) return { kind: "reject", reason: "stale" }
         }
         return answer(this.merge(cur, item, at))
     }
@@ -198,22 +218,22 @@ export class RulesTwo {
         const { columns, times } = mergeValues(cur, item, at)
         Object.assign(columns, mergeProgress(cur, item), mergeLatest(cur, item), mergeReadingStatus(cur, status))
         const changes = differing(cur, columns)
-        const left = notTaken(sent, cur, columns)
-        // What is stored already is no change, also where it is a time that has not come yet and counts as less.
         const held = this.rows.get(item.clientId) ?? null
-        const [was, counts] = [storedTimes(held), timesOf(held)]
-        const isDatedAnew = Object.entries(times).some(([key, time]) => time !== was[key] && time !== counts[key])
-        if (cur && Object.keys(differing(held, changes)).length === 0 && !isDatedAnew)
+        const was = storedTimes(held)
+        const isDatedAnew = Object.entries(times).some(([key, time]) => time > (was[key] ?? -1))
+        if (held && Object.keys(newsTo(held, changes)).length === 0 && !isDatedAnew) {
+            const left = notTaken(sent, held, {})
             return left.length === 0
-                ? { kind: "accept", row: cur, adjusted: [] }
+                ? { kind: "accept", row: held, adjusted: [] }
                 : { kind: "reject", reason: left.some(field => field in WIPED_BY_PROGRESS) ? "held" : "stale" }
+        }
         const row = this.put(
             cur,
             { ...cur, ...changes, clientId: item.clientId, deleted: false, removed: null },
             times,
             item.clientUpdatedAt
         )
-        return { kind: "accept", row, adjusted: left }
+        return { kind: "accept", row, adjusted: notTaken(sent, cur, columns) }
     }
 
     private remove(cur: Stored | null, item: Item, removed: Removed | null): Outcome {
@@ -233,7 +253,7 @@ export class RulesTwo {
         }
         if (!cur.deleted) {
             const times = timesOf(cur)
-            const joinedSince = (times["joined"] ?? 0) > (removed.seenJoined ?? 0)
+            const joinedSince = (storedTimes(cur)["joined"] ?? 0) > (removed.seenJoined ?? 0)
             const refused =
                 removed.why === "reader"
                     ? joinedSince || actsOf(cur, times, cur.updatedAt).some(time => time >= removed.at)
@@ -246,9 +266,12 @@ export class RulesTwo {
         if (!was) return mark()
         if (was.why === "moved" || removed.why === "moved")
             return was.why === removed.why && was.to === removed.to ? done() : stale
-        if (removed.at > was.at || (removed.at === was.at && removed.why === "clear" && was.why !== "clear"))
-            return mark()
-        this.raise(cur, item)
+        const asStored = (this.rows.get(cur.clientId) as Stored).removed!.at
+        const isSaid = removed.why === was.why && removed.at <= asStored
+        const isClear = removed.why === "clear" && was.why !== "clear"
+        const isLater = removed.at === asStored || removed.at === was.at ? isClear : removed.at > was.at
+        if (!isSaid && isLater) return mark()
+        this.raise(item)
         return done()
     }
 
@@ -285,16 +308,20 @@ export class RulesTwo {
     }
 
     // A refused message still gives the marker the furthest chapter, and the title it became.
-    private raise(marker: Stored, sent: Item): void {
+    private raise(sent: Item): void {
         const item = counted(sent, Infinity)
+        const held = this.rows.get(item.clientId) as Stored
+        const marker = heldAgainst(held, item)!
         if ((num(item["progressResetAt"]) ?? 0) > (num(marker["progressResetAt"]) ?? 0)) return
-        const raised = differing(marker, mergeProgress(marker, item))
+        const raised = newsTo(held, differing(marker, mergeProgress(marker, item)))
         delete raised["lastReadChapterUrl"]
-        if (Object.keys(raised).length > 0) this.rows.set(marker.clientId, { ...marker, ...raised } as Row)
-        const target = inItsTime((this.rows.get(marker.removed?.to ?? "") ?? null) as Stored | null)
+        if (Object.keys(raised).length > 0) this.rows.set(held.clientId, { ...held, ...raised } as Row)
+        const live = (this.rows.get(marker.removed?.to ?? "") ?? null) as Stored | null
+        const target = heldAgainst(live, item)
         if (!target || target.deleted) return
         const changes = differing(target, mergeProgress(target, item))
-        if (Object.keys(changes).length > 0) this.put(target, { ...target, ...changes }, timesOf(target), 0)
+        if (Object.keys(newsTo(live, changes)).length > 0)
+            this.put(target, { ...target, ...changes }, timesOf(target), 0)
     }
 
     private meetMarker(marker: Stored, item: Item, at: Times): Outcome {
@@ -307,7 +334,7 @@ export class RulesTwo {
             return (at["joined"] ?? 0) > (was.seenJoined ?? 0) || actsOf(item, at).some(time => time >= was.at)
         }
         if (item["patch"] !== true && item["deleted"] === false && allowed()) return this.revive(marker, item, at)
-        this.raise(marker, item)
+        this.raise(item)
         return refused
     }
 
@@ -329,8 +356,8 @@ export class RulesTwo {
         const latest = this.now() + 24 * 3_600_000
         const item: Item = { ...sent, clientUpdatedAt: Math.min(sent.clientUpdatedAt, latest) }
         const held = (this.rows.get(sent.clientId) ?? null) as Stored | null
-        const cur = held && item.clientUpdatedAt > held.clientUpdatedAt ? inItsTime(held) : held
-        const was = cur?.deleted ? cur.removed : undefined
+        const cur = held && item.clientUpdatedAt > held.clientUpdatedAt ? heldAgainst(held, item) : held
+        const was = held?.deleted ? inItsTime(held)!.removed : undefined
         const dated = Math.min(item.clientUpdatedAt, this.now())
         if (was?.why === "moved" && item["deleted"] === true) return { kind: "accept", row: cur!, adjusted: [] }
         if (cur && was && item["deleted"] !== true) {
@@ -339,14 +366,14 @@ export class RulesTwo {
                     return this.revive(cur, item, { ...dates(item, dated), placed: dated })
                 return { kind: "reject", reason: "stale" }
             }
-            this.raise(cur, item)
+            this.raise(item)
             return { kind: "reject", reason: "deleted" }
         }
         const merged: Merged =
             item["patch"] === true ? mergePatchRow(cur, item, latest) : mergeFullRow(cur, item, latest)
         if (merged.kind === "unknown") return merged
         if (merged.kind === "reject") {
-            if (merged.reason === "deleted" && cur) this.raise(cur, item)
+            if (merged.reason === "deleted" && cur) this.raise(item)
             return merged
         }
         if (merged.kind === "noop") return { kind: "accept", row: cur!, adjusted: merged.adjusted }

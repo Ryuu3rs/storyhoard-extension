@@ -10,6 +10,7 @@ import type { ActTimes } from "../../core/repositories/act-times"
 import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
 import { canHaveOlderName, detectedNamesOf, isDetectedSourceId, isNamedByFolder, olderIdsOf } from "../sources"
+import { clockOnAccount, lastShownAct } from "./act-rules"
 import { same } from "./sync-merge"
 
 const TOMBSTONES_KEY = "accountTombstones"
@@ -17,6 +18,7 @@ const TOMBSTONE_MOVES_KEY = "accountTombstoneMoves"
 const REMOVALS_KEY = "accountRemovals"
 const MOVED_TITLES_KEY = "accountMovedTitles"
 const MOVED_TITLES_MAX = 2000
+const HEARD_REMOVALS_KEY = "accountHeardRemovals"
 const LAST_ACCOUNT_KEY = "accountLastUserId"
 const REFUSED_ROWS_KEY = "accountRefusedRows"
 
@@ -162,6 +164,7 @@ export async function forgetPendingForOtherAccount(userId: string): Promise<bool
                 REMOVALS_KEY,
                 MOVED_TITLES_KEY,
                 REMOVED_PLACES_KEY,
+                HEARD_REMOVALS_KEY,
                 REFUSED_ROWS_KEY
             ])
         )
@@ -204,6 +207,10 @@ export type RemovalReason = "reader" | "clear"
 export type ParkedRemoval = Pick<SyncItem, "lastReadChapterNumber" | "lastReadAt" | "progressResetAt"> & {
     why: RemovalReason
     seenJoined: number
+    // The last thing done with the title that this device had heard of, and the clock its row had on the account: the
+    // removal came after both, whatever the clocks of the devices say.
+    after?: number
+    clock?: number
     // What the account showed of a title that an undone import had added: with anything else of the reader's it stays.
     untouched?: Record<string, unknown>
 }
@@ -216,7 +223,8 @@ async function removalsOf(mangaIds: readonly string[], why: RemovalReason): Prom
             const seenJoined = Math.max(actedAt?.joined ?? 0, shown[i]?.at?.joined ?? 0)
             const read =
                 lastReadChapterNumber === undefined ? {} : { lastReadChapterNumber, lastReadAt, progressResetAt }
-            return [mangaId, JSON.parse(JSON.stringify({ why, seenJoined, ...read })) as ParkedRemoval]
+            const known = shown[i] && { after: lastShownAct(shown[i]), clock: clockOnAccount(shown[i]) }
+            return [mangaId, JSON.parse(JSON.stringify({ why, seenJoined, ...known, ...read })) as ParkedRemoval]
         })
     )
 }
@@ -372,6 +380,30 @@ export async function getMovedTitles(): Promise<Record<string, string>> {
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
 }
 
+// The removals on the account that this device has heard of, by title, with the clock each row has there. A title that is
+// here again was placed after its own, whatever the clocks of the devices say. One that a pull or a restore put here is
+// taken off the list: its own time has to tell.
+async function getHeardRemovals(): Promise<Record<string, number>> {
+    const raw = (await browser.storage.local.get(HEARD_REMOVALS_KEY))[HEARD_REMOVALS_KEY]
+    return raw && typeof raw === "object" ? (raw as Record<string, number>) : {}
+}
+
+export async function isBackAfter(mangaId: string, clock: number): Promise<boolean> {
+    return (await getHeardRemovals())[mangaId]! >= clock
+}
+
+export async function noteHeardRemovals(removals: ReadonlyMap<string, number>, forget: readonly string[] = []) {
+    if (removals.size + forget.length === 0) return
+    await withTombstoneLock(async () => {
+        const heard = await getHeardRemovals()
+        if (removals.size === 0 && !forget.some(id => id in heard)) return
+        const old = new Set([...removals.keys(), ...forget])
+        const others = Object.entries(heard).filter(([id]) => !old.has(id))
+        await browser.storage.local.set({
+            [HEARD_REMOVALS_KEY]: Object.fromEntries([...others, ...removals].slice(-MOVED_TITLES_MAX))
+        })
+    })
+}
 // Titles the account shows under another id now. Noted before they move here, so one stopped in between is known.
 export async function noteMovedTitles(moves: readonly (readonly [mangaId: string, to: string])[]): Promise<void> {
     if (moves.length === 0) return
@@ -516,7 +548,13 @@ export async function clearTombstones(pushed: Record<string, number>): Promise<v
     })
 }
 
-export const CLOCKS = ["clientUpdatedAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"] as const
+export const CLOCKS = [
+    "clientUpdatedAt",
+    "readingStatusUpdatedAt",
+    "progressResetAt",
+    "latestResetAt",
+    "lastReadAt"
+] as const
 export type AccountClocks = { [clock in (typeof CLOCKS)[number]]?: number }
 
 // The times a title goes with: `placed` is when it was last put under its id.

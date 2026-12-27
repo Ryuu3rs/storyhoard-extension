@@ -27,6 +27,10 @@ export type ActTimes = { [key in ActKey]?: number }
 
 type Values = { readonly [field: string]: unknown }
 
+// When a title was last placed, as far as the account was told (see KnownAccount).
+export const latestPlaced = (known: { placed?: number; at?: { placed?: number } } | undefined): number =>
+    Math.max(known?.placed ?? -1, known?.at?.placed ?? -1)
+
 // When a value was last taken off a title, here or on another device: by its act ("rating"), and for one of the tags by
 // "tag:" and its name. A file from before still has it (see givenByFile).
 export type TakenOff = { [name: string]: number }

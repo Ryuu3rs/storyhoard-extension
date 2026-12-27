@@ -2,7 +2,7 @@ import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "..
 import { DETECTED_SOURCE_PREFIX } from "../config"
 import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
-import { actedAt, actsIn, isEmptyAct, takenOffAfter, VALUE_ACTS } from "./act-times"
+import { actedAt, actsIn, isEmptyAct, latestPlaced, takenOffAfter, VALUE_ACTS } from "./act-times"
 import { CHAPTER_TABLES } from "./chapters"
 import { formerIdsFromAccount, placeAt, type AccountPlaces } from "./former-ids"
 import { removedPlaces } from "./removed-places"
@@ -40,6 +40,7 @@ export function withEarlier(shadow: SyncShadow, was: SyncShadow | undefined): Sy
     const { replacedStatus } = (shadow.readingStatus ?? null) === (was?.readingStatus ?? null) ? (was ?? {}) : shadow
     return {
         ...shadow,
+        ...(latestPlaced(was) > latestPlaced(shadow) ? { placed: latestPlaced(was) } : {}),
         ...(earlierNotes.length > 0 ? { earlierNotes } : {}),
         ...(replacedStatus ? { replacedStatus } : {})
     }
@@ -136,6 +137,7 @@ export async function forgetShownTimes(): Promise<void> {
         .filter(shadow => shadow.at !== undefined)
         .modify(shadow => {
             delete shadow.at
+            delete shadow.placed
         })
 }
 

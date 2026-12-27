@@ -1067,7 +1067,11 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
                 }
             }
             const times = standingTimes(merged, [primary, ...loserRecords], options.placedAt)
-            const joined = options.placedAt === undefined ? times : { ...times, joined: options.placedAt }
+            // Later than the last one it is known to have had, also when that was on a device with a faster clock.
+            const joined =
+                options.placedAt === undefined
+                    ? times
+                    : { ...times, joined: Math.max(options.placedAt, (times?.joined ?? 0) + 1) }
             merged = withTimes(merged, joined)
             await db.manga.put(merged)
             return merged

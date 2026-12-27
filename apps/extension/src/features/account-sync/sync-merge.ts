@@ -1,5 +1,5 @@
 import { isDefaultStatus } from "../../core/repositories/title-fields"
-import { ACT_FIELDS, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
+import { ACT_FIELDS, latestPlaced, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
 import type { AccountClocks, SentTimes, SyncItem } from "./account"
 import { actOf, laterSide, timesToSend } from "./act-rules"
 
@@ -70,7 +70,7 @@ const FOUND_FIELDS: ReadonlySet<MergedField> = new Set<MergedField>(["coverUrl",
 // already too, when that was given here again since.
 export function buildPatch(
     current: SyncItem,
-    shadow: SyncValues,
+    shadow: KnownAccount,
     now: number,
     { joinedName = false, acts }: { joinedName?: boolean; acts?: SentTimes | undefined } = {}
 ): SyncItem | null {
@@ -81,7 +81,7 @@ export function buildPatch(
     if (isSetAgain && !fields.includes("readingStatus")) fields.push("readingStatus")
     const changed = new Set(fields.map(actOf).filter(key => key !== undefined))
     const states = (key: ValueAct) => changed.has(key) || (acts?.[key] ?? -1) > (shadow.at?.[key] ?? -1)
-    const at = acts && timesToSend(acts, shadow.at, changed, states)
+    const at = acts && timesToSend(acts, { ...shadow.at, placed: latestPlaced(shadow) }, changed, states)
     if (fields.length === 0 && !at) return null
     // Later than what the account holds for that clock, or it counts for nothing there.
     const after = (at: number, clock: keyof AccountClocks) =>
@@ -332,6 +332,8 @@ export type KnownAccount = SyncValues & {
     intact?: readonly MergedField[]
     relinked?: true
     restoredNote?: string | null
+    // When the title was placed, as far as the account was told: it may show an earlier time than that.
+    placed?: number
 }
 
 // The note here as the reader left it. One a restore put back is no change of theirs until they write in it, so it

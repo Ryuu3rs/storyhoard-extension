@@ -284,6 +284,73 @@ describe("the test account under rules 2", () => {
         expect(shown("x")).toMatchObject({ lastReadChapterNumber: 2, progressResetAt: 250_000 })
     })
 
+    // The account's time is 100 s here, so 130 s is a time it takes that has not come yet.
+    const rated = (rating: number, at: number) => patch("x", 90_000, { rating, at: { rating: at } })
+
+    it("writes a rating of a clock ahead once, however often it and an earlier equal one come (example F)", () => {
+        send(whole("x", 1000))
+        send(rated(4, 130_000))
+        account.now = () => 101_000
+        const before = row("x")
+        for (const again of [rated(4, 130_000), rated(4, 120_000), rated(4, 130_000)]) {
+            expect(outcome(again)).toBe("accepted")
+            expect(row("x")).toEqual(before)
+        }
+        expect(shown("x")).toMatchObject({ at: { rating: 130_000 } })
+        expect(outcome(rated(2, 110_000))).toBe("accepted")
+        expect(shown("x")).toMatchObject({ rating: 2, at: { rating: 110_000 } })
+    })
+
+    it("lets the larger of two ratings stand that have exactly the same time ahead", () => {
+        send(whole("x", 1000))
+        send(rated(4, 130_000))
+        const before = row("x")
+        expect(outcome(rated(2, 130_000))).toBe("stale")
+        expect(row("x")).toEqual(before)
+        expect(outcome(rated(5, 130_000))).toBe("accepted")
+        expect(shown("x")).toMatchObject({ rating: 5, at: { rating: 130_000 } })
+    })
+
+    it.each([
+        ["status", { readingStatus: "paused" }, "readingStatusUpdatedAt"],
+        ["chapter", { lastReadChapterNumber: 5 }, "lastReadAt"],
+        ["fresh start", { lastReadChapterNumber: 5 }, "progressResetAt"],
+        ["latest chapter", { latestChapterNumber: 5 }, "latestResetAt"]
+    ])("writes nothing for an equal %s of an earlier time ahead", (_what, value, clock) => {
+        const of = (at: number) => patch("x", 90_000, { ...value, [clock]: at })
+        send(whole("x", 1000))
+        send(of(130_000))
+        const before = row("x")
+        send(of(120_000))
+        send(of(130_000))
+        expect(row("x")).toEqual(before)
+        expect(before).toMatchObject({ [clock]: 130_000 })
+    })
+
+    it("takes a removal of a clock ahead once, and the title again after it", () => {
+        send(whole("x", 1000))
+        const removed = (at: number) => removal("x", 90_000, { at, why: "reader" })
+        send(removed(130_000))
+        const before = row("x")
+        for (const again of [removed(130_000), removed(120_000), removed(130_000)]) {
+            expect(outcome(again)).toBe("accepted")
+            expect(row("x")).toEqual(before)
+        }
+        expect(outcome(patch("x", 90_000, { lastReadChapterNumber: 3, lastReadAt: 90_000 }))).toBe("deleted")
+        expect(shown("x")).toMatchObject({ removed: { at: 130_000 } })
+        account.now = () => 110_000
+        expect(outcome(whole("x", 110_000, { deleted: false, at: { placed: 110_000 } }))).toBe("accepted")
+        expect(row("x").deleted).toBe(false)
+    })
+
+    it("shows the time and judges `seenJoined` as they are stored", () => {
+        send(whole("x", 1000, { at: { joined: 130_000 } }))
+        expect(shown("x")).toMatchObject({ at: { joined: 130_000 } })
+        const remove = (seenJoined: number) => removal("x", 110_000, { at: 110_000, why: "reader", seenJoined })
+        expect(outcome(remove(120_000))).toBe("stale")
+        expect(outcome(remove(130_000))).toBe("accepted")
+    })
+
     it("changes nothing when a message from a clock half a minute ahead comes twice", () => {
         const at = 130_000
         const messages = [
