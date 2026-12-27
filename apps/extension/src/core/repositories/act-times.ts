@@ -51,9 +51,6 @@ export function actValue(key: ValueAct, row: object): unknown {
     return values.length === 1 ? values[0] : values
 }
 
-export const isEmptyAct = (key: ValueAct, row: object): boolean =>
-    ACT_FIELDS[key].every(field => isEmptyValue((row as Values)[field]))
-
 const isSame = (key: ValueAct, a: object, b: object) =>
     JSON.stringify(actValue(key, a)) === JSON.stringify(actValue(key, b))
 
@@ -96,6 +93,14 @@ export function takenOffAfter(
     const tags = new Set(row.categories)
     for (const tag of was.categories ?? []) if (!tags.has(tag)) off[tagName(tag)] = timeOf("categories")
     return Object.keys(off).length > 0 ? off : undefined
+}
+
+// Of two copies of a title that become one: the later time of each.
+export function takenOffOf(a: TakenOff | undefined, b: TakenOff | undefined): TakenOff | undefined {
+    if (!a || !b) return a ?? b
+    const off = { ...a }
+    for (const [name, at] of Object.entries(b)) off[name] = Math.max(at, off[name] ?? 0)
+    return off
 }
 
 // The same with the values the title does not have now and the reader took off here, or on a device that was synced.

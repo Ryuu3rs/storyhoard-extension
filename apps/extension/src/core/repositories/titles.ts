@@ -1,7 +1,7 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { db, trackKeys, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
-import { actedAt, actsIn, standingTimes, takenOffAfter } from "./act-times"
+import { actedAt, actsIn, standingTimes, takenOffAfter, takenOffOf } from "./act-times"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -304,7 +304,7 @@ export function mergeTitleRows(
     const mark = marks.sort((a, b) => b.point - a.point)[0]
     setValue(row, "imported", mark && touchedMark(mark))
     setValue(row, "actedAt", standingTimes(row, [primary, other]))
-    if (other.takenOff) row["takenOff"] = { ...other.takenOff, ...primary.takenOff }
+    setValue(row, "takenOff", takenOffOf(primary.takenOff, other.takenOff))
     return row as LibraryManga
 }
 

@@ -144,3 +144,16 @@ describe("the times of a title made of two copies", () => {
         expect(await actsOf("a")).toMatchObject({ rating: 10, notes: T0, joined: T0, read: 30 })
     })
 })
+
+describe("two copies of a title that become one", () => {
+    it("remember the later time a value was taken off either", () => {
+        const mine = title("a", { takenOff: { "tag:shelf": 100, rating: 300 } })
+        const other = title("b", { takenOff: { "tag:shelf": 200, rating: 250, notes: 50 } })
+        const offOf = (a: LibraryManga, b: LibraryManga) => titles.mergeTitleRows(a, b, { sameSource: true }).takenOff
+        const both = { "tag:shelf": 200, rating: 300, notes: 50 }
+        expect(offOf(mine, other)).toEqual(both)
+        expect(offOf(other, mine)).toEqual(both)
+        expect(offOf(title("a"), other)).toEqual(other.takenOff)
+        expect(offOf(title("a"), title("b"))).toBeUndefined()
+    })
+})
