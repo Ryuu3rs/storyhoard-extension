@@ -126,10 +126,9 @@ test("a pasted series page adds the title unread, and the support info names no 
         await expect(app.getByText(/Already in your library as “Quiet Orchard”/)).toBeVisible({ timeout: 30_000 })
         expect((await rowsOf(app)).manga.map(({ id }) => id).sort()).toEqual(added.manga.map(({ id }) => id).sort())
 
-        await app
-            .getByRole("button", { name: /Quiet Orchard/ })
-            .first()
-            .click()
+        const card = app.getByRole("button", { name: "Find titles similar to Quiet Orchard" }).locator("..")
+        await card.hover()
+        await card.getByRole("button", { name: "Options" }).click()
         const one = app.getByRole("button", { name: "Copy support info" })
         await one.scrollIntoViewIfNeeded()
         await one.click()
