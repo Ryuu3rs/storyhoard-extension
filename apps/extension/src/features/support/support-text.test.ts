@@ -504,6 +504,32 @@ describe("what the log of failed updates kept out before", () => {
         expect(text).not.toMatch(/shadyscans|dark\.example/)
     })
 
+    // Lines of 0.35.3 name a site by its id. One whose titles and site are gone since has no label any more.
+    it.each([
+        ["update-check", "failed for shadyscans", "failed for Unlisted source"],
+        ["update-check", "empty chapter list from shadyscans", "empty chapter list from Unlisted source"],
+        ["sites", "paused shadyscans", "paused Unlisted source"],
+        ["update-check", "failed for reader.example", "failed for Source 1"],
+        ["library", "title added: Waiting for Spring", "title added: Waiting for Spring"]
+    ])("stays out: the id of a site that is no longer there, in %s: %s", (scope, message, said) => {
+        const text = supportLog(facts({ logs: [{ ts: NOW, level: "warn", scope, message }] }))
+        expect(text).toContain(`warn ${scope}: ${said}`)
+    })
+
+    it("stays out beside an event too, whatever a detail holds", () => {
+        const detail = JSON.stringify({ why: "refused by https://hidden-mirror.example/x" })
+        const text = supportLog(facts({ logs: [{ ts: NOW, level: "warn", scope: "jobs", message: "failed", detail }] }))
+        expect(text).toContain("failed (why: refused by [address])")
+    })
+
+    it("does not grow with the length of what is in it", () => {
+        const long = "ab-1.c".repeat(20_000)
+        const odd = title("long", { title: long, latestChapterNumber: 900, latestWas: { number: 1, left: 900 } })
+        const text = supportLog(facts({ library: [odd], ...event(`title added: ${long}`) }))
+        expect(text.length).toBeLessThan(2_000)
+        expect(supportLog(facts(event("word ".repeat(9_000)))).length).toBeLessThan(2_000)
+    })
+
     it("stays out: the site of a title that needs a new link", () => {
         const lost = title("lost", { sourceId: "shadyscans" })
         const relinkTitles = [{ mangaId: lost.id, title: lost.title, sourceId: "shadyscans", reason: "bad-link" }]

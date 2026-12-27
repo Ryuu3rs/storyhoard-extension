@@ -133,7 +133,7 @@ async function anilistFetch<T>(token: string, query: string, variables: Record<s
     })
     if (!res.ok) {
         const answer = (await res.json().catch(() => undefined)) as { errors?: { message?: string }[] } | undefined
-        throw aniListRefusal(res, answer?.errors?.[0]?.message)
+        throw await aniListRefusal(res, answer?.errors?.[0]?.message)
     }
     const json = (await res.json()) as { data?: T; errors?: { message: string }[] }
     if (json.errors?.length) throw new Error(`AniList: ${json.errors[0]?.message ?? "error"}`)

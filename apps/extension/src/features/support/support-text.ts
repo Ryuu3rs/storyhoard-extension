@@ -46,6 +46,10 @@ const RESTS = {
 const DETAILS = new Set(["prev", "latest", "was", "now", "by", "why", "added", "removed", "aborted", "until"])
 const EVENT_SCOPES = new Set(["library", "background", "sites", "jobs"])
 
+// The lines about one site end on its id, which can be a plain word. One that is gone has no label to put there.
+const ABOUT_SITE = new Set(["update-check", "cover-backfill", "chapters", "add-site", "sites"])
+const SITE_AT_END = /^((?:[^:]* (?:for|from)|paused) )(\S+)$/
+
 const minute = (at: number | undefined) => {
     const date = new Date(at ?? NaN)
     return Number.isNaN(date.getTime()) ? "unknown" : date.toISOString().slice(0, 16).replace("T", " ")
@@ -256,11 +260,18 @@ function readerOf(facts: SupportFacts) {
                 DETAILS.has(name) &&
                 ["number", "boolean", ...(EVENT_SCOPES.has(scope) ? ["string"] : [])].includes(typeof value)
         )
+        const valueOf = (value: unknown) => (typeof value === "string" ? clean.line(value) : value)
         const more = said.map(
-            ([name, value]) => `${name}: ${name === "until" ? minute(Number(value)) : clean.line(value)}`
+            ([name, value]) => `${name}: ${name === "until" ? minute(Number(value)) : valueOf(value)}`
         )
+        const text = ABOUT_SITE.has(scope)
+            ? message.replace(
+                  SITE_AT_END,
+                  (_, start: string, id: string) => start + (known.get(id) ?? UNLISTED_SOURCE_LABEL)
+              )
+            : message
         const start = `${minute(ts)} ${level === "info" ? "" : `${level} `}${clean.line(scope)}`
-        return `${start}: ${clean.line(message)}${more.length > 0 ? ` (${more.join(", ")})` : ""}`
+        return `${start}: ${clean.line(text)}${more.length > 0 ? ` (${more.join(", ")})` : ""}`
     }
     return { source, oddness, titleLines, siteLines, eventLine, heldAt, isHeld, stopped }
 }

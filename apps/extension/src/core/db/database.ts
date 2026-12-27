@@ -3,6 +3,7 @@ import { OPAQUE_ID_MIN } from "@amr/source-sdk"
 import Dexie, { type EntityTable, type Table } from "dexie"
 import { isChapterLink } from "../chapter-link"
 import type { SourcePref } from "../source-labels"
+import type { ActTimes } from "../repositories/act-times"
 import { trackRowWrites } from "../repositories/row-changes"
 import type { SyncShadow } from "../repositories/shadows"
 import { exportDatabase } from "../repositories/backups"
@@ -124,6 +125,9 @@ export type LibraryManga = MangaRecord & {
     // import that brought it back. A removal of this id the account holds from before then does not take the title;
     // the push re-adds it. Local to this device like autoAddedAt.
     placedAt?: number
+    // When the reader gave the title each of its values (see act-times). Local to this device: account sync sends them
+    // to an account that asks for them.
+    actedAt?: ActTimes
     // The same time when it was a restore or import that put the title back: it goes on from what it held, while one
     // the user placed here starts over. Local to this device too.
     restoredAt?: number
@@ -347,13 +351,17 @@ export function clampTimestamp(value: unknown, now = Date.now()): number | undef
 // placement is too, since it would outrank every later removal.
 export async function healFutureUpdatedAt(now = Date.now()): Promise<number> {
     const limit = now + CLOCK_SKEW_MS
-    const future = (row: LibraryManga) => row.updatedAt > limit || (row.placedAt !== undefined && row.placedAt > limit)
+    const isAhead = (at: number | undefined) => at !== undefined && at > limit
+    const future = (row: LibraryManga) =>
+        [row.updatedAt, row.placedAt, ...Object.values(row.actedAt ?? {})].some(isAhead)
     const ids = await db.manga.filter(future).primaryKeys()
     if (ids.length === 0) return 0
     return trackTitles(ids, () =>
         db.manga.filter(future).modify(m => {
             if (m.updatedAt > limit) m.updatedAt = now
             if (m.placedAt !== undefined && m.placedAt > limit) m.placedAt = now
+            const times: Record<string, number> = m.actedAt ?? {}
+            for (const key of Object.keys(times)) if (isAhead(times[key])) times[key] = now
         })
     )
 }

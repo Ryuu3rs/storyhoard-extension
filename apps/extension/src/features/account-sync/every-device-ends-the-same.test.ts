@@ -9,7 +9,9 @@ import { storageReturnsCopies } from "../../test-support/fake-storage"
 // Two or three devices act on one title and then sync, in seeded shuffled orders, with clocks apart. The order must
 // not decide the outcome: every device and the account end with the same titles and values, the ones the reader's
 // acts call for. Each scenario runs all its orders in one test. One marked `open` still ends wrong in some of them
-// and names its ticket; its test starts to fail once every order is right, and the mark goes then.
+// and names its ticket; its test starts to fail once every order is right, and the mark goes then. Every scenario runs
+// against the account as it is today and against the one that keeps the time of every value, `openThere` being the mark
+// of the second.
 // With SYNC_ORDERS=200 and SYNC_ORDERS_FILE=<path> that many orders of each run and the file counts the wrong ones.
 
 vi.mock("../sources/sources", async importOriginal => ({
@@ -109,9 +111,9 @@ async function sync(device: Device) {
 async function syncBreaksAfter(pages: number, device: Device) {
     const pull = account.pull.bind(account)
     let left = pages
-    account.pull = cursor => {
+    account.pull = (cursor, client) => {
         if (left-- <= 0) throw new TypeError("offline")
-        return pull(cursor)
+        return pull(cursor, client)
     }
     await on(device, runAccountSync)
     account.pull = pull
@@ -392,6 +394,11 @@ beforeEach(() => {
             losePush = false
             account.loseNextAnswer = true
         }
+        if (init?.method === "POST") {
+            const during = account.duringNextPush
+            account.duringNextPush = undefined
+            await during?.()
+        }
         const answer = accountAnswer(account, new URL(String(input)), init)
         if (account.loseNextAnswer) {
             account.loseNextAnswer = false
@@ -405,12 +412,23 @@ afterEach(() => {
 })
 
 type Ending = { right: boolean; ended: unknown }
-type Orders = { open?: string; orders?: readonly number[] }
+type Orders = { open?: string; openThere?: string; orders?: readonly number[] }
 const stopped: string[] = []
 
 // `act` plays one order and answers how it ended. An order that breaks off counts as stopped, never as an ending.
-function scenario(name: string, act: (random: () => number, seed: number) => Promise<Ending>, options: Orders = {}) {
-    const { open, orders = open ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6, 7, 8] } = options
+type Act = (random: () => number, seed: number) => Promise<Ending>
+function scenario(name: string, act: Act, { open, openThere, orders }: Orders = {}) {
+    const [some, more] = [
+        [1, 2, 3, 4],
+        [1, 2, 3, 4, 5, 6, 7, 8]
+    ]
+    const were = { orders: orders ?? (open ? some : more) }
+    play(name, act, 1, open === undefined ? were : { ...were, open })
+    const there = { orders: orders ?? (openThere ? some : more) }
+    play(`every value dated: ${name}`, act, 2, openThere === undefined ? there : { ...there, open: openThere })
+}
+
+function play(name: string, act: Act, rules: 1 | 2, { open, orders = [] }: Orders) {
     const seeds = MORE_ORDERS ? Array.from({ length: MORE_ORDERS }, (_, i) => i + 1) : orders
     const test = open ? it.fails : it
     test(
@@ -419,6 +437,7 @@ function scenario(name: string, act: (random: () => number, seed: number) => Pro
             const wrong: unknown[] = []
             for (const seed of seeds) {
                 await startOver()
+                account.rules = rules
                 const random = rng(seed)
                 account.pageSize = 1 + Math.floor(random() * 3)
                 try {
@@ -433,6 +452,13 @@ function scenario(name: string, act: (random: () => number, seed: number) => Pro
         },
         HANG_LIMIT_MS
     )
+}
+
+// An account that keeps the time of every value takes longer notes.
+function noteLimit(): number {
+    const notes = account.rules === 2 ? 20_000 : 5000
+    account.limits = { notes }
+    return notes
 }
 
 const ends = (values: unknown[], wanted: unknown): Ending => ({ right: all(values, wanted), ended: values })
@@ -579,15 +605,22 @@ describe("a detected title B removes while A, which has not heard of it, adds it
 
     // The account has one time for each title, and for the old one that is the move's by now. Were the title removed under
     // its new id as well, a third device that read it between the removal and the move would lose it. So it comes back.
+    // An account that dates every value knows of such a read: then it is back with that one and gone without.
     scenario("is back with all its values when A had sent the move first", async (random, seed) => {
         const set = { rating: 2, notes: "ours", categories: ["shelf"] }
         const names = seed % 3 ? ["A", "B"] : ["A", "B", "C"]
+        const isReadSince = names.length === 3 && seed % 2 === 0
         const devices = await sharing(names, title("y"), { ...harbor(DETECTED, 9), ...set })
         const [a, b, ...others] = devices as [Device, Device, ...Device[]]
         const syncs = (device: Device) => (device === a ? withSiteAdded(() => sync(device)) : sync(device))
         for (const step of shuffled([() => remove(b, HARBOR_DETECTED), () => addSite(a)], random)) {
             tick(HOUR)
             await step()
+        }
+        if (isReadSince) {
+            tick(HOUR)
+            await readTo(others[0]!, HARBOR_DETECTED, 10)
+            if (random() < 0.5) await sync(others[0]!)
         }
         await syncs(a)
         for (const device of [...shuffled([b, ...others], random), ...devices, ...devices]) await syncs(device)
@@ -596,8 +629,10 @@ describe("a detected title B removes while A, which has not heard of it, adds it
             ...Object.keys(set).map(field => everywhere(HARBOR, field, ...devices)),
             everywhere(HARBOR, "lastReadChapterNumber", ...devices)
         ]
-        const wanted = [[HARBOR], ...Object.values(set), 9]
-        return { right: ended.every((values, i) => all(values, wanted[i])), ended }
+        const isGone = account.rules === 2 && !isReadSince
+        const wanted = [[HARBOR], ...Object.values(set), isReadSince ? 10 : 9]
+        const right = isGone ? all(ended[0]!, []) : ended.every((values, i) => all(values, wanted[i]))
+        return { right, ended }
     })
 
     const uses = {
@@ -619,6 +654,18 @@ describe("a detected title B removes while A, which has not heard of it, adds it
 })
 
 describe("a detected title moves under its site", () => {
+    scenario("removed on A, read again there and moved before A syncs starts over everywhere", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("y"), harbor(DETECTED, 8))) as [Device, Device]
+        await addSite(b)
+        const syncB = () => withSiteAdded(() => sync(b))
+        for (const step of [syncB, () => sync(a), syncB]) await step()
+        await remove(a, HARBOR)
+        await openHarbor(a, false, 2)
+        await addSite(a)
+        const syncA = () => withSiteAdded(() => sync(a))
+        for (const step of [...shuffled([syncA, syncB], random), syncA, syncB, syncA, syncB]) await step()
+        return ends(everywhere(HARBOR, "lastReadChapterNumber", a, b), 2)
+    })
     for (const start of ["never synced", "synced before"]) {
         for (const both of [false, true]) {
             scenario(
@@ -992,8 +1039,8 @@ describe("a detected title moves under its site", () => {
     scenario(
         "a note too long for the account stays on A when a restore or import rewrites it, whoever adds the site then",
         async (random, seed) => {
-            account.limits = { notes: 5000 }
-            const long = "n".repeat(5001)
+            const limit = noteLimit()
+            const long = "n".repeat(limit + 1)
             const moves = seed % 4 < 2
             const [a, b] = await withNote(seed % 2 ? "short" : undefined)
             await writeNote(a, long)
@@ -1068,11 +1115,11 @@ describe("a detected title moves under its site", () => {
         await second()
         if (when === "during A's push of") {
             const apply = account.apply.bind(account)
-            account.apply = items => {
+            account.apply = (items, client) => {
                 account.apply = apply
                 const fromB = toSyncItem(titlesOf(b).find(({ id }) => id === HARBOR_DETECTED)!)
                 apply([{ ...fromB, clientUpdatedAt: Date.now() }] as never)
-                return apply(items)
+                return apply(items, client)
             }
             await syncA()
         }
@@ -1148,9 +1195,9 @@ describe("a detected title moves under its site", () => {
                 if (how === "and its first push gets no answer") {
                     await addSite(b)
                     const apply = account.apply.bind(account)
-                    account.apply = items => {
+                    account.apply = (items, client) => {
                         account.apply = apply
-                        if (seed % 4 > 1) apply(items)
+                        if (seed % 4 > 1) apply(items, client)
                         throw new TypeError("offline")
                     }
                     await on(b, () => withSiteAdded(runAccountSync))
@@ -1299,9 +1346,9 @@ describe("a detected title moves under its site", () => {
         for (let left = 0; left < 8; left++) {
             const start = structuredClone(b)
             let pages = left
-            account.pull = cursor => {
+            account.pull = (cursor, client) => {
                 if (pages-- <= 0) throw new TypeError("offline")
-                return pull(cursor)
+                return pull(cursor, client)
             }
             await on(b, runAccountSync)
             account.pull = pull
@@ -1344,8 +1391,8 @@ describe("a detected title moves under its site", () => {
         const before = entriesOf(b)
         const pull = account.pull.bind(account)
         // A cursor with a space at its end is the same place, so its page comes again.
-        account.pull = cursor => {
-            const page = pull(cursor)
+        account.pull = (cursor, client) => {
+            const page = pull(cursor, client)
             return cursor?.endsWith(" ") ? page : { ...page, nextCursor: `${cursor ?? 0} `, hasMore: true }
         }
         await sync(b)
@@ -1372,10 +1419,10 @@ describe("a detected title moves under its site", () => {
             const moved = toSyncItem(titlesOf(a).find(({ id }) => id === HARBOR)!)
             const gone = { clientId: HARBOR_DETECTED, title: HARBOR_DETECTED, normalizedTitle: HARBOR_DETECTED }
             const apply = account.apply.bind(account)
-            account.apply = items => {
+            account.apply = (items, client) => {
                 account.apply = apply
                 apply([moved, { ...gone, deleted: true, clientUpdatedAt: Date.now() }] as never)
-                return apply(items)
+                return apply(items, client)
             }
             await sync(b)
             const atOnce = harborRead(b).size
@@ -1494,19 +1541,19 @@ describe("a detected title moves under its site", () => {
             await rate(b, z.id, 4)
             const apply = account.apply.bind(account)
             const orphaned: string[] = []
-            const watched: typeof account.apply = items => {
-                const answer = apply(items)
+            const watched: typeof account.apply = (items, client) => {
+                const answer = apply(items, client)
                 if (!account.live().has(HARBOR)) {
                     orphaned.push(...items.flatMap(item => (item["deleted"] === true ? item.clientId : [])))
                 }
                 return answer
             }
-            account.apply = items => {
+            account.apply = (items, client) => {
                 account.apply = watched
                 const gone = { clientId: z.id, title: "z", normalizedTitle: "z", deleted: true }
                 const read = { ...harbor(DETECTED, 5), updatedAt: Date.now() - 1000 }
                 apply([toSyncItem(read), { ...gone, clientUpdatedAt: Date.now() }] as never)
-                return apply(items)
+                return apply(items, client)
             }
             for (let i = 0; i < 2; i++) await withSiteAdded(() => sync(b))
             const ids = titlesEverywhere(b)
@@ -1575,7 +1622,9 @@ describe("a detected title moves under its site", () => {
         c.sync()
         const ids = [...titlesEverywhere(a, b), [...c.rows.keys()].filter(id => id !== "y")]
         const position = [...everywhere(HARBOR, "lastReadChapterNumber", a, b), c.rows.get(HARBOR)?.read]
-        const right = all(ids, [HARBOR]) && all(position, heard ? 8 : 4) && harborRead(b).size === 3
+        // An account that knows where a title went gives what C read of the old one to the new one, also later.
+        const wanted = heard || (account.rules === 2 && position[0] === 8) ? 8 : 4
+        const right = all(ids, [HARBOR]) && all(position, wanted) && harborRead(b).size === 3
         return { right, ended: { ids, position, heard } }
     })
 
@@ -1586,9 +1635,9 @@ describe("a detected title moves under its site", () => {
         const syncs = async (device: Device, breaksOff = false) => {
             const pull = account.pull.bind(account)
             let pages = breaksOff ? Math.floor(random() * 3) : Infinity
-            account.pull = cursor => {
+            account.pull = (cursor, client) => {
                 if (pages-- <= 0) throw new TypeError("offline")
-                return pull(cursor)
+                return pull(cursor, client)
             }
             const run = async () => void (await (breaksOff ? on(device, runAccountSync) : sync(device)))
             await (added.has(device) ? withSiteAdded(run) : run())
@@ -2008,27 +2057,55 @@ describe("a title with no site on A and with one on B", () => {
             return { right: joined && all(ended[0]!, [HARBOR_ON_SITE]) && all(ended[1]!, 5), ended }
         })
     }
+    // The one on the account keeps its id and takes the site of the other.
+    scenario("under two ids with one AniList number is one title when the catalog's was sent first", async random => {
+        const { a, b, settle } = await addedApart({ lastReadChapterNumber: 2, notes: "from A" }, false, random)
+        await rate(a, CATALOG, 4)
+        await settle()
+        const [ids, onSites] = [titlesEverywhere(a, b), sites(a, b)]
+        const fields = ["lastReadChapterNumber", "rating", "notes"]
+        const values = fields.map(field => everywhere(CATALOG, field, a, b))
+        const right =
+            all(ids, [CATALOG]) && all(onSites, [CATALOG, "demo", "https://demo.example/manga/demo:manga:d", false])
+        const wanted = [4, 4, "from A"]
+        return { right: right && values.every((held, i) => all(held, wanted[i])), ended: [ids, onSites, values] }
+    })
+    // Sent at the same moment, or by a version that did not join them. An account that names no reason for a removal
+    // could cost another device what it read in the one that goes.
     scenario(
-        "under two ids with one AniList number is one title when both were sent",
+        "under two ids with one AniList number is one title when both are on the account",
         async random => {
-            const { a, b, settle } = await addedApart({}, false, random)
+            const { a, b, settle } = await addedApart({ lastReadChapterNumber: 6 }, true, random)
+            await note(b, HARBOR_ON_SITE, "from B")
+            await sync(b)
+            const old = catalogTitle({ ...named, rating: 5, notes: "from A", updatedAt: Date.now() })
+            account.apply([toSyncItem(old)] as never)
+            const c = newDevice("C")
+            for (const device of shuffled([a, b, c], random)) await sync(device)
+            const own = titlesOf(c).find(({ anilistId }) => anilistId === 555)!.id
+            await readTo(c, own, 9)
             await settle()
-            return ends(titlesEverywhere(a, b), [HARBOR_ON_SITE])
+            await syncTimes(2, c, a, b)
+            const ids = titlesEverywhere(a, b, c)
+            const fields = ["lastReadChapterNumber", "rating", "notes"]
+            const values = fields.map(field => everywhere(HARBOR_ON_SITE, field, a, b, c))
+            const wanted = [9, 5, "from A\n\nfrom B"]
+            const right = all(ids, [HARBOR_ON_SITE]) && values.every((held, i) => all(held, wanted[i]))
+            return { right, ended: [ids, values] }
         },
         { open: "WEEB-82" }
     )
     scenario("one with another name or on two sites stays by itself", async (random, seed) => {
+        const [a, b] = [newDevice("A"), newDevice("B")]
+        await syncTimes(1, a, b)
         const other = { title: "Harbor of the South", normalizedTitle: "harbor of the south" }
-        const { a, b } = await addedApart(seed % 2 ? other : {}, false, random)
-        if (seed % 2 === 0) {
-            b.stores["manga"] = [...titlesOf(b), title("s", named)]
-            a.stores["manga"] = [catalogTitle(named)]
-            a.stores["syncShadow"] = []
-            account.rows.delete(CATALOG)
-            await syncTimes(1, b, a)
-        }
-        const [catalog] = titlesOf(a).filter(({ id }) => id === CATALOG)
-        return { right: catalog !== undefined, ended: titlesEverywhere(a, b) }
+        a.stores["manga"] = [catalogTitle(seed % 2 ? { ...named, ...other } : named)]
+        const onDemo = title(HARBOR_ON_SITE, { ...named, lastReadChapterNumber: 4 })
+        b.stores["manga"] = seed % 2 ? [onDemo] : [onDemo, title("s", named)]
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        const wanted = [CATALOG, HARBOR_ON_SITE, ...(seed % 2 ? [] : ["s"])]
+        return ends(titlesEverywhere(a, b), wanted)
     })
     // An older version read the catalog title on and had not sent that. It keeps sending it under that id.
     scenario("a device on 0.35.3 that read the catalog title on keeps that reading on the account", async random => {
@@ -2122,7 +2199,7 @@ describe("one value changed on both devices", () => {
         const late = Date.now() + DAY
         const stamps = { readingStatusUpdatedAt: late, progressResetAt: late, latestResetAt: late }
         const held = { ...account.rows.get("t")!, ...stamps, readingStatus: "paused", clientUpdatedAt: late }
-        account.rows.set("t", { ...held, seq: ++account.seq })
+        account.rows.set("t", { ...held, ...{ updatedAt: Date.now() }, seq: ++account.seq })
         await syncTimes(1, a, b)
         const acts = [
             (device: Device) => rate(device, "t", 5),
@@ -2204,9 +2281,9 @@ describe("one value changed on both devices", () => {
     scenario(
         "a note over the account's limit does not hold back the reading position",
         async () => {
-            account.limits = { notes: 5000 }
+            const limit = noteLimit()
             const [a, b] = (await sharing(["A", "B"], title("t", { lastReadChapterNumber: 5 }))) as [Device, Device]
-            await note(a, "t", "n".repeat(5001))
+            await note(a, "t", "n".repeat(limit + 1))
             await readTo(a, "t", 9)
             await syncTimes(2, a, b)
             return ends(everywhere("t", "lastReadChapterNumber", a, b), 9)
@@ -2261,9 +2338,6 @@ describe("a library file imported on A", () => {
         const ended = [taken, everywhere(HARBOR, "lastReadChapterNumber", a), titlesEverywhere(a, b)]
         return { right: !taken.includes(HARBOR_DETECTED) && all(ended[1]!, 7) && all(ended[2]!, [HARBOR, "t"]), ended }
     })
-    // One the undo takes out here comes back from the account as long as WEEB-104 is open.
-    const withoutUntouched = (...devices: Device[]) =>
-        titlesEverywhere(...devices).map(ids => ids.filter(id => id !== "untouched"))
     const undoImport = (device: Device) => goBack(device, "pre-import")
 
     scenario("keeps a rating that was not sent yet", async random => {
@@ -2276,20 +2350,59 @@ describe("a library file imported on A", () => {
         const values = [everywhere("x", "rating", a, b), everywhere("x", "notes", a, b)]
         return { right: all(values[0]!, 5) && all(values[1]!, "from B"), ended: values }
     })
-    scenario(
-        "and undone after it synced is gone everywhere",
-        async random => {
-            const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
-            await importFile(a, await fileWith(a, title("imported")))
-            await syncTimes(1, ...shuffled([a, b], random))
-            if (random() < 0.5) await sync(a)
-            await undoImport(a)
-            await syncTimes(1, ...shuffled([a, b], random))
-            await syncTimes(2, a, b)
-            return ends(titlesEverywhere(a, b), ["t"])
-        },
-        { open: "WEEB-104" }
-    )
+    scenario("and undone after it synced is gone everywhere", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        await syncTimes(1, ...shuffled([a, b], random))
+        if (random() < 0.5) await sync(a)
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(titlesEverywhere(a, b), ["t"])
+    })
+    // Checks found a newer chapter, which changes the title on the account without the reader doing anything.
+    scenario("and undone is gone everywhere, also with a chapter that came out since", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        await syncTimes(1, a, b)
+        const steps = [() => checkFindsChapter(a, "imported", 21), () => checkFindsChapter(b, "imported", 22)]
+        for (const step of shuffled([...steps, () => sync(b), () => sync(a)], random)) await step()
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(titlesEverywhere(a, b), ["t"])
+    })
+    scenario("and undone when the account's answer to it was lost is gone everywhere", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        losePush = true
+        await sync(a).catch(() => undefined)
+        if (random() < 0.5) await sync(b)
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(titlesEverywhere(a, b), ["t"])
+    })
+    // The account takes the rating before a change of A that is later, so A sends that without hearing of the rating.
+    scenario("and rated on B just before A sent something of its own stays when it is undone", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await importFile(a, await fileWith(a, title("imported")))
+        await syncTimes(1, a, b)
+        await rate(b, "imported", 3)
+        const [rated] = titlesOf(b).filter(({ id }) => id === "imported")
+        await checkFindsChapter(a, "imported", 21)
+        account.duringNextPush = async () => {
+            const { rating, updatedAt: clientUpdatedAt } = rated!
+            const names = { clientId: "imported", title: "imported", normalizedTitle: "imported" }
+            const at = account.rules === 2 ? { at: { rating: clientUpdatedAt } } : {}
+            account.apply([{ ...names, patch: true, rating, clientUpdatedAt, ...at }] as never)
+        }
+        await sync(a)
+        await undoImport(a)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(everywhere("imported", "rating", a, b), 3)
+    })
     scenario("and read or rated since, on any device, stays when it is undone", async random => {
         const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
         await importFile(a, await fileWith(a, title("read"), title("rated"), title("untouched"), title("elsewhere")))
@@ -2307,7 +2420,7 @@ describe("a library file imported on A", () => {
         await syncTimes(1, ...shuffled([a, b], random))
         await syncTimes(2, a, b)
         const ended = [
-            withoutUntouched(a, b),
+            titlesEverywhere(a, b),
             everywhere("read", "lastReadChapterNumber", a, b),
             everywhere("rated", "rating", a, b),
             everywhere("elsewhere", "rating", a, b)
@@ -2334,6 +2447,26 @@ describe("a library file imported on A", () => {
         await syncTimes(2, a, b)
         return ends(everywhere("imported", "rating", a, b), 3)
     })
+    // With one time for a whole title, the account cannot tell B that the title went because of the import.
+    scenario(
+        "and rated on B, which sends that only after A sent a new chapter and the undo, stays",
+        async random => {
+            const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+            await importFile(a, await fileWith(a, title("imported")))
+            await syncTimes(1, a, b)
+            for (const step of shuffled(
+                [() => rate(b, "imported", 3), () => checkFindsChapter(a, "imported", 21)],
+                random
+            ))
+                await step()
+            await sync(a)
+            await undoImport(a)
+            await syncTimes(1, a, b)
+            await syncTimes(2, a, b)
+            return ends(everywhere("imported", "rating", a, b), 3)
+        },
+        { open: "WEEB-104" }
+    )
     scenario("that the account already had stays when it is undone", async random => {
         const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
         await on(b, () => (tick(), db.manga.put(title("shared"))))
@@ -2343,7 +2476,7 @@ describe("a library file imported on A", () => {
         await syncTimes(1, a, b)
         await undoImport(a)
         await syncTimes(2, ...shuffled([a, b], random))
-        return ends(withoutUntouched(a, b), ["shared", "t"])
+        return ends(titlesEverywhere(a, b), ["shared", "t"])
     })
     scenario("on a new device brings no older note back", async (random, seed) => {
         const [a] = (await sharing(["A"], title("t", { notes: "one\n\ntwo" }))) as [Device]
@@ -2355,6 +2488,17 @@ describe("a library file imported on A", () => {
         await syncTimes(2, ...shuffled([a, c], random))
         return ends(everywhere("t", "notes", a, c), text)
     })
+    scenario("after a merge and a clear brings none of those titles back", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("x"), title("z"))) as [Device, Device]
+        const file = await fileWith(a, title("imported"))
+        await merge(a, "z", "x")
+        if (random() < 0.3) await sync(a)
+        await clearLibrary(a)
+        await importFile(a, file)
+        await syncTimes(1, ...shuffled([a, b], random))
+        await syncTimes(2, a, b)
+        return ends(titlesEverywhere(a, b), ["imported"])
+    })
     scenario("undone and put back is everywhere again", async random => {
         const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
         await importFile(a, await fileWith(a, title("imported")))
@@ -2364,6 +2508,170 @@ describe("a library file imported on A", () => {
         await undoImport(a)
         await syncTimes(2, ...shuffled([a, b], random))
         return ends(titlesEverywhere(a, b), ["imported", "t"])
+    })
+})
+
+describe("an account that begins to date every value, or stops", () => {
+    // What a device sent since the last look, as "GET ext/1", with the rows of each push.
+    function requests() {
+        const sent = fetchMock.mock.calls.flatMap(([input, init]) => {
+            const { pathname, searchParams } = new URL(String(input))
+            if (pathname !== "/api/sync/v2") return []
+            const { items = [] } = JSON.parse(String(init?.body ?? "{}")) as { items?: Row[] }
+            const asked = `${init?.method ?? "GET"} ${new Headers(init?.headers).get("X-SH-Sync")}`
+            return [{ asked: searchParams.has("cursor") ? `${asked} on` : asked, items }]
+        })
+        fetchMock.mockClear()
+        return sent
+    }
+    const asked = () => requests().map(request => request.asked)
+    const rulesOf = (device: Device) => (device.profile as { rules?: number }).rules
+    const shownTimes = (device: Device) => (device.stores["syncShadow"] as Row[]).filter(shadow => "at" in shadow)
+    const pairOf = async (...titles: LibraryManga[]) => {
+        await startOver()
+        const pair = (await sharing(["A", "B"], ...titles)) as [Device, Device]
+        requests()
+        return pair
+    }
+
+    it("sends nothing new to an account that does not", async () => {
+        const [a, b] = await pairOf(title("t"), title("gone"), title("m"), title("y"))
+        await rate(a, "t", 4)
+        await merge(a, "y", "m")
+        await remove(a, "gone")
+        await syncTimes(2, a, b)
+        await clearLibrary(b)
+        await syncTimes(2, b, a)
+        const sent = requests()
+        expect(new Set(sent.map(request => request.asked.replace(" on", "")))).toEqual(
+            new Set(["GET ext/1", "POST ext/1"])
+        )
+        const items = sent.flatMap(request => request.items)
+        expect(items.length).toBeGreaterThan(4)
+        for (const item of items) {
+            expect(item).not.toHaveProperty("at")
+            expect(item).not.toHaveProperty("removed")
+            if (item["deleted"]) expect(item).not.toHaveProperty("lastReadChapterNumber")
+        }
+        expect(rulesOf(a)).toBeUndefined()
+    })
+
+    it("is asked for its times with the next request, and gives all titles again", async () => {
+        const [a] = await pairOf(title("t", { rating: 2 }))
+        account.rules = 2
+        await sync(a)
+        expect(asked().slice(0, 2)).toEqual(["GET ext/1", "GET ext/2"])
+        expect(rulesOf(a)).toBe(2)
+        await rate(a, "t", 5)
+        await sync(a)
+        const sent = requests()
+        expect(sent.map(request => request.asked)).toEqual(["GET ext/2 on", "POST ext/2"])
+        expect(sent.at(-1)!.items).toMatchObject([{ clientId: "t", rating: 5, at: { rating: Date.now() - 1000 } }])
+    })
+
+    it("and first says so in the answer to a push, is asked with the next sync", async () => {
+        const [a] = await pairOf(title("t", { rating: 2 }))
+        await rate(a, "t", 5)
+        const apply = account.apply.bind(account)
+        account.apply = (items, client) => {
+            account.rules = 2
+            return apply(items, client)
+        }
+        await sync(a)
+        account.apply = apply
+        expect(account.rows.get("t")).toMatchObject({ rating: 5 })
+        requests()
+        await sync(a)
+        expect(asked()[0]).toBe("GET ext/2")
+        expect(shownTimes(a)).toHaveLength(1)
+    })
+
+    it("and stops is sent no time any more, not even in the sync that hears of it", async () => {
+        const [a, b] = await pairOf(title("t", { rating: 2 }), title("gone"))
+        account.rules = 2
+        await syncTimes(2, a, b)
+        expect(shownTimes(a)).not.toHaveLength(0)
+        account.rules = 1
+        await rate(a, "t", 5)
+        await remove(a, "gone")
+        requests()
+        await sync(a)
+        const sent = requests()
+        expect(sent.map(request => request.asked)).toEqual(["GET ext/2 on", "POST ext/1", "POST ext/1"])
+        for (const item of sent.flatMap(request => request.items)) {
+            expect(item).not.toHaveProperty("at")
+            expect(item).not.toHaveProperty("removed")
+        }
+        expect([rulesOf(a), shownTimes(a)]).toEqual([undefined, []])
+        await syncTimes(1, b, a)
+        expect(everywhere("t", "rating", a, b)).toEqual([5, 5, 5])
+        expect(titlesEverywhere(a, b)).toEqual([["t"], ["t"], ["t"]])
+    })
+
+    // What was done while the account still went by the title goes out with the time it was done at.
+    it.each(["A", "B"])("counts what was done before by when it was done, %s first", async first => {
+        const [a, b] = await pairOf(title("t", { rating: 1, notes: "old" }), title("y"))
+        await rate(a, "t", 2)
+        await note(b, "t", "from B")
+        await rate(b, "t", 5)
+        await note(a, "t", "later from A")
+        account.rules = 2
+        await syncTimes(2, ...(first === "A" ? [a, b] : [b, a]))
+        expect(everywhere("t", "rating", a, b)).toEqual([5, 5, 5])
+        expect(everywhere("t", "notes", a, b)).toEqual(["later from A", "later from A", "later from A"])
+    })
+
+    // Each value is given on one device only, so its last one is right whatever the account goes by. Answers get lost.
+    it.each(Array.from({ length: 12 }, (_, i) => i + 1))(
+        "begins and stops at any moment: every value ends as given last (order %i)",
+        async seed => {
+            await startOver()
+            const random = rng(seed)
+            account.pageSize = 1 + Math.floor(random() * 3)
+            const devices = (await sharing(["A", "B", "C"], title("t"), title("gone"), title("y"))) as [
+                Device,
+                Device,
+                Device
+            ]
+            const [a, b, c] = devices
+            const last: Row = {}
+            const acts = [
+                () => rate(a, "t", (last["rating"] = 1 + Math.floor(random() * 5))),
+                () => note(b, "t", (last["notes"] = `note ${Math.floor(random() * 100)}`)),
+                () => readTo(c, "t", (last["lastReadChapterNumber"] = Number(last["lastReadChapterNumber"] ?? 0) + 1)),
+                async () => void (account.rules = account.rules === 2 ? 1 : 2),
+                async () => {
+                    losePush = random() < 0.3
+                    await on(devices[Math.floor(random() * 3)]!, runAccountSync)
+                    losePush = false
+                }
+            ]
+            for (let i = 0; i < 24; i++) {
+                await acts[Math.min(4, Math.floor(random() * 7))]!()
+                if (i === 12) await remove(devices[Math.floor(random() * 3)]!, "gone")
+            }
+            await syncTimes(3, ...devices)
+            for (const [field, value] of Object.entries(last)) {
+                expect(everywhere("t", field, ...devices), field).toEqual([value, value, value, value])
+            }
+            expect(titlesEverywhere(...devices)).toEqual([["t"], ["t"], ["t"], ["t"]])
+        }
+    )
+
+    it("gets no more than 4 MB at once", async () => {
+        const [a] = await pairOf(title("y"))
+        account.rules = 2
+        account.limits = { notes: 20_000 }
+        await sync(a)
+        requests()
+        await on(a, () =>
+            db.manga.bulkPut(Array.from({ length: 250 }, (_, i) => title(`t${i}`, { notes: "n".repeat(20_000) })))
+        )
+        await sync(a)
+        const pushes = requests().flatMap(({ items }) => (items.length > 0 ? [JSON.stringify({ items }).length] : []))
+        expect(pushes).toHaveLength(2)
+        for (const size of pushes) expect(size).toBeLessThan(4_100_000)
+        expect(account.live().size).toBe(251)
     })
 })
 

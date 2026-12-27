@@ -1,5 +1,5 @@
 // Words that say how an address is built and nothing about the site or the title.
-const FORM_WORDS = new Set(
+export const FORM_WORDS = new Set(
     (
         "all ar ch chap chapitre chapter chapters comic comics de en ep episode episodes eps es fr html id it ja ko " +
         "list manga manhua manhwa novel page pages part php pl pt read reader ru season series th title titles tr " +

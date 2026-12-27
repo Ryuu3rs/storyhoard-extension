@@ -13,6 +13,7 @@ dist-*/
 .wxt/
 **/.wxt/
 coverage/
+.vitest-reports/
 **/coverage/
 
 *.zip

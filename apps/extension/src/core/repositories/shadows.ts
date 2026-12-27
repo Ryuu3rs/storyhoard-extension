@@ -2,6 +2,7 @@ import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "..
 import { DETECTED_SOURCE_PREFIX } from "../config"
 import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
+import { actedAt, actsIn, isEmptyAct, VALUE_ACTS } from "./act-times"
 import { CHAPTER_TABLES } from "./chapters"
 import { formerIdsFromAccount, placeAt, type AccountPlaces } from "./former-ids"
 import { isAsImported, readerValues } from "./title-fields"
@@ -128,6 +129,31 @@ export async function forgetGoneShadows(): Promise<void> {
     await db.syncShadow.filter(shadow => Boolean(shadow.gone)).delete()
 }
 
+// The account no longer keeps the times of the values it showed.
+export async function forgetShownTimes(): Promise<void> {
+    await db.syncShadow
+        .filter(shadow => shadow.at !== undefined)
+        .modify(shadow => {
+            delete shadow.at
+        })
+}
+
+// When the reader cleared values here. That was said to the account before: the next one still has its own there.
+export async function forgetClearTimes(): Promise<void> {
+    const cleared = (row: LibraryManga) =>
+        VALUE_ACTS.filter(key => row.actedAt?.[key] !== undefined && isEmptyAct(key, row))
+    const ids = await db.manga.filter(row => cleared(row).length > 0).primaryKeys()
+    if (ids.length === 0) return
+    await trackTitles(ids, () =>
+        db.manga
+            .where("id")
+            .anyOf(ids)
+            .modify(row => {
+                for (const key of cleared(row)) delete row.actedAt![key]
+            })
+    )
+}
+
 export async function readSyncShadows(): Promise<SyncShadow[]> {
     return db.syncShadow.toArray()
 }
@@ -177,14 +203,19 @@ export async function setTimesBack(
     }
     const back = { ...removed }
     const held: Record<string, number> = {}
-    const late = (row: LibraryManga) => isLate(removed[row.id]) || COMPARED_TIMES.some(time => isLate(row[time]))
+    const late = (row: LibraryManga) =>
+        isLate(removed[row.id]) ||
+        [...COMPARED_TIMES.map(time => row[time]), ...Object.values(row.actedAt ?? {})].some(isLate)
     const ids = await db.manga.filter(late).primaryKeys()
     if (ids.length > 0) {
         await trackTitles(ids, () =>
             db.manga.filter(late).modify(row => {
                 const { id, imported } = row
                 const untouched = isAsImported(row)
-                const times = setBack([removed[id], imported?.at, ...COMPARED_TIMES.map(time => row[time])])
+                const acts: Record<string, number> = row.actedAt ?? {}
+                const own = [...COMPARED_TIMES.map(time => row[time]), ...Object.values(acts)]
+                const times = setBack([removed[id], imported?.at, ...own])
+                for (const key of Object.keys(acts)) acts[key] = times.get(acts[key]!)!
                 for (const time of COMPARED_TIMES) if (row[time] !== undefined) row[time] = times.get(row[time])!
                 // The title is here, so it was placed after that removal, also where only the removal was late.
                 const placed = Math.max(row.addedAt, row.placedAt ?? 0)
@@ -261,7 +292,9 @@ export async function joinShadows(fromId: string, toId: string): Promise<void> {
 async function writeSyncedValues(local: LibraryManga, patch: Record<string, unknown>): Promise<boolean> {
     if (Object.keys(patch).length === 0) return false
     await keepSyncedIdsWithTheirNumbers(local, patch)
-    await db.table("manga").update(local.id, patch)
+    // A value the account gave without its time was not given then: the time of the one it replaces goes.
+    const replaced = actsIn(patch).filter(key => local.actedAt?.[key] !== undefined)
+    await db.table("manga").update(local.id, { ...actedAt(replaced, undefined), ...patch })
     const row = { ...local, ...patch }
     const link = hasNoSite(local) && !hasNoSite(row) ? impliedSourceLink(row) : undefined
     if (link) await trackKeys("sourceLinks", [local.id], () => db.sourceLinks.put(link))

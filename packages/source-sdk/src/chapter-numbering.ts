@@ -243,6 +243,44 @@ export function parseChapterLabel(text: string): ChapterLabel {
     return { kind: "chapter", raw }
 }
 
+// From here up a number in an address can be the site's id of the chapter ("/chapter/5704" for chapter 116) or a real
+// chapter. Its size says nothing, only a whole list does (see areChapterIds).
+export const SHORT_ID_MIN = 1000
+
+// Words of a count beside the chapters' own: "Season 3 Chapter 5" says nothing against 1009 in its address.
+const OTHER_COUNT =
+    /(?<!\p{L})(?:s(?:eason)?|vol(?:ume)?|v|part|arc|book)(?:\s*[-.:#]?\s*\d|\s+[ivx]+(?!\p{L}))|[\u5b63\u5377\u5dfb\u518a\u90e8\uad8c]/iu
+const NAMED_CHAPTER =
+    /(?<!\p{L})(?:chapter|chap|ch|episode|ep|issue|no)(?!\p{L})|#|[\u8bdd\u8a71\u7ae0\u56de\u96c6\ud654]/iu
+
+// The chapter that the words of a link name for an address with this number, when they do so beyond doubt. Words with the
+// same number in them, written "1,009" too, name that one.
+export function chapterNamedFor(text: string, inAddress: number): number | undefined {
+    const digits = text.replace(/(?<=\d)[.,'\s](?=\d{3}(?!\d))/g, "").match(/\d+/g) ?? []
+    if (digits.some(run => Number(run) === inAddress)) return inAddress
+    return NAMED_CHAPTER.test(text) && !OTHER_COUNT.test(text) ? parseChapterLabel(text).number : undefined
+}
+
+// Whether the numbers in the addresses of a list are the site's own ids: no chapter has the number that is in its address,
+// and from one chapter to the next the address mostly counts on by another step than one. Steps of one can be a series
+// that is counted through in the addresses and by season in the names.
+export function areChapterIds(listed: Iterable<{ inAddress: number | undefined; chapter: number }>): boolean {
+    const inAddressOf = new Map<number, number>()
+    for (const { inAddress, chapter } of listed) {
+        if (inAddress === undefined || !isNumberedChapter(chapter)) continue
+        if (Math.trunc(inAddress) === Math.trunc(chapter)) return false
+        if (!inAddressOf.has(chapter)) inAddressOf.set(chapter, inAddress)
+    }
+    let [byOne, otherwise] = [0, 0]
+    for (const [chapter, inAddress] of inAddressOf) {
+        const next = inAddressOf.get(chapter + 1)
+        if (next === undefined || inAddress < SHORT_ID_MIN) continue
+        if (next - inAddress === 1) byOne++
+        else otherwise++
+    }
+    return otherwise > 1 && otherwise > byOne
+}
+
 // Assign a sortKey to every item in a scraped chapter list, interpolating a
 // position for unnumbered entries (bonus/extra/oneshot) between their numbered
 // neighbours instead of collapsing them to 0.

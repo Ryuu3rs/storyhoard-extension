@@ -1,6 +1,7 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { db, trackKeys, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
+import { actedAt, actsIn, standingTimes } from "./act-times"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -120,6 +121,7 @@ export function captureTitle(
     for (const field of CAPTURE_KEEPS) setValue(row, field, existing[field])
     // rating is part of what a site may give; the stored one stays when the site gives none.
     if (manga.rating) row["rating"] = manga.rating
+    setValue(row, "actedAt", standingTimes(row, [existing]))
     row["addedAt"] = firstAdded([existing], manga.addedAt)
 
     const stored = existing.latestChapterNumber
@@ -303,6 +305,7 @@ export function mergeTitleRows(
     const marks = [primary, other].flatMap(copy => (copy.imported && !isAsImported(copy) ? copy.imported : []))
     const mark = marks.sort((a, b) => b.point - a.point)[0]
     setValue(row, "imported", mark && touchedMark(mark))
+    setValue(row, "actedAt", standingTimes(row, [primary, other]))
     return row as LibraryManga
 }
 
@@ -647,6 +650,7 @@ export function relinkTitle(existing: LibraryManga, site: RelinkSite, at: number
     }
     setValue(row, "coverUrl", cover)
     for (const field of RELINK_KEEPS) setValue(row, field, existing[field])
+    row["actedAt"] = { ...standingTimes(row, [existing]), source: at }
     return row as LibraryManga
 }
 
@@ -725,8 +729,13 @@ async function writeTitle(mangaId: string, patch: TitlePatch): Promise<void> {
     await trackTitles([mangaId], () => db.manga.update(mangaId, patch as Partial<LibraryManga>))
 }
 
-// The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy.
-const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({ ...patch, updatedAt: at })
+// The reader's own edits below stamp `updatedAt`, the row clock account sync compares against a pulled copy, and each
+// value with its own time.
+const edited = (patch: TitlePatch, at = Date.now()): TitlePatch => ({
+    ...patch,
+    ...actedAt(actsIn(patch), at),
+    updatedAt: at
+})
 
 // The site gave the series the title was read at another id, `place`, after the title had left.
 export async function addFormerId(mangaId: string, place: string): Promise<void> {
@@ -823,13 +832,30 @@ export async function setReadingStatus(
 
 // A title whose source could not be named (a broken import) is kept as one tracked by hand.
 export async function moveToManualSource(mangaId: string): Promise<void> {
-    await writeTitle(mangaId, { sourceId: "manual", manualTracking: true })
+    await writeTitle(mangaId, {
+        sourceId: "manual",
+        manualTracking: true,
+        ...actedAt(["source", "manualTracking"], undefined)
+    })
 }
 
 export type TypedNumbers = {
     latestChapterNumber?: number | null | undefined
     lastReadChapterNumber?: number | null | undefined
     lastReadChapterId?: string | null | undefined
+}
+
+// All that is marked as read by now was read before now, also what a clock that ran ahead gave a later time. Left at
+// that, a mark would count as read after the reader set the position back.
+async function endMarksBefore(mangaId: string, now: number): Promise<void> {
+    const marks = await db.progress.where("mangaId").equals(mangaId).toArray()
+    const late = marks.filter(mark => mark.updatedAt >= now)
+    if (late.length === 0) return
+    await trackKeys(
+        "progress",
+        late.map(mark => mark.chapterId),
+        () => db.progress.bulkPut(late.map(mark => ({ ...mark, updatedAt: now - 1 })))
+    )
 }
 
 // Chapter numbers typed by hand: undefined leaves one as it is, null blanks it. Lowering one on purpose is a
@@ -843,7 +869,7 @@ export async function setChapterNumbers(
     forwardOnly = false
 ): Promise<boolean | "status"> {
     return await trackTitles([mangaId], () =>
-        db.transaction("rw", db.manga, db.chapters, async () => {
+        db.transaction("rw", db.manga, db.chapters, db.progress, async () => {
             const patch: Record<string, number | string | undefined> = {}
             const before = await db.manga.get(mangaId)
             const now = Date.now()
@@ -861,7 +887,10 @@ export async function setChapterNumbers(
                 Object.assign(patch, applyNumber(before, typed.latestChapterNumber ?? undefined, held, now))
             if (typed.lastReadChapterNumber !== undefined) {
                 patch["lastReadChapterNumber"] = typed.lastReadChapterNumber ?? undefined
-                if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) patch["progressResetAt"] = now
+                if (lowers(typed.lastReadChapterNumber, before?.lastReadChapterNumber)) {
+                    patch["progressResetAt"] = now
+                    await endMarksBefore(mangaId, now)
+                }
             }
             if (typed.lastReadChapterId !== undefined) {
                 patch["lastReadChapterId"] = typed.lastReadChapterId ?? undefined
@@ -922,14 +951,20 @@ export async function setAnilistId(mangaId: string, anilistId: number): Promise<
     await writeTitle(mangaId, { anilistId })
 }
 
+// The time of a status that was only found at `at`: it follows what was last done with the title here, and gives way to
+// what the reader did anywhere since.
+export const foundAt = ({ readingStatusUpdatedAt, lastReadAt, progressResetAt }: LibraryManga, at: number): number =>
+    Math.min(at, Math.max(readingStatusUpdatedAt ?? 0, lastReadAt ?? 0, progressResetAt ?? 0) + 1)
+
 // The reader took the title off their AniList list, as the pass saw at `at`: it becomes dropped, with the status's
-// own stamp, unless the status was set after `at`. The row clock stays as it was. Tells whether it was dropped.
-export async function dropRemovedFromAniList(mangaId: string, at = Date.now()): Promise<boolean> {
+// own stamp, unless the status was set after `at`. The row clock stays as it was. Tells whether it was dropped. `asFound`
+// stamps it right after what was last done with the title here: nobody dropped it at `at`, it was only found then.
+export async function dropRemovedFromAniList(mangaId: string, at = Date.now(), asFound = false): Promise<boolean> {
     return await trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, async () => {
             const current = await db.manga.get(mangaId)
             if (!current || statusSetAfter(current, at)) return false
-            await db.manga.update(mangaId, setStatus("dropped", at))
+            await db.manga.update(mangaId, setStatus("dropped", asFound ? foundAt(current, at) : at))
             return true
         })
     )
@@ -1015,15 +1050,15 @@ export async function takeSeriesName(mangaId: string, name: TitleName): Promise<
 
 // What is filed under a title's name goes along to its new one: the other sites the series is on, and the one its
 // reader prefers. While another title still has the old name they stay with that one, and a site already preferred
-// under the new name counts.
-async function refile(oldName: string, newName: string): Promise<void> {
+// under the new name counts. `isShared`: whether one has, when the caller knows.
+async function refile(oldName: string, newName: string, isShared?: boolean): Promise<void> {
     const [from, to] = [workKeyOf({ title: oldName }), workKeyOf({ title: newName })]
     if (from === to) return
     const sites = await db.versions.where("workKey").equals(from).toArray()
     const preferred = (await db.workOverrides.toArray()).filter(row => row.preferredSourceId)
     const moving = preferred.find(row => row.members.includes(from))
     if (sites.length === 0 && !moving) return
-    if ((await db.manga.toArray()).some(({ title }) => workKeyOf({ title }) === from)) return
+    if (isShared ?? (await db.manga.toArray()).some(({ title }) => workKeyOf({ title }) === from)) return
     await putVersions(sites.map(row => ({ ...row, workKey: to })))
     if (!moving || preferred.some(row => row.members.includes(to))) return
     const moved = {
@@ -1039,11 +1074,13 @@ async function refile(oldName: string, newName: string): Promise<void> {
 
 // The real name of a title saved with a site's words around it, kept as a name given on this device (see pageName). The
 // account's own name for the title was made out of the old one and goes with it, as it does on the account. False, with
-// nothing written, when either name is not the one in `saved` by now or the title is gone.
+// nothing written, when either name is not the one in `saved` by now or the title is gone. A clean-up of thousands of
+// titles says itself whether another title has the old name (`isShared`), which else is looked up in the whole library.
 export async function takeCleanName(
     mangaId: string,
     saved: Pick<LibraryManga, "title" | "displayTitle">,
-    name: TitleName
+    name: TitleName,
+    { isShared }: { isShared?: boolean } = {}
 ): Promise<boolean> {
     return db.transaction("rw", [db.manga, db.versions, db.workOverrides], async () => {
         const row = await db.manga.get(mangaId)
@@ -1051,7 +1088,7 @@ export async function takeCleanName(
         // No catalog knew the old name, so one that has a cover may be asked again without the usual wait.
         const lookup = row.coverUrl ? {} : { metadataUpdatedAt: undefined }
         await writeTitle(mangaId, { ...name, ...lookup, pageName: name.title, displayTitle: undefined })
-        await refile(row.title, name.title)
+        await refile(row.title, name.title, isShared)
         return true
     })
 }

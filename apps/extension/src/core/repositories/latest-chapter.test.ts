@@ -804,3 +804,15 @@ describe("titles of 0.35.3", () => {
         expect((await row()).latestChapterNumber).toBe(100)
     })
 })
+
+it("a built-in site whose list comes back in steps: a chapter below the last one, read long ago, is not told", async () => {
+    // The site has no chapter 119.
+    const whole = [...upTo(118), at(120)]
+    const read = { lastReadChapterNumber: 120, lastReadChapterId: at(120).id, lastReadAt: 50 }
+    await seed(held(120, read), whole)
+    const mark = { mangaId: ID, pageIndex: 0, pageCount: 1, completed: true, updatedAt: 50 }
+    await db.progress.bulkPut([118, 120].map(n => ({ ...mark, chapterId: at(n).id })))
+    const told = []
+    for (const list of [upTo(90), upTo(110), upTo(118), whole, [...whole, at(121)]]) told.push(await check(list))
+    expect(told).toEqual([false, false, false, false, true])
+})

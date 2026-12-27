@@ -297,15 +297,25 @@ await withFirefox({ systemAccess: true, failureShot: "firefox-updater-tab-failur
 
     await driver.get(APP_URL)
     assert.deepEqual((await readLibrary(driver)).listSources, ["tab"])
+    const chapterNumbers = async () =>
+        (await readLibrary(driver)).chapters
+            .map(c => c.sortKey)
+            .sort((a, b) => a - b)
+            .join()
+    await waitFor(async () => (await chapterNumbers()) === "1,2,3,4,5", "the title's first list")
     console.log("PASS a list only a rendered page shows is read through a background tab")
 
+    // The next page of a title is opened hours later. Without the record of the first one it is its turn now.
+    await driver.executeAsyncScript(
+        `const done = arguments[0]
+        browser.storage.local.remove("tabListRenderedAt").then(() => done())`
+    )
+    await setTitlePage(driver, scriptedSeriesPage(6))
     const status = await runUpdateCheck(driver)
     assert.equal(status.checked, 1)
+    assert.equal(status.updated, 1)
     assert.equal(status.failed, 0)
     assert.deepEqual(status.needsVerify ?? [], [])
-    assert.deepEqual(
-        (await readLibrary(driver)).chapters.map(c => c.sortKey).sort((a, b) => a - b),
-        [1, 2, 3, 4, 5]
-    )
-    console.log("PASS the update check lists its chapters through a background tab")
+    assert.equal(await chapterNumbers(), "1,2,3,4,5,6")
+    console.log("PASS the update check finds a new chapter through a background tab")
 })

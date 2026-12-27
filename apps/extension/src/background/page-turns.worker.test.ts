@@ -430,6 +430,18 @@ describe("a site whose address for the rest of its lists does not always answer"
         expect(askedLists()).toHaveLength(2)
     }, 60_000)
 
+    it("nor when the check before that one was on the schedule too", async () => {
+        const { worker, site, out, askedLists } = await known()
+        const from = Date.now() + DAY
+        await worker.checkOnSchedule(from)
+        await out(101)
+        site.isBad = () => true
+        await worker.checkOnSchedule(from + DAY)
+        expect(askedLists()).toHaveLength(2)
+        await worker.checkOnSchedule(from + DAY + 60_000)
+        expect(askedLists()).toHaveLength(2)
+    }, 120_000)
+
     // A reader who follows a few long titles there beside others whose page links all their chapters.
     async function mixed(count: number, linked: number) {
         const whole = ["big-whole", ...range(1, linked - 1).map(i => `big-whole-${i}x`)]

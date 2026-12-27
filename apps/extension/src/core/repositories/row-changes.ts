@@ -25,17 +25,26 @@ export type RowWrite = { name: string; before: Rows; after: Rows; whole: boolean
 let watcher: ((writes: RowWrite[]) => void) | undefined
 export const watchRowWrites = (tell: typeof watcher): void => void (watcher = tell)
 
+// What the watcher is told once a transaction has committed, in the order it was written.
+const toTell = new WeakMap<Transaction, RowWrite[][]>()
+
 // Once the write has committed, and outside its transaction. It can neither break nor hold up the write.
 function tellWatcher(writes: RowWrite[], outer: Transaction | undefined): void {
-    const tell = () => {
-        try {
-            Dexie.ignoreTransaction(() => watcher?.(writes))
-        } catch (error) {
-            console.warn("[StoryHoard] The event log missed a change", error)
-        }
+    const tell = (all: RowWrite[][]) => {
+        for (const one of all)
+            try {
+                Dexie.ignoreTransaction(() => watcher?.(one))
+            } catch (error) {
+                console.warn("[StoryHoard] The event log missed a change", error)
+            }
     }
-    if (outer) outer.on("complete", tell)
-    else tell()
+    if (!outer) return tell([writes])
+    const waiting = toTell.get(outer)
+    if (waiting) return void waiting.push(writes)
+    // One listener for each transaction: Dexie calls them nested in each other and the last one first.
+    const all = [writes]
+    toTell.set(outer, all)
+    outer.on("complete", () => tell(all))
 }
 
 function sameValue(a: unknown, b: unknown): boolean {

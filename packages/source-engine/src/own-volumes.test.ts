@@ -154,6 +154,7 @@ it.each([
     ["Lantern Parts 2", "/manga/lantern-2/part-2", "Lantern Parts 2 Part 2"],
     ["Lantern", "/manga/lantern", "Lantern"],
     ["Lantern", "/read/lantern/en", "Lantern"],
+    ["Lantern", "/read/lantern/es-419", "Lantern"],
     ["Lantern", "/manga/lantern/side-story", "Lantern"],
     ["Lantern", "/manga/lantern-volume-2", "Lantern"],
     ["Eighty-Six", "/manga/86", "Eighty-Six"]

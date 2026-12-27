@@ -43,12 +43,10 @@ export interface MetadataProvider {
     // network/parse failure so callers can fall back to the local title.
     resolveSearchTitles?(anilistId: number): Promise<string[]>
     // Titles that "readers who liked this also liked", for the Suggestions engine.
-    // Returns [] on no match or any network/parse failure so callers can fall through.
+    // Returns [] on no match. Rejects without an answer, which is not to be kept as "none"; so do the two below.
     getRecommendations?(id: number): Promise<RecCandidate[]>
     // Direct sequels/side-stories of a title, for the "continue the series" rail.
-    // Returns [] on no match or any network/parse failure.
     getSequels?(id: number): Promise<RecCandidate[]>
     // Highest-rated titles in a genre, used only to backfill a thin suggestions pool.
-    // Returns [] on no match or any network/parse failure.
     browseByGenre?(genre: string, perPage?: number): Promise<RecCandidate[]>
 }

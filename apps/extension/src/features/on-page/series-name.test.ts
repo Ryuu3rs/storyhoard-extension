@@ -11,6 +11,7 @@ describe("withoutPageWords", () => {
         ["Read Lantern Keeper Manga Online for Free", "48213", "Lantern Keeper"],
         ["Lantern Keeper Manhwa Online Free", "48213", "Lantern Keeper"],
         ["Read Lantern Keeper Online", "48213", "Lantern Keeper"],
+        ["Read Sword World Online Manga Online Free", "48213", "Sword World Online"],
         ["Read Lantern Keeper Manga Online for Free", "the-lamp-story", "Lantern Keeper"],
         ["Read Lantern Keeper Manga Online for Free | Paper Lamp", "48213", "Lantern Keeper"]
     ])("takes %s at %s for %s", (shown, slug, name) => {
