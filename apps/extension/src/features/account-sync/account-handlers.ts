@@ -490,9 +490,19 @@ const clockOnAccount = (shown: KnownAccount | undefined): number =>
 // What the reader sets or reads in a title, which tells whether they did anything with it since the account showed it.
 const USED_FIELDS = [...READER_FIELDS, "categories", "lastReadChapterNumber", "lastReadAt"] as const
 
+// Whether the title is also here under the name 0.35.3 gave it, detected or on its added site.
+async function hasOlderCopy(own: LibraryManga, movedFrom: string): Promise<boolean> {
+    const older = olderIdsOf(own.mangaUrl, [own.lastReadChapterUrl]).flatMap(id => [
+        id,
+        `${own.sourceId}${id.slice(id.indexOf(":manga:"))}`
+    ])
+    const others = older.filter(id => id !== own.id && id !== movedFrom)
+    return (await db.manga.where("id").anyOf(others).count()) > 0
+}
+
 // Titles another device removed before it could hear that they moved under their added site here. The account has not
-// shown them under the new id, so the removal is meant for that one, unless the reader used the title since. `gone` is
-// everything the account removed, without what only moved.
+// shown them under the new id, so the removal is meant for that one, unless the reader used the title since, or the other
+// device only put it into its older copy. `gone` is everything the account removed, without what only moved.
 async function removeMoved(gone: ReadonlyMap<string, SyncItem>, tabs = tabListing()): Promise<void> {
     const moves = await getTombstoneMoves()
     for (const [from, { clientUpdatedAt }] of gone) {
@@ -505,6 +515,7 @@ async function removeMoved(gone: ReadonlyMap<string, SyncItem>, tabs = tabListin
         const mine = { ...toSyncItem(own), notes: ownNote(own.notes, known) }
         if (placedHereAt(own) > clientUpdatedAt || !USED_FIELDS.every(field => same(mine[field], known[field])))
             continue
+        if (await hasOlderCopy(own, from)) continue
         await backupBeforePulledDelete()
         if (!(await removePulled(own, own.updatedAt, tabs))) continue
         await forgetTombstones([from])

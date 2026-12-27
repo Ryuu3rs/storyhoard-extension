@@ -22,7 +22,7 @@ const released = JSON.parse(
 ) as SavedDevice
 const SITES = HOSTS.filter(host => host !== "mixed.example")
 
-type Device = "A" | "B"
+type Device = "A" | "B" | "C"
 type Fields = Record<string, any>
 type Run = (worker: WholeWorker, titles: Fields[]) => Promise<unknown>
 
@@ -36,6 +36,7 @@ const syncs: Run = async worker => {
     await worker.ask({ type: "account:link", token: "made-up-token" })
     await worker.ask({ type: "account:sync" })
 }
+const syncsAgain: Run = worker => worker.ask({ type: "account:sync" })
 const reads =
     (n: number, title?: string): Run =>
     async worker => {
@@ -205,6 +206,31 @@ describe.each([
             ).toEqual([])
     }, 60_000)
 })
+
+// B takes its own title for the older one of the series and tells the account that its own is gone. A has that one under
+// the site by then, and no reader removed it.
+it("what A read stays when it adds the sites while B joins its title into the one 0.35.3 has on C", async () => {
+    const { on, saved } = devices({ C: leftBy0353() })
+    await on("A", reads(2), syncs)
+    await on("B", syncs)
+    await on("A", syncsAgain, async worker => {
+        for (const host of SITES) await addFrom(worker, addressOf(host, 2, "Iron Harbor"))
+    })
+    await on("C", syncs)
+    for (const device of ["B", "A", "C", "B", "A"] as const) await on(device, syncsAgain)
+    for (const host of SITES) {
+        for (const device of ["A", "B", "C"] as const) {
+            const titles = titlesOf(saved[device], host).filter(title => title["mangaUrl"] === pageOnSite(host))
+            expect(
+                titles.map(title => title["lastReadChapterNumber"]),
+                `${device} ${host}`
+            ).toEqual([3])
+        }
+        expect(readOn(saved.A, host).history, host).toContain(addressOf(host, 2))
+        expect(readOn(saved.A, host).progress, host).toContain(addressOf(host, 2))
+    }
+}, 60_000)
+
 it("a title of 0.35.3 that counts another series on B stays when A moves the one of its own under the site", async () => {
     const { on, saved } = devices({ A: leftBy0353(), B: leftBy0353InHarbor() })
     await on("A", syncs, addsSites, syncs)
