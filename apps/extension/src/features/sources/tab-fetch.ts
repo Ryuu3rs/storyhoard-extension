@@ -330,6 +330,8 @@ async function inTime<T>(look: Promise<T>): Promise<T> {
 // being replaced, and while it does not show yet what it was opened for.
 const MORE_LOOKS = 5
 const MORE_LOOKS_WHEN_BARE = 3
+// The browser's own page for a site that cannot be reached, as Chromium and Firefox say it. Nothing takes its place.
+const SHOWS_ERROR_PAGE = /showing error page|missing host permission for the tab/i
 
 // The page once it is there. A bot check that passes puts the real page in its place, also in the middle of a look at it:
 // that look ends in an error (Chromium) or without a page (Firefox), and only the next one tells what is there.
@@ -348,7 +350,8 @@ async function readPage(
             html = await inTime(extractHtml(tabId, allowed, mark))
         } catch (failure) {
             error = failure
-            if ((failure as Error).message === HANGS) throw failure
+            const { message } = failure as Error
+            if (message === HANGS || SHOWS_ERROR_PAGE.test(message)) throw failure
             // Closed meanwhile, by the reader say.
             await browser.tabs.get(tabId)
         }

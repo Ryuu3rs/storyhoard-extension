@@ -75,6 +75,13 @@ describe("looking at a page again", () => {
         expect(await reading([gone], listsChapters)).toEqual([gone.message, 6])
     })
 
+    it.each(["Frame with ID 0 is showing error page", "Missing host permission for the tab"])(
+        "does not look again at the browser's own page for a site that cannot be reached: %s",
+        async message => {
+            expect(await reading([new Error(message)], listsChapters)).toEqual([message, 1])
+        }
+    )
+
     it("closes the tab of a page that hangs while it is read, and does not look again", async () => {
         const fake = stubBrowser({ status: "complete", url: PAGE })
         fake.executeScript.mockImplementation(() => new Promise(() => {}))

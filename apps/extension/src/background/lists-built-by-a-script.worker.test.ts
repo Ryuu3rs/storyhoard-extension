@@ -315,18 +315,19 @@ describe("a site whose list only an opened page shows", () => {
         expect(rowsOf(await worker.save(), "chapters").length).toBeGreaterThan(6)
     }, 60_000)
 
-    it("does not open the same page over and over when the browser stops the background meanwhile", async () => {
+    it("opens a page once more, and not over and over, when the browser stops the background meanwhile", async () => {
         const { web, device } = await many(0)
         let next = device
         const opened: number[] = []
-        for (let start = 0; start < 3; start++) {
+        // Each start is an hour after the one before.
+        for (let start = 0; start < 5; start++) {
             const worker = await startWorker(ENTRY, { ...web, hangs: () => worker?.stillOpen() > 0 }, next)
             await worker.ask({ type: "updates:check" })
             await quiet()
             opened.push(worker.openedPages.length)
             next = await worker.copy()
         }
-        expect(opened).toEqual([1, 0, 0])
+        expect(opened).toEqual([1, 1, 0, 0, 0])
     }, 60_000)
 
     it("keeps a repaired list while most of its titles wait for their turn", async () => {
