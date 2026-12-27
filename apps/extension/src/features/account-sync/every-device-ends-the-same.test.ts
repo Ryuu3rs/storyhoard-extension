@@ -543,6 +543,57 @@ describe("a removal on B and another act on A", () => {
     )
 })
 
+describe("a detected title B removes while A, which has not heard of it, adds its site", () => {
+    const removedThenAdded = async (random: () => number, seed: number, onA?: (a: Device) => Promise<unknown>) => {
+        const set = { rating: 2, notes: "ours", categories: ["shelf"] }
+        const held = { ...harbor(DETECTED, 9), ...(seed % 2 ? set : {}) }
+        const devices = await sharing(seed % 3 ? ["A", "B"] : ["A", "B", "C"], title("y"), held)
+        const [a, b, ...others] = devices as [Device, Device, ...Device[]]
+        const syncs = (device: Device) => (device === a ? withSiteAdded(() => sync(device)) : sync(device))
+        const removes = async () => {
+            await remove(b, HARBOR_DETECTED)
+            if (random() < 0.5) await sync(b)
+        }
+        for (const step of shuffled([removes, () => addSite(a)], random)) {
+            tick(HOUR)
+            await step()
+        }
+        if (onA) await onA(a)
+        await syncs(b)
+        for (const device of [...shuffled([a, ...others], random), ...devices, ...devices]) await syncs(device)
+        return devices
+    }
+
+    scenario(
+        "is gone everywhere",
+        async (random, seed) => {
+            const devices = await removedThenAdded(random, seed)
+            const { seq } = account
+            await withSiteAdded(() => sync(devices[0]!))
+            const ended = titlesEverywhere(...devices)
+            return { right: all(ended, []) && account.seq === seq, ended }
+        },
+        { orders: Array.from({ length: 12 }, (_, i) => i) }
+    )
+
+    const uses = {
+        rated: { act: (a: Device) => rate(a, HARBOR, 5), field: "rating", value: 5 },
+        "read on": { act: (a: Device) => openHarbor(a, true, 12), field: "lastReadChapterNumber", value: 12 },
+        "given a note": { act: (a: Device) => note(a, HARBOR, "mine"), field: "notes", value: "mine" },
+        "given a tag": { act: (a: Device) => tag(a, HARBOR, "mine"), field: "categories", value: ["mine"] }
+    }
+    for (const [name, { act, field, value }] of Object.entries(uses)) {
+        scenario(
+            `stays once it was ${name} there`,
+            async (random, seed) => {
+                const devices = await removedThenAdded(random, seed, act)
+                return ends(everywhere(HARBOR, field, ...devices), value)
+            },
+            { orders: [1, 2, 3, 6] }
+        )
+    }
+})
+
 describe("a detected title moves under its site", () => {
     for (const start of ["never synced", "synced before"]) {
         for (const both of [false, true]) {

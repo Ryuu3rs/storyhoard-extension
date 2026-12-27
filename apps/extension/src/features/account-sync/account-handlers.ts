@@ -98,6 +98,7 @@ import {
     mergePulled,
     noteAfterMove,
     ownNote,
+    READER_FIELDS,
     same,
     type KnownAccount,
     type MergedField,
@@ -482,6 +483,31 @@ async function foldMoved(gone: Map<string, SyncItem>): Promise<void> {
         if (here.has(from)) await foldMovedTitle(from, to)
         else if (waiting[from] === undefined) await forgetSyncShadow(from)
         gone.delete(from)
+    }
+}
+
+// What the reader sets or reads in a title, which tells whether they did anything with it since the account showed it.
+const USED_FIELDS = [...READER_FIELDS, "categories", "lastReadChapterNumber", "lastReadAt"] as const
+
+// Titles another device removed before it could hear that they moved under their added site here. The account has not
+// shown them under the new id, so the removal is meant for that one, unless the reader used the title since. `gone` is
+// everything the account removed, without what only moved.
+async function removeMoved(gone: ReadonlyMap<string, SyncItem>, tabs = tabListing()): Promise<void> {
+    const moves = await getTombstoneMoves()
+    for (const [from, { clientUpdatedAt }] of gone) {
+        const to = moves[from]
+        if (to === undefined || !isDetectedSourceId(from) || Object.values(moves).filter(id => id === to).length > 1)
+            continue
+        const own = await db.manga.get(to)
+        const known = liveShadow(await db.syncShadow.get(from))
+        if (!own || !known || (await db.syncShadow.get(to)) || !detectedIdsOf(own).includes(from)) continue
+        const mine = { ...toSyncItem(own), notes: ownNote(own.notes, known) }
+        if (placedHereAt(own) > clientUpdatedAt || !USED_FIELDS.every(field => same(mine[field], known[field])))
+            continue
+        await backupBeforePulledDelete()
+        if (!(await removePulled(own, own.updatedAt, tabs))) continue
+        await forgetTombstones([from])
+        await forgetMovedTitles([from])
     }
 }
 
@@ -1110,6 +1136,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
                 for (const clientId of gone.keys()) shownGone.add(clientId)
                 await commit(() => foldMoved(gone))
                 const tabs = tabListing()
+                if (isWhole) await commit(() => removeMoved(gone, tabs))
                 for (const [id, item] of gone) await commit(() => applyRemoteItem(item, tabs, heardAt.get(id)))
             } catch (error) {
                 pendingPromotions = pendingRemovals = undefined
