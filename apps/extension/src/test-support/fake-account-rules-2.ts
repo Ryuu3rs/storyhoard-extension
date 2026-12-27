@@ -25,7 +25,9 @@ export type Removed = {
     seen?: number
     seenJoined?: number
 }
-type Stored = Row & { at?: Times; removed?: Removed | null; updatedAt?: number; counts?: Times }
+// Beside each reset the time it counts as, and which reset that belongs to.
+type Counts = Record<string, { reset: number; as: number }>
+type Stored = Row & { at?: Times; removed?: Removed | null; updatedAt?: number; counts?: Counts }
 export type Outcome =
     | { kind: "accept"; row?: Row; adjusted: string[]; moved?: boolean }
     | { kind: "reject"; reason: "stale" | "deleted" | "held"; target?: Row }
@@ -51,7 +53,11 @@ const ALONE = ["read", "placed", "joined"]
 const UNDATED = ["coverUrl", "genres", "status", "anilistId"]
 const KEPT = ["lastReadChapterNumber", "lastReadAt", "progressResetAt"]
 const CLOCKS = ["clientUpdatedAt", "lastReadAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"]
-const RESETS = ["progressResetAt", "latestResetAt"]
+const RESET_OF: Record<string, string> = {
+    progressResetAt: "lastReadChapterNumber",
+    latestResetAt: "latestChapterNumber"
+}
+const RESETS = Object.keys(RESET_OF)
 const LATEST_TIME = 253402300799999
 const SOON = 60_000
 const text = (value: unknown) => JSON.stringify(value ?? null)
@@ -105,9 +111,11 @@ function inItsTime(row: Stored | null): Stored | null {
     } as Stored
 }
 
-// The time a reset counts as, for an account that keeps it as it was sent.
-const countOf = (row: Stored, key: string): number =>
-    Math.min(row.counts?.[key] ?? (row[key] as number), writtenAt(row))
+// The time a stored reset counts as. One written by code that does not know of it counts as itself.
+function countOf(row: Stored, key: string): number {
+    const known = row.counts?.[key]
+    return Math.min(known?.reset === row[key] ? known!.as : (row[key] as number), writtenAt(row))
+}
 
 // The same for a message to be merged into it. One with exactly a stored time is no later than that.
 function heldAgainst(row: Stored | null, item: Item): Stored | null {
@@ -188,25 +196,33 @@ export class RulesTwo {
     constructor(
         private readonly rows: Map<string, Row>,
         private readonly now: () => number,
-        private readonly save: (row: Row) => Row,
-        private readonly keepsResets: boolean
+        private readonly save: (row: Row) => Row
     ) {}
 
     // A reset the write leaves as it was keeps the time it was sent with, beside the one it counts as.
     private write(row: Row): Row {
         const held = this.rows.get(row.clientId) as Stored | undefined
-        if (!this.keepsResets || !held) return this.save(row)
-        const kept = RESETS.filter(key => num(held[key]) !== null && row[key] === countOf(held, key))
+        if (!held) return this.save({ ...row, counts: undefined } as Row)
+        const kept = RESETS.filter(
+            key => num(held[key]) !== null && (row[key] === held[key] || row[key] === countOf(held, key))
+        )
         const asSent = Object.fromEntries(kept.map(key => [key, held[key]]))
-        const counts = Object.fromEntries(kept.map(key => [key, countOf(held, key)]))
+        const counts = Object.fromEntries(
+            kept.map(key => [key, { reset: held[key] as number, as: countOf(held, key) }])
+        )
         return this.save({ ...row, ...asSent, counts } as Row)
     }
 
-    // A message as it is merged. The reset the row has already is no new one, whatever it counts as.
+    // A message as it is merged. The reset the row has already is no new one, whatever it counts as, and neither is an
+    // earlier one to the same chapter: two devices that sent both would write the row again and again.
     private asMerged(held: Stored | null, item: Item): [held: Stored | null, item: Item] {
         const limited = item["deleted"] === true ? inItsTime(held) : heldAgainst(held, item)
-        if (!this.keepsResets || !held) return [limited, item]
-        const again = RESETS.filter(key => num(item[key]) !== null && item[key] === held[key])
+        if (!held) return [limited, item]
+        const isSaid = (key: string, time: number | null, stored: number | null) =>
+            time !== null &&
+            stored !== null &&
+            (time === stored || (time < stored && item[RESET_OF[key]!] === held[RESET_OF[key]!]))
+        const again = RESETS.filter(key => isSaid(key, num(item[key]), num(held[key])))
         const counted = Object.fromEntries(
             RESETS.filter(key => num(held[key]) !== null).map(key => [key, countOf(held, key)])
         )
@@ -231,8 +247,8 @@ export class RulesTwo {
     }
 
     private takeDated(sent: Item): Outcome {
-        const { item: taken, at, removed, changed } = this.inTime(sent)
         const held = (this.rows.get(sent.clientId) ?? null) as Stored | null
+        const { item: taken, at, removed, changed } = this.inTime(sent, held)
         const [cur, item] = this.asMerged(held, taken)
         const answer = (outcome: Outcome): Outcome =>
             outcome.kind === "accept" ? { ...outcome, adjusted: [...changed, ...outcome.adjusted] } : outcome
@@ -256,7 +272,7 @@ export class RulesTwo {
         const held = this.rows.get(item.clientId) ?? null
         const was = storedTimes(held)
         const isDatedAnew = Object.entries(times).some(([key, time]) => time > (was[key] ?? -1))
-        const asCounted = held && this.keepsResets ? ({ ...held, ...pick(cur!, RESETS) } as Row) : held
+        const asCounted = held ? ({ ...held, ...pick(cur!, RESETS) } as Row) : held
         if (held && Object.keys(newsTo(asCounted, changes)).length === 0 && !isDatedAnew) {
             const left = notTaken(sent, held, {})
             return left.length === 0
@@ -433,8 +449,8 @@ export class RulesTwo {
         return { kind: "accept", row: this.write(row), adjusted: merged.adjusted }
     }
 
-    // Times more than a minute ahead of the account are its own time.
-    private inTime(sent: Item) {
+    // Times more than a minute ahead of the account are its own time, but not a reset the row has already.
+    private inTime(sent: Item, held: Stored | null) {
         const now = this.now()
         const changed: string[] = []
         const back = (key: string, time: number) => {
@@ -444,7 +460,9 @@ export class RulesTwo {
         }
         const { at: _at, removed: _removed, ...rest } = sent
         const item = { ...rest } as Item
-        for (const key of CLOCKS) if (typeof item[key] === "number") item[key] = back(key, item[key] as number)
+        const isHeld = (key: string) => RESETS.includes(key) && item[key] === held?.[key]
+        for (const key of CLOCKS)
+            if (typeof item[key] === "number" && !isHeld(key)) item[key] = back(key, item[key] as number)
         const at = Object.fromEntries(Object.entries(readTimes(sent)).map(([key, time]) => [key, back("at", time)]))
         const removed = readRemoved(sent)
         if (removed) removed.at = back("removed", removed.at)

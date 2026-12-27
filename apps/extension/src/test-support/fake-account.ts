@@ -209,8 +209,6 @@ export class FakeAccount {
     now = () => Date.now()
     // 1: one time for a whole row. 2: every value has its own time (see fake-account-rules-2). Both take every client.
     rules: 1 | 2 = 1
-    // Under rules 2, a proposal: every answer has a reset as it was sent, and the account keeps the time it counts as.
-    keepsResets = false
 
     // Puts rows an account held before into this one.
     holds(rows: Row[]): void {
@@ -269,7 +267,7 @@ export class FakeAccount {
             this.rows.set(row.clientId, written)
             return written
         }
-        const rulesTwo = new RulesTwo(this.rows, () => this.now(), write, this.keepsResets)
+        const rulesTwo = new RulesTwo(this.rows, () => this.now(), write)
         const twice = new Set(items.map(item => item.clientId).filter((id, i, all) => all.indexOf(id) !== i))
         for (const sent of items) {
             if (this.rules === 2 && knowsTimes(client) && twice.has(sent.clientId)) {

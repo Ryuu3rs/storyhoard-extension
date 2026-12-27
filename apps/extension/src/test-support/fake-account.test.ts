@@ -271,7 +271,7 @@ describe("the test account under rules 2", () => {
         expect(shown("n")).toMatchObject({ lastReadChapterNumber: 9 })
     })
 
-    it("saves a time that has not come yet as the last write when it writes the row again", () => {
+    it("counts a time that has not come yet as the last write when it writes the row again", () => {
         const ahead = 100_000 + 3_600_000
         send(whole("x", 1000, { lastReadChapterNumber: 5, lastReadAt: ahead, progressResetAt: ahead }), "ext/1")
         expect(row("x")).toMatchObject({ progressResetAt: ahead })
@@ -279,7 +279,7 @@ describe("the test account under rules 2", () => {
         send(patch("x", 2000, { rating: 3 }), "ext/1")
         account.now = () => 300_000
         send(patch("x", 3000, { notes: "a", at: { notes: 3000 } }))
-        expect(row("x")).toMatchObject({ progressResetAt: 100_000, lastReadAt: 100_000 })
+        expect(row("x")).toMatchObject({ progressResetAt: ahead, lastReadAt: 100_000 })
         send(patch("x", 4000, { lastReadChapterNumber: 2, lastReadAt: 250_000, progressResetAt: 250_000 }))
         expect(shown("x")).toMatchObject({ lastReadChapterNumber: 2, progressResetAt: 250_000 })
     })
@@ -380,31 +380,51 @@ describe("the test account under rules 2", () => {
         })
     })
 
-    // The account's time is 100 s, 101 s and 102 s here.
-    it.each([
-        ["read", "lastReadChapterNumber", "progressResetAt", true, 6],
-        ["read", "lastReadChapterNumber", "progressResetAt", false, 5],
-        ["listed", "latestChapterNumber", "latestResetAt", true, 6],
-        ["listed", "latestChapterNumber", "latestResetAt", false, 5]
-    ] as const)(
-        "a chapter %s after a reset ahead, and that reset sent again (%s, %s, kept as sent: %s): chapter %i",
-        (_what, field, reset, keepsResets, ending) => {
-            account.keepsResets = keepsResets
-            const chapter = (number: number, lastReadAt: number, more = {}) =>
-                patch("x", 90_000, { [field]: number, lastReadAt, ...more })
-            send(whole("x", 1000, { [field]: 9 }))
-            send(chapter(5, 130_000, { [reset]: 130_000 }))
-            account.now = () => 101_000
-            send(chapter(6, 131_000))
-            expect(shown("x")).toMatchObject({ [field]: 6, [reset]: keepsResets ? 130_000 : 100_000 })
-            account.now = () => 102_000
-            send(chapter(5, 130_000, { [reset]: 130_000 }))
-            expect(shown("x")).toMatchObject({ [field]: ending, [reset]: 130_000 })
-            send(chapter(3, 102_000, { [reset]: 102_000 }))
-            expect(shown("x")).toMatchObject(ending === 6 ? { [field]: 3, [reset]: 102_000 } : {})
+    // The account keeps a reset as it was sent, and beside it the time it counts as (rule 8, tests 30 to 32).
+    describe.each([
+        ["read", "lastReadChapterNumber", "progressResetAt"],
+        ["listed", "latestChapterNumber", "latestResetAt"]
+    ] as const)("a chapter %s after a reset that had not come yet", (_what, field, reset) => {
+        const chapter = (number: number, lastReadAt: number, more = {}) =>
+            patch("x", 90_000, { [field]: number, lastReadAt, ...more })
+        const at = (now: number, item: Item, client = NEW) => {
+            account.now = () => now
+            return send(item, client)
         }
-    )
 
+        it.each([
+            ["before", [0, 1]],
+            ["after", [1, 0]]
+        ])("stays when it comes %s the same reset once more", (_when, order) => {
+            at(100_000, whole("x", 1000, { [field]: 5, lastReadAt: 103_000, [reset]: 103_000 }))
+            const messages = [chapter(6, 101_000), chapter(5, 103_000, { [reset]: 103_000 })]
+            order.forEach((which, i) => at(101_000 + i * 1000, messages[which]!))
+            expect(shown("x")).toMatchObject({ [field]: 6, [reset]: 103_000 })
+        })
+
+        it("stays when the reset is one an older client stored a day ahead", () => {
+            const late = 100_000 + 80_000_000
+            at(100_000, whole("x", 1000, { [field]: 5, [reset]: late }), "ext/1")
+            at(101_000, chapter(6, 101_000))
+            const answer = at(102_000, chapter(5, 101_500, { [reset]: late }))
+            expect(answer.adjusted?.flatMap(({ fields }) => fields) ?? []).not.toContain(reset)
+            expect(shown("x")).toMatchObject({ [field]: 6, [reset]: late })
+        })
+
+        it("gives way to a reset made later, though that has the earlier time", () => {
+            at(100_000, whole("x", 1000, { [field]: 5, lastReadAt: 105_000, [reset]: 105_000 }))
+            at(104_000, chapter(3, 104_000, { [reset]: 104_000 }))
+            expect(shown("x")).toMatchObject({ [field]: 3, [reset]: 104_000 })
+        })
+
+        it("gives way to any other reset more than a minute ahead, which is cut", () => {
+            const late = 100_000 + 80_000_000
+            at(100_000, whole("x", 1000, { [field]: 5, [reset]: late }), "ext/1")
+            const answer = at(102_000, chapter(3, 102_000, { [reset]: late + 1 }))
+            expect(answer.adjusted).toMatchObject([{ clientId: "x", fields: [reset], server: { [reset]: 102_000 } }])
+            expect(shown("x")).toMatchObject({ [field]: 3, [reset]: 102_000 })
+        })
+    })
     it("changes nothing when a message from a clock half a minute ahead comes twice", () => {
         const at = 130_000
         const messages = [

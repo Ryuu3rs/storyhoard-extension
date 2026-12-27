@@ -577,7 +577,7 @@ describe("a removal on B and another act on A", () => {
 
 // C sets a title back by a clock half a minute ahead and everyone hears of it. A goes on from there, and hears its own row
 // again. Then a device sends the same reset once more: C, whose first message got no answer, or B, which lost what the
-// account had shown it. An account that lowers a reset in between takes it for a new one.
+// account had shown it.
 describe("what came after a reset by a clock half a minute ahead", () => {
     const AHEAD = 30_000
     const values = {
@@ -585,9 +585,8 @@ describe("what came after a reset by a clock half a minute ahead", () => {
         "newest chapter": ["latestChapterNumber", "latestResetAt"]
     } as const
     const goesOn =
-        (what: keyof typeof values, keepsResets: boolean, offA: readonly number[]): Act =>
+        (what: keyof typeof values, offA: readonly number[]): Act =>
         async (random, seed) => {
-            account.keepsResets = keepsResets
             const [field, reset] = values[what]
             const devices = await sharing(["A", "B", "C"], title("x", { [field]: 9 }), title("y"))
             const [a, b, c] = devices as [Device, Device, Device]
@@ -621,15 +620,13 @@ describe("what came after a reset by a clock half a minute ahead", () => {
                 for (const device of shuffled(devices, random)) await at(device, () => sync(device))
             return ends(everywhere("x", field, ...devices), 6)
         }
-    const LOWERED = "the account lowers a reset that was ahead"
     const [ANY, orders] = [[0, AHEAD], MANY]
     for (const what of ["chapter read", "newest chapter"] as const) {
-        play(`the ${what} stays when the account keeps resets as sent`, goesOn(what, true, ANY), 2, { orders })
-        play(`the ${what} stays when it lowers them`, goesOn(what, false, [0]), 2, { orders, open: LOWERED })
+        play(`the ${what} stays`, goesOn(what, ANY), 2, { orders })
     }
-    play("the newest chapter stays on the account of today", goesOn("newest chapter", false, ANY), 1, { orders })
-    play("the chapter read by a clock as far ahead stays there", goesOn("chapter read", false, [AHEAD]), 1, { orders })
-    play("the chapter read by a clock that is right stays there", goesOn("chapter read", false, [0]), 1, {
+    play("the newest chapter stays on the account of today", goesOn("newest chapter", ANY), 1, { orders })
+    play("the chapter read by a clock as far ahead stays there", goesOn("chapter read", [AHEAD]), 1, { orders })
+    play("the chapter read by a clock that is right stays there", goesOn("chapter read", [0]), 1, {
         orders,
         open: "the account of today takes it as read before the reset"
     })

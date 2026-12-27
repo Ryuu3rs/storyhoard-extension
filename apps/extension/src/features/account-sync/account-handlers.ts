@@ -342,9 +342,9 @@ function toLocalPatch(changes: SyncValues): Record<string, unknown> {
 }
 
 // The read-only values the server decides, and the clocks that travel with the fields. These never count
-// as local edits, so they are applied whichever row is newer. An account that dates every value counts a time that has not
-// come yet as the time it stored it, and may lower it later: such a time is not taken, and one it was told of or showed before,
-// as `known` tells, gives way.
+// as local edits, so they are applied whichever row is newer. An account that dates every value may
+// lower the time of a status that has not come yet: such a time is not taken, and one it was told of or showed before, as
+// `known` tells, gives way. It answers with a reset as that was sent.
 function serverValues(local: LibraryManga | undefined, item: SyncItem, known?: SyncValues): Record<string, unknown> {
     const patch: Record<string, unknown> = {}
     if ("displayTitle" in item && (item.displayTitle ?? undefined) !== local?.displayTitle) {
@@ -356,7 +356,8 @@ function serverValues(local: LibraryManga | undefined, item: SyncItem, known?: S
     if (item.workId && item.workId !== local?.workId) patch["workId"] = item.workId
     for (const stamp of ["readingStatusUpdatedAt", "progressResetAt", "latestResetAt"] as const) {
         const theirs = item[stamp]
-        if (item.at && item.accountClocks?.[stamp] !== undefined) continue
+        const isLowered = stamp === "readingStatusUpdatedAt" && item.accountClocks?.[stamp] !== undefined
+        if (item.at && isLowered) continue
         const isKnown = item.at && typeof known?.[stamp] === "number" && known[stamp] === local?.[stamp]
         if (typeof theirs === "number" && (isKnown || theirs > (local?.[stamp] ?? 0))) patch[stamp] = theirs
     }
