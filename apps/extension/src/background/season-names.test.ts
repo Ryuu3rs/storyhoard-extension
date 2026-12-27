@@ -17,9 +17,10 @@ const pieceAt = (folder: string): WebSeries => ({
     out: upTo(5)
 })
 const chapterOf = (piece: WebSeries) => `https://${HOST}${piece.chapter(1)}`
-// A device that has not added the site holds each piece it read beside the one from the account.
 const namesIn = (device: SavedDevice) =>
-    [...new Set(rowsOf<LibraryManga>(device, "manga").map(({ title }) => title))].sort()
+    rowsOf<LibraryManga>(device, "manga")
+        .map(({ title }) => title)
+        .sort()
 
 const WAYS = {
     "are read": (worker: WholeWorker, url: string) => worker.visit(url),
@@ -48,11 +49,14 @@ describe.each(["season", "part"])("each %s of a series on an added site", kind =
             expect(namesIn(await first.save())).toEqual(names)
             await link(first)
 
-            // Another device, which reads them before it knows them from the account.
+            // Another device, which names them itself, in another order, before it knows them from the account.
             const second = await startWorker(ENTRY, web)
-            for (const piece of [...pieces].reverse()) await second.visit(chapterOf(piece))
+            await addFrom(second, chapterOf(pieces[2]!))
+            for (const piece of [pieces[1]!, pieces[0]!]) await second.visit(chapterOf(piece))
             await link(second)
+            await first.ask({ type: "account:sync" })
             expect(namesIn(await second.save())).toEqual(names)
+            expect(namesIn(await first.save())).toEqual(names)
         },
         120_000
     )
