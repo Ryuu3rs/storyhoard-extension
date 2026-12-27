@@ -20,6 +20,7 @@ export {
     resyncStoredArchProfiles,
     rollBackHealedRecipe,
     rowOrigin,
+    seriesAddressFor,
     sourceAddressFor
 } from "./arch-sources"
 export { forgetOpened } from "./every-chapter-form"

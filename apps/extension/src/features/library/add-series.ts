@@ -14,7 +14,8 @@ import {
     isTrackingOnlySource,
     lacksSiteAccess,
     listChaptersBySource,
-    resolveSeriesPage
+    resolveSeriesPage,
+    seriesAddressFor
 } from "../sources"
 import { scheduleChapterListRefresh } from "../updates"
 import { proxiedCoverUrl } from "./cover-crossorigin"
@@ -99,7 +100,8 @@ function listsNoSeries(source: SourceAdapter, seriesId: string, chapters: readon
 export type AddedSeries = { supported: false } | { supported: true; added: boolean; mangaId: string; title: string }
 
 // The reader pasted the page of a series: the title is added with nothing read. One the library has is left as it is.
-export async function addBySeriesPage(url: URL): Promise<AddedSeries> {
+export async function addBySeriesPage(pasted: URL): Promise<AddedSeries> {
+    const url = seriesAddressFor(pasted)
     url.hash = ""
     const source = findSource(url)
     if (source?.match(url) !== "manga" || (await isPostOutsideSeries(source, url, true))) return { supported: false }

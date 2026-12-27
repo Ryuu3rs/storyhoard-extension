@@ -18,10 +18,11 @@ const links = (last: number, series?: string) =>
 let account: FakeAccount
 let out: number
 let pages: Record<string, WebPage>
+let site: string
 const web = {
     page: (url: string): WebPage | undefined => {
         const { origin, pathname: path } = new URL(url)
-        if (origin !== SITE) return undefined
+        if (origin !== site) return undefined
         const pathname = path.replace(/\/$/, "")
         if (pathname === "/manga/lantern-keeper")
             return { title: "Read Lantern Keeper Manga Online for Free", links: links(out) }
@@ -43,14 +44,16 @@ beforeEach(() => {
     account = new FakeAccount()
     out = 9
     pages = {}
+    site = SITE
 })
 
 // The site was added from another title of it, which is then taken out again.
 async function start(device?: SavedDevice, apis: Record<string, unknown> = {}): Promise<WholeWorker> {
     const worker = await startWorker(ENTRY, web, device, apis)
     if (device) return worker
-    await worker.visit(chapter(1, "iron-harbor"))
-    expect(await worker.add(chapter(1, "iron-harbor"))).toMatchObject({ ok: true })
+    const from = chapter(1, "iron-harbor").replace(SITE, site)
+    await worker.visit(from)
+    expect(await worker.add(from)).toMatchObject({ ok: true })
     await worker.ask({ type: "library:clear" })
     await worker.ask({ type: "library:clear-history" })
     await worker.save()
@@ -142,6 +145,22 @@ describe("adding a title by its series page", { timeout: 60_000 }, () => {
         expect(await titles(worker)).toEqual([])
     })
 
+    it("files a series page on the www twin of the site under the site, as its chapters are", async () => {
+        site = `https://www.${HOST}`
+        const worker = await start()
+        expect(await worker.ask({ type: "chapter:track", url: SERIES })).toEqual({ supported: false, seriesPage: true })
+        expect(await addSeries(worker)).toMatchObject({ added: true, mangaId: ID, title: "Lantern Keeper" })
+        const [title] = await titles(worker)
+        expect(title).toMatchObject({ id: ID, mangaUrl: SERIES.replace(SITE, site) })
+        expect(readingOf(title)).toEqual([])
+        expect(await readChapter(worker, 4)).toMatchObject({ created: false, mangaId: ID })
+        expect(await addSeries(worker)).toMatchObject({ added: false, mangaId: ID })
+        for (const url of [`${SITE}/about/us`, `https://old.${HOST}/manga/iron-harbor`]) {
+            expect(await worker.ask({ type: "chapter:track", url })).toEqual({ supported: false })
+            expect(await addSeries(worker, url)).toEqual({ supported: false })
+        }
+        expect(await titles(worker)).toHaveLength(1)
+    })
     it("asks for access to a site the reader took it from", async () => {
         let hasAccess = true
         const worker = await start(undefined, {

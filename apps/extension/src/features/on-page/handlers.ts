@@ -34,6 +34,7 @@ import {
     registrableDomain,
     renderedSelectorsOf,
     resolveChapterUrl,
+    seriesAddressFor,
     sourceAddressFor,
     tabOriginsForSource,
     isReadSource,
@@ -303,7 +304,7 @@ async function recordOnSite(
     const asked = !fromContentScript(ctx)
     if (!source || pageType !== "chapter" || (await isPostOutsideSeries(source, parsedUrl, asked))) {
         // The caller tells the user which address to paste instead, so a series page is named as one.
-        return pageType === "manga"
+        return pageType === "manga" || (asked && seriesAddressFor(parsedUrl) !== parsedUrl)
             ? { supported: false as const, seriesPage: true as const }
             : { supported: false as const }
     }

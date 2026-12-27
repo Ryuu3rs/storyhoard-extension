@@ -550,12 +550,12 @@ export async function existingSourceIdFor(url: URL): Promise<string | undefined>
 // it there as a chapter. Built from the source's host alone, so a port or user name the page carried is not kept.
 // A page the source reads only as a series page is not filed under it: a chapter address the source's series
 // pattern happens to cover would otherwise be dropped, tracked by neither the source nor detection.
-function twinAddressUnder(source: SourceAdapter, url: URL): URL | undefined {
+function twinAddressUnder(source: SourceAdapter, url: URL, kind: "chapter" | "manga"): URL | undefined {
     const site = withoutWww(url.hostname)
     for (const domain of source.manifest.domains) {
         if (domain.startsWith("*.") || withoutWww(domain) !== site) continue
         const own = new URL(`${url.protocol}//${domain}${url.pathname}${url.search}${url.hash}`)
-        if (source.match(own) === "chapter") return own
+        if (source.match(own) === kind) return own
     }
     return undefined
 }
@@ -579,14 +579,20 @@ export function twinAddressFor(url: URL): { source: SourceAdapter; url: URL } | 
 // A chapter page on the www twin of a registered source's site, moved to the address on the source's own host,
 // when the source reads it there. Undefined when a source is registered on
 // the page's own host (the page is that source's, read or not), and when more than one twin source would read it.
-function onTwinOf(url: URL): { source: SourceAdapter; url: URL } | undefined {
+function onTwinOf(url: URL, kind: "chapter" | "manga" = "chapter"): { source: SourceAdapter; url: URL } | undefined {
     const sources = sourcesForSite(url.hostname)
     if (sources.some(adapter => matchesSourceDomain(url.hostname, adapter.manifest.domains))) return undefined
     const reads = sources.flatMap(source => {
-        const own = twinAddressUnder(source, url)
+        const own = twinAddressUnder(source, url, kind)
         return own ? [{ source, url: own }] : []
     })
     return reads.length === 1 ? reads[0] : undefined
+}
+
+// The address of a series page the reader gave themselves, on the source's own host when they gave its www twin. No
+// visit asks for it, so no chapter page is taken for a series.
+export function seriesAddressFor(url: URL): URL {
+    return (!findSource(url) && onTwinOf(url, "manga")?.url) || url
 }
 
 // The address a page is recorded under: that of its chapter when only that one is read.
