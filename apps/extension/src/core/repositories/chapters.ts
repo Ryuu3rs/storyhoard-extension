@@ -36,6 +36,7 @@ import {
     isSiteWideUrl,
     startsWithUrlPrefix,
     deriveSlug,
+    slugBeforeChapter,
     humanizeSlug,
     placeholderSlug,
     deriveMangaUrl,
@@ -1445,8 +1446,19 @@ export async function titleOnSite(input: {
     const seriesId = mangaInfo && { seriesId: mangaInfo.sourceMangaId }
     return (
         (await findSameSourceTitle({ sourceId, url, titles, ...seriesId, ...matchers })) ??
-        (mangaInfo && (await detectedTitleOf(mangaInfo, matchers)))
+        (mangaInfo && (await detectedTitleOf(mangaInfo, matchers))) ??
+        (await titleCutShort(sourceId, url))
     )
+}
+
+// The title of "The Last Chapter", which releases up to 0.35.3 filed under "the-last" on a site with its chapters at the
+// root. Its latest link tells it from the title of a series with that name.
+async function titleCutShort(sourceId: string, url: string): Promise<LibraryManga | undefined> {
+    const address = new URL(url)
+    const [short, slug] = [slugBeforeChapter(address), deriveSlug(address)]
+    if (!short || short === slug || (await db.manga.get(`${sourceId}:manga:${slug}`))) return undefined
+    const held = await db.manga.get(`${sourceId}:manga:${short}`)
+    return held?.sourceUrl && sameHostSlug(held.sourceUrl, url) ? held : undefined
 }
 
 // The title a series was detected with before the source read this address (the www twin of an added site, or a chapter
