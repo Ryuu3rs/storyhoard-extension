@@ -1547,6 +1547,8 @@ describe("a site added on one device with its chapters open in other tabs", () =
         const [a, b] = await startWith(title("y"), siteTitle(DETECTED, "harbor", 5))
         const syncB = () => siteIsOn(() => sync(b))
         await movedOn(b)()
+        // What B did with it is why it comes back: a title nobody used goes with the removal.
+        await on(b, () => rateHere(`${SITE}:manga:harbor`, 4))
         await on(a, () => removeHere(`${DETECTED}:manga:harbor`))
         for (let i = 0; i < 3; i++) for (const step of [() => sync(a), syncB]) await step()
         isHarborAt(5, a, b)
