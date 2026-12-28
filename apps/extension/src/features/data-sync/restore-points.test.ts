@@ -80,6 +80,40 @@ describe("a clock that was set back", () => {
     })
 })
 
+// A point can be made while a chapter is there twice, as an import left it until the next check up to 0.35.3.
+it("brings back every row of a restore point, also of a chapter it has twice", async () => {
+    const [mangaId, url] = ["s:manga:1", "https://reader.example/series/1/5"]
+    const ids = ["s:chapter:1:5", `${mangaId}:ext:ch-5`, `${mangaId}:ext:5`]
+    const tables = [db.chapters, db.progress, db.historyEvents, db.pageBookmarks]
+    const names = { mangaTitle: "Paper Kite Almanac", chapterTitle: "", chapterUrl: url }
+    const put = async () => {
+        await Promise.all(tables.map(table => table.clear()))
+        await db.archProfiles.put({ id: "s", profile: {}, importedAt: 1 })
+        await db.manga.put(title({ lastReadChapterId: ids[1]!, lastReadChapterNumber: 5 }))
+        for (const [i, id] of ids.entries()) {
+            const [mark, sortKey] = [{ mangaId, chapterId: id }, i === 2 ? UNNUMBERED_SORT_KEY : 5]
+            await db.chapters.put({ id, mangaId, sourceId: "s", title: `Chapter 5 (${i})`, url, sortKey })
+            await db.progress.put({ ...mark, pageIndex: i, pageCount: 9, completed: i === 1, updatedAt: 10 + i })
+            await db.historyEvents.put({ ...mark, type: "completed", occurredAt: 10 + i })
+            await db.pageBookmarks.put({ ...mark, ...names, id: `${id}:3`, pageIndex: 3, addedAt: 1 })
+        }
+    }
+    const state = async () => {
+        const [chapters, progress, history, bookmarks] = await Promise.all(tables.map(table => table.toArray()))
+        const events = (history as { id?: number; occurredAt: number }[]).map(({ id: _id, ...event }) => event)
+        const { lastReadChapterId, lastReadChapterNumber } = (await db.manga.get(mangaId))!
+        const byTime = events.sort((a, b) => a.occurredAt - b.occurredAt)
+        return { chapters, progress, bookmarks, events: byTime, position: [lastReadChapterNumber, lastReadChapterId] }
+    }
+    await put()
+    const held = await state()
+    await runAutoBackup()
+    const point = (await db.backups.toArray()).at(-1)!
+    await Promise.all([db.manga.clear(), ...tables.map(table => table.clear())])
+    expect(await send({ type: "data:backup:restore", id: point.id })).toMatchObject({ skipped: [] })
+    expect(await state()).toEqual(held)
+})
+
 // A restore point is stored as it is and not as JSON, so its marker for no number comes back as Infinity.
 describe("a chapter without a number", () => {
     const PROLOGUE = "s:manga:1:prologue"
