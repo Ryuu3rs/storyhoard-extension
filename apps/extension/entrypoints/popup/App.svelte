@@ -494,7 +494,7 @@
     <BackgroundGate>
         <UsageNotice />
 
-        {#if page?.supported && page.pageType === "chapter"}
+        {#if page?.supported && page.pageType === "chapter" && detected.status !== "off"}
             <section class="card">
                 <span class="source">{page.sourceName ?? "Supported source"} · chapter</span>
                 <button type="button" class="primary" onclick={addChapterTitle} disabled={busy}>

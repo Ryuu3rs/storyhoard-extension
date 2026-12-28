@@ -379,3 +379,24 @@ describe("site access and lock state around adds and removals", () => {
         expect([...granted].sort()).toEqual([])
     })
 })
+
+describe("the Sources page", () => {
+    const registered = async () => {
+        const labels = (await addSourceHandlers["source:labels"]!({ type: "source:labels" }, fromPopup)) as {
+            id: string
+            registered: boolean
+        }[]
+        return labels.find(info => info.id === PROFILE_ID)?.registered
+    }
+
+    it("is told that an added site needs access once the browser took it back, until it is given again", async () => {
+        expect(await add(WWW_CHAPTER_URL, 7, true)).toMatchObject({ ok: true })
+        expect(await registered()).toBe(true)
+
+        permissions.contains.mockResolvedValue(false)
+        expect(await registered()).toBe(false)
+
+        permissions.contains.mockResolvedValue(true)
+        expect(await registered()).toBe(true)
+    })
+})

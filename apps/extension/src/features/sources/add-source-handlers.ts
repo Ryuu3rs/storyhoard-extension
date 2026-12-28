@@ -1101,6 +1101,16 @@ async function withinTime<T>(read: () => Promise<T>): Promise<T> {
     return Promise.race([read(), late]).finally(() => clearTimeout(timer))
 }
 
+// An added site stays registered while its access is missing, so its titles keep their source.
+async function labelsForPages(): Promise<SourceLabelInfo[]> {
+    return Promise.all(
+        (await listSourceLabels()).map(async info => ({
+            ...info,
+            registered: info.registered && !(await lacksSiteAccess(info.id))
+        }))
+    )
+}
+
 export const addSourceHandlers: HandlerMap = {
     "source:detect": async request => detectSource(request),
     // Only the extension's own pages may follow a site (the sender gate refuses it from a web page, which
@@ -1133,18 +1143,18 @@ export const addSourceHandlers: HandlerMap = {
     "source:remove": async request => ({ removed: await deleteImportedProfile(request.id) }),
     "source:labels": async (): Promise<SourceLabelInfo[]> => {
         await userSourcesReady()
-        return listSourceLabels()
+        return labelsForPages()
     },
     "source:rename": async (request, ctx) => {
         if (!fromExtensionPage(ctx)) throw new Error("Not allowed")
         await userSourcesReady()
         await setSourceName(request.id, request.name)
-        return listSourceLabels()
+        return labelsForPages()
     },
     "source:move": async (request, ctx) => {
         if (!fromExtensionPage(ctx)) throw new Error("Not allowed")
         await userSourcesReady()
         await moveSource(request.id, request.to)
-        return listSourceLabels()
+        return labelsForPages()
     }
 }
