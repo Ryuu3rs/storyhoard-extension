@@ -70,7 +70,7 @@ async function importRead(chapters: ChapterRecord[], read: ChapterRecord[]) {
     expect(await state()).toEqual(once)
     return once
 }
-const allOn = (ids: string[]) => ({ read: ids, history: ids, marks: ids.map(id => `${id}:3`) })
+const allOn = (ids: string[]) => ({ read: ids, history: ids, marks: ids.map(id => `${id}:3`).sort() })
 
 it("keeps the number of a chapter that was opened here without one", async () => {
     await hold([opened("3f2a", Infinity, "read/3f2a")])
@@ -78,5 +78,16 @@ it("keeps the number of a chapter that was opened here without one", async () =>
     expect(await importRead([chapter], [chapter])).toMatchObject({
         position: [10, chapter.id],
         ...allOn([chapter.id])
+    })
+})
+
+it("puts the mark on the chapter with the very address when the library has two at one page", async () => {
+    const [en, fr] = [listed(5, "chapter-5?lang=en"), chapter(`${SITE}:chapter:tower:fr-5`, 5, at("chapter-5?lang=fr"))]
+    await hold([en, fr])
+    const read = opened("ch-5", 5, "chapter-5?lang=en")
+    expect(await importRead([read], [read])).toEqual({
+        position: [5, en.id],
+        rows: [en.id, fr.id],
+        ...allOn([en.id])
     })
 })

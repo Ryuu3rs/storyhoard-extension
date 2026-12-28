@@ -59,6 +59,7 @@ import {
     CHAPTER_TABLES,
     foldRowsOnto,
     foldVisitsOntoList,
+    listedAtPage,
     ownSeriesId,
     replaceList,
     rowsOfTitle
@@ -630,12 +631,10 @@ async function takeRowsHere({
     const pagesOf = async ({ id }: LibraryManga) => {
         const rows = await db.chapters.where("mangaId").equals(id).toArray()
         const listed = rows.filter(row => !isVisitRow(row.id))
-        const byPage = (some: readonly ChapterRecord[]) =>
-            new Map(some.map(row => [chapterPage(row.url), row] as const))
         return {
             ids: new Map(rows.map(row => [row.id, row])),
-            listed: byPage(listed),
-            all: byPage([...rows, ...listed])
+            listedAt: listedAtPage(listed),
+            anyAt: listedAtPage([...rows, ...listed])
         }
     }
     const inFile = Map.groupBy(chapters, row => row.mangaId)
@@ -643,14 +642,14 @@ async function takeRowsHere({
     for (const title of manga) {
         const rows = inFile.get(title.id)
         if (!rows) continue
-        const { ids, listed, all } = await pagesOf(title)
+        const { ids, listedAt, anyAt } = await pagesOf(title)
         if (ids.size === 0) continue
         for (const row of rows) {
             const page = chapterPage(row.url)
             const same = ids.get(row.id)
             if (page === undefined || (same && chapterPage(same.url) === page)) continue
             // A list in the file that the library has not read yet stays: the visits here go onto it.
-            const here = (isVisitRow(row.id) ? all : listed).get(page)
+            const here = (isVisitRow(row.id) ? anyAt : listedAt)(row)
             // One opened here at an address without a number has none to give.
             if (here && (isNumberedChapter(here.sortKey) || !isNumberedChapter(row.sortKey))) rowsNow.set(row, here)
         }

@@ -1252,7 +1252,7 @@ export async function foldIdRows(title: LibraryManga, listed: readonly ChapterRe
 }
 
 // The one written the same first: a list can have two chapters at one page, as "?lang=en" and "?lang=fr".
-function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
+export function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
     const byUrl = new Map(listed.map(chapter => [chapter.url, chapter]))
     const byPage = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
     return ({ url }) => byUrl.get(url) ?? (URL.canParse(url) ? byPage.get(chapterPage(url)) : undefined)
