@@ -52,6 +52,7 @@ import { onAndroid } from "../../core/platform"
 import { getSettings } from "../../settings"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import {
+    capRelinkRows,
     dropSettledTitles,
     keepUnreadLists,
     countIds,
@@ -123,7 +124,8 @@ import { keepNotice, notifyNewChapters } from "./notifications"
 
 // Failed titles kept in the stored status, enough for the fix-it page to list each one.
 const ERROR_ROWS_CAP = 200
-// Titles to relink kept in the stored status. A whole retired site behind a library must not make it unbounded.
+// Titles to relink kept in the stored status, and one of each site beyond that. A whole retired site behind a library
+// must not make it unbounded.
 const RELINK_TITLES_CAP = 200
 // Titles with an empty or short list kept in the stored status, so each title's page can say so.
 const LIST_TITLES_CAP = 200
@@ -494,7 +496,7 @@ export async function statusWithSiteOffTitles(): Promise<MergeableStatus | null>
         mergeSiteOffTitles(previous && dropSettledTitles(previous, library), rows),
         libraryNow
     )
-    const next = { ...merged, relinkTitles: (merged.relinkTitles ?? []).slice(0, RELINK_TITLES_CAP) }
+    const next = { ...merged, relinkTitles: capRelinkRows(merged.relinkTitles ?? [], RELINK_TITLES_CAP) }
     if (JSON.stringify(next) !== JSON.stringify(previous)) await browser.storage.local.set({ updateStatus: next })
     for (const id of moved) movedTitles.delete(id)
     return next
@@ -800,7 +802,6 @@ async function runUpdateCheck(
         const needsRelinkCounts = new Map<string, number>()
         // The actual titles that need relinking, so the activity summary and the exported log can
         // name them (and link each into its relink flow) instead of showing only a per-source count.
-        // Bounded: a library with a whole retired source behind it should not produce an unbounded list.
         const relinkTitles: Array<{ mangaId: string; title: string; sourceId: string; reason: RelinkReason }> = []
         // Uncapped, unlike the rows: a scheduled run's merge takes each re-checked title out of the counts.
         const relinkTitleIds = new Map<string, string[]>()
@@ -813,9 +814,7 @@ async function runUpdateCheck(
         const bumpRelink = (sourceId: string, candidate: { id: string; title: string }, reason: RelinkReason) => {
             needsRelinkCounts.set(sourceId, (needsRelinkCounts.get(sourceId) ?? 0) + 1)
             noteTitle(relinkTitleIds, sourceId, candidate.id)
-            if (relinkTitles.length < RELINK_TITLES_CAP) {
-                relinkTitles.push({ mangaId: candidate.id, title: candidate.title, sourceId, reason })
-            }
+            relinkTitles.push({ mangaId: candidate.id, title: candidate.title, sourceId, reason })
         }
         // Per-sourceId count of titles on a profile source that has no chapter list at all
         // (recognition-only). They stay tracked, but new chapters can never be detected for them, so
@@ -1390,7 +1389,7 @@ async function runUpdateCheck(
             needsRelink: Object.fromEntries([...needsRelinkCounts].sort((a, b) => b[1] - a[1])),
             // The specific titles behind the needs-relink counts, so the UI can list them and link
             // each into its relink flow, and the exported log can name them (title only, no host).
-            relinkTitles,
+            relinkTitles: capRelinkRows(relinkTitles, RELINK_TITLES_CAP),
             listTitles: capListRows(listTitles),
             failedTitleIds: Object.fromEntries(failedTitleIds),
             relinkTitleIds: Object.fromEntries(relinkTitleIds),
@@ -1448,7 +1447,7 @@ async function runUpdateCheck(
                 finalWrite["updateStatus"] = {
                     ...merged,
                     errors: merged.errors?.slice(0, ERROR_ROWS_CAP),
-                    relinkTitles: merged.relinkTitles?.slice(0, RELINK_TITLES_CAP),
+                    relinkTitles: capRelinkRows(merged.relinkTitles ?? [], RELINK_TITLES_CAP),
                     listTitles: merged.listTitles && capListRows(merged.listTitles),
                     pausedUntil: await pauseEnds(merged, schedule.backoff, detected)
                 }

@@ -241,6 +241,22 @@ function mergeStopped(
     }
 }
 
+// Which titles to relink keep a row when there are more than `most`: the first of each site and reason, so that no
+// site goes missing, then those whose site is not simply off. relinkTitleIds still names every title.
+export function capRelinkRows<T extends Row>(rows: T[], most: number): T[] {
+    if (rows.length <= most) return rows
+    const firstOf = new Map<string, T>()
+    for (const row of rows) {
+        const kind = `${row["reason"]} ${row.sourceId}`
+        if (!firstOf.has(kind)) firstOf.set(kind, row)
+    }
+    const firsts = new Set(firstOf.values())
+    const rest = rows.filter(row => !firsts.has(row))
+    const isOff = (row: T) => row["reason"] === "site-off"
+    const ordered = [...firsts, ...rest.filter(row => !isOff(row)), ...rest.filter(isOff)]
+    return ordered.slice(0, Math.max(most, firsts.size))
+}
+
 const dropChecked = <T extends Row>(rows: T[] | undefined, checked: ReadonlySet<string>) =>
     (rows ?? []).filter(row => row.mangaId === undefined || !checked.has(row.mangaId))
 

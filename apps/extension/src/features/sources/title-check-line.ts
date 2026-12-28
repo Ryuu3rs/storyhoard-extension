@@ -1,5 +1,5 @@
 import { DETECTED_SOURCE_PREFIX, isDetectedSourceId } from "./detected-site"
-import { errorDetail, plainDetail, relinkDetail, type UpdateStatusLike } from "./fix-it-groups"
+import { errorDetail, plainDetail, relinkDetail, relinkRows, type UpdateStatusLike } from "./fix-it-groups"
 import { UPDATE_MODE_LABEL } from "./update-mode"
 
 export type TitleCheckStatus = UpdateStatusLike & {
@@ -29,7 +29,7 @@ export function titleCheckLine(
     const sourceId = title.sourceId.replace(DETECTED_SOURCE_PREFIX, "")
     const names = (ids: Record<string, string[]> | undefined) =>
         Object.values(ids ?? {}).some(list => list.includes(mangaId))
-    const relink = status?.relinkTitles?.find(row => row.mangaId === mangaId)
+    const relink = relinkRows(status).find(row => row.mangaId === mangaId)
     if (relink) return `${relinkDetail(relink)}. Your progress is kept.`
     if (title.manual) return "Manual tracking"
     if (title.onHold) return "On hold, not checked for new chapters"

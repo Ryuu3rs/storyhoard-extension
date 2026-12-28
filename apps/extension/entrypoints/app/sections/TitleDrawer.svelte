@@ -16,6 +16,7 @@
     import { createGenreLookup } from "../../../src/features/library/genre-lookup"
     import { changedNote, followStoredNote, openNote } from "../../../src/features/library/note-draft"
     import { isOfficialUrl } from "../../../src/features/sources/official-sources"
+    import { relinkRows } from "../../../src/features/sources/fix-it-groups"
     import { titleCheckLine, type TitleCheckStatus } from "../../../src/features/sources/title-check-line"
     import { holdFocus } from "../../../src/ui/focus-trap"
     import { openExternal } from "../../../src/ui/open-external"
@@ -520,7 +521,7 @@
 
 {#if detailManga}
     {@const noSite = hasNoSite(detailManga)}
-    {@const relink = isFlaggedForRelink(updateStatus?.relinkTitles, detailManga.id)}
+    {@const relink = isFlaggedForRelink(relinkRows(updateStatus), detailManga.id)}
     {@const cover = coverSrc(detailManga)}
     {@const checkLine = titleCheckLine(updateStatus, {
         mangaId: detailManga.id,
