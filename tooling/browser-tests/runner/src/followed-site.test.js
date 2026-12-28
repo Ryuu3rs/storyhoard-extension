@@ -157,6 +157,11 @@ const shownPart = page =>
         return { left: offsetLeft, top: offsetTop, right: offsetLeft + width, bottom: offsetTop + height, scale }
     })
 
+async function tapAt(page, { x, y }) {
+    const { left, top } = await shownPart(page)
+    await page.touchscreen.tap(x - left, y - top)
+}
+
 async function expectHandleInSight(page) {
     await expect
         .poll(
@@ -192,7 +197,7 @@ test("on a phone the panel is in sight on a page wider than the screen, wherever
             }
             const [handle] = await panelElements(page, ".handle", { mode: "detected" })
             const shown = await shownPart(page)
-            await page.touchscreen.tap(handle.x - shown.left, handle.y - shown.top)
+            await tapAt(page, handle)
             await expect.poll(() => panelText(page), { timeout: 5000 }).toContain("Detected")
             const [open] = await panelElements(page, ".panel", { mode: "detected" })
             expect(open.visible).toBe(true)
@@ -228,6 +233,12 @@ test("the panel stays in sight when the phone is turned and turned back", async 
             await page.setViewportSize({ width: 780, height: 340 })
             await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeLessThan(500)
             await expectHandleInSight(page)
+            const [handle] = await panelElements(page, ".handle", { mode: "detected" })
+            await tapAt(page, handle)
+            await expect.poll(() => panelText(page), { timeout: 5000 }).toContain("Detected")
+            const [minimize] = await panelElements(page, ".mini", { mode: "detected" })
+            expect(minimize.y).toBeGreaterThan((await shownPart(page)).top)
+            await tapAt(page, minimize)
             await page.setViewportSize(PHONE.viewport)
             await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeGreaterThan(700)
             await expectHandleInSight(page)

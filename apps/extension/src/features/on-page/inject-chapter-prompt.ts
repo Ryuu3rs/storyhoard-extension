@@ -932,6 +932,9 @@ export function injectChapterPrompt(
         const y = corner.startsWith("b") ? -hidden(window.innerHeight - shown.bottom) : hidden(shown.top)
         const shift = x || y ? `translate(${x}px, ${y}px)` : ""
         if (wrap.style.transform !== shift) wrap.style.transform = shift
+        // Its padding (48px) and the space around it (32px) come on top of this height.
+        const height = `min(70vh, ${Math.floor(shown.bottom - shown.top) - 80}px)`
+        if (panel.style.maxHeight !== height) panel.style.maxHeight = height
     }
     // A reader who zooms in looks at the page, and one who types needs the space above the keyboard.
     function holdsStill() {

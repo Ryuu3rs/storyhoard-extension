@@ -386,8 +386,9 @@
     // After something here may have put a title in the library.
     async function rereadOverview(): Promise<void> {
         const next = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(() => undefined)
-        await loadCurrentPage()
         if (next) await showOverview(next, true)
+        const before = page
+        if (!(await loadCurrentPage())) page = before
     }
 
     async function showAllRows(): Promise<void> {
