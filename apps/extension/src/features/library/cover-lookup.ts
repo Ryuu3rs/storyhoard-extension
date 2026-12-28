@@ -28,6 +28,12 @@ export function lastSiteCover({ answers }: CoverLookups, title: SiteTitle): Cove
     return key === undefined ? undefined : answers[key]
 }
 
+// What an answer leaves for the next one.
+const keptFrom = (last: CoverAnswer | undefined): Pick<CoverAnswer, "took" | "share"> => ({
+    ...(last?.took ? { took: last.took } : {}),
+    ...(last?.share ? { share: last.share } : {})
+})
+
 const isRecent = (answer: CoverAnswer, now: number) =>
     now >= answer.at && now - answer.at < (answer.failed ? COVER_RETRY_MS : COVER_ANSWER_MS)
 
@@ -84,13 +90,12 @@ export async function siteCoverOf(
         await updateCoverLookups(({ answers, sources }) => {
             const now = Date.now()
             const key = answerKey(title)
-            const took = key === undefined ? undefined : answers[key]?.took
             const slowDown = error instanceof SourceRequestError && error.status === 429
             if (key !== undefined) {
                 answers[key] = {
                     at: now,
                     failed: true,
-                    ...(took ? { took } : {}),
+                    ...keptFrom(answers[key]),
                     ...(slowDown ? { limited: true } : {})
                 }
             }
@@ -107,10 +112,11 @@ export async function siteCoverOf(
     }
 }
 
+// `isFromTab`: the reader's own page said it, which does not mean that the site answers the background again.
 export async function noteSiteCover(
     title: SiteTitle,
     url: string | undefined,
-    { gone = false, noPage = false } = {}
+    { gone = false, noPage = false, isFromTab = false } = {}
 ): Promise<SiteCover> {
     const answer: SiteCover = { ...(url === undefined ? {} : { url }), ...(noPage ? { noPage: true } : {}) }
     if (!canAsk(title)) return answer
@@ -119,10 +125,29 @@ export async function noteSiteCover(
         const last = lastSiteCover(lookups, title)
         if (url !== undefined && last?.url === url) answer.times = (last.times ?? 1) + 1
         if (last?.took !== undefined) answer.took = last.took
-        if (key !== undefined) lookups.answers[key] = { at: Date.now(), ...answer, ...(gone ? { gone: true } : {}) }
-        delete lookups.sources[title.sourceId]
+        if (key !== undefined) {
+            lookups.answers[key] = { at: Date.now(), ...keptFrom(last), ...answer, ...(gone ? { gone: true } : {}) }
+        }
+        if (!isFromTab) delete lookups.sources[title.sourceId]
     })
     return answer
+}
+
+// Whether what this device gives a title is remembered, so that it is given once.
+export const remembersCover = (title: SiteTitle): boolean => canAsk(title) && answerKey(title) !== undefined
+
+// The page of a chapter can share its own first page as its picture. One that the pages of two chapters share is the
+// series'. Tells whether another chapter shared this one before.
+export async function isSharedByChapters(title: SiteTitle, url: string, chapter: number): Promise<boolean> {
+    let isShared = false
+    await updateCoverLookups(({ answers }) => {
+        const key = answerKey(title)
+        if (key === undefined) return
+        const { share } = answers[key] ?? {}
+        isShared = share?.url === url && share.chapter !== chapter
+        if (share?.url !== url) answers[key] = { at: 0, ...answers[key], share: { url, chapter } }
+    })
+    return isShared
 }
 
 // The picture at the address a title's series page named is one other titles have, so it is not downloaded again

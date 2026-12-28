@@ -46,7 +46,8 @@ export async function hasFreshCover(mangaId: string, coverUrl: string, now = Dat
 // `failed` when it gave no answer; `url` when it named a cover, kept also when that cover was not taken, with
 // `refused` when its picture turned out to be one other titles have and `gone` when its host no longer had it.
 // `times` counts the answers in a row that named that cover, and `noPage` is a page that no longer exists. `took` is
-// the last address this device gave the title from such an answer.
+// the last address this device gave the title from such an answer. `share` is the picture a chapter's own page shared,
+// and which chapter that was.
 export type CoverAnswer = {
     at: number
     url?: string
@@ -57,6 +58,7 @@ export type CoverAnswer = {
     noPage?: true
     took?: string
     limited?: true
+    share?: { url: string; chapter: number }
 }
 // Failed requests in a row to a source, and until when it is left alone because of them. `limits`: how many times in a
 // row it asked for that itself (429).
@@ -101,6 +103,33 @@ export async function forgetCoverLookups(sourceId: string): Promise<void> {
         delete sources[sourceId]
         for (const key of Object.keys(answers)) if (key.startsWith(`${sourceId}:`)) delete answers[key]
     })
+}
+
+const COVER_RECHECKS_KEY = "coverRechecks"
+
+// The titles whose catalog cover was looked at again (see cover-recheck.ts): 0 once that is done, or else when a look
+// last got no answer. Kept on this device only.
+export async function readCoverRechecks(): Promise<Record<string, number>> {
+    try {
+        const stored: unknown = (await browser.storage.local.get(COVER_RECHECKS_KEY))[COVER_RECHECKS_KEY]
+        if (isRecord(stored)) return stored as Record<string, number>
+    } catch {
+        // No storage: nothing is known yet.
+    }
+    return {}
+}
+
+export function updateCoverRechecks(change: (rechecks: Record<string, number>) => void): Promise<void> {
+    lookupWrites = lookupWrites.then(async () => {
+        const rechecks = await readCoverRechecks()
+        change(rechecks)
+        try {
+            await browser.storage.local.set({ [COVER_RECHECKS_KEY]: rechecks })
+        } catch {
+            // Looked at again at the next pass.
+        }
+    })
+    return lookupWrites
 }
 
 export async function getCachedCover(mangaId: string): Promise<Blob | undefined> {

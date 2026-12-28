@@ -1,5 +1,5 @@
 import { isPlaceholderCoverUrl, isPublicCoverUrl } from "../../core/cover-url"
-import { anilistProvider } from "./anilist"
+import { anilistProvider, askNamedAndHeld, type HeldEntry } from "./anilist"
 import { vpsProvider } from "./vps"
 import type { MangaStatus, MetadataProvider, MetadataQuery, MetadataResult } from "./provider"
 
@@ -60,6 +60,16 @@ export async function resolveMetadata(
         }
     }
     return null
+}
+
+// Which AniList entry has the title's name, and what the entry of the cover it has is called. AniList alone is asked:
+// the id is one of its own. Throws when it gave no answer.
+export async function compareEntries(
+    title: string,
+    heldId: number
+): Promise<{ named: MetadataResult | undefined; held: HeldEntry | undefined }> {
+    const { named, held } = await askNamedAndHeld(title, heldId)
+    return { named: named && sanitizeMetadataResult(named), held }
 }
 
 // Chain-level title-variant lookup for the source resolver: iterates the SAME

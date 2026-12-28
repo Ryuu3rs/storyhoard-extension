@@ -22,6 +22,7 @@ import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { trackExternalChapter } from "../../core/repositories/chapters"
 import { getSettings } from "../../settings"
 import { captureChapter, clearAddAvailableBadge, inBackground, nameTitleFromTab, setAddAvailableBadge } from "./capture"
+import { coverTitleFromTab } from "./page-cover"
 import { injectPanelForTab } from "./panel-injection"
 import {
     chapterSourceOf,
@@ -279,6 +280,13 @@ export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; ur
     )
 }
 
+// The cover comes after the name, which it is told by. Nothing of a private window is kept.
+async function readTitleFromTab(tabId: number, rawUrl: string, { incognito }: ChangedTab, delayMs = 0): Promise<void> {
+    if (isChapterOfKnownSource(rawUrl)) await nameTitleFromTab(tabId, rawUrl, delayMs).catch(() => {})
+    else if (delayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, delayMs))
+    if (!incognito) await coverTitleFromTab(tabId, rawUrl).catch(() => {})
+}
+
 function isChapterOfKnownSource(rawUrl: string): boolean {
     try {
         const url = new URL(rawUrl)
@@ -361,11 +369,12 @@ async function followTab(
             await showFollowedPage(tabId, tab.url)
         } else if (source?.match(parsedUrl) === "chapter") {
             await showFollowedPage(tabId, tab.url)
-            void nameTitleFromTab(tabId, tab.url).catch(() => {})
+            void readTitleFromTab(tabId, tab.url, tab)
             void deriveSeedListOnVisit(tabId, tab.url).catch(error => {
                 console.warn("[StoryHoard] Working out a site's chapter list failed", error)
             })
         } else {
+            void readTitleFromTab(tabId, tab.url, tab)
             void recordBesideSeries(tabId, tab.url, [0, ...RECHECK_DELAYS_MS]).catch(visitNotStored)
             await offerAddIfReader(tabId, tab.url)
         }
@@ -373,10 +382,10 @@ async function followTab(
     }
 
     if (changeInfo.url && !changeInfo.status && !internal && !isInternalUrl(changeInfo.url)) {
-        // A single-page reader on a site the extension reads: its title is named from the page once the
-        // new chapter has rendered, as a full load's "complete" event does above.
+        // A single-page reader on a site the extension reads: its title is named, and gets its cover, from the page
+        // once the new one has rendered, as a full load's "complete" event does above.
+        void readTitleFromTab(tabId, changeInfo.url, tab, SPA_SETTLE_MS)
         if (isChapterOfKnownSource(changeInfo.url)) {
-            void nameTitleFromTab(tabId, changeInfo.url, SPA_SETTLE_MS).catch(() => {})
             void recordOnceLinked(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
         } else {
             void recordBesideSeries(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(visitNotStored)

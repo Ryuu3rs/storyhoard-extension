@@ -224,6 +224,48 @@ export function namedMatch(results: readonly AniListMedia[], term: string): AniL
         )[0]
 }
 
+// Two names written nearly alike, or one inside the other: another spelling, a word more or less. Says that they may be
+// one series, not that they are.
+function isNearName(a: string, b: string): boolean {
+    if (a.length < 2 || b.length < 2) return a === b
+    if (a.includes(b) || b.includes(a)) return true
+    const pairsOf = (key: string) => Array.from({ length: key.length - 1 }, (_, i) => key.slice(i, i + 2))
+    const left = pairsOf(b)
+    const shared = pairsOf(a).filter(pair => {
+        const at = left.indexOf(pair)
+        if (at >= 0) left.splice(at, 1)
+        return at >= 0
+    })
+    return (2 * shared.length) / (a.length + b.length - 2) >= 0.5
+}
+
+export type HeldEntry = { isNamed: (title: string) => boolean; isNamedNearly: (title: string) => boolean }
+
+// In one request: the entry that has the title's name, and what the entry with this id is called. Either can be
+// missing. Throws when AniList gave no answer.
+export async function askNamedAndHeld(
+    title: string,
+    id: number
+): Promise<{ named: MetadataResult | undefined; held: HeldEntry | undefined }> {
+    const data = await query<Record<"Page" | "held", { media: AniListMedia[] } | null>>(
+        `query ($search: String, $id: Int) {
+            Page(perPage: 10) { media(search: $search, type: MANGA) { ${MEDIA_FIELDS} popularity } }
+            held: Page(perPage: 1) { media(id_in: [$id], type: MANGA) { id title { romaji english native } synonyms } }
+        }`,
+        { search: title, id }
+    )
+    if (!data?.Page || !data.held) throw new Error("AniList: empty response")
+    const named = namedMatch(data.Page.media, title)
+    const held = data.held.media.find(media => media.id === id)
+    return {
+        named: named && mapAniListMedia(named),
+        held: held && {
+            isNamed: namedLike(held),
+            isNamedNearly: name => namesOf(held).some(other => isNearName(nameKey(other), nameKey(name)))
+        }
+    }
+}
+
 // AniList metadata provider - queries the public GraphQL API directly. Used as the
 // fallback behind the VPS catalog (and, until the VPS service is deployed, the only
 // provider). Returns null on no match or any network/parse failure so the caller can
