@@ -107,7 +107,7 @@ export async function findMissingCover(mangaId: string, title: SiteTitle): Promi
     const row = await db.manga.get(mangaId)
     if (!row || row.coverUrl) return false
     const found = await siteCoverOf(title)
-    if (found === "paused") return true
+    if (found?.waitsUntil !== undefined) return true
     if (found?.url && !found.refused) await fillMissingCover(mangaId, title, found.url)
     return false
 }

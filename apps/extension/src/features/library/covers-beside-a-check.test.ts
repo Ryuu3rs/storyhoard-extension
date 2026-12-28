@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, expect, it, vi } from "vitest"
+import { isCoverPassDue } from "../../core/cover-pass"
 import type { LibraryManga } from "../../core/db/database"
 import { skipPauses } from "../../test-support/skip-pauses"
 
@@ -264,7 +265,11 @@ it("a cover request the site refuses for now leaves all its titles waiting for t
     await covers()
     expect(asked()).toHaveLength(1)
     expect(await coverUrls()).toEqual([undefined, undefined])
-    expect(await fakeBrowser.storage.local.get("lastCoverBackfillAt")).toEqual({})
+    const now = Date.now()
+    expect(await isCoverPassDue()).toBe(false)
+    vi.spyOn(Date, "now").mockReturnValue(now + 61 * 60_000)
+    expect(await isCoverPassDue(), "once the site may be asked again").toBe(true)
+    vi.mocked(Date.now).mockRestore()
 })
 
 it("a site that never lets go of its limit does not keep its titles without a cover", async () => {
@@ -282,6 +287,35 @@ it("a site that never lets go of its limit does not keep its titles without a co
         await covers()
     }
     expect((await coverUrls())[0]).toContain("anilist")
+})
+
+it("nor does one that only ever says so to the update check", async () => {
+    catalogHas("a")
+    await withoutCover(["a"])
+    const said = (step: number) => ({
+        updateHostBackoff: { [reader.host]: { until: Date.now() + 3_600_000, step, limited: true } }
+    })
+    for (const step of [0, 1]) {
+        await fakeBrowser.storage.local.set(said(step))
+        await covers()
+        expect(await coverUrls()).toEqual([undefined])
+    }
+    await fakeBrowser.storage.local.set(said(2))
+    await covers()
+    expect(asked()).toEqual([])
+    expect((await coverUrls())[0]).toContain("anilist")
+})
+
+it("a title whose request met the limit waits on when its site answers for another one", async () => {
+    catalogHas("a")
+    await withoutCover(["a", "b"])
+    const answers = web.page
+    web.page = name => (name === "a" ? tooMany() : answers(name))
+    await covers()
+    await covers({ mangaId: reader.title("b").id })
+    await covers()
+    expect(asked()).toEqual(["a", "b"])
+    expect((await db.manga.get(reader.title("a").id))?.coverUrl).toBeUndefined()
 })
 
 it("the genre pass leaves a title of a paused site to its own cover", async () => {
