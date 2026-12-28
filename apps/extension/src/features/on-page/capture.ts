@@ -966,10 +966,15 @@ export async function nameTitleFromPage(input: {
     return { outcome: "renamed", title: name }
 }
 
-// The words that make a number in a page's title its chapter: "Mob Psycho 100" is a series. As in the panel's
-// currentChapterLabel, which cannot import this.
+// The words that make a number in a page's title its chapter: "Mob Psycho 100" and "Kaiju No. 8" are series. A "#3" is
+// one too, but not "The #1 Manga Reader".
 const NAMES_CHAPTER =
-    /(?:\b(?:chapter|chap|ch|episode|ep|issue|no)\b\.?\s*|#\s*|[\u7b2c\uc81c]\s*)\d|\d\s*[\u8bdd\u8a71\u7ae0\u56de\u96c6\ud654]/iu
+    /(?:\b(?:chapter|chap|ch|episode|ep|issue)\b\.?\s*|[\u7b2c\uc81c]\s*)\d|\d\s*[\u8bdd\u8a71\u7ae0\u56de\u96c6\ud654]/iu
+const HAS_NUMBER_SIGN = /#\s*\d[\d.]*(?!\s*[\p{L}\d.])/iu
+const chapterNamedIn = (text = ""): number | undefined => {
+    const named = NAMES_CHAPTER.exec(text) ?? HAS_NUMBER_SIGN.exec(text)
+    return named ? parseChapterLabel(text.slice(named.index)).number : undefined
+}
 
 // Where an address holds only the chapter's id, the site's list says which chapter it is. A title that is on another
 // site by now never reads that list, so the page open in this tab says it. Tells whether nothing is left to look for.
@@ -986,8 +991,7 @@ async function numberChapterFromTab(
     if (isNumberedChapter(visited.sortKey) || !isRead) return true
     const signals = await readPageName(page.tabId, page.url)
     if (!signals || chapterUrlWithoutPage(signals.url) !== url) return false
-    const label = [signals.docTitle, signals.heading].find(text => text && NAMES_CHAPTER.test(text))
-    const { number } = parseChapterLabel(label ?? "")
+    const number = chapterNamedIn(signals.docTitle) ?? chapterNamedIn(signals.heading)
     if (number === undefined) return false
     // A reader that turned to this chapter by itself can still show the title of the one before it.
     const known = rows.filter(row => row.sortKey === number).map(row => row.id)

@@ -124,6 +124,25 @@ describe("a title read on the site it was moved away from", () => {
         expect({ position, read }).toEqual({ position: 2, read: [1, 2, Infinity] })
     })
 
+    it.each([
+        ["Salt Road - The #1 Manga Reader", Infinity],
+        ["No. 1 Manga Site | Salt Road", Infinity],
+        ["Beast No. 8 | Read Online", Infinity],
+        ["Beast No. 8 Chapter 3", 3],
+        ["#1 Manga Reader | Salt Road Chapter 3", 3],
+        ["Salt Road #3 - The Gate", 3],
+        ["Salt Road \u7b2c3\u8bdd", 3],
+        ["Mob 100 Chapter 3", 3],
+        ["Salt Road Season 2 Chapter 3 Page 7", 3],
+        ["Salt Road Chapter 3-5", 3],
+        ["Salt Road #3", 3]
+    ])("reads the chapter in %s", async (name, number) => {
+        const worker = await movedAway(() => name)
+        await worker.visit(oldAt(3))
+        const position = number === 3 ? 3 : 2
+        expect(readingOf(await worker.save())).toMatchObject({ position, read: [1, 2, number] })
+    })
+
     it("leaves a chapter without a number when a reader turned to it and still shows the one before it", async () => {
         const worker = await movedAway(() => "Salt Road Chapter 3", oldAt(3))
         for (const n of [3, 4]) await worker.visit(oldAt(n))
