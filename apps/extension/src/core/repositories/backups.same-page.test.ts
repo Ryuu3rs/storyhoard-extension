@@ -101,3 +101,14 @@ it("leaves the next part of a chapter at its page beside it", async () => {
         ...allOn([whole.id, part.id])
     })
 })
+
+it("leaves a chapter of the site a title left where it is", async () => {
+    const left = chapter("old.example:chapter:tower:5", 5, "https://old.example/tower/chapter-5", "old.example")
+    await hold([left, listed(4, "chapter-4")])
+    const read = opened("ch-5", 5, "chapter-5")
+    expect(await importRead([read], [read])).toMatchObject({
+        position: [5, read.id],
+        rows: [left.id, listed(4, "").id, read.id],
+        ...allOn([read.id])
+    })
+})

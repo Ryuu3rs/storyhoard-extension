@@ -809,7 +809,8 @@ export async function foldVisitRows(
 export async function foldVisitsOntoList(mangaId: string): Promise<void> {
     const title = await db.manga.get(mangaId)
     const stored = title ? await chaptersOf(mangaId) : []
-    const listed = stored.filter(row => !isVisitRow(row.id))
+    // Chapters left of a site the title was moved from are no list of the one it is on.
+    const listed = stored.filter(row => !isVisitRow(row.id) && !isOnAnotherSite(title!, row))
     if (!title || listed.length === 0 || listed.length === stored.length) return
     await dropRenumberedRows(title, stored, listed, true)
     const { lastReadChapterNumber } = title
