@@ -33,6 +33,7 @@ vi.stubGlobal("browser", {
 
 type Request = { type: string; grantedOrigins?: string[] }
 let turnedOn: unknown
+let current: unknown
 
 async function openPopup() {
     const { flushSync, mount } = await import("svelte")
@@ -67,6 +68,7 @@ beforeEach(() => {
     document.body.innerHTML = ""
     held = new Set()
     stored = {}
+    current = { supported: false }
     turnedOn = { ok: true, id: "reader.example", name: "Source 1", updateMode: "auto" }
     permissions.request.mockImplementation(async ({ origins }: { origins: string[] }) => {
         order.push("request")
@@ -79,7 +81,7 @@ beforeEach(() => {
             return { ok: true, data: { status: "off", name: "Source 1", permissionOrigins: [BARE, WWW] } }
         if (request.type === "source:turn-on") return { ok: true, data: turnedOn }
         if (request.type === "library:overview") return { ok: true, data: { rows: [], unreadCount: 0, sourceIds: [] } }
-        if (request.type === "page:current") return { ok: true, data: { supported: false } }
+        if (request.type === "page:current") return { ok: true, data: current }
         return { ok: true, data: {} }
     })
 })
@@ -93,6 +95,14 @@ describe("the popup's Turn this site on", { timeout: 30_000 }, () => {
         expect(await popup.clickTurnOn()).toBe("request")
         expect(turnOnMessage()).toMatchObject({ url: CHAPTER, tabId: 7, grantedOrigins: [WWW] })
         expect(popup.target.textContent).toContain("Site turned on.")
+    })
+
+    it("is the only thing offered for a chapter of a site that is turned off", async () => {
+        current = { supported: true, pageType: "chapter", url: CHAPTER, sourceName: "Source 1" }
+        const popup = await openPopup()
+
+        expect(popup.target.textContent).toContain("Turn this site on")
+        expect(popup.target.textContent).not.toContain("Add to library")
     })
 
     it("names nothing as given when all of the access was held before", async () => {

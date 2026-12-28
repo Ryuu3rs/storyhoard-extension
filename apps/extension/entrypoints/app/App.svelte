@@ -1215,6 +1215,7 @@
         const onPermissionsChanged = () => {
             void refreshAllSites()
             void refreshLibraryAccess()
+            void sources.loadLabels()
             void syncDataAllowed().then(allowed => (account.syncDataGranted = allowed))
         }
         browser.permissions.onAdded.addListener(onPermissionsChanged)

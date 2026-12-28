@@ -203,6 +203,9 @@ export async function clearStaleUpdateProgress(): Promise<void> {
         await browser.storage.local.set({
             updateProgress: { ...current, running: false } satisfies UpdateProgress
         })
+        // The titles it did not get to would wait for the next ring, up to a day later. One that was stopped at its first
+        // title may be stopped there each time, so it is not begun again at once.
+        if (current.done > 0) await scheduleUpdateContinuation().catch(() => {})
     }
 }
 
