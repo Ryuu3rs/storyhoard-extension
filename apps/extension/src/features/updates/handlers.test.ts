@@ -4540,6 +4540,26 @@ describe("statusWithSiteOffTitles", () => {
             expect(await shownSites(stored())).toEqual(all)
         })
 
+        it.each([
+            [3, 200, 200],
+            [250, 1, 250]
+        ])("counts the failed titles of %d sites with %d titles in %d rows", async (sites, titlesEach, rows) => {
+            const { checkUpdates } = await import("./handlers")
+            const { countFixProblems, groupUpdateProblems } = await import("../sources/fix-it-groups")
+            const titles = await seedSites(sites, titlesEach)
+            noAccessIds.clear()
+            const unregister = registerFakeSites(...new Set(titles.map(title => title.sourceId)))
+            listMangaChaptersMock.mockRejectedValue(new SourceRequestError("Request failed with status 500", 500))
+
+            await checkUpdates().finally(unregister)
+            const status = stored() as Status & Parameters<typeof groupUpdateProblems>[0] & { failed: number }
+            const groups = groupUpdateProblems(status)
+            expect(status.failed).toBe(sites * titlesEach)
+            expect(status?.errors).toHaveLength(rows)
+            expect(new Set(groups.retry.map(title => title.sourceId)).size).toBe(sites)
+            expect(groups.retry).toHaveLength(sites * titlesEach)
+            expect(countFixProblems(groups, {})).toBe(sites * titlesEach)
+        })
         it("completes a report that 0.35.3 stored with rows of one site only", async () => {
             const { statusWithSiteOffTitles } = await import("./handlers")
             const titles = await seedSites(3, 200)

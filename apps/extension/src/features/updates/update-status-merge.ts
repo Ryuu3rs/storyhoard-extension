@@ -1,3 +1,5 @@
+import { isRetryCause } from "../sources"
+
 // A check of some sites, or a scheduled run of the titles that were due, replaces only its own part of the
 // stored library-wide status. The fix-it page then sees problems clear (or stay) for what was re-checked,
 // without the rest of the last full check being thrown away.
@@ -241,21 +243,25 @@ function mergeStopped(
     }
 }
 
-// Which titles to relink keep a row when there are more than `most`: the first of each site and reason, so that no
-// site goes missing, then those whose site is not simply off. relinkTitleIds still names every title.
-export function capRelinkRows<T extends Row>(rows: T[], most: number): T[] {
+// Which titles keep a row when there are more than `most`: the first of each site and `field`, so that no site goes
+// missing, then those a page cannot tell from the others of their site. The id lists still name every title.
+function capRows<T extends Row>(rows: T[], most: number, field: string, isUsual: (value: unknown) => boolean): T[] {
     if (rows.length <= most) return rows
     const firstOf = new Map<string, T>()
     for (const row of rows) {
-        const kind = `${row["reason"]} ${row.sourceId}`
+        const kind = `${row[field]} ${row.sourceId}`
         if (!firstOf.has(kind)) firstOf.set(kind, row)
     }
     const firsts = new Set(firstOf.values())
     const rest = rows.filter(row => !firsts.has(row))
-    const isOff = (row: T) => row["reason"] === "site-off"
-    const ordered = [...firsts, ...rest.filter(row => !isOff(row)), ...rest.filter(isOff)]
+    const ordered = [...firsts, ...rest.filter(row => !isUsual(row[field])), ...rest.filter(row => isUsual(row[field]))]
     return ordered.slice(0, Math.max(most, firsts.size))
 }
+
+export const capRelinkRows = <T extends Row>(rows: T[], most: number) =>
+    capRows(rows, most, "reason", reason => reason === "site-off")
+export const capErrorRows = <T extends Row>(rows: T[], most: number) =>
+    capRows(rows, most, "cause", cause => isRetryCause(String(cause)))
 
 const dropChecked = <T extends Row>(rows: T[] | undefined, checked: ReadonlySet<string>) =>
     (rows ?? []).filter(row => row.mangaId === undefined || !checked.has(row.mangaId))
