@@ -220,6 +220,37 @@ test("on a phone the panel comes into sight on a page that grows wider than the 
     )
 })
 
+test("the panel stays in sight when the phone is turned and turned back", async () => {
+    await withSite(
+        CHAPTER_HTML,
+        async ({ page }) => {
+            await expectHandleInSight(page)
+            await page.setViewportSize({ width: 780, height: 340 })
+            await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeLessThan(500)
+            await expectHandleInSight(page)
+            await page.setViewportSize(PHONE.viewport)
+            await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeGreaterThan(700)
+            await expectHandleInSight(page)
+        },
+        PHONE
+    )
+})
+
+for (const corner of ["br", "bl"]) {
+    test(`on a phone the panel is in sight on a wide page read from right to left (${corner})`, async () => {
+        const saved = `<script>localStorage.setItem("__amr_panel_corner__", "${corner}")</script></head>`
+        await withSite(
+            CHAPTER_HTML.replace("<html", '<html dir="rtl"').replace("</head>", saved),
+            async ({ page }) => {
+                await expectHandleInSight(page)
+                await page.evaluate(() => scrollTo(-388, 1500))
+                await expectHandleInSight(page)
+            },
+            PHONE
+        )
+    })
+}
+
 // While a page has a transform, "fixed" counts from its body, so the panel is drawn at the end of the whole chapter.
 test("on a desktop page that slides in, the panel is in sight once the page stands still", async () => {
     const sliding =
