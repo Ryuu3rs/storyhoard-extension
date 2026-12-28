@@ -488,6 +488,8 @@ describe("community credentials and consent", () => {
 
         await communityHandlers["community:rate"]!({ type: "community:rate", mangaTitle: "A Title", rating: 4 }, ctx)
         expect(apiRate).toHaveBeenCalledWith("u1", "A Title", 4, "s1")
+        await communityHandlers["community:rate"]!({ type: "community:rate", mangaTitle: "A Title", rating: 0 }, ctx)
+        expect(apiRate).toHaveBeenLastCalledWith("u1", "A Title", 0, "s1")
     })
 
     it("keeps working by bare id when the server cannot issue a secret yet", async () => {

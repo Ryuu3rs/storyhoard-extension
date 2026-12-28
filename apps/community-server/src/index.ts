@@ -26,6 +26,7 @@ import {
     getCommunityStats,
     recordAffiliateClick,
     getAffiliateStats,
+    removeRating,
     upsertRating,
     getMangaStats,
     createAnnouncement,
@@ -443,6 +444,11 @@ app.post("/rate", async c => {
     }
     if (!getUserById(body.userId)) return c.json({ error: "User not found" }, 404)
     if (!isAuthorized(body.userId, c.req.header("authorization"))) return c.json({ error: "Not authorized" }, 401)
+    // Only a real 0 takes a rating back: a missing or empty value would turn into one below.
+    if (body.rating === 0) {
+        removeRating(body.userId, body.mangaTitle.trim())
+        return c.json({ ok: true })
+    }
     const rating = Number(body.rating)
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return c.json({ error: "Rating must be 1-5" }, 400)
     upsertRating(body.userId, body.mangaTitle.trim(), rating)

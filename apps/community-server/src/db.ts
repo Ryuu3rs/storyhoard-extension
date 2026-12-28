@@ -534,6 +534,10 @@ export function upsertRating(userId: string, mangaTitle: string, rating: number)
     ).run(userId, title, rating)
 }
 
+export function removeRating(userId: string, mangaTitle: string): void {
+    db.prepare("DELETE FROM ratings WHERE user_id = ? AND manga_title = ?").run(userId, normalizeTitle(mangaTitle))
+}
+
 export function getMangaStats(mangaTitle: string): {
     avgRating: number | null
     ratingCount: number

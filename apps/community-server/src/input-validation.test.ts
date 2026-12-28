@@ -88,3 +88,48 @@ test("/events does not 500 on a malformed events field or element (bughunt)", as
         assert.ok(res.status < 500, `events=${JSON.stringify(events)} -> ${res.status}`)
     }
 })
+
+test("/rate with 0 takes back only that member's rating of that title", async () => {
+    const { getMangaStats } = await import("./db.js")
+    const members: Array<{ userId: string; secret: string }> = []
+    for (const username of ["clear-a", "clear-b", "clear-c", "clear-d"]) {
+        const res = await app.request("/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, consentVersion: 1 })
+        })
+        members.push((await res.json()) as { userId: string; secret: string })
+    }
+    const rate = async (
+        member: { userId: string; secret: string },
+        mangaTitle: string,
+        rating: unknown,
+        key = member
+    ) =>
+        (
+            await app.request("/rate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", authorization: `Bearer ${key.secret}` },
+                body: JSON.stringify({ userId: member.userId, mangaTitle, rating })
+            })
+        ).status
+    for (const member of members) {
+        assert.equal(await rate(member, "Clearing Saga", member === members[0] ? 1 : 5), 200)
+        assert.equal(await rate(member, "Other Saga", 4), 200)
+    }
+    assert.deepEqual(getMangaStats("Clearing Saga"), { avgRating: 4, ratingCount: 4, readerCount: 0 })
+
+    for (const empty of [null, "", false, "0", [], undefined]) {
+        assert.equal(await rate(members[0]!, "Clearing Saga", empty), 400)
+    }
+    assert.equal(await rate(members[0]!, "Clearing Saga", 0, members[1]!), 401)
+    assert.equal(getMangaStats("Clearing Saga").ratingCount, 4)
+
+    assert.equal(await rate(members[0]!, " Clearing Saga ", 0), 200)
+    assert.deepEqual(getMangaStats("Clearing Saga"), { avgRating: 5, ratingCount: 3, readerCount: 0 })
+    assert.equal(getMangaStats("Other Saga").ratingCount, 4)
+    assert.equal(await rate(members[0]!, "Clearing Saga", 0), 200)
+
+    assert.equal(await rate(members[0]!, "Clearing Saga", 3), 200)
+    assert.equal(getMangaStats("Clearing Saga").ratingCount, 4)
+})
