@@ -44,12 +44,13 @@ function buildWithGrant() {
     return directory
 }
 
-async function withSite(html, body) {
+async function withSite(html, body, screen = {}) {
     const extension = buildWithGrant()
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
         headless: true,
-        args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`]
+        args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+        ...screen
     })
     try {
         let [worker] = context.serviceWorkers()
@@ -144,4 +145,59 @@ test("on a followed site, continuous scroll flattens a paginated reader into a s
         const srcs = await strip.evaluateAll(imgs => imgs.map(i => i.getAttribute("src")))
         expect(new Set(srcs).size).toBe(3)
     })
+})
+
+// A phone shows a part of a page that is wider than its screen, while "fixed" counts from the edges of the page. The
+// panel stood at the page's right edge, where a reader never saw it.
+const PHONE = { viewport: { width: 412, height: 780 }, isMobile: true, hasTouch: true }
+
+const shownPart = page =>
+    page.evaluate(() => {
+        const { offsetLeft, offsetTop, width, height, scale } = window.visualViewport
+        return { left: offsetLeft, top: offsetTop, right: offsetLeft + width, bottom: offsetTop + height, scale }
+    })
+
+async function expectHandleInSight(page) {
+    await expect
+        .poll(
+            async () => {
+                const [handle] = await panelElements(page, ".handle", { mode: "detected" })
+                const shown = await shownPart(page)
+                return (
+                    handle.x > shown.left && handle.x < shown.right && handle.y > shown.top && handle.y < shown.bottom
+                )
+            },
+            { timeout: 5000 }
+        )
+        .toBe(true)
+}
+
+test("on a phone the panel is in sight on a page wider than the screen, wherever the reader moves", async () => {
+    await withSite(
+        CHAPTER_HTML,
+        async ({ page }) => {
+            expect(await page.evaluate(() => window.innerWidth)).toBeGreaterThan(700)
+            const session = await page.context().newCDPSession(page)
+            const swipe = (x, y) =>
+                session.send("Input.synthesizeScrollGesture", { x: 200, y: 400, xDistance: x, yDistance: y })
+            await expectHandleInSight(page)
+            for (const [x, y] of [
+                [0, -500],
+                [-300, 0],
+                [0, -6000],
+                [300, 6000]
+            ]) {
+                await swipe(x, y)
+                await expectHandleInSight(page)
+            }
+            const [handle] = await panelElements(page, ".handle", { mode: "detected" })
+            const shown = await shownPart(page)
+            await page.touchscreen.tap(handle.x - shown.left, handle.y - shown.top)
+            await expect.poll(() => panelText(page), { timeout: 5000 }).toContain("Detected")
+            const [open] = await panelElements(page, ".panel", { mode: "detected" })
+            expect(open.visible).toBe(true)
+            expect(open.x - 132).toBeGreaterThanOrEqual(shown.left)
+        },
+        PHONE
+    )
 })

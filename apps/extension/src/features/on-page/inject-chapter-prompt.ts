@@ -117,6 +117,8 @@ export function injectChapterPrompt(
         if (poll.id !== undefined) window.clearInterval(poll.id)
         window.removeEventListener("scroll", onScroll)
         document.removeEventListener("keydown", onKeyDown)
+        window.visualViewport?.removeEventListener("scroll", keepInSight)
+        window.visualViewport?.removeEventListener("resize", keepInSight)
         if ((globalThis as any)[CLEANUP_KEY] === teardown) delete (globalThis as any)[CLEANUP_KEY]
     }
     ;(globalThis as any)[CLEANUP_KEY] = teardown
@@ -895,14 +897,45 @@ export function injectChapterPrompt(
             wrap.style.left = "16px"
             wrap.style.top = "16px"
         }
+        bringIntoSight()
+    }
+    // The part of the page the reader sees. A phone shows a part of a page that is wider than its screen, while
+    // "fixed" counts from the edges of all of it.
+    function shownPart() {
+        const v = window.visualViewport
+        return v
+            ? { left: v.offsetLeft, top: v.offsetTop, right: v.offsetLeft + v.width, bottom: v.offsetTop + v.height }
+            : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+    }
+    function bringIntoSight() {
+        wrap.style.transform = ""
+        const shown = shownPart()
+        const box = wrap.getBoundingClientRect()
+        const x = corner.endsWith("r")
+            ? Math.min(0, shown.right - 16 - box.right)
+            : Math.max(0, shown.left + 16 - box.left)
+        const y = corner.startsWith("b")
+            ? Math.min(0, shown.bottom - 16 - box.bottom)
+            : Math.max(0, shown.top + 16 - box.top)
+        if (Math.abs(x) >= 1 || Math.abs(y) >= 1) wrap.style.transform = `translate(${x}px, ${y}px)`
+    }
+    let sightPending = false
+    function keepInSight() {
+        // A reader who zooms in looks at the page, and one who types needs the space above the keyboard.
+        const isTyping = document.activeElement?.matches("input, textarea, [contenteditable], iframe")
+        if (sightPending || dragging || isTyping || (window.visualViewport?.scale ?? 1) > 1) return
+        sightPending = true
+        requestAnimationFrame(() => {
+            sightPending = false
+            if (!tornDown && !dragging) bringIntoSight()
+        })
     }
     function cornerPoint(c: Corner): [number, number] {
-        const w = window.innerWidth,
-            h = window.innerHeight
-        if (c === "br") return [w - 40, h - 40]
-        if (c === "bl") return [40, h - 40]
-        if (c === "tr") return [w - 40, 40]
-        return [40, 40]
+        const { left, top, right, bottom } = shownPart()
+        if (c === "br") return [right - 40, bottom - 40]
+        if (c === "bl") return [left + 40, bottom - 40]
+        if (c === "tr") return [right - 40, top + 40]
+        return [left + 40, top + 40]
     }
     function cornerBlocked(c: Corner): boolean {
         const [x, y] = cornerPoint(c)
@@ -926,10 +959,11 @@ export function injectChapterPrompt(
     if (cornerBlocked(corner)) {
         corner = (["tr", "bl", "tl", "br"] as Corner[]).find(c => !cornerBlocked(c)) ?? corner
     }
-    placeCorner(corner)
-
     // Drag the handle to re-dock; a short press without movement counts as a click (expand).
     let dragging = false
+    placeCorner(corner)
+    window.visualViewport?.addEventListener("scroll", keepInSight, { passive: true })
+    window.visualViewport?.addEventListener("resize", keepInSight, { passive: true })
     let startX = 0,
         startY = 0,
         moved = false
@@ -947,6 +981,7 @@ export function injectChapterPrompt(
         if (Math.abs(e.clientX - startX) > 6 || Math.abs(e.clientY - startY) > 6) moved = true
         if (!moved) return
         wrap.style.right = wrap.style.bottom = "auto"
+        wrap.style.transform = ""
         wrap.style.left = e.clientX - 24 + "px"
         wrap.style.top = e.clientY - 24 + "px"
     })
@@ -962,8 +997,9 @@ export function injectChapterPrompt(
             return
         }
         // Snap to nearest corner by pointer position.
-        const right = e.clientX > window.innerWidth / 2
-        const bottom = e.clientY > window.innerHeight / 2
+        const shown = shownPart()
+        const right = e.clientX > (shown.left + shown.right) / 2
+        const bottom = e.clientY > (shown.top + shown.bottom) / 2
         corner = (bottom ? (right ? "br" : "bl") : right ? "tr" : "tl") as Corner
         placeCorner(corner)
         try {

@@ -281,6 +281,7 @@
             if (!result.carriedOver) {
                 await sendRuntimeMessage({ type: "page:capture", url: activeTab.url }).catch(() => undefined)
             }
+            await rereadOverview()
             const find = await sendRuntimeMessage<{ availability: string }>({
                 type: "source:find-availability",
                 sourceId: result.id
@@ -324,6 +325,7 @@
             if (!result.carriedOver) {
                 await sendRuntimeMessage({ type: "page:capture", url: activeTab.url }).catch(() => undefined)
             }
+            await rereadOverview()
             const find = await sendRuntimeMessage<{ availability: string }>({
                 type: "source:find-availability",
                 sourceId: result.id
@@ -363,6 +365,7 @@
             : 'Access is allowed, but following was not turned on. Turn on "Follow recognised sites automatically" in Settings.'
         // The buttons stay busy until the page and the access now held are read again.
         await detectCurrentPage()
+        await rereadOverview()
         busy = false
     }
 
@@ -377,6 +380,12 @@
         const rows = visibleRows(next.rows, showAll)
         coverSrcs = reload ? await covers.reload(rows) : await covers.load(rows)
         overview = next
+    }
+
+    // After something here may have put a title in the library.
+    async function rereadOverview(): Promise<void> {
+        const next = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(() => undefined)
+        if (next) await showOverview(next, true)
     }
 
     async function showAllRows(): Promise<void> {
@@ -468,10 +477,7 @@
                   ? "Added to your library. This chapter is marked read."
                   : "Already in your library. This chapter is marked read."
             if (result.created) {
-                const next = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(
-                    () => undefined
-                )
-                if (next) void showOverview(next, true)
+                void rereadOverview()
             }
         } catch (cause) {
             message = readableError(cause, "This title could not be added.")
