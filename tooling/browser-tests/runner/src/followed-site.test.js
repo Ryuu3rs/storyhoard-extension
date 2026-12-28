@@ -201,3 +201,33 @@ test("on a phone the panel is in sight on a page wider than the screen, wherever
         PHONE
     )
 })
+
+test("on a phone the panel comes into sight on a page that grows wider than the screen after it", async () => {
+    await withSite(
+        CHAPTER_HTML.replace("width: 800px", "width: 100%"),
+        async ({ page }) => {
+            expect(await page.evaluate(() => window.innerWidth)).toBeLessThan(420)
+            await expectHandleInSight(page)
+            await page.evaluate(() => {
+                const wide = document.createElement("div")
+                wide.style.cssText = "width: 900px; height: 40px"
+                document.body.prepend(wide)
+            })
+            await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThan(800)
+            await expectHandleInSight(page)
+        },
+        PHONE
+    )
+})
+
+// While a page has a transform, "fixed" counts from its body, so the panel is drawn at the end of the whole chapter.
+test("on a desktop page that slides in, the panel is in sight once the page stands still", async () => {
+    const sliding =
+        "body { animation: slide 2.5s backwards } @keyframes slide { from { transform: translateY(20px) } to { transform: none } }"
+    await withSite(CHAPTER_HTML.replace("</style>", `${sliding}</style>`), async ({ page }) => {
+        await page.evaluate(() => Promise.all(document.body.getAnimations().map(animation => animation.finished)))
+        await expectHandleInSight(page)
+        await page.mouse.wheel(0, 1500)
+        await expectHandleInSight(page)
+    })
+})

@@ -281,7 +281,7 @@
             if (!result.carriedOver) {
                 await sendRuntimeMessage({ type: "page:capture", url: activeTab.url }).catch(() => undefined)
             }
-            await rereadOverview()
+            void rereadOverview()
             const find = await sendRuntimeMessage<{ availability: string }>({
                 type: "source:find-availability",
                 sourceId: result.id
@@ -325,7 +325,7 @@
             if (!result.carriedOver) {
                 await sendRuntimeMessage({ type: "page:capture", url: activeTab.url }).catch(() => undefined)
             }
-            await rereadOverview()
+            void rereadOverview()
             const find = await sendRuntimeMessage<{ availability: string }>({
                 type: "source:find-availability",
                 sourceId: result.id
@@ -365,7 +365,7 @@
             : 'Access is allowed, but following was not turned on. Turn on "Follow recognised sites automatically" in Settings.'
         // The buttons stay busy until the page and the access now held are read again.
         await detectCurrentPage()
-        await rereadOverview()
+        void rereadOverview()
         busy = false
     }
 

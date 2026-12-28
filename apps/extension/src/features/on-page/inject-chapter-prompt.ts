@@ -897,10 +897,18 @@ export function injectChapterPrompt(
             wrap.style.left = "16px"
             wrap.style.top = "16px"
         }
-        bringIntoSight()
+        wrap.style.transform = ""
+        if (!holdsStill()) bringIntoSight()
     }
     // The part of the page the reader sees. A phone shows a part of a page that is wider than its screen, while
-    // "fixed" counts from the edges of all of it.
+    // "fixed" counts from the edges of all of it. The shift comes from the two sizes alone: where the panel is drawn
+    // says nothing while a page still slides in. A strip as thin as a scroll bar is one, and hides nothing.
+    const SCROLL_BAR = 20
+    const pageScale = /initial-scale\s*=\s*([\d.]+)/.exec(
+        document.querySelector<HTMLMetaElement>('meta[name="viewport"]')?.content ?? ""
+    )
+    const normalScale = Math.max(1, Number(pageScale?.[1]) || 1)
+    let openHeight = 0
     function shownPart() {
         const v = window.visualViewport
         return v
@@ -908,26 +916,29 @@ export function injectChapterPrompt(
             : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
     }
     function bringIntoSight() {
-        wrap.style.transform = ""
         const shown = shownPart()
-        const box = wrap.getBoundingClientRect()
-        const x = corner.endsWith("r")
-            ? Math.min(0, shown.right - 16 - box.right)
-            : Math.max(0, shown.left + 16 - box.left)
-        const y = corner.startsWith("b")
-            ? Math.min(0, shown.bottom - 16 - box.bottom)
-            : Math.max(0, shown.top + 16 - box.top)
-        if (Math.abs(x) >= 1 || Math.abs(y) >= 1) wrap.style.transform = `translate(${x}px, ${y}px)`
+        const hidden = (size: number) => (size > SCROLL_BAR ? size : 0)
+        const x = corner.endsWith("r") ? -hidden(window.innerWidth - shown.right) : hidden(shown.left)
+        const y = corner.startsWith("b") ? -hidden(window.innerHeight - shown.bottom) : hidden(shown.top)
+        const shift = x || y ? `translate(${x}px, ${y}px)` : ""
+        if (wrap.style.transform !== shift) wrap.style.transform = shift
+    }
+    // A reader who zooms in looks at the page, and one who types needs the space above the keyboard.
+    function holdsStill() {
+        const v = window.visualViewport
+        if (!v || v.scale > normalScale + 0.01) return true
+        const height = v.height * v.scale
+        const isTyping = document.activeElement?.matches("input, textarea, [contenteditable], iframe")
+        if (!isTyping || !openHeight) openHeight = height
+        return height < openHeight * 0.85
     }
     let sightPending = false
     function keepInSight() {
-        // A reader who zooms in looks at the page, and one who types needs the space above the keyboard.
-        const isTyping = document.activeElement?.matches("input, textarea, [contenteditable], iframe")
-        if (sightPending || dragging || isTyping || (window.visualViewport?.scale ?? 1) > 1) return
+        if (sightPending || dragging) return
         sightPending = true
         requestAnimationFrame(() => {
             sightPending = false
-            if (!tornDown && !dragging) bringIntoSight()
+            if (!tornDown && !dragging && !holdsStill()) bringIntoSight()
         })
     }
     function cornerPoint(c: Corner): [number, number] {
@@ -1005,6 +1016,12 @@ export function injectChapterPrompt(
         try {
             localStorage.setItem(CORNER_KEY, corner)
         } catch {}
+    })
+    handle.addEventListener("pointercancel", () => {
+        if (!dragging) return
+        dragging = false
+        handle.classList.remove("dragging")
+        placeCorner(corner)
     })
     minBtn.addEventListener("click", (event: MouseEvent) => {
         if (event.isTrusted) show(false)
@@ -1724,6 +1741,8 @@ export function injectChapterPrompt(
             teardown()
             return
         }
+        // A page that grows wider than the screen after the panel came up tells nobody.
+        keepInSight()
         // Lazy readers add (and size) their page images after load, so keep the marked containers
         // current while any restyle layer is on.
         if (Object.values(styleEls).some(Boolean)) markReaderContainers()
