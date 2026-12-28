@@ -1,111 +1,23 @@
 import { describe, expect, it } from "vitest"
 import { FORMS, siteOf, webOf, type Chapter, type ReaderSite } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
+import {
+    absolute,
+    addFrom,
+    chapterAt,
+    ENTRY,
+    expected,
+    forms,
+    halfOf,
+    kept,
+    pageOf,
+    shown
+} from "../test-support/half-chapters"
 import { keptOf } from "../test-support/released-library"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
-// A half chapter and the whole one before it are two chapters whichever is opened first, on every form of address: each
-// keeps its row, its read mark and its place in the history, and the position is the furthest one. Some addresses
-// ("chapter-11-5-vf") only show that they name a half beside another one, so the first of the two is stored before that
-// is known. A new form in FORMS that has a half chapter is tried here by itself.
-
-const ENTRY = () => import("../../entrypoints/background")
-const wholeOf = (site: ReaderSite, half: number) => site.before.find(([, number]) => number === Math.trunc(half))
-const halfOf = (site: ReaderSite) => site.before.find(([, n]) => !Number.isInteger(n) && wholeOf(site, n))
-const forms = Object.keys(FORMS).filter(form => halfOf(siteOf(form, "any")))
-
-// H is the half chapter, W the whole one before it, N the one after both and F the first one. With F and N the half is
-// known without its whole one.
-const ORDERS = ["HW", "WH", "HNW", "NHW", "HWH", "FHN", "HFN", "HNF", "NHF"]
-const chapterAt = (site: ReaderSite, letter: string) => {
-    const half = halfOf(site)!
-    if (letter === "H") return half
-    if (letter === "F") return site.before[0]!
-    return letter === "W" ? wholeOf(site, half[1])! : site.before[site.before.indexOf(half) + 1]!
-}
-
-const LISTS: Record<string, (opened: number, all: number) => boolean> = {
-    "no list": () => false,
-    "a list on the first page only": opened => opened === 0,
-    "a list on the last page only": (opened, all) => opened === all - 1
-}
-// The chapter a site is added from: its first, the only one its series page has, or the one opened first.
-const WAYS: Record<string, { before?: true; after?: true }> = {
-    "that is only read": {},
-    "added before": { before: true },
-    "added on the first of them": { after: true }
-}
-const addFrom = async (worker: WholeWorker, url: string) => {
-    await worker.visit(url)
-    expect(await worker.add(url), url).toMatchObject({ ok: true })
-}
-
-let listShown = false
-// Lists with whole addresses, as a page gives them, without the links to `unlisted`.
-const absolute =
-    (page: Web["page"], unlisted: string[] = []): Web["page"] =>
-    address => {
-        const found = page(address)
-        if (!found) return undefined
-        const links = found.links.filter(link => !unlisted.includes(link.href))
-        return { ...found, links: links.map(link => ({ ...link, href: new URL(link.href, address).href })) }
-    }
-const pageOf = (sites: ReaderSite[]): Web["page"] => {
-    const seriesPage = webOf(sites, site => site.before.slice(0, 1))
-    const chapterPage = webOf(
-        sites,
-        site => site.before,
-        () => listShown
-    )
-    return absolute(address => {
-        const isSeries = sites.some(site => site.seriesUrl === address.replace(/\/$/, ""))
-        return (isSeries ? seriesPage : chapterPage)(address)
-    })
-}
-
-const kept = (device: SavedDevice, site: ReaderSite) => {
-    const { titles, position, lowered, chapters } = keptOf(device, site)
-    const read = chapters.flatMap(([ending, number, done, seen]) =>
-        done || seen ? [[ending, number, done, seen]] : []
-    )
-    const endings = chapters.map(([ending]) => ending)
-    return { titles, position, lowered, read, listedTwice: endings.length - new Set(endings).size }
-}
-const expected = (site: ReaderSite, order: string, more: readonly string[] = []) => {
-    const chapters = [...new Set([...order].map(letter => chapterAt(site, letter)))]
-    const read = [...new Set([...chapters, ...site.before.filter(([ending]) => more.includes(ending))])]
-        .toSorted((a, b) => a[1] - b[1])
-        .map(([ending, number]) => [ending, number, true, true])
-    return { titles: 1, position: read.at(-1)![1], lowered: false, read, listedTwice: 0 }
-}
-
-const CASES = Object.keys(WAYS).flatMap(way => Object.keys(LISTS).map(list => [way, list] as const))
-
-describe.each(CASES)("a half chapter and its whole one on a site %s, with %s", (way, list) => {
-    it.each(ORDERS)(
-        "stay two read chapters, opened in the order %s",
-        async order => {
-            const sites = forms.map(form => siteOf(form, "order"))
-            const worker = await startWorker(ENTRY, { page: pageOf(sites) })
-            listShown = false
-            if (WAYS[way]!.before) for (const site of sites) await addFrom(worker, site.at(site.before[0]![0]))
-            for (const [at, letter] of [...order].entries()) {
-                listShown = LISTS[list]!(at, order.length)
-                for (const site of sites) {
-                    const url = site.at(chapterAt(site, letter)[0])
-                    if (at === 0 && WAYS[way]!.after) await addFrom(worker, url)
-                    else await worker.visit(url)
-                }
-            }
-            const device = await worker.save()
-            const more = (site: ReaderSite) => (WAYS[way]!.before ? [site.before[0]![0]] : [])
-            const by = (look: (site: ReaderSite) => unknown) =>
-                Object.fromEntries(sites.map(site => [site.form, look(site)]))
-            expect(by(site => kept(device, site))).toEqual(by(site => expected(site, order, more(site))))
-        },
-        60_000
-    )
-})
+// A half chapter and the whole one before it are two chapters, also at addresses that end differently and on two devices
+// of one account. Every order in which one device can open them is in the other half-and-whole-order.*.test.ts files.
 
 // A reader that puts the page in the address, or a slash at its end, in one of the two only.
 describe("a half chapter and its whole one at addresses that end differently", () => {
@@ -121,7 +33,7 @@ describe("a half chapter and its whole one at addresses that end differently", (
     describe.each(["half", "whole"])("the %s first", first => {
         it.each(ENDS)("stay two read chapters: %s", async (_, site, half, whole) => {
             const worker = await startWorker(ENTRY, { page: pageOf([site]) })
-            listShown = false
+            shown.list = false
             for (const url of first === "half" ? [...half, ...whole] : [...whole, ...half]) await worker.visit(url)
             const device = await worker.save()
             const readings = rowsOf<{ type: string }>(device, "historyEvents").filter(
@@ -146,7 +58,7 @@ describe("a half chapter and its whole one at addresses that end differently", (
 it.each([1, 3])("a half without a series folder keeps its row with page %i in its address", async page => {
     const site = siteOf("flat-ending", "late")
     const worker = await startWorker(ENTRY, { page: pageOf([site]) })
-    listShown = false
+    shown.list = false
     await worker.visit(site.at("11-5-vf", { page }))
     await worker.visit(site.at("11-vf", { page: 1 }))
     expect(keptOf(await worker.save(), site).chapters).toHaveLength(2)
@@ -221,7 +133,7 @@ describe("a chapter opened at two addresses", () => {
     it.each([...TWICE, ...TWICE.map(pair => pair.toReversed())])("stays one row: %s, then %s", async (...pair) => {
         const site: ReaderSite = { ...siteOf("title", "twice"), before: pair.map(ending => [ending!, 11]) }
         const worker = await startWorker(ENTRY, { page: pageOf([site]) })
-        listShown = false
+        shown.list = false
         for (const ending of pair) await worker.visit(site.at(ending!))
         const { chapters, position } = keptOf(await worker.save(), site)
         expect({ position, rows: chapters.map(([, ...row]) => row) }).toEqual({
@@ -235,7 +147,7 @@ describe("a chapter opened at two addresses", () => {
         const before = pair.map((ending): Chapter => [ending!, ending === HALF[0] ? 11.5 : 11])
         const site: ReaderSite = { ...siteOf("title", "half"), before }
         const worker = await startWorker(ENTRY, { page: pageOf([site]) })
-        listShown = false
+        shown.list = false
         for (const ending of pair) await worker.visit(site.at(ending!))
         const { chapters, position } = keptOf(await worker.save(), site)
         expect({ position, chapters }).toEqual({
@@ -262,7 +174,7 @@ describe("two devices of one account", () => {
         }
         const account = new FakeAccount()
         const web: Web = { page: pageOf([site]), api: (url, init) => accountAnswer(account, url, init) }
-        listShown = false
+        shown.list = false
         const sync = async (worker: WholeWorker) => {
             await worker.ask({ type: "account:link", token: "made-up-token" })
             await worker.ask({ type: "account:sync" })
@@ -288,10 +200,10 @@ describe("two devices of one account", () => {
         for (const turn of turns) {
             const device = turn === "B" ? "B" : "A"
             const worker = await startWorker(ENTRY, web, { ...saved[device], at: now })
-            listShown = turn === "l"
+            shown.list = turn === "l"
             if (turn === device) await sync(worker)
             else await worker.visit(site.at(turn === "w" ? "5" : "4"))
-            listShown = false
+            shown.list = false
             saved[device] = await worker.save()
             now = saved[device].at
         }
@@ -330,7 +242,7 @@ describe("two devices of one account", () => {
             const account = new FakeAccount()
             const page = READ.titled ? absolute(webOf(sites, site => site.before)) : pageOf(sites)
             const web: Web = { page, api: (url, init) => accountAnswer(account, url, init) }
-            listShown = false
+            shown.list = false
             const first = await startWorker(ENTRY, web)
             for (const site of sites) await first.visit(site.at(site.before[0]![0]))
             if (READ.titled) await addFrom(first, titled.at("10-the-calm"))
