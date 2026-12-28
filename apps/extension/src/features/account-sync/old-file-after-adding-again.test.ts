@@ -66,10 +66,10 @@ beforeEach(async () => {
         return new Response(JSON.stringify(answer ?? {}), { status: answer ? 200 : 404 })
     })
 })
-async function synced(rules: 1 | 2) {
+async function synced(rules: 1 | 2, title = harbor) {
     account = new FakeAccount()
     account.rules = rules
-    await db.manga.put(harbor)
+    await db.manga.put(title)
     await runAccountSync()
     expect(account.live().has("t")).toBe(true)
 }
@@ -132,5 +132,46 @@ describe.each([1, 2] as const)("an older file over a title that was removed and 
         const held = { rating: 5, notes: "before", lastReadChapterNumber: 14 }
         expect(await db.manga.get("t")).toMatchObject(held)
         expect(account.live().get("t")).toMatchObject(held)
+    })
+})
+
+// What the account gives changes a title too. Only a value it takes off is one that was taken off here.
+describe.each([1, 2] as const)("an older file over a title that another device read on since (rules %i)", rules => {
+    async function pulled(patch: Partial<LibraryManga>) {
+        const at = NOW + 2 * HOUR
+        const row = { clientId: "t", patch: true, ...patch, clientUpdatedAt: at }
+        const times = { read: at, rating: at }
+        const { accepted } = account.apply([rules === 2 ? { ...row, at: times } : row], rules === 2 ? "ext/2" : "ext/1")
+        expect(accepted).toEqual(["t"])
+        vi.setSystemTime(NOW + 3 * HOUR)
+        await runAccountSync()
+    }
+    const read = { lastReadChapterNumber: 13, lastReadChapterUrl: "https://demo.example/manga/t/ch-13" }
+    const importWith = async (own: Partial<LibraryManga>) => {
+        vi.setSystemTime(NOW + HOUR)
+        const envelope = await exportDatabase()
+        envelope.data.manga = [{ ...harbor, ...own }]
+        return () => send(dataSyncSettingsHandlers, { type: "data:import", envelope, resolutions: {} } as never)
+    }
+
+    it("gives it what it never had", async () => {
+        const { rating: _rating, ...unrated } = harbor
+        await synced(rules, unrated)
+        const importFile = await importWith({ rating: 4, categories: ["Weekly"] })
+        await pulled(read)
+        expect(await db.manga.get("t")).toMatchObject({ lastReadChapterNumber: 13 })
+        await importFile()
+        expect(await db.manga.get("t")).toMatchObject({ rating: 4, categories: ["Weekly"], lastReadChapterNumber: 13 })
+    })
+
+    it("does not give back what that device took off", async () => {
+        await synced(rules)
+        const importFile = await importWith({})
+        await pulled({ ...read, rating: null } as never)
+        expect((await db.manga.get("t"))?.rating).toBeUndefined()
+        await importFile()
+        const after = await db.manga.get("t")
+        expect(after?.rating).toBeUndefined()
+        expect(after).toMatchObject({ notes: "before", lastReadChapterNumber: 13 })
     })
 })
