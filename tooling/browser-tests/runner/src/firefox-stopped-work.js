@@ -9,6 +9,7 @@ import { extensionId, extensionUuid, grantOrigin, withFirefox } from "./firefox-
 
 const HOST = "stopped-demo.net"
 const APP_URL = `moz-extension://${extensionUuid}/app.html`
+const POPUP_URL = `moz-extension://${extensionUuid}/popup.html`
 const CHECK = "check-manga-updates"
 const CONTINUE = "check-manga-updates-continue"
 const SLUGS = Array.from({ length: 8 }, (_, i) => `title-${i + 1}`)
@@ -168,14 +169,17 @@ async function sendsNotices(driver, ...wanted) {
 await withFirefox({ systemAccess: true, failureShot: "firefox-stopped-work-failure.png" }, async driver => {
     await serveSite(driver)
     await grantOrigin(driver, `https://${HOST}`)
-    await driver.get(APP_URL)
+    // The app looks for missing covers once a day when it opens, on the pages of the titles. Its request for the fifth
+    // would stop the background before the check gets there. The popup does no such thing.
+    await driver.get(POPUP_URL)
+    await inPage(driver, "await browser.storage.local.set({ lastCoverBackfillAt: Date.now() })")
     await driverExtensionDb(driver, { put: rows })
     // The new rows are read by a background that starts with them.
     await driver.wait(async () => {
         await inBrowser(driver, "await extension.terminateBackground({ disableResetIdleForTest: true })")
         return (await backgroundState(driver)) === "stopped"
     }, 15_000)
-    await driver.navigate().refresh()
+    await driver.get(APP_URL)
     await driver.wait(
         async () =>
             (await inPage(driver, `return await browser.runtime.sendMessage({ type: "source:list" })`)).data?.length,

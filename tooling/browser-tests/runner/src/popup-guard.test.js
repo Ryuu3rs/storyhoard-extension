@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { chromiumExtension } from "../../src/paths.js"
 import { isNeutralBuild, neutralSkipReason } from "../../src/build-kind.js"
 
