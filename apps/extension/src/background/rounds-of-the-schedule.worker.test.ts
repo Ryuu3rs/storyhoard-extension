@@ -4,15 +4,15 @@ import { moveClockTo } from "../test-support/skip-pauses"
 import { rowsOf, startWorker, type Web } from "../test-support/whole-worker"
 
 // Each ring of the schedule reads every title that is due once. The last titles of a ring are read many minutes after
-// it, and a ring may come a little early: neither may cost a title the next ring. A dropped one has its turn every sixth
+// it, some of them in a second run, and a ring may come a little early: none of this may cost a title the next ring. A dropped one has its turn every sixth
 // hour. The background is stopped after each ring, as a browser does with an idle one.
 
 const load = () => import("../../entrypoints/background")
 const MIN = 60_000
 const HOUR = 60 * MIN
-const RINGS = 30
-const NAMES = Array.from({ length: 12 }, (_, i) => `open-${String.fromCharCode(97 + i)}a`)
-const DROPPED = ["open-ca", "open-la"]
+const RINGS = 18
+const NAMES = Array.from({ length: 24 }, (_, i) => `open-${String.fromCharCode(97 + i)}a`)
+const DROPPED = ["open-ca", "open-xa"]
 const seriesAt = (name: string) => `https://open.example/manga/${name}`
 
 it("reads every title at each ring, a dropped one every six hours, however late in the ring its turn came", async () => {
@@ -50,6 +50,13 @@ it("reads every title at each ring, a dropped one every six hours, however late 
         worker = await startWorker(load, web, { ...device, at: at - HOUR })
         asked = []
         await worker.checkOnSchedule(at)
+        const inFirstRun = asked.length
+        expect(inFirstRun).toBeLessThan(NAMES.length - DROPPED.length)
+        // A minute later the browser rings for the rest.
+        device = await worker.save()
+        worker = await startWorker(load, web, { ...device, at: device.at + MIN - HOUR })
+        await worker.checkOnSchedule(device.at + MIN, "check-manga-updates-continue")
+        expect(asked.length).toBeGreaterThan(inFirstRun)
         reads.push([...asked].sort())
         device = await worker.save()
     }
@@ -58,5 +65,5 @@ it("reads every title at each ring, a dropped one every six hours, however late 
     const every = (rings: number) => Array.from({ length: RINGS / rings }, (_, i) => i * rings)
     for (const name of NAMES) expect(ringsOf(name), name).toEqual(every(DROPPED.includes(name) ? 6 : 1))
     // What is kept of the rounds is what a dropped title needs.
-    expect((device.storage["updateRounds"] as unknown[]).length).toBeLessThan(RINGS / 2)
-}, 120_000)
+    expect((device.storage["updateRounds"] as unknown[]).length).toBeLessThan(15)
+}, 180_000)
