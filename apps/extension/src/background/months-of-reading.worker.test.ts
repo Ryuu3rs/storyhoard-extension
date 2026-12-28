@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { afterEach, expect, it, vi } from "vitest"
 import { drawActs, live, shortest, type Act, type Life } from "../test-support/months-of-reading"
 import type { SavedDevice } from "../test-support/whole-worker"
@@ -22,7 +23,8 @@ const FIXED_DAYS = 15
 
 const env = (name: string) => process.env[`MONTHS_${name}`]
 const ENTRY = () => import("../../entrypoints/background")
-const released = JSON.parse(readFileSync("fixtures/released-0.35.3/library.json", "utf8")) as SavedDevice
+const RELEASED = new URL("../../fixtures/released-0.35.3/library.json", import.meta.url)
+const released = JSON.parse(readFileSync(fileURLToPath(RELEASED), "utf8")) as SavedDevice
 const DAYS = Number(env("DAYS") ?? FIXED_DAYS)
 
 const seedsOf = (ranges: string) =>
