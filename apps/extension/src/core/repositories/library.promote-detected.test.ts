@@ -501,6 +501,43 @@ describe("promoteDetectedManga for a title that a pull already brought under the
     })
 })
 
+describe("promoteDetectedManga for a copy that a pull just brought, when the account keeps the time of every value", () => {
+    // The copy was changed last, but not in every value.
+    const here = { rating: 5, onHold: true as const, pageFit: "width" as const, updatedAt: 6000 }
+    const copy = { rating: 2, pageFit: "height" as const, nsfw: true, updatedAt: 9000 }
+    const joined = async (own: LibraryManga["actedAt"], there: LibraryManga["actedAt"]) => {
+        await db.manga.bulkPut([
+            manga(TO_ID, FOLLOWED, { ...here, ...(own ? { actedAt: own } : {}) }),
+            manga(FROM_ID, DETECTED, { ...copy, ...(there ? { actedAt: there } : {}) })
+        ])
+        await db.syncShadow.bulkPut([
+            { clientId: TO_ID, ...here, clientUpdatedAt: 6000, at: own ?? {} },
+            { clientId: FROM_ID, ...copy, clientUpdatedAt: 9000, at: there ?? {} }
+        ] as never)
+        await promoteDetectedManga(DETECTED, FOLLOWED, undefined, undefined, { fromSync: true })
+        const [{ rating, onHold, pageFit, nsfw, actedAt } = {} as LibraryManga, another] = await db.manga.toArray()
+        expect(another).toBeUndefined()
+        return { rating, onHold, pageFit, nsfw, actedAt }
+    }
+
+    it("leaves each value that was given last, with its time", async () => {
+        const own = { rating: 6000, onHold: 3000, pageFit: 1000 }
+        const there = { rating: 5000, onHold: 4000, pageFit: 2000, nsfw: 9000 }
+        expect(await joined(own, there)).toEqual({
+            rating: 5,
+            onHold: undefined,
+            pageFit: "height",
+            nsfw: true,
+            actedAt: { rating: 6000, onHold: 4000, pageFit: 2000, nsfw: 9000 }
+        })
+    })
+
+    it("takes a value with a time over one without", async () => {
+        const values = await joined({ pageFit: 1000 }, { rating: 5000 })
+        expect(values).toMatchObject({ rating: 2, pageFit: "width", actedAt: { rating: 5000, pageFit: 1000 } })
+    })
+})
+
 describe("foldMovedTitle", () => {
     it("waits for a visit that is being recorded on the old id and takes what it wrote", async () => {
         await db.manga.bulkPut([manga(FROM_ID, DETECTED), manga(TO_ID, FOLLOWED)])

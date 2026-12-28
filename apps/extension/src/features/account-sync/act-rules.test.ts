@@ -124,6 +124,13 @@ describe("the times that are sent", () => {
         })
         expect(timesToSend({ read: 8 }, { read: 8 }, new Set(), states())).toBeUndefined()
     })
+
+    it("are those of the acts when the account showed none yet", () => {
+        const acts = { rating: 5, notes: 0, joined: 7 }
+        const changed = new Set(["rating", "notes"] as const)
+        for (const shown of [undefined, {}, { read: 3 }])
+            expect(timesToSend(acts, shown, changed, states("rating", "notes"))).toEqual(acts)
+    })
 })
 
 it("takes nothing from an account that is no time or no reason", () => {
