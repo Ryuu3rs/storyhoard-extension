@@ -22,6 +22,7 @@ import { detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../../core/config"
 import { db, type LibraryManga } from "../../core/db/database"
 import type { SeriesAddress } from "../../core/repositories/chapters"
+import { siteOf } from "../../core/repositories/former-ids"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 
 // Rows tracked on a detected site are filed under this namespace. The namespace is what keeps them
@@ -256,6 +257,8 @@ export async function isJoinedOnAccount(title: LibraryManga, removedAt: number):
 // The same page under the id its title already has here: releases up to 0.35.3 named a title after the volume or language
 // behind the series, and two ids would split what the reader has read. The title that lists this chapter comes first, then
 // the one whose address holds this one, then one of the same series and volume, then one the reader moved to another site.
+// One whose address is the page of this very series goes before them all. Those of the site as an added one count too, as
+// another device can have added it.
 export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): Promise<DetectedPage | undefined> {
     const page = detectedPageFor(rawUrl, firstPage)
     if (!page) return undefined
@@ -264,9 +267,12 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
     const series = seriesOf(page.mangaUrl)
     const [listed, all] = await Promise.all([
         db.chapters.where("url").equals(rawUrl).toArray(),
-        db.manga.where("sourceId").equals(sourceId).toArray()
+        db.manga
+            .where("sourceId")
+            .anyOf([sourceId, siteOf(sourceId)])
+            .toArray()
     ])
-    const titles = all.flatMap(title => {
+    const onSite = all.flatMap(title => {
         const { id, sourceMangaId, mangaUrl, lastReadChapterNumber: read = -1 } = title
         if (!sourceMangaId || !mangaUrl) return []
         // Of the language folder its series is in, as 0.35.3 named one at "/webcomics/en/lantern-chapter-1".
@@ -275,15 +281,25 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
             inFolder && isLanguageFolder(sourceMangaId) && seriesReadIn(title.lastReadChapterUrl) === series
         return [{ id, sourceMangaId, mangaUrl, isReadIn, read: isReadElsewhere(title) ? -1 : read }]
     })
+    const atPage = onSite.filter(({ mangaUrl }) => pathOf(mangaUrl) === pathOf(page.mangaUrl))
+    const titles = atPage.length > 0 ? atPage : onSite
     const listing = titles.filter(({ id }) => listed.some(row => row.mangaId === id))
     // The address of a title can be the folder of others: of a season of it, or of other series.
     // The volume of a title at the end of its address, or a chapter that was once taken for one.
     const volumeOf = (address: string) =>
         /^(?:v|vol|volume)?[-_.]?\d+$/i.exec(withoutIssue(segmentsOf(address)).at(-1) ?? "")?.[0].toLowerCase()
     const volume = volumeOf(page.mangaUrl)
+    // Of a series in several languages ("/en/the-tower", "/de/the-tower") the first title takes them all.
+    const inAnyLanguage = (address: string) =>
+        seriesOf(address)
+            ?.split("/")
+            .filter((folder, at, { length }) => at === length - 1 || !isLanguageFolder(folder))
+            .join("/")
+    const anyLanguage = inAnyLanguage(page.mangaUrl)
     const same = titles
         .filter(
-            ({ mangaUrl, isReadIn }) => isReadIn || (seriesOf(mangaUrl) === series && volumeOf(mangaUrl) === volume)
+            ({ mangaUrl, isReadIn }) =>
+                isReadIn || (inAnyLanguage(mangaUrl) === anyLanguage && volumeOf(mangaUrl) === volume)
         )
         .sort((a, b) => b.read - a.read || (a.id < b.id ? -1 : 1))
     const holding = same

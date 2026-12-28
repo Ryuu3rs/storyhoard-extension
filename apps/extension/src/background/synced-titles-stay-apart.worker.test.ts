@@ -109,7 +109,7 @@ it.each(Object.keys(SHAPES).filter(shape => !shape.includes("languages")))("keep
     }
 })
 
-it("keeps another language of a series in a title of its own", async () => {
+it("reads another language of a series on in the one title it has", async () => {
     const { on, at, titles, sync } = world("in two languages")
     await on("A", async worker => {
         await worker.visit(at(0, 2))
@@ -121,10 +121,7 @@ it("keeps another language of a series in a title of its own", async () => {
         await worker.visit(at(0, 3))
         await worker.visit(at(1, 5))
     })
-    expect(titles("B").map(({ mangaUrl, read }) => [mangaUrl, read])).toEqual([
-        ["https://reader.example/de/tower", 5],
-        ["https://reader.example/en/tower", 3]
-    ])
+    expect(titles("B").map(({ mangaUrl, read }) => [mangaUrl, read])).toEqual([["https://reader.example/en/tower", 5]])
 })
 
 // All 120 orders pass, every tenth one is kept here.
