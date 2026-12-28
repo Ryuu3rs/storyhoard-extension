@@ -55,7 +55,19 @@ function pageCoverInspector({ names, isSeriesPage }: { names: string[]; isSeries
         [img.currentSrc, img.getAttribute("src"), img.getAttribute("data-src"), img.getAttribute("data-url")].flatMap(
             address => resolve(address) ?? []
         )
+    // A site that loads its pictures late shows a stand-in, under the same name, until then.
+    const isStandIn = (img: HTMLImageElement) => {
+        const inData = (name: string) => img.getAttribute(`data-${name}`) ?? ""
+        const lists = [inData("srcset"), inData("lazy-srcset")].flatMap(list => list.trim().split(/,\s+/))
+        const waiting = [
+            ...["src", "url", "lazy-src", "original"].map(inData),
+            ...lists.map(entry => entry.split(/\s/)[0]!)
+        ].filter(Boolean)
+        const shown = resolve(img.currentSrc)
+        return waiting.length > 0 && !waiting.some(address => resolve(address.replace(/^http:/, "https:")) === shown)
+    }
     const isShownAsCover = (img: HTMLImageElement) => {
+        if (isStandIn(img)) return false
         const { naturalWidth: width, naturalHeight: height } = img
         const box = img.getBoundingClientRect()
         const isCoverShaped = width >= 120 && height >= width * 1.2 && height <= width * 2

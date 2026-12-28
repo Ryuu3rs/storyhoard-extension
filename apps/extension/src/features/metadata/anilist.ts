@@ -226,10 +226,12 @@ export function namedMatch(results: readonly AniListMedia[], term: string): AniL
         )[0]
 }
 
-// Two names written nearly alike, or one inside the other: another spelling, a word more or less. Says that they may be
-// one series, not that they are.
+// Two names written nearly alike, or one inside the other: another spelling, a word more or less. A name `b` of one
+// character is in many others, so there only one that begins with it counts. Says that they may be one series, not that
+// they are.
 function isNearName(a: string, b: string): boolean {
-    if (a.length < 2 || b.length < 2) return a === b
+    if (b.length < 2) return a.startsWith(b)
+    if (a.length < 2) return false
     if (a.includes(b) || b.includes(a)) return true
     const pairsOf = (key: string) => Array.from({ length: key.length - 1 }, (_, i) => key.slice(i, i + 2))
     const left = pairsOf(b)

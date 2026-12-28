@@ -84,6 +84,8 @@ const { registerProfile } = await import("../sources/arch-sources")
 const { clearSourceResponseCaches } = await import("../sources/sources")
 const { coverRecheckSettled } = await import("./cover-recheck")
 const { libraryHandlers } = await import("./handlers")
+const { noteWaitingUpdate } = await import("../self-update")
+const { updatesSourcesHandlers } = await import("../updates/handlers")
 
 const chapterUrl = (slug: string) => `${SITE}/comics/${slug}/chapter-1`
 const parsed = parseProfile(
@@ -246,6 +248,11 @@ describe("a cover that may be right", () => {
         await stays(await hold(coverOfEntry(2), { title: "X" }))
     })
 
+    it("stays when its series' name begins with a title of one character", async () => {
+        net.entries = [entry(2, "\u5f71 ~\u65b0\u7ae0~"), entry(1, "\u5f71")]
+        await stays(await hold(coverOfEntry(2), { title: "\u5f71" }))
+    })
+
     it("stays when no series has the name, whatever the title's site shows", async () => {
         net.entries = [entry(2, "Demon Tailor Chronicles")]
         net.siteCover = `${SITE}/covers/quiet-baker.jpg`
@@ -283,6 +290,14 @@ describe("a cover that may be right", () => {
         const cover = "https://cdn.myanimelist.net/images/manga/3/216464.jpg"
         net.entries = [entry(1, NAME)]
         await stays(await hold(cover), 0, cover)
+    })
+
+    it("is not written over by a name the title no longer has", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        net.onAniList = async () => void (await db.manga.update(id, { title: "Loud Butcher" }))
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
     })
 
     it("is not written over when another one came in meanwhile", async () => {
@@ -372,6 +387,25 @@ describe("a large library", () => {
         later(25 * HOUR)
         await pass()
         expect(new Set(net.aniListAsks).size).toBe(10)
+    })
+
+    it("lets the reader update now, and goes on with the rest in the next pass", async () => {
+        const reload = vi.fn()
+        Object.assign(browser, { runtime: { ...fakeBrowser.runtime, reload } })
+        await fill(20)
+        await noteWaitingUpdate({ version: "9.9.9" })
+        await coverPass()
+        const from = Date.now()
+        const install = updatesSourcesHandlers["extension-update:install"]!
+        expect(await install({ type: "extension-update:install" } as never, { sender: {} } as never)).toEqual({
+            started: true
+        })
+        expect(reload).toHaveBeenCalled()
+        // Not even the pause between two looks is sat out.
+        expect(Date.now() - from).toBeLessThan(2000)
+        expect(net.aniListAsks.length).toBeLessThan(5)
+        await pass()
+        expect(new Set(net.aniListAsks).size).toBe(20)
     })
 
     it("does not hold up the pass that a title added meanwhile needs", async () => {

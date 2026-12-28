@@ -34,6 +34,11 @@ describe("isPersonalUrl", () => {
         "userId=481516",
         "sessionid=1",
         "w=300&hmac=abc",
+        "t=1798417813",
+        "e=1798417813123",
+        "verify=1798417813-Xy7k",
+        "ver=1712345678",
+        "st=Xy7kQ2mZp0&e=1798417813",
         "x=4f0c1d2e3b4a5968778695a4b3c2d1e0",
         `url=${encodeURIComponent("https://cdn.example/a.jpg?token=abc")}`
     ])("%s", query => expect(isPersonalUrl(`${picture}?${query}`)).toBe(true))
@@ -44,7 +49,9 @@ describe("isPersonalUrl", () => {
         "resize=300%2C435&ssl=1",
         "v=4f0c1d2e3b4a5968778695a4b3c2d1e0",
         "ver=6.4.2",
-        "t=1798417813",
+        "v=3",
+        "ver=1.2",
+        "v=1712345678",
         "1798417813",
         "id=1024&size=large",
         "file=the-lantern-keepers-oath-volume-one-cover.jpg",

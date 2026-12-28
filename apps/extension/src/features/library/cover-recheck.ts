@@ -64,7 +64,8 @@ function isDue(last: CoverRecheck | undefined, entry: number, now: number): bool
     return failedAt !== undefined && !(now >= failedAt && now - failedAt < COVER_ANSWER_MS)
 }
 
-async function recheckCatalogCovers(goesOn: () => void): Promise<void> {
+async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Promise<void> {
+    const stopped = new Promise<void>(resolve => stop.addEventListener("abort", () => resolve(), { once: true }))
     const startedAt = Date.now()
     const known = await readCoverRechecks()
     const library = await db.manga.toArray()
@@ -85,14 +86,16 @@ async function recheckCatalogCovers(goesOn: () => void): Promise<void> {
 
     let failures = 0
     for (const [index, { id }] of due.slice(0, COVER_RECHECKS_PER_PASS).entries()) {
-        if (index > 0) await new Promise<void>(resolve => setTimeout(resolve, BETWEEN_LOOKS_MS))
-        if (Date.now() - startedAt > RECHECK_TIME_MS) return
+        if (index > 0) {
+            await Promise.race([stopped, new Promise<void>(resolve => setTimeout(resolve, BETWEEN_LOOKS_MS))])
+        }
+        if (stop.aborted || Date.now() - startedAt > RECHECK_TIME_MS) return
         goesOn()
         const title = await db.manga.get(id)
         const entry = title && entryToCheck(title)
         if (!title || entry === undefined) continue
         const { coverUrl, sourceId } = title
-        const seen = { coverUrl, sourceId, cachedAt: (await db.covers.get(id))?.cachedAt }
+        const seen = { coverUrl, sourceId, title: title.title, cachedAt: (await db.covers.get(id))?.cachedAt }
         try {
             const better = await betterCover(title, entry)
             failures = 0
@@ -113,16 +116,25 @@ async function recheckCatalogCovers(goesOn: () => void): Promise<void> {
 }
 
 let recheck: Promise<void> | undefined
+let stopping: AbortController | undefined
 
 // Nobody waits for it: it takes minutes, and every cover it writes is told as any other change.
 export function startCoverRecheck(): void {
-    recheck ??= whileBusy(recheckCatalogCovers)
+    if (recheck) return
+    const { signal } = (stopping = new AbortController())
+    recheck = whileBusy(goesOn => recheckCatalogCovers(goesOn, signal))
         .catch((error: unknown) => {
             diag.warn("cover-backfill", "looking at old covers again failed", { message: String(error) })
         })
         .finally(() => {
             recheck = undefined
         })
+}
+
+// Tells whether it still runs. The titles that are left come with the next cover pass.
+export function abortCoverRecheck(): boolean {
+    if (recheck) stopping?.abort()
+    return recheck !== undefined
 }
 
 export const coverRecheckSettled = async (): Promise<void> => await recheck

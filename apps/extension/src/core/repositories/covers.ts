@@ -47,7 +47,8 @@ export async function hasFreshCover(mangaId: string, coverUrl: string, now = Dat
 // `refused` when its picture turned out to be one other titles have and `gone` when its host no longer had it.
 // `times` counts the answers in a row that named that cover, and `noPage` is a page that no longer exists. `took` is
 // the last address this device gave the title from such an answer. `share` is the picture a chapter's own page shared,
-// and which chapter that was. `refusedPage` is the picture of a page in the reader's tab that the title did not take.
+// and which chapter that was. `refusedPage` is the picture of a page in the reader's tab that the title did not take,
+// and `goneOnce` the cover it has, when that was first found gone at its host.
 export type CoverAnswer = {
     at: number
     url?: string
@@ -60,6 +61,7 @@ export type CoverAnswer = {
     limited?: true
     share?: { url: string; chapter: number }
     refusedPage?: { url: string; at: number }
+    goneOnce?: { url: string; at: number }
 }
 // Failed requests in a row to a source, and until when it is left alone because of them. `limits`: how many times in a
 // row it asked for that itself (429).

@@ -29,10 +29,11 @@ export function lastSiteCover({ answers }: CoverLookups, title: SiteTitle): Cove
 }
 
 // What an answer leaves for the next one.
-const keptFrom = (last: CoverAnswer | undefined): Pick<CoverAnswer, "took" | "share" | "refusedPage"> => ({
+const keptFrom = (last: CoverAnswer | undefined): Pick<CoverAnswer, "took" | "share" | "refusedPage" | "goneOnce"> => ({
     ...(last?.took ? { took: last.took } : {}),
     ...(last?.share ? { share: last.share } : {}),
-    ...(last?.refusedPage ? { refusedPage: last.refusedPage } : {})
+    ...(last?.refusedPage ? { refusedPage: last.refusedPage } : {}),
+    ...(last?.goneOnce ? { goneOnce: last.goneOnce } : {})
 })
 
 const isRecent = (answer: Pick<CoverAnswer, "at" | "failed">, now: number) =>
@@ -158,6 +159,20 @@ export async function refusePageCover(title: SiteTitle, url: string): Promise<vo
         const key = answerKey(title)
         if (key !== undefined) answers[key] = { at: 0, ...answers[key], refusedPage: { url, at: Date.now() } }
     })
+}
+
+// Whether the cover a title has was gone at its host a day or more ago as well: one 404 can be a passing fault.
+export async function wasGoneBefore(title: SiteTitle, url: string): Promise<boolean> {
+    let wasGone = false
+    await updateCoverLookups(({ answers }) => {
+        const key = answerKey(title)
+        if (key === undefined) return
+        const now = Date.now()
+        const last = answers[key]?.goneOnce
+        if (last?.url === url && last.at <= now) wasGone = now - last.at >= COVER_ANSWER_MS
+        else answers[key] = { at: 0, ...answers[key], goneOnce: { url, at: now } }
+    })
+    return wasGone
 }
 
 export async function isRefusedPageCover(title: SiteTitle, url: string): Promise<boolean> {

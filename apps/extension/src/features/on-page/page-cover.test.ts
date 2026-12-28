@@ -4,7 +4,7 @@ import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
 import type { SiteTitle } from "../library/cover-lookup"
-import { skipPauses } from "../../test-support/skip-pauses"
+import { moveClockTo, skipPauses } from "../../test-support/skip-pauses"
 
 // A site that answers the background with a bot check, and the reader's own tab, which is past it. The network and the
 // page in the tab are faked; the scripts the extension puts in the tab run against that page.
@@ -20,7 +20,15 @@ const COVER = `${SITE}/covers/lantern-400.jpg`
 const SHARE = `${SITE}/og/lantern.jpg`
 
 type Size = [number, number]
-type Img = { alt?: string; src: string; srcset?: string; size?: Size | undefined; shown?: Size; in?: string }
+type Img = {
+    alt?: string
+    src: string
+    srcset?: string
+    data?: Record<string, string>
+    size?: Size | undefined
+    shown?: Size
+    in?: string
+}
 type Page = { ogTitle?: string; docTitle?: string; ogImage?: string; images?: Img[] }
 const tab = {
     url: "",
@@ -53,8 +61,9 @@ async function runInTab(input: unknown): Promise<unknown[]> {
     if ((input.args?.length ?? 0) > 0) tab.reads++
     const { ogTitle, docTitle = ogTitle, ogImage, images = [] } = tab.page
     const meta = (name: string, content?: string) => (content ? `<meta property="${name}" content="${content}">` : "")
-    const tags = images.map(({ in: holder, ...img }) => {
+    const tags = images.map(({ in: holder, data = {}, ...img }) => {
         const attrs = (["alt", "src", "srcset"] as const).map(name => (img[name] ? `${name}="${img[name]}"` : ""))
+        attrs.push(...Object.entries(data).map(([name, value]) => `data-${name}="${value}"`))
         return `<div class="${holder ?? "box"}"><img ${attrs.join(" ")}></div>`
     })
     const { document } = parseHTML(
@@ -178,6 +187,7 @@ async function open(url: string, page: Page, { incognito = false, isDrawn = fals
     await settle()
     return (await db.manga.get(idOf(SLUG)))?.coverUrl
 }
+const nextDay = () => moveClockTo(Date.now() + 25 * 3_600_000)
 const pass = () =>
     libraryHandlers["library:covers:backfill"]!(
         { type: "library:covers:backfill", automatic: true } as never,
@@ -471,6 +481,42 @@ describe("a picture that is not taken", () => {
     })
 })
 
+describe("a stand-in with the series' name", () => {
+    const blank = `${SITE}/images/blank-cover.jpg`
+
+    it.each<[string, Record<string, string>]>([
+        ["data-src", { src: COVER }],
+        ["data-src without encryption", { src: COVER.replace("https", "http") }],
+        ["data-url", { url: "/covers/lantern-400.jpg" }],
+        ["data-lazy-src", { "lazy-src": COVER }],
+        ["data-original", { original: COVER }],
+        ["data-srcset", { srcset: `${SHARE} 200w, ${COVER} 400w` }],
+        ["data-lazy-srcset", { "lazy-srcset": `${SHARE} 1x, ${COVER} 2x` }]
+    ])("is not the cover, which is taken once it has loaded: %s", async (_, data) => {
+        await hold()
+        expect(await open(series(SLUG), { ogTitle: NAME, images: [cover({ src: blank, data })] })).toBeUndefined()
+        expect(net.asked).not.toContain(blank)
+        expect(await open(series(SLUG), { ogTitle: NAME, images: [cover({ data })] })).toBe(COVER)
+    })
+})
+
+describe("a cover that weeb.ltd's route does not find", () => {
+    const own = "https://uploads.mangadex.org/covers/aaaa/bbbb.jpg"
+    beforeEach(() => void net.gone.add(`https://weeb.ltd/api/cover?u=${encodeURIComponent(own)}`))
+
+    it("is kept by its address when the title's site names it", async () => {
+        await hold()
+        const row = (await db.manga.get(idOf(SLUG)))!
+        await takeSiteCover(row.id, row as SiteTitle, own)
+        expect((await db.manga.get(row.id))?.coverUrl).toBe(own)
+    })
+
+    it("also when the page shows it", async () => {
+        await hold()
+        expect(await open(series(SLUG), { ogTitle: NAME, images: [cover({ src: own })] })).toBe(own)
+    })
+})
+
 describe("the picture of a series page", () => {
     it("is taken in full size, which on a chapter page would be one of its pages", async () => {
         await hold()
@@ -496,7 +542,34 @@ describe("a title that has a cover", () => {
     it("takes the page's in place of one of the same site that is gone", async () => {
         await hold({ coverUrl: SHARE })
         net.gone.add(SHARE)
+        net.imagesUp = true
+        expect(await open(series(SLUG), page)).toBe(SHARE)
+        expect(await open(chapter(SLUG, 1), page)).toBe(SHARE)
+        nextDay()
         expect(await open(series(SLUG), page)).toBe(shown)
+    })
+
+    it("keeps one that was gone for a moment, also when the clock was set back since", async () => {
+        await hold({ coverUrl: SHARE })
+        net.imagesUp = true
+        net.gone.add(SHARE)
+        await open(series(SLUG), page)
+        moveClockTo(Date.now() - 400 * 24 * 3_600_000)
+        expect(await open(series(SLUG), { ...page, images: [cover()] })).toBe(SHARE)
+        net.gone.clear()
+        nextDay()
+        expect(await open(series(SLUG), page)).toBe(SHARE)
+        expect(await (await db.covers.get(idOf(SLUG)))?.blob.text()).toBe(`img:${SHARE}`)
+    })
+
+    it("keeps one that is gone when the page's picture cannot be downloaded here", async () => {
+        await hold({ coverUrl: SHARE })
+        net.gone.add(SHARE)
+        for (let i = 0; i < 3; i++) {
+            expect(await open(series(SLUG), page)).toBe(SHARE)
+            nextDay()
+        }
+        expect(net.asked).toContain(shown)
     })
 
     it("keeps one that loads, and saves its image", async () => {
@@ -542,7 +615,10 @@ describe("a title that has a cover", () => {
         for (const order of [devices, [...devices].reverse()]) {
             let coverUrl = SHARE
             const seen: string[] = []
-            for (const device of [...order, ...order, ...order]) {
+            net.imagesUp = true
+            for (const device of [...order, ...order, ...order, ...order]) {
+                nextDay()
+                await db.covers.clear()
                 net.gone = new Set([SHARE, ...devices.map(({ src }) => src).filter(src => src !== device.src)])
                 await fakeBrowser.storage.local.clear()
                 await fakeBrowser.storage.local.set(device.storage)
@@ -552,7 +628,7 @@ describe("a title that has a cover", () => {
                 seen.push(coverUrl)
             }
             const [first, second] = order.map(device => device.src)
-            expect(seen).toEqual([first, second, second, second, second, second])
+            expect(seen).toEqual([SHARE, SHARE, first, first, first, second, second, second])
             for (const device of devices) device.storage = {}
             SLUG = `${SLUG}-again`
         }

@@ -17,6 +17,7 @@ import {
     remembersCover,
     siteCoverOf,
     tookSiteCover,
+    wasGoneBefore,
     type SiteTitle
 } from "./cover-lookup"
 import {
@@ -89,7 +90,13 @@ async function siteCoverImage(title: LibraryManga, coverUrl: string): Promise<Bl
     return blob
 }
 
-export type CoverSnapshot = { coverUrl: string | undefined; sourceId: string; cachedAt: number | undefined }
+// `title` where the cover was found by that name.
+export type CoverSnapshot = {
+    coverUrl: string | undefined
+    sourceId: string
+    cachedAt: number | undefined
+    title?: string
+}
 
 // "drop" clears both the address and the image. Otherwise an absent key leaves that part alone and a
 // null image deletes the cached one.
@@ -106,6 +113,7 @@ export async function writeCoverIfUnchanged(mangaId: string, seen: CoverSnapshot
             !row ||
             row.coverUrl !== seen.coverUrl ||
             row.sourceId !== seen.sourceId ||
+            (seen.title !== undefined && row.title !== seen.title) ||
             cover?.cachedAt !== seen.cachedAt
         ) {
             return false
@@ -138,7 +146,7 @@ async function fillMissingCover(mangaId: string, title: SiteTitle, coverUrl: str
     const blob = await siteCoverImage(row, coverUrl)
     if (blob === "refused") return
     // Gone at its host: a title without a cover can still get one from a catalog.
-    if (blob === null) return await refuseSiteCover(title, coverUrl)
+    if (blob === null && !isRoutedCover(coverUrl)) return await refuseSiteCover(title, coverUrl)
     if ((await fillCover(mangaId, coverUrl)) && blob) await cacheIfCurrent(mangaId, coverUrl, blob)
 }
 
@@ -189,8 +197,9 @@ export async function mayBePageCover(title: LibraryManga, coverUrl: string): Pro
     return !(await isRefusedPageCover(title, coverUrl)) && !(await isRefusedSiteCover(title, coverUrl))
 }
 
-// Gives a title the cover its page shows. One it has already is replaced only when its host says that it is gone, and
-// once per device: two devices that are shown different pictures would trade them forever.
+// Gives a title the cover its page shows. One it has already is replaced only when its host says on two days
+// that it is gone, by a picture that was downloaded here, and once per device: two devices that are shown different
+// pictures would trade them forever.
 export async function takePageCover(mangaId: string, coverUrl: string): Promise<boolean> {
     const title = await db.manga.get(mangaId)
     if (!title || !(await wantsPageCover(title)) || !(await mayBePageCover(title, coverUrl))) return false
@@ -202,13 +211,14 @@ export async function takePageCover(mangaId: string, coverUrl: string): Promise<
             await cacheIfCurrent(mangaId, held, image)
             return false
         }
-        if (image === undefined || isRoutedCover(held)) {
+        if (image === undefined || isRoutedCover(held) || !(await wasGoneBefore(title, held))) {
             await refusePageCover(title, coverUrl)
             return false
         }
     }
     const blob = await siteCoverImage(title, coverUrl)
-    if (blob === "refused" || blob === null) {
+    const isGone = blob === null && !isRoutedCover(coverUrl)
+    if (blob === "refused" || isGone || (held && !blob)) {
         await refusePageCover(title, coverUrl)
         return false
     }
