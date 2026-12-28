@@ -58,9 +58,11 @@ export const titleSourcesHandlers: HandlerMap = {
             ...(request.allowTabFallback !== undefined ? { allowTabFallback: request.allowTabFallback } : {})
         })
         // Written once the title has moved, so a library load running alongside cannot take it for the main
-        // row and drop it as left behind.
+        // row and drop it as left behind. Without it the title has moved all the same, and can be put back.
         if (kept && !(kept.sourceId === request.sourceId && kept.sourceMangaId === request.sourceMangaId)) {
-            await putVersions([kept])
+            await putVersions([kept]).catch((error: unknown) =>
+                diag.warn("source-change", "the site a title left was not kept as another source", { error })
+            )
         }
         return { backupId, result }
     },
