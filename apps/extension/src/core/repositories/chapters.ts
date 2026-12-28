@@ -333,9 +333,12 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const moves = new Map(rowsRenumberedTo(chapter, stored).map(row => [row.id, chapter]))
                 const title = held && { ...held, ...followLatest(held, moves, stored) }
                 const captured = captureTitle(title, { ...input, chapter }, stored)
-                // Its list has not been read yet, and what that holds was there before.
+                // Until its list has been read, what that holds was there before. A title another device added comes from
+                // the account without a latest chapter. One the reader emptied has the chapters of its list.
+                const hasLatest = title?.latestChapterId || title?.latestChapterNumber !== undefined
+                const isRead = title && (hasLatest || stored.some(({ id }) => !isVisitRow(id)))
                 await db.manga.put(
-                    title || input.chapters?.length ? captured : { ...captured, listBaselinePending: true }
+                    isRead || input.chapters?.length ? captured : { ...captured, listBaselinePending: true }
                 )
                 if (!held) await removed.giveTo([mangaId])
                 await db.sourceLinks.put(linkAfterVisit(await db.sourceLinks.get(mangaId), input.sourceLink))
