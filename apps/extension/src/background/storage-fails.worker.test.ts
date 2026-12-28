@@ -93,11 +93,7 @@ beforeAll(async () => {
     start = await worker.save()
 }, 60_000)
 
-// A visit, with nothing stored but the count of visits, whose failure nobody waits for.
-const visitUnstored = (at: string) =>
-    whileStorageFails({ at: 1, always: true, counts: (_where, what) => !what.includes("analyticsEvents") }, () =>
-        worker.visit(at)
-    )
+const visitUnstored = (at: string) => whileStorageFails({ at: 1, always: true }, () => worker.visit(at))
 
 beforeEach(backToStart)
 
