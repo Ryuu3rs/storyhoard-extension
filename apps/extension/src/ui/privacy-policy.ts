@@ -181,7 +181,8 @@ export const PRIVACY_POLICY: readonly PolicySection[] = [
                 "(titles, chapter links, reading history, bookmarks, private notes, ratings and flags, " +
                 "added sites, and the names and order you gave your sources) to a secret " +
                 "gist on your GitHub account. A secret gist is hidden from search, but anyone with " +
-                "its link can open it.",
+                "its link can open it. If the first backup was cut off, the next one looks through " +
+                "your newest gists for it, so that you do not get a second one.",
             "- AniList list sync: if you add an AniList token, StoryHoard updates your AniList " +
                 "list with your progress and status, and adds or removes entries to match. " +
                 "'Import my AniList list' reads your AniList list with that token to add its titles " +
