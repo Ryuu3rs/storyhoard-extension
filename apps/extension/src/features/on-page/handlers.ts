@@ -449,10 +449,19 @@ export const readerHandlers: HandlerMap = {
         const source = findSource(pageUrl)
         const isPost = source !== undefined && (await isPostOutsideSeries(source, pageUrl))
         const pageType = isPost ? "none" : (source?.match(pageUrl) ?? "none")
+        const held =
+            source && pageType === "chapter"
+                ? await titleAtAddress({
+                      sourceId: source.manifest.id,
+                      url: address,
+                      matchers: seriesMatchers(source)
+                  }).catch(() => undefined)
+                : undefined
         return {
             supported: Boolean(source) && pageType !== "none",
             pageType,
             url: address,
+            ...(held ? { inLibrary: true } : {}),
             ...(source ? { sourceName: await labelForSource(source.manifest.id) } : {})
         }
     },
