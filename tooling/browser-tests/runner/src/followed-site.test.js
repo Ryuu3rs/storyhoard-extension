@@ -209,6 +209,26 @@ test("on a phone the panel is in sight on a page wider than the screen, wherever
     )
 })
 
+test("the tap that opens the panel presses nothing in it", async () => {
+    await withSite(
+        CHAPTER_HTML,
+        async ({ page }) => {
+            // Along the small button, whose right end lies over the settings of the open panel.
+            for (const along of [-50, 0, 40, 50, 55]) {
+                await expectHandleInSight(page)
+                const [handle] = await panelElements(page, ".handle", { mode: "detected" })
+                await tapAt(page, { x: handle.x + along, y: handle.y })
+                await expect.poll(() => panelText(page), { timeout: 5000 }).toContain("Detected")
+                await page.waitForTimeout(400)
+                expect(await panelText(page), `tapped ${along} px from its middle`).toContain("Mark read")
+                const [minimize] = await panelElements(page, ".mini", { mode: "detected" })
+                await tapAt(page, minimize)
+            }
+        },
+        PHONE
+    )
+})
+
 test("on a phone the panel comes into sight on a page that grows wider than the screen after it", async () => {
     await withSite(
         CHAPTER_HTML.replace("width: 800px", "width: 100%"),

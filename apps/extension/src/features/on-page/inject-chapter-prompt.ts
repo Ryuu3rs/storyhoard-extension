@@ -1026,10 +1026,7 @@ export function injectChapterPrompt(
         try {
             handle.releasePointerCapture(e.pointerId)
         } catch {}
-        if (!moved) {
-            show(true)
-            return
-        }
+        if (!moved) return
         // Snap to nearest corner by pointer position.
         const shown = shownPart()
         const right = e.clientX > (shown.left + shown.right) / 2
@@ -1039,6 +1036,10 @@ export function injectChapterPrompt(
         try {
             localStorage.setItem(CORNER_KEY, corner)
         } catch {}
+    })
+    // Not on pointerup: a touch clicks after it, on what is under the finger by then, and that would be the open panel.
+    handle.addEventListener("click", event => {
+        if (event.isTrusted && !moved) show(true)
     })
     handle.addEventListener("pointercancel", () => {
         if (!dragging) return
