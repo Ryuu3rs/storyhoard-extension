@@ -208,11 +208,24 @@ export async function clearStaleUpdateProgress(): Promise<void> {
         })
         // The titles it did not get to would wait for the next ring, up to a day later. One that was stopped at its first
         // title may be stopped there each time, so it is not begun again at once.
-        if (current.done > 0) await scheduleUpdateContinuation().catch(() => {})
+        if (current.done > 0) await goOnWithStoppedCheck().catch(() => {})
     }
 }
 
 const LAST_CHECKED_KEY = "updateLastChecked"
+const WENT_ON_KEY = "updateWentOnAt"
+
+// Once for each state of the saved check times. A check stopped before it saved any would ask for the same titles again,
+// every minute if it is stopped there each time.
+async function goOnWithStoppedCheck(): Promise<void> {
+    const stored = await browser.storage.local.get([LAST_CHECKED_KEY, WENT_ON_KEY])
+    const times = Object.values((stored[LAST_CHECKED_KEY] ?? {}) as LastChecked)
+    const newest = times.reduce((latest, at) => Math.max(latest, at), 0)
+    if (stored[WENT_ON_KEY] === newest) return
+    await browser.storage.local.set({ [WENT_ON_KEY]: newest })
+    await scheduleUpdateContinuation()
+}
+
 const HOST_BACKOFF_KEY = "updateHostBackoff"
 const REFUSED_KEY = "updateRefused"
 // Mid-run saves of the per-title check times, after this many titles or this long, whichever comes first, so
