@@ -23,7 +23,7 @@ vi.mock("../features/titles/source-resolver", () => ({
 }))
 const siteIn = (id: string) => id.split(":manga:")[0]!
 
-type Gists = Map<string, { content: string; version: number }>
+type Gists = Map<string, { content: string; version: number; made: string }>
 type Outside = { account: FakeAccount; gists: Gists }
 let outside: Outside = { account: new FakeAccount(), gists: new Map() }
 let isDown = false
@@ -38,10 +38,19 @@ const copyOf = ({ account, gists }: Outside): Outside => {
 const FILE = "amr-library.json"
 function github(url: URL, init: RequestInit | undefined): Response {
     const { gists } = outside
+    const shown = { description: "StoryHoard library backup" }
+    if (url.pathname === "/gists" && init?.method === "GET")
+        return Response.json(
+            [...gists].map(([id, { made }]) => ({ ...shown, id, created_at: made, files: { [FILE]: {} } }))
+        )
     const id = url.pathname.split("/")[2] ?? `gist-${gists.size + 1}`
     if (init?.method === "POST" || init?.method === "PATCH") {
         const { files } = JSON.parse(String(init.body)) as { files: Record<string, { content: string }> }
-        gists.set(id, { content: files[FILE]!.content, version: (gists.get(id)?.version ?? 0) + 1 })
+        gists.set(id, {
+            content: files[FILE]!.content,
+            version: (gists.get(id)?.version ?? 0) + 1,
+            made: gists.get(id)?.made ?? new Date().toISOString()
+        })
     }
     const gist = gists.get(id)
     if (!gist) return new Response("", { status: 404 })
@@ -253,9 +262,8 @@ describe("a background stopped at every write", { timeout: 120_000 }, () => {
         ["a chapter opened", worker => worker.visit(one.at("12")), LISTED]
     ])("%s loses nothing, and can be done again", (_name, act, how = {}) => everyStop(act, how))
 
-    // The gist is made before its id can be stored. Looking for one made earlier would need a rule for which of the
-    // reader's gists may be written over.
-    it.fails("the first sync:push makes one gist, also when it was stopped before it noted it", async () => {
+    // The gist is made before its id can be stored.
+    it("the first sync:push makes one gist, also when it was stopped before it noted it", async () => {
         let worker = await from(start.device, start.outside)
         const counts = () => outside.gists.size > 0
         await whileStorageFails({ at: 1, always: true, counts }, () => toGist(worker).finally(quiet))
