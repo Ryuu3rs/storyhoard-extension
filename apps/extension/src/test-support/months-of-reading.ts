@@ -91,6 +91,8 @@ type Title = {
     // When it was read on or given a number, and when it was last set back.
     readAt?: number | undefined
     setBackAt?: number | undefined
+    // The site it was moved away from: a chapter read there counts in this title, as on every device that knows of it.
+    leftSite?: Series | undefined
 }
 // What only one device knows. `news` are chapters that came out and that it must still tell of, `maybe` those it may.
 type Local = { read: Set<number>; news: Set<Chapter>; maybe: Set<Chapter>; isListed: boolean }
@@ -256,7 +258,8 @@ export async function live(
             if (!chapter) continue
             const up = { href: series.page, text: series.title }
             const links = [up, ...(site.onChapters ? listOf(series) : [])]
-            return { title: `${series.title} Chapter ${chapter.number}`, links, reader: true }
+            const title = `${series.title} Chapter ${chapter.number}`
+            return { title, label: title, links, reader: true }
         }
         return undefined
     }
@@ -586,8 +589,13 @@ export async function live(
     // Without a number in the address nothing says that a page is a chapter, until its site is added.
     const isSeen = (site: Site) => device().added.has(site) || (device().held.has(ALL_SITES) && !site.byText)
 
-    function hasRead(series: Series, chapter: Chapter, { cutOff = false } = {}) {
-        let title = library.get(series)
+    const titleAt = (series: Series) => {
+        const twin = series.twin && library.get(series.twin)
+        return library.get(series) ?? (twin?.leftSite === series ? twin : undefined)
+    }
+    function hasRead(at: Series, chapter: Chapter, { cutOff = false } = {}) {
+        let title = titleAt(at)
+        const series = title?.series ?? at
         if (!title) {
             title = { series, at: new Set(), tags: new Set(), onHold: false }
             if (cutOff) return
@@ -1008,6 +1016,7 @@ export async function live(
         const from = title.series
         library.delete(from)
         title.series = to
+        title.leftSite = from
         library.set(to, title)
         for (const of of devices) {
             const local = localOf(from, of)
@@ -1031,8 +1040,10 @@ export async function live(
                 continue
             }
             const { typed } = library.get(series) ?? {}
+            const leftSite = library.get(series)?.leftSite ?? (series.twin && library.get(series.twin) && series.twin)
             kept.set(series, {
                 series,
+                leftSite,
                 ...(typed === undefined ? {} : { typed }),
                 at: new Set([row["lastReadChapterNumber"]]),
                 readAt: row["lastReadAt"],
