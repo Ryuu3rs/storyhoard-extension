@@ -106,7 +106,7 @@ export async function findMissingCover(mangaId: string, title: SiteTitle): Promi
     const row = await db.manga.get(mangaId)
     if (!row || row.coverUrl) return
     const found = await siteCoverOf(title)
-    if (found?.url && !found.refused) await fillMissingCover(mangaId, title, found.url)
+    if (found !== "paused" && found?.url && !found.refused) await fillMissingCover(mangaId, title, found.url)
 }
 
 // For a series page read for another reason: what it said about the cover counts as the site's answer.

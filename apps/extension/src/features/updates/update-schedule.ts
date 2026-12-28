@@ -179,7 +179,9 @@ export class HostQueue<T> {
         hostFor: (item: T) => string,
         private readonly minGapMs = HOST_MIN_GAP_MS,
         siteFor: (item: T) => string = hostFor,
-        private readonly inOrder: (site: string) => boolean = () => false
+        private readonly inOrder: (site: string) => boolean = () => false,
+        // How long others still keep a host.
+        private readonly leftFor: (host: string) => number = () => 0
     ) {
         items.forEach((item, order) => {
             const host = hostFor(item)
@@ -204,7 +206,7 @@ export class HostQueue<T> {
             // A stamp ahead of the clock means the clock moved back, and costs one full gap at most.
             const last = Math.min(this.lastAt.get(host) ?? -Infinity, now)
             this.lastAt.set(host, last)
-            const readyAt = last + this.minGapMs
+            const readyAt = Math.max(last + this.minGapMs, now + this.leftFor(host))
             if (readyAt <= now) {
                 if (!best || head.order < best.order) best = { host, order: head.order }
             } else {

@@ -44,10 +44,11 @@ export type SiteCover = Pick<CoverAnswer, "url" | "refused" | "times" | "noPage"
 // per title, and once an hour after a failure; in between, its last answer stands. A source that asks to slow down
 // (429) or fails several times in a row is left alone for an hour. `gone` is the title's cover address when its host
 // says it no longer exists, so an answer naming it is asked anew, once. A page that is gone itself names no cover.
+// "paused": nothing was asked, because the site is to be left alone for now.
 export async function siteCoverOf(
     title: SiteTitle,
     { ask = "cooldown", gone }: { ask?: CoverAsk; gone?: string | undefined } = {}
-): Promise<SiteCover | undefined> {
+): Promise<SiteCover | "paused" | undefined> {
     if (ask !== "insist") {
         const now = Date.now()
         const lookups = await readCoverLookups()
@@ -66,7 +67,7 @@ export async function siteCoverOf(
                 throw error
             })
         const url = await (canAsk(title) ? askSite(title, read, ask === "insist") : read({}))
-        if (url === "paused") return undefined
+        if (url === "paused") return url
         return await noteSiteCover(title, url, { gone: url !== undefined && url === gone, noPage })
     } catch (error) {
         if (!canAsk(title)) return undefined

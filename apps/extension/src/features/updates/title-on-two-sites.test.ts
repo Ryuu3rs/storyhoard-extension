@@ -173,7 +173,7 @@ describe("a title read on the old site here", () => {
     const sites = async () => [(await db.manga.get(ID))?.sourceId, (await db.sourceLinks.get(ID))?.sourceId]
 
     beforeEach(() => {
-        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true })
         vi.setSystemTime(START)
     })
     afterEach(() => void vi.useRealTimers())

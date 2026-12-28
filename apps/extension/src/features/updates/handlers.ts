@@ -96,6 +96,7 @@ import {
     type Rounds,
     type RunBudget
 } from "./update-schedule"
+import { SiteTurns } from "./site-turns"
 import { answersInARow, askOrder, checkedAt, noteRefusal, type LastChecked, type Refused } from "./ask-order"
 import {
     EXTENSION_UPDATE_INTERVAL_HOURS,
@@ -154,6 +155,7 @@ const META_RETRY_MS = 7 * 24 * 60 * 60 * 1000
 export function abortLongRunningTasks(): boolean {
     if (updateCheckRunning) updateCheckAborted = true
     if (genreBackfillRunning) genreBackfillAborted = true
+    installAskedAt = Date.now()
     return updateCheckRunning || genreBackfillRunning
 }
 
@@ -239,9 +241,15 @@ const SCHEDULED_RUN_FLUSH_EVERY_MS = 10_000
 const TITLE_PAUSE_MS = 400
 // When each source and host was last asked, kept between runs so one started right after another still leaves the
 // pause.
-const askedAt = new Map<string, number>()
-// When a site was last asked for something else than its lists, so that a check leaves its pause after that too.
-const askedAside = new Map<string, number>()
+const listTurns = new SiteTurns()
+// The turns taken for something else than a list, so that a check leaves its pause after those too.
+const asideTurns = new SiteTurns()
+const LET_GO_FIRST_MS = 250
+// Whether the running check has more titles on a host.
+let hasMoreToCheck: (host: string) => boolean = () => false
+// What asks a site aside stops for this long when the reader installs an update, which waits for it.
+const INSTALL_WAIT_MS = 30_000
+let installAskedAt = -Infinity
 // The back-offs of the running check, which writes them over the stored ones as it goes.
 let runBackoff: HostBackoff | undefined
 
@@ -333,78 +341,83 @@ async function isSitePaused(title: AskedTitle): Promise<boolean> {
     return isBackedOff(backoff, host, Date.now()) || isBackedOff(backoff, sourceKey(sourceId), Date.now())
 }
 
-// Notes that a site is asked now. The answer takes that back, for when nothing was sent after all.
-function noteAsked(title: AskedTitle): () => void {
-    const now = Date.now()
-    const [host] = siteOf(title)
-    const stamps = [...siteOf(title).map(key => [askedAt, key] as const), [askedAside, host] as const]
-    const before = stamps.map(([map, key]) => map.get(key))
-    for (const [map, key] of stamps) map.set(key, now)
-    return () =>
-        stamps.forEach(([map, key], i) => {
-            if (map.get(key) === now) map.set(key, before[i] ?? -Infinity)
-        })
-}
-// How much of a pause since then is left. A stamp ahead of the clock means the clock moved back, and costs one full
-// pause at most.
-const pauseLeft = (pauseMs: number, since = -Infinity) => pauseMs - Math.max(0, Date.now() - since)
+let pausing: Promise<void> = Promise.resolve()
 
-async function leaveSiteAlone(title: AskedTitle, limit: SourceRequestError): Promise<void> {
-    const backoff = await backoffNow()
-    await pauseSite(backoff, ...siteOf(title), limit)
-    await browser.storage.local.set({ [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now()) })
-}
-
-async function untilItsTurn(title: AskedTitle): Promise<void> {
-    const lastAsked = () => Math.max(...siteOf(title).map(key => askedAt.get(key) ?? -Infinity))
-    // A check may have asked the site during the pause.
-    for (let last = lastAsked(), before = NaN; last !== before; last = lastAsked()) {
-        before = last
-        const left = pauseLeft(HOST_MIN_GAP_MS, last)
-        if (left > 0) await delay(left)
+// One at a time, or two sites that ask for a pause together would save over each other. A check that begins meanwhile
+// may have read the back-offs before they were saved.
+function leaveSiteAlone(title: AskedTitle, limit: SourceRequestError): Promise<void> {
+    const pause = async () => {
+        const backoff = await backoffNow()
+        await pauseSite(backoff, ...siteOf(title), limit)
+        await browser.storage.local.set({ [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now()) })
+        if (runBackoff && runBackoff !== backoff) await pauseSite(runBackoff, ...siteOf(title), limit)
     }
+    return (pausing = pausing.catch(() => {}).then(pause))
 }
 
-const turns = new Map<string, Promise<unknown>>()
+const waiting = new Map<string, Promise<unknown>>()
+
+// While both a check and something else have more to ask a site, they take turns: the one that had the last turn waits a
+// little longer. This is how long the check waits.
+const asideLeft = (host: string) =>
+    waiting.has(host) && listTurns.isLaterThan(asideTurns, host)
+        ? listTurns.left(host, HOST_MIN_GAP_MS + LET_GO_FIRST_MS)
+        : asideTurns.left(host, HOST_MIN_GAP_MS)
 
 // Asks a site about a title outside of an update check, but by its rules: one request after another, each no sooner
-// after the last than a check would, and none while the site wants to be left alone, which "paused" says. `isUrgent` is
-// for a reader who waits on it.
+// after the last than a check would, and none while the site asked for a pause or an update is to be installed, which
+// "paused" says. `isUrgent` is for a reader who waits on it.
 export async function askSite<T>(
     title: AskedTitle,
     ask: (check: UpdateCheckRequest) => Promise<T>,
     isUrgent = false
 ): Promise<T | "paused"> {
-    const askNow = async () => {
+    const [host, sourceId] = siteOf(title)
+    const source = sourceKey(sourceId)
+    const take = () => {
+        const giveBack = [listTurns.take(host, source), asideTurns.take(host)]
+        return () => giveBack.forEach(run => run())
+    }
+    const askNow = async (giveBack: () => void) => {
         let limit: SourceRequestError | undefined
         let isSent = false
-        const takeBack = noteAsked(title)
         const onSend = () => {
             isSent = true
-            noteAsked(title)
+            take()
         }
         try {
             return await ask({ onRateLimit: error => (limit = error), onSend })
         } finally {
-            if (!isSent) takeBack()
+            if (!isSent) giveBack()
             if (limit) await leaveSiteAlone(title, limit)
         }
     }
-    if (isUrgent) return askNow()
+    if (isUrgent) return askNow(take())
 
-    const [host] = siteOf(title)
-    const before = turns.get(host)
+    const before = waiting.get(host)
     const mine = (async () => {
         await before?.catch(() => {})
-        if (await isSitePaused(title)) return "paused"
-        await untilItsTurn(title)
-        return askNow()
+        const left = () => {
+            const isListNext = hasMoreToCheck(host) && !listTurns.isLaterThan(asideTurns, host)
+            return Math.max(
+                listTurns.left(source, HOST_MIN_GAP_MS),
+                listTurns.left(host, HOST_MIN_GAP_MS + (isListNext ? LET_GO_FIRST_MS : 0))
+            )
+        }
+        for (let ms = left(); ms > 0; ms = left()) await delay(ms)
+        const giveBack = take()
+        const isPaused =
+            Math.abs(Date.now() - installAskedAt) < INSTALL_WAIT_MS ||
+            pauseEnd(await backoffNow(), [host, source], Date.now()) !== undefined
+        if (!isPaused) return askNow(giveBack)
+        giveBack()
+        return "paused"
     })()
-    turns.set(host, mine)
+    waiting.set(host, mine)
     try {
         return await mine
     } finally {
-        if (turns.get(host) === mine) turns.delete(host)
+        if (waiting.get(host) === mine) waiting.delete(host)
     }
 }
 
@@ -1007,7 +1020,8 @@ async function runUpdateCheck(
         await writeProgress()
 
         const inOrder = new Set(manga.filter(item => schedule.refused[item.id]).map(siteFor))
-        const queue = new HostQueue(manga, hostFor, HOST_MIN_GAP_MS, siteFor, site => inOrder.has(site))
+        const queue = new HostQueue(manga, hostFor, HOST_MIN_GAP_MS, siteFor, site => inOrder.has(site), asideLeft)
+        hasMoreToCheck = host => queue.waitingOn(host).length > 0
         let sinceFlush = 0
         let scheduleFlushedAt = Date.now()
         for (;;) {
@@ -1025,6 +1039,7 @@ async function runUpdateCheck(
                 await delay(pulled.waitMs)
                 continue
             }
+            listTurns.take(pulled.host)
             const listed = pulled.item
             let item = listed
             // Between-titles abort point: the reader installs a waiting extension update, which
@@ -1079,28 +1094,28 @@ async function runUpdateCheck(
                 done += 1
                 continue
             }
-            if (
-                paused.has(sourceKey(link.sourceId)) ||
-                paused.has(pulled.host) ||
-                isPaused(pulled.host, link.sourceId)
-            ) {
+            const { sourceId: askedSource } = link
+            const host = hostOf(link.url) ?? pulled.host
+            const isLeftAlone = () =>
+                paused.has(sourceKey(askedSource)) || paused.has(pulled.host) || isPaused(pulled.host, askedSource)
+            // The queue spaces its own requests per host, but one source's titles can be saved under several hosts, and
+            // the site may have been asked for a cover or genres since the title was pulled.
+            const left = () =>
+                isLeftAlone()
+                    ? 0
+                    : Math.max(
+                          listTurns.left(sourceKey(askedSource), TITLE_PAUSE_MS),
+                          asideTurns.left(host, HOST_MIN_GAP_MS)
+                      )
+            for (let ms = left(); ms > 0 && !updateCheckAborted; ms = left()) await delay(ms)
+            if (updateCheckAborted) break
+            if (isLeftAlone()) {
                 leftOut.add(item.id)
                 checkedIds.delete(item.id)
                 if (scheduled) total -= 1
                 continue
             }
-            // The queue spaces its own requests per host, but one source's titles can be saved under several hosts, and
-            // the site may have been asked for a cover or genres meanwhile.
-            const host = hostOf(link.url) ?? pulled.host
-            const left = Math.max(
-                pauseLeft(TITLE_PAUSE_MS, askedAt.get(link.sourceId)),
-                pauseLeft(HOST_MIN_GAP_MS, askedAside.get(host))
-            )
-            if (left > 0) {
-                await delay(left)
-                if (updateCheckAborted) break
-            }
-            for (const key of [host, link.sourceId]) askedAt.set(key, Date.now())
+            listTurns.take(host, sourceKey(link.sourceId))
             // Its turn for a page in a background tab has not come, or the address of its list did not answer, so it is
             // not checked yet.
             let isWaiting = false
@@ -1424,7 +1439,7 @@ async function runUpdateCheck(
                         delete schedule.refused[item.id]
                     }
                     queue.markRequested(host, Date.now())
-                    for (const key of [host, link.sourceId]) askedAt.set(key, Date.now())
+                    listTurns.take(host, sourceKey(link.sourceId))
                     sinceFlush += 1
                     const sinceFlushMs = Date.now() - scheduleFlushedAt
                     if (
@@ -1620,6 +1635,7 @@ async function runUpdateCheck(
         updateCheckAborted = false
         rangAt = undefined
         runBackoff = undefined
+        hasMoreToCheck = () => false
         // The clear at the background's start leaves the record alone while a check runs, also one that finds
         // nothing due and writes no progress of its own.
         await clearStaleUpdateProgress().catch(() => {})
@@ -1848,6 +1864,7 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
     if (genreBackfillRunning) return
     genreBackfillRunning = true
     genreBackfillAborted = false
+    installAskedAt = -Infinity
     try {
         // Process titles missing genres, a cover, OR a publication status. The
         // source-based genre/cover resolvers expect a series page (need mangaUrl or
@@ -1885,11 +1902,9 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
                 ...(manga.sourceMangaId ? { sourceMangaId: manga.sourceMangaId } : {}),
                 ...(manga.mangaUrl ? { mangaUrl: manga.mangaUrl } : {})
             }
-            if (!manga.genres?.length) {
+            if (!manga.genres?.length && !(await isSitePaused(source))) {
                 try {
-                    const genres = await askSite(source, async check =>
-                        genreBackfillAborted ? [] : resolveGenresFor(source, check)
-                    )
+                    const genres = await askSite(source, check => resolveGenresFor(source, check))
                     if (genres !== "paused" && genres.length > 0) await setGenres(manga.id, genres)
                 } catch {
                     // Skip - source may not support genres or fetch failed transiently

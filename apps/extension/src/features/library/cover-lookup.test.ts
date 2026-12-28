@@ -39,7 +39,8 @@ describe("siteCoverOf", () => {
         resolveCoverFor.mockResolvedValue(url)
         const answer = url === undefined ? {} : { url }
         expect(await siteCoverOf(title())).toEqual(answer)
-        expect((await siteCoverOf(title()))?.url).toBe(url)
+        const again = await siteCoverOf(title())
+        expect(again !== "paused" && again?.url).toBe(url)
         expect(resolveCoverFor).toHaveBeenCalledTimes(1)
         vi.setSystemTime(Date.now() + COVER_ANSWER_MS)
         await siteCoverOf(title())
