@@ -1,0 +1,82 @@
+import "fake-indexeddb/auto"
+import { fakeBrowser } from "wxt/testing"
+import { beforeEach, expect, it, vi } from "vitest"
+import type { ChapterRecord } from "@amr/contracts"
+
+vi.stubGlobal("browser", fakeBrowser)
+const { db } = await import("../db/database")
+const { importDatabase } = await import("./backups")
+
+// A chapter of a file takes the row the library has at its page, but only when that is the very same chapter.
+const SITE = "reader.example"
+const ID = `${SITE}:manga:tower`
+const at = (path: string) => `https://${SITE}/tower/${path}`
+type Read = { lastReadChapterId?: string; lastReadChapterNumber?: number }
+
+const titleOf = (read: Read = {}) => ({
+    ...{ id: ID, title: "Tower", normalizedTitle: "tower", authors: [], status: "unknown", addedAt: 1, updatedAt: 1 },
+    ...{ sourceId: SITE, sourceMangaId: "tower", sourceUrl: at("chapter-1"), mangaUrl: `https://${SITE}/tower` },
+    ...read
+})
+const chapter = (id: string, sortKey: number, url: string, sourceId = SITE): ChapterRecord => ({
+    ...{ id, mangaId: ID, sourceId, title: `Chapter ${sortKey}`, url, sortKey }
+})
+const listed = (number: number, path: string) => chapter(`${SITE}:chapter:tower:${number}`, number, at(path))
+const opened = (key: string, number: number, path: string) => chapter(`${ID}:ext:${key}`, number, at(path))
+
+beforeEach(async () => {
+    await Promise.all(db.tables.map(table => table.clear()))
+})
+
+async function hold(chapters: ChapterRecord[], read?: Read) {
+    await db.manga.put(titleOf(read))
+    await db.archProfiles.put({ id: SITE, profile: {}, importedAt: 1 })
+    await db.chapters.bulkPut(chapters)
+}
+// Imports a file in which these chapters were read, the last one last, and says what the library has then.
+async function importRead(chapters: ChapterRecord[], read: ChapterRecord[]) {
+    const last = read.at(-1)!
+    const marks = read.map(({ id }, i) => ({ mangaId: ID, chapterId: id, updatedAt: 100 + i }))
+    const envelope = {
+        ...{ format: "all-mangas-reader", version: 1, exportedAt: 1000 },
+        data: {
+            manga: [titleOf({ lastReadChapterId: last.id, lastReadChapterNumber: last.sortKey })],
+            chapters,
+            progress: marks.map(mark => ({ ...mark, pageIndex: 0, pageCount: 1, completed: true })),
+            historyEvents: marks.map(({ updatedAt, ...mark }) => ({
+                ...mark,
+                type: "completed",
+                occurredAt: updatedAt
+            })),
+            pageBookmarks: marks.map(({ mangaId, chapterId }) => ({
+                ...{ id: `${chapterId}:3`, mangaId, chapterId, pageIndex: 3, addedAt: 1 },
+                ...{ mangaTitle: "Tower", chapterTitle: "", chapterUrl: "" }
+            }))
+        }
+    }
+    const state = async () => {
+        const { lastReadChapterId, lastReadChapterNumber } = (await db.manga.get(ID))!
+        return {
+            position: [lastReadChapterNumber, lastReadChapterId],
+            rows: (await db.chapters.toArray()).map(row => row.id).sort(),
+            read: (await db.progress.toArray()).map(row => row.chapterId).sort(),
+            history: (await db.historyEvents.toArray()).map(row => row.chapterId).sort(),
+            marks: (await db.pageBookmarks.toArray()).map(row => row.id).sort()
+        }
+    }
+    await importDatabase(JSON.parse(JSON.stringify(envelope)))
+    const once = await state()
+    await importDatabase(JSON.parse(JSON.stringify(envelope)))
+    expect(await state()).toEqual(once)
+    return once
+}
+const allOn = (ids: string[]) => ({ read: ids, history: ids, marks: ids.map(id => `${id}:3`) })
+
+it("keeps the number of a chapter that was opened here without one", async () => {
+    await hold([opened("3f2a", Infinity, "read/3f2a")])
+    const chapter = opened("ch-10", 10, "read/3f2a")
+    expect(await importRead([chapter], [chapter])).toMatchObject({
+        position: [10, chapter.id],
+        ...allOn([chapter.id])
+    })
+})

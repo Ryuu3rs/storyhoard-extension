@@ -651,7 +651,8 @@ async function takeRowsHere({
             if (page === undefined || (same && chapterPage(same.url) === page)) continue
             // A list in the file that the library has not read yet stays: the visits here go onto it.
             const here = (isVisitRow(row.id) ? all : listed).get(page)
-            if (here) rowsNow.set(row, here)
+            // One opened here at an address without a number has none to give.
+            if (here && (isNumberedChapter(here.sortKey) || !isNumberedChapter(row.sortKey))) rowsNow.set(row, here)
         }
         const numberNow = (id: string | undefined, number: number | undefined) => {
             const row = rows.find(row => row.id === id && row.sortKey === number)
