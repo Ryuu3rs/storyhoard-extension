@@ -333,9 +333,12 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const moves = new Map(rowsRenumberedTo(chapter, stored).map(row => [row.id, chapter]))
                 const title = held && { ...held, ...followLatest(held, moves, stored) }
                 const captured = captureTitle(title, { ...input, chapter }, stored)
-                // Its list has not been read yet, and what that holds was there before.
+                // Until its list has been read, what that holds was there before. A title another device added comes from
+                // the account without a latest chapter. One the reader emptied has the chapters of its list.
+                const hasLatest = title?.latestChapterId || title?.latestChapterNumber !== undefined
+                const isRead = title && (hasLatest || stored.some(({ id }) => !isVisitRow(id)))
                 await db.manga.put(
-                    title || input.chapters?.length ? captured : { ...captured, listBaselinePending: true }
+                    isRead || input.chapters?.length ? captured : { ...captured, listBaselinePending: true }
                 )
                 if (!held) await removed.giveTo([mangaId])
                 await db.sourceLinks.put(linkAfterVisit(await db.sourceLinks.get(mangaId), input.sourceLink))
@@ -782,11 +785,18 @@ export async function foldVisitRows(
     const spelled = new Map(listed.map(chapter => [oneSpelling(chapter), chapter]))
     const byNumber = new Map<number, ChapterRecord[]>()
     for (const chapter of listed) byNumber.set(chapter.sortKey, [...(byNumber.get(chapter.sortKey) ?? []), chapter])
+    const listedAt = listedAtPage(listed)
     const moves = new Map<ChapterRecord, ChapterRecord>()
     for (const row of stored) {
         const twin = ids.has(row.id) ? undefined : spelled.get(oneSpelling(row))
         const isVisited = isVisitRow(row.id) || row.id.startsWith(DETECTED_SOURCE_PREFIX)
-        if (!twin && !(isVisited && isNumberedChapter(row.sortKey))) continue
+        // Its address says no number, and the list does.
+        if (isVisited && !isNumberedChapter(row.sortKey)) {
+            const chapter = listedAt(row)
+            if (chapter && isNumberedChapter(chapter.sortKey)) moves.set(row, chapter)
+            continue
+        }
+        if (!twin && !isVisited) continue
         const same = (byNumber.get(row.sortKey) ?? []).filter(chapter => !isOtherPart(chapter, row.url))
         const target = partOf(row) ?? twin ?? same.find(chapter => chapter.url === row.url) ?? same.at(-1)
         if (target && target.id !== row.id) moves.set(row, target)
@@ -1725,7 +1735,14 @@ export async function titleAtAddress(input: Parameters<typeof titleOnSite>[0]): 
         )
     // Then at the site's other address: a title synced from a device that added the site keeps the one it
     // was added from.
-    return under(url) ?? under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
+    const twin = (address: string) =>
+        address.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www."))
+    // Its chapters need not be under it: "/the-series-chapter-5" goes with "/the-series". An added site knows its series.
+    const isAdded = !input.sourceId.startsWith(DETECTED_SOURCE_PREFIX)
+    const page = isAdded ? undefined : input.mangaInfo?.mangaUrl.replace(/\/$/, "")
+    const on = (address: string) =>
+        isSiteWideUrl(address) ? undefined : all.find(m => m.mangaUrl?.replace(/\/$/, "") === address)
+    return under(url) ?? under(twin(url)) ?? (page ? (on(page) ?? on(twin(page))) : undefined)
 }
 
 // The title a series was detected with before the source read this address (the www twin of an added site, or a chapter

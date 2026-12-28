@@ -1824,7 +1824,7 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
             // update flipped mid-genre-fetch must not still cost this title a full cover
             // fetch + 350ms delay before the loop-top break yields.
             if (genreBackfillAborted) break
-            if (!manga.coverUrl) {
+            if (!manga.coverUrl && !(await paused(await backoffNow()))) {
                 try {
                     await findMissingCover(manga.id, source)
                 } catch {
