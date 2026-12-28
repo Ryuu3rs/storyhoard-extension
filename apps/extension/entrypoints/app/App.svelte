@@ -1109,7 +1109,8 @@
             mangaTitle: manga.title,
             rating: next
         }).catch(() => ({ mayStillCount: next === 0 }))
-        if (answer?.mayStillCount)
+        const isCleared = !libraryStore.rows.find(m => m.id === manga.id)?.rating
+        if (answer?.mayStillCount && isCleared)
             suggestionsStore.showToast("Cleared here. The community score may still count your earlier rating.")
     }
 

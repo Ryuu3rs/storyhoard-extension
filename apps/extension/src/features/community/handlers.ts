@@ -279,7 +279,7 @@ export const communityHandlers: HandlerMap = {
             if (!profile.userId) return null
             if (!(await communityAllowed(profile))) return { mayStillCount: rating === 0 }
             const { removed } = await apiRate(profile.userId, mangaTitle, rating, profile.secret)
-            return { mayStillCount: removed === false }
+            return { mayStillCount: rating === 0 && removed !== true }
         }),
     // Tells the server which title someone is looking at, so it waits for the opt-in like the rest.
     "community:manga-stats": async request => {

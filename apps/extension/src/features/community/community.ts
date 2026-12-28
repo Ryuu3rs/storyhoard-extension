@@ -475,7 +475,7 @@ export async function apiFetchCommunityStats(): Promise<CommunityStats> {
     return parseCommunityStats(await res.json())
 }
 
-// A rating of 0 takes the earlier one back; `removed` is false when the server had none under this title.
+// A rating of 0 takes the earlier one back; `removed` is true only when the server had one under this title.
 export async function apiRate(
     userId: string,
     mangaTitle: string,

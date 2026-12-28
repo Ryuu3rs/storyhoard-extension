@@ -37,6 +37,27 @@ describe("taking a rating back", () => {
         expect(await clearRating({ ok: true, data: { mayStillCount: true } })).toContain(NOTE)
     })
 
+    it("does not call a title cleared that was rated again before a slow server answered", async () => {
+        const page = await openApp({
+            rows: [titleRow("a", { rating: 4 })],
+            answers: {
+                "community:rate": async request => {
+                    const cleared = (request as { rating?: number }).rating === 0
+                    if (cleared) await new Promise(resolve => setTimeout(resolve, 400))
+                    return { ok: true, data: { mayStillCount: cleared } }
+                }
+            }
+        })
+        await page.openTitle(A)
+        const star = (n: number) => page.target.querySelector<HTMLElement>(`[aria-label="${n} star"]`)!
+        press(star(4))
+        await wait(100)
+        press(star(3))
+        await wait(700)
+        expect((await page.stored(A))?.rating).toBe(3)
+        expect(page.text()).not.toContain(NOTE)
+    })
+
     it("says that the community score may keep it when the server did not take it back", async () => {
         expect(await clearRating(REFUSED)).toContain(NOTE)
     })

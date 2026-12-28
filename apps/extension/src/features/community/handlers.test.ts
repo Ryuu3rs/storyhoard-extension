@@ -502,7 +502,9 @@ describe("community credentials and consent", () => {
         expect(await rate(0)).toEqual({ mayStillCount: false })
         apiRate.mockResolvedValue({ removed: false })
         expect(await rate(0)).toEqual({ mayStillCount: true })
+        // An answer that is not the server's, such as a login page of a hotel network.
         apiRate.mockResolvedValue({})
+        expect(await rate(0)).toEqual({ mayStillCount: true })
         expect(await rate(4)).toEqual({ mayStillCount: false })
     })
 
