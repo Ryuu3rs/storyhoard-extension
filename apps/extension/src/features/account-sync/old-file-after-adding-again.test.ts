@@ -15,7 +15,6 @@ vi.stubGlobal("fetch", fetchMock)
 
 const { _resetProtectedStoreForTests, setProtected } = await import("../../core/protected-store")
 const { db } = await import("../../core/db/database")
-const { setRating } = await import("../../core/repositories/titles")
 const { runAccountSync } = await import("./account-handlers")
 const { getTombstones } = await import("./account")
 const { exportDatabase } = await import("../../core/repositories/backups")
