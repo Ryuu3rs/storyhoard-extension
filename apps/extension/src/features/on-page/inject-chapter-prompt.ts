@@ -1000,11 +1000,15 @@ export function injectChapterPrompt(
     window.visualViewport?.addEventListener("resize", keepInSight, { passive: true })
     let startX = 0,
         startY = 0,
-        moved = false
+        moved = false,
+        isTouch = false,
+        isHeld = false
     handle.addEventListener("pointerdown", e => {
         if (!e.isTrusted) return
         dragging = true
         moved = false
+        isTouch = e.pointerType !== "mouse"
+        isHeld = false
         startX = e.clientX
         startY = e.clientY
         handle.setPointerCapture(e.pointerId)
@@ -1026,7 +1030,10 @@ export function injectChapterPrompt(
         try {
             handle.releasePointerCapture(e.pointerId)
         } catch {}
-        if (!moved) return
+        if (!moved) {
+            if (isHeld) show(true)
+            return
+        }
         // Snap to nearest corner by pointer position.
         const shown = shownPart()
         const right = e.clientX > (shown.left + shown.right) / 2
@@ -1038,6 +1045,10 @@ export function injectChapterPrompt(
         } catch {}
     })
     // Not on pointerup: a touch clicks after it, on what is under the finger by then, and that would be the open panel.
+    // Firefox for Android sends no click after a long press, but asks for a menu while the finger is still down.
+    handle.addEventListener("contextmenu", event => {
+        isHeld = event.isTrusted && dragging && isTouch
+    })
     handle.addEventListener("click", event => {
         if (event.isTrusted && !moved) show(true)
     })
