@@ -197,6 +197,26 @@ export async function recordTombstone(mangaId: string, replacedBy?: string, at =
     await recordTombstones([mangaId], replacedBy, at)
 }
 
+// A title has another id since its site was added here. Where the reader removed it and opened it again, and the account
+// has not heard of that, the account hears of the removal under both ids: as a move it would give the title all it had
+// before, and another device can have moved its copy to the new id already.
+export async function recordNewId(mangaId: string, id: string): Promise<void> {
+    const isRemovalKept = await withTombstoneLock(async () => {
+        const [list, removals] = [await getTombstones(), await getRemovals()]
+        const [at, removal] = [list[mangaId], removals[mangaId]]
+        if (at === undefined || !removal) return false
+        if (list[id] === undefined || list[id] < at) {
+            const [parked, reasons] = [
+                { ...list, [id]: at },
+                { ...removals, [id]: removal }
+            ]
+            await browser.storage.local.set({ [TOMBSTONES_KEY]: parked, [REMOVALS_KEY]: reasons })
+        }
+        return true
+    })
+    if (!isRemovalKept) await recordTombstone(mangaId, id)
+}
+
 type TakeBack = (mangaIds: readonly string[]) => Promise<void>
 
 // Why the reader has a title no longer: they removed it, or all of them. One that moved has the id it has now instead.

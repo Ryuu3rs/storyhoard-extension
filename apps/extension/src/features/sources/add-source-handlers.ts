@@ -63,7 +63,7 @@ import {
     type DerivedSeedList,
     type HealTarget
 } from "./arch-sources"
-import { recordTombstone } from "../account-sync"
+import { recordNewId } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab, joinOpenTabs } from "../on-page"
 import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
 import { canHaveOlderName, chapterShownAt, detectedSourceIdFor, olderNamesOn, siteIdForHost } from "./detected-site"
@@ -1077,7 +1077,7 @@ async function moveTitles(
     // note the sync takes what the account still has under it for a copy of its own.
     const note = async (old: string, id: string) => {
         moved++
-        await recordTombstone(old, id).catch(() => undefined)
+        await recordNewId(old, id).catch(() => undefined)
     }
     await promoteDetectedManga(from, to, identify, note, options)
     return moved
