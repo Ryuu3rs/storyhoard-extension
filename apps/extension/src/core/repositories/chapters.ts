@@ -2102,6 +2102,15 @@ export async function trackExternalChapter(input: {
             const kept = await withPlainAddress(row)
             await trackKeys("chapters", [chapterId], () => db.chapters.put(kept))
         }
+        // Opened here before its number was known: the same chapter, with all that was read of it.
+        const unnumbered = stored.filter(
+            row => row.url === url && row.id !== chapterId && isVisitRow(row.id) && !isNumberedChapter(row.sortKey)
+        )
+        if (number !== undefined && unnumbered.length > 0) {
+            const visited = { id: chapterId, url, sortKey: number }
+            const moves = new Map(unnumbered.map(row => [row.id, visited]))
+            await trackTitles([manga.id], () => moveChapterRows(answer.mangaId, moves), CHAPTER_STORES)
+        }
         if (number !== undefined && Number.isInteger(number)) {
             const visited = { id: chapterId, url, sortKey: number }
             await foldMisreadRows(manga, stored, visited, { readBySource })
