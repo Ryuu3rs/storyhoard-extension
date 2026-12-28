@@ -117,6 +117,8 @@ export function injectChapterPrompt(
         if (poll.id !== undefined) window.clearInterval(poll.id)
         window.removeEventListener("scroll", onScroll)
         document.removeEventListener("keydown", onKeyDown)
+        window.visualViewport?.removeEventListener("scroll", keepInSight)
+        window.visualViewport?.removeEventListener("resize", keepInSight)
         if ((globalThis as any)[CLEANUP_KEY] === teardown) delete (globalThis as any)[CLEANUP_KEY]
     }
     ;(globalThis as any)[CLEANUP_KEY] = teardown
@@ -895,14 +897,79 @@ export function injectChapterPrompt(
             wrap.style.left = "16px"
             wrap.style.top = "16px"
         }
+        wrap.style.transform = ""
+        if (!holdsStill()) bringIntoSight()
+    }
+    // The part of the page the reader sees. A phone shows a part of a page that is wider than its screen, while
+    // "fixed" counts from the edges of all of it. The shift comes from the two sizes alone: where the panel is drawn
+    // says nothing while a page still slides in. A strip as thin as a scroll bar is one, and hides nothing.
+    const SCROLL_BAR = 20 / Math.min(1, window.devicePixelRatio || 1)
+    const pageScale = /initial-scale\s*=\s*([\d.]+)/.exec(
+        document.querySelector<HTMLMetaElement>('meta[name="viewport"]')?.content ?? ""
+    )
+    const ownScale = Math.max(1, Number(pageScale?.[1]) || 1)
+    let normalScale = ownScale
+    let isZoomed = false
+    let openHeight = 0
+    let laidOut = { width: window.innerWidth, height: window.innerHeight }
+    function shownPart() {
+        const v = window.visualViewport
+        return v
+            ? { left: v.offsetLeft, top: v.offsetTop, right: v.offsetLeft + v.width, bottom: v.offsetTop + v.height }
+            : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+    }
+    // On a page read from right to left, what a phone does not show is on the left of its first view.
+    function fixedArea() {
+        const { direction } = getComputedStyle(document.body ?? document.documentElement)
+        const right = direction === "rtl" ? document.documentElement.clientWidth : window.innerWidth
+        return { left: right - window.innerWidth, right }
+    }
+    function bringIntoSight() {
+        const shown = shownPart()
+        const area = fixedArea()
+        const hidden = (size: number) => (size > SCROLL_BAR ? size : 0)
+        const x = corner.endsWith("r") ? -hidden(area.right - shown.right) : hidden(shown.left - area.left)
+        const y = corner.startsWith("b") ? -hidden(window.innerHeight - shown.bottom) : hidden(shown.top)
+        const shift = x || y ? `translate(${x}px, ${y}px)` : ""
+        if (wrap.style.transform !== shift) wrap.style.transform = shift
+        // Its padding (48px) and the space around it (32px) come on top of this height.
+        const height = `min(70vh, ${Math.floor(shown.bottom - shown.top) - 80}px)`
+        if (panel.style.maxHeight !== height) panel.style.maxHeight = height
+    }
+    // A reader who zooms in looks at the page, and one who types needs the space above the keyboard.
+    function holdsStill() {
+        const v = window.visualViewport
+        if (!v) return true
+        const { innerWidth, innerHeight } = window
+        // Turning the phone lays the page out anew, and the browser may scale it to fit: that is nobody zooming in.
+        if (innerWidth !== laidOut.width || Math.abs(innerHeight - laidOut.height) > laidOut.height / 4) {
+            laidOut = { width: innerWidth, height: innerHeight }
+            openHeight = 0
+            if (!isZoomed) normalScale = Math.max(ownScale, v.scale)
+            return false
+        }
+        isZoomed = v.scale > normalScale + 0.01
+        if (isZoomed) return true
+        const height = v.height * v.scale
+        const isTyping = document.activeElement?.matches("input, textarea, [contenteditable], iframe")
+        if (!isTyping || !openHeight) openHeight = height
+        return height < openHeight * 0.85
+    }
+    let sightPending = false
+    function keepInSight() {
+        if (sightPending || dragging) return
+        sightPending = true
+        requestAnimationFrame(() => {
+            sightPending = false
+            if (!tornDown && !dragging && !holdsStill()) bringIntoSight()
+        })
     }
     function cornerPoint(c: Corner): [number, number] {
-        const w = window.innerWidth,
-            h = window.innerHeight
-        if (c === "br") return [w - 40, h - 40]
-        if (c === "bl") return [40, h - 40]
-        if (c === "tr") return [w - 40, 40]
-        return [40, 40]
+        const { left, top, right, bottom } = shownPart()
+        if (c === "br") return [right - 40, bottom - 40]
+        if (c === "bl") return [left + 40, bottom - 40]
+        if (c === "tr") return [right - 40, top + 40]
+        return [left + 40, top + 40]
     }
     function cornerBlocked(c: Corner): boolean {
         const [x, y] = cornerPoint(c)
@@ -926,10 +993,11 @@ export function injectChapterPrompt(
     if (cornerBlocked(corner)) {
         corner = (["tr", "bl", "tl", "br"] as Corner[]).find(c => !cornerBlocked(c)) ?? corner
     }
-    placeCorner(corner)
-
     // Drag the handle to re-dock; a short press without movement counts as a click (expand).
     let dragging = false
+    placeCorner(corner)
+    window.visualViewport?.addEventListener("scroll", keepInSight, { passive: true })
+    window.visualViewport?.addEventListener("resize", keepInSight, { passive: true })
     let startX = 0,
         startY = 0,
         moved = false
@@ -947,6 +1015,7 @@ export function injectChapterPrompt(
         if (Math.abs(e.clientX - startX) > 6 || Math.abs(e.clientY - startY) > 6) moved = true
         if (!moved) return
         wrap.style.right = wrap.style.bottom = "auto"
+        wrap.style.transform = ""
         wrap.style.left = e.clientX - 24 + "px"
         wrap.style.top = e.clientY - 24 + "px"
     })
@@ -962,13 +1031,20 @@ export function injectChapterPrompt(
             return
         }
         // Snap to nearest corner by pointer position.
-        const right = e.clientX > window.innerWidth / 2
-        const bottom = e.clientY > window.innerHeight / 2
+        const shown = shownPart()
+        const right = e.clientX > (shown.left + shown.right) / 2
+        const bottom = e.clientY > (shown.top + shown.bottom) / 2
         corner = (bottom ? (right ? "br" : "bl") : right ? "tr" : "tl") as Corner
         placeCorner(corner)
         try {
             localStorage.setItem(CORNER_KEY, corner)
         } catch {}
+    })
+    handle.addEventListener("pointercancel", () => {
+        if (!dragging) return
+        dragging = false
+        handle.classList.remove("dragging")
+        placeCorner(corner)
     })
     minBtn.addEventListener("click", (event: MouseEvent) => {
         if (event.isTrusted) show(false)
@@ -1688,6 +1764,8 @@ export function injectChapterPrompt(
             teardown()
             return
         }
+        // A page that grows wider than the screen after the panel came up tells nobody.
+        keepInSight()
         // Lazy readers add (and size) their page images after load, so keep the marked containers
         // current while any restyle layer is on.
         if (Object.values(styleEls).some(Boolean)) markReaderContainers()

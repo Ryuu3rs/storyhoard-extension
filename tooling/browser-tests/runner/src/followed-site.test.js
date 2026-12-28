@@ -44,12 +44,13 @@ function buildWithGrant() {
     return directory
 }
 
-async function withSite(html, body) {
+async function withSite(html, body, screen = {}) {
     const extension = buildWithGrant()
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
         headless: true,
-        args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`]
+        args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+        ...screen
     })
     try {
         let [worker] = context.serviceWorkers()
@@ -143,5 +144,132 @@ test("on a followed site, continuous scroll flattens a paginated reader into a s
             .toBe(3)
         const srcs = await strip.evaluateAll(imgs => imgs.map(i => i.getAttribute("src")))
         expect(new Set(srcs).size).toBe(3)
+    })
+})
+
+// A phone shows a part of a page that is wider than its screen, while "fixed" counts from the edges of the page. The
+// panel stood at the page's right edge, where a reader never saw it.
+const PHONE = { viewport: { width: 412, height: 780 }, isMobile: true, hasTouch: true }
+
+const shownPart = page =>
+    page.evaluate(() => {
+        const { offsetLeft, offsetTop, width, height, scale } = window.visualViewport
+        return { left: offsetLeft, top: offsetTop, right: offsetLeft + width, bottom: offsetTop + height, scale }
+    })
+
+async function tapAt(page, { x, y }) {
+    const { left, top } = await shownPart(page)
+    await page.touchscreen.tap(x - left, y - top)
+}
+
+async function expectHandleInSight(page) {
+    await expect
+        .poll(
+            async () => {
+                const [handle] = await panelElements(page, ".handle", { mode: "detected" })
+                const shown = await shownPart(page)
+                return (
+                    handle.x > shown.left && handle.x < shown.right && handle.y > shown.top && handle.y < shown.bottom
+                )
+            },
+            { timeout: 5000 }
+        )
+        .toBe(true)
+}
+
+test("on a phone the panel is in sight on a page wider than the screen, wherever the reader moves", async () => {
+    await withSite(
+        CHAPTER_HTML,
+        async ({ page }) => {
+            expect(await page.evaluate(() => window.innerWidth)).toBeGreaterThan(700)
+            const session = await page.context().newCDPSession(page)
+            const swipe = (x, y) =>
+                session.send("Input.synthesizeScrollGesture", { x: 200, y: 400, xDistance: x, yDistance: y })
+            await expectHandleInSight(page)
+            for (const [x, y] of [
+                [0, -500],
+                [-300, 0],
+                [0, -6000],
+                [300, 6000]
+            ]) {
+                await swipe(x, y)
+                await expectHandleInSight(page)
+            }
+            const [handle] = await panelElements(page, ".handle", { mode: "detected" })
+            const shown = await shownPart(page)
+            await tapAt(page, handle)
+            await expect.poll(() => panelText(page), { timeout: 5000 }).toContain("Detected")
+            const [open] = await panelElements(page, ".panel", { mode: "detected" })
+            expect(open.visible).toBe(true)
+            expect(open.x - 132).toBeGreaterThanOrEqual(shown.left)
+        },
+        PHONE
+    )
+})
+
+test("on a phone the panel comes into sight on a page that grows wider than the screen after it", async () => {
+    await withSite(
+        CHAPTER_HTML.replace("width: 800px", "width: 100%"),
+        async ({ page }) => {
+            expect(await page.evaluate(() => window.innerWidth)).toBeLessThan(420)
+            await expectHandleInSight(page)
+            await page.evaluate(() => {
+                const wide = document.createElement("div")
+                wide.style.cssText = "width: 900px; height: 40px"
+                document.body.prepend(wide)
+            })
+            await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeGreaterThan(800)
+            await expectHandleInSight(page)
+        },
+        PHONE
+    )
+})
+
+test("the panel stays in sight when the phone is turned and turned back", async () => {
+    await withSite(
+        CHAPTER_HTML,
+        async ({ page }) => {
+            await expectHandleInSight(page)
+            await page.setViewportSize({ width: 780, height: 340 })
+            await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeLessThan(500)
+            await expectHandleInSight(page)
+            const [handle] = await panelElements(page, ".handle", { mode: "detected" })
+            await tapAt(page, handle)
+            await expect.poll(() => panelText(page), { timeout: 5000 }).toContain("Detected")
+            const [minimize] = await panelElements(page, ".mini", { mode: "detected" })
+            expect(minimize.y).toBeGreaterThan((await shownPart(page)).top)
+            await tapAt(page, minimize)
+            await page.setViewportSize(PHONE.viewport)
+            await expect.poll(() => page.evaluate(() => window.innerHeight)).toBeGreaterThan(700)
+            await expectHandleInSight(page)
+        },
+        PHONE
+    )
+})
+
+for (const corner of ["br", "bl"]) {
+    test(`on a phone the panel is in sight on a wide page read from right to left (${corner})`, async () => {
+        const saved = `<script>localStorage.setItem("__amr_panel_corner__", "${corner}")</script></head>`
+        await withSite(
+            CHAPTER_HTML.replace("<html", '<html dir="rtl"').replace("</head>", saved),
+            async ({ page }) => {
+                await expectHandleInSight(page)
+                await page.evaluate(() => scrollTo(-388, 1500))
+                await expectHandleInSight(page)
+            },
+            PHONE
+        )
+    })
+}
+
+// While a page has a transform, "fixed" counts from its body, so the panel is drawn at the end of the whole chapter.
+test("on a desktop page that slides in, the panel is in sight once the page stands still", async () => {
+    const sliding =
+        "body { animation: slide 2.5s backwards } @keyframes slide { from { transform: translateY(20px) } to { transform: none } }"
+    await withSite(CHAPTER_HTML.replace("</style>", `${sliding}</style>`), async ({ page }) => {
+        await page.evaluate(() => Promise.all(document.body.getAnimations().map(animation => animation.finished)))
+        await expectHandleInSight(page)
+        await page.mouse.wheel(0, 1500)
+        await expectHandleInSight(page)
     })
 })

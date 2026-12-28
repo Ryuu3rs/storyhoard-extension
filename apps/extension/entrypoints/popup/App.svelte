@@ -31,6 +31,7 @@
         supported: boolean
         pageType?: "chapter" | "manga" | "none"
         url?: string
+        inLibrary?: boolean
         sourceName?: string
     }
 
@@ -281,6 +282,7 @@
             if (!result.carriedOver) {
                 await sendRuntimeMessage({ type: "page:capture", url: activeTab.url }).catch(() => undefined)
             }
+            void rereadOverview()
             const find = await sendRuntimeMessage<{ availability: string }>({
                 type: "source:find-availability",
                 sourceId: result.id
@@ -324,6 +326,7 @@
             if (!result.carriedOver) {
                 await sendRuntimeMessage({ type: "page:capture", url: activeTab.url }).catch(() => undefined)
             }
+            void rereadOverview()
             const find = await sendRuntimeMessage<{ availability: string }>({
                 type: "source:find-availability",
                 sourceId: result.id
@@ -363,6 +366,7 @@
             : 'Access is allowed, but following was not turned on. Turn on "Follow recognised sites automatically" in Settings.'
         // The buttons stay busy until the page and the access now held are read again.
         await detectCurrentPage()
+        void rereadOverview()
         busy = false
     }
 
@@ -377,6 +381,14 @@
         const rows = visibleRows(next.rows, showAll)
         coverSrcs = reload ? await covers.reload(rows) : await covers.load(rows)
         overview = next
+    }
+
+    // After something here may have put a title in the library.
+    async function rereadOverview(): Promise<void> {
+        const next = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(() => undefined)
+        if (next) await showOverview(next, true)
+        const before = page
+        if (!(await loadCurrentPage())) page = before
     }
 
     async function showAllRows(): Promise<void> {
@@ -467,12 +479,7 @@
                 : result.created
                   ? "Added to your library. This chapter is marked read."
                   : "Already in your library. This chapter is marked read."
-            if (result.created) {
-                const next = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(
-                    () => undefined
-                )
-                if (next) void showOverview(next, true)
-            }
+            if (result.created) void rereadOverview()
         } catch (cause) {
             message = readableError(cause, "This title could not be added.")
         } finally {
@@ -498,7 +505,11 @@
             <section class="card">
                 <span class="source">{page.sourceName ?? "Supported source"} · chapter</span>
                 <button type="button" class="primary" onclick={addChapterTitle} disabled={busy}>
-                    {busy ? "Adding…" : "Add to library"}
+                    {#if page.inLibrary}
+                        {busy ? "Marking…" : "Mark this chapter read"}
+                    {:else}
+                        {busy ? "Adding…" : "Add to library"}
+                    {/if}
                 </button>
             </section>
         {/if}
