@@ -91,3 +91,13 @@ it("puts the mark on the chapter with the very address when the library has two 
         ...allOn([en.id])
     })
 })
+
+it("leaves the next part of a chapter at its page beside it", async () => {
+    const [whole, part] = [listed(5, "p/9470050"), listed(5.5, "p/9470050#part-2")]
+    await hold([whole], { lastReadChapterId: whole.id, lastReadChapterNumber: 5 })
+    expect(await importRead([whole, part], [whole, part])).toEqual({
+        position: [5.5, part.id],
+        rows: [whole.id, part.id],
+        ...allOn([whole.id, part.id])
+    })
+})

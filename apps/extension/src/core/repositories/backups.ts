@@ -644,12 +644,15 @@ async function takeRowsHere({
         if (!rows) continue
         const { ids, listedAt, anyAt } = await pagesOf(title)
         if (ids.size === 0) continue
+        const urls = new Set(rows.map(row => row.url))
         for (const row of rows) {
             const page = chapterPage(row.url)
             const same = ids.get(row.id)
             if (page === undefined || (same && chapterPage(same.url) === page)) continue
             // A list in the file that the library has not read yet stays: the visits here go onto it.
             const here = (isVisitRow(row.id) ? anyAt : listedAt)(row)
+            // The file has that one too, so this is another chapter at its page, as "#part-2".
+            if (here && here.url !== row.url && here.sortKey !== row.sortKey && urls.has(here.url)) continue
             // One opened here at an address without a number has none to give.
             if (here && (isNumberedChapter(here.sortKey) || !isNumberedChapter(row.sortKey))) rowsNow.set(row, here)
         }
