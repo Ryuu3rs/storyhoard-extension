@@ -188,6 +188,33 @@ describe("a file with a title the library has under another id by now", () => {
             expect(new Set(read).size).toBe(read.length)
         })
 
+        it("is there once when the browser stops halfway, and the same file and its undo still do all", async () => {
+            const file = await merged()
+            const iron = `${THREE}:manga:iron-harbor`
+            file.data.manga.push({
+                ...file.data.manga[0]!,
+                id: iron,
+                title: "Iron Harbor",
+                normalizedTitle: "iron harbor"
+            })
+            await db.historyEvents.clear()
+            const point = async () => (await db.backups.orderBy("createdAt").last())!.id!
+            const write = db.manga.bulkPut.bind(db.manga)
+            const stopping = vi.spyOn(db.manga, "bulkPut").mockImplementationOnce(write as never)
+            stopping.mockRejectedValueOnce(new Error("stopped"))
+            await expect(imported(file)).rejects.toThrow("stopped")
+            stopping.mockRestore()
+            expect(await reading()).toEqual({ [A]: 9, [iron]: 6 })
+            const first = await point()
+
+            await imported(file)
+            expect(await reading()).toEqual({ [A]: 9, [iron]: 6 })
+            expect(await db.historyEvents.count()).toBe(file.data.historyEvents.length)
+            await dataSyncSettingsHandlers["data:backup:restore"]!({ type: "data:backup:restore", id: first }, ctx)
+            expect(await reading()).toEqual({ [A]: 9 })
+            expect(await db.historyEvents.count()).toBe(0)
+        })
+
         it("is read out of a file with broken rows too", async () => {
             const { data, ...file } = await merged()
             const broken = Object.fromEntries(

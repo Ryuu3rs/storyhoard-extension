@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import { rowsOf, startWorker, type SavedDevice, type WebPage } from "../test-support/whole-worker"
 
 // A title moved to another site is still read on the one it left, where the address of a chapter holds only an id. That
@@ -40,9 +40,10 @@ const pageWith =
     }
 
 // Read up to 2 on the old site, then moved to the new one. `later`: the titles of the pages from 3 on.
-async function movedAway(later = (n: number) => `Salt Road Chapter ${n}`, loadedUrl?: string) {
+type Apis = Parameters<typeof startWorker>[3]
+async function movedAway(later = (n: number) => `Salt Road Chapter ${n}`, loadedUrl?: string, apis?: Apis) {
     const named = (n: number) => (n < 3 ? `Salt Road Chapter ${n}` : later(n))
-    const worker = await startWorker(ENTRY, { page: pageWith(named, loadedUrl) })
+    const worker = await startWorker(ENTRY, { page: pageWith(named, loadedUrl) }, undefined, apis)
     for (const url of [`${OTHER}/chapter-1`, oldAt(1)]) {
         await worker.visit(url)
         const added = await worker.add(url)
@@ -96,6 +97,24 @@ describe("a title read on the site it was moved away from", () => {
         await worker.ask({ type: "chapter:track", url: oldAt(3), label: "Chapter 3" })
         const expected = { others: 0, position: 3, read: [1, 2, 3], events: [1, 2, 3] }
         expect(readingOf(await worker.save())).toEqual(expected)
+    })
+
+    it("asks for no access and tells nothing when the page cannot be read", async () => {
+        const request = vi.fn(async () => false)
+        const told = vi.spyOn(console, "error")
+        const executeScript = vi.fn(async () => Promise.reject(new Error("Cannot access contents of the page")))
+        const worker = await movedAway(undefined, undefined, { "permissions.request": request })
+        const real = (globalThis as unknown as { browser: Row }).browser
+        const scripting = { executeScript }
+        vi.stubGlobal(
+            "browser",
+            new Proxy(real, { get: (_, key) => (key === "scripting" ? scripting : real[key as string]) })
+        )
+        await worker.visit(oldAt(3))
+        expect(readingOf(await worker.save())).toMatchObject({ position: 2, read: [1, 2, Infinity] })
+        expect(executeScript).toHaveBeenCalled()
+        expect(request).not.toHaveBeenCalled()
+        expect(told).not.toHaveBeenCalled()
     })
 
     it("keeps its place when the page names no chapter", async () => {
