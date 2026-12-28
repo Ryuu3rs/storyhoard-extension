@@ -71,3 +71,33 @@ describe("a title AniList refused to look up", { timeout: 60_000 }, () => {
         expect(next.asked.sort()).toEqual(waiting)
     })
 })
+
+it("asks once for each title a restore point has no answer for, and for none it has one for", async () => {
+    const first = await startFirefox(load, web, {})
+    for (const site of sites) {
+        const url = site.at(site.before[0]![0])
+        await first.visit(url)
+        await first.add(url)
+    }
+    const pointOn = async (worker: typeof first) => {
+        await worker.ask({ type: "data:import", envelope: await worker.ask({ type: "data:export" }) })
+        const points = await worker.ask<{ id: number; createdAt: number }[]>({ type: "data:backup:list" })
+        return points.sort((a, b) => b.createdAt - a.createdAt)[0]!.id
+    }
+    const without = await pointOn(first)
+    const { worker, asked } = await browserStarts(await first.save(), 0)
+    expect(asked).toHaveLength(sites.length)
+    const point = await pointOn(worker)
+
+    const askedAfter = async (id: number, device: SavedDevice) => {
+        const restoring = await startFirefox(load, web, { device, at: device.at + DAY })
+        const during = anilist(0)
+        await restoring.ask({ type: "data:backup:restore", id })
+        const next = await browserStarts(await restoring.save(), 0, 5 * MINUTE)
+        const last = await browserStarts(await next.worker.save(), 0, 5 * MINUTE)
+        return [...during, ...next.asked, ...last.asked].sort()
+    }
+    const device = await worker.save()
+    expect(await askedAfter(point, device)).toEqual([])
+    expect(await askedAfter(without, device)).toEqual([...asked].sort())
+}, 60_000)
