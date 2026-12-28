@@ -92,6 +92,12 @@ beforeAll(async () => {
     start = await worker.save()
 }, 60_000)
 
+// A visit, with nothing stored but the count of visits, whose failure nobody waits for.
+const visitUnstored = (at: string) =>
+    whileStorageFails({ at: 1, always: true, counts: (_where, what) => !what.includes("analyticsEvents") }, () =>
+        worker.visit(at)
+    )
+
 beforeEach(backToStart)
 
 describe("when storage fails", { timeout: 60_000 }, () => {
@@ -121,6 +127,24 @@ describe("when storage fails", { timeout: 60_000 }, () => {
                 if (failed.error) await act()
                 expect(await library(), `${where}, done again`).toEqual(done)
             }
+    })
+
+    it("keeps a chapter opened again once storage works, after a visit that could not be stored", async () => {
+        const at = one.at("11")
+        const was = await library()
+        await visitUnstored(at)
+        expect(await library()).toEqual(was)
+
+        await worker.visit(at)
+        const [title] = rowsIn(await worker.save(), "manga").filter(({ id }) => id === idOne)
+        expect(title).toMatchObject({ lastReadChapterNumber: 11 })
+    })
+
+    // The words, and whether a badge or a notice says them, are the owner's to choose.
+    it.fails("tells the reader that a chapter opened could not be stored", async () => {
+        const before = worker.notices.length
+        await visitUnstored(one.at("11"))
+        expect(worker.notices.length).toBeGreaterThan(before)
     })
 
     it("keeps a title and its copy on the account when its removal fails", async () => {
