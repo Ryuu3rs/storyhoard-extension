@@ -147,6 +147,8 @@ export async function captureChapter(rawUrl: string, mayAdd: () => boolean = () 
         running = capturingUrls.get(chapterUrl)
     }
     const removals = removalsHeard()
+    const holdPageTurns = (ms: number) =>
+        pageTurnWaits.set(chapterUrl, { until: Date.now() + ms, mayAdd: mayAdd(), removals })
     const capture = doCaptureChapter(chapterUrl, mayAdd)
     capturingUrls.set(chapterUrl, { mayAdd, done: capture })
     try {
@@ -154,11 +156,11 @@ export async function captureChapter(rawUrl: string, mayAdd: () => boolean = () 
         const result = await capture
         const isRecorded = result.supported && result.added
         if (isRecorded) await visitStored()
-        if (isPageTurn || isRecorded) {
-            const until = Date.now() + (isRecorded ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS)
-            pageTurnWaits.set(chapterUrl, { until, mayAdd: mayAdd(), removals })
-        }
+        if (isPageTurn || isRecorded) holdPageTurns(isRecorded ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS)
         return result
+    } catch (error) {
+        if (isPageTurn) holdPageTurns(FAILED_PAGE_TURN_WAIT_MS)
+        throw error
     } finally {
         capturingUrls.delete(chapterUrl)
     }
