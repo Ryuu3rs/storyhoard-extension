@@ -130,6 +130,16 @@ test("/rate with 0 takes back only that member's rating of that title", async ()
     assert.equal(getMangaStats("Other Saga").ratingCount, 4)
     assert.equal(await rate(members[0]!, "Clearing Saga", 0), 200)
 
+    const removed = async (mangaTitle: string) => {
+        const res = await app.request("/rate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", authorization: `Bearer ${members[1]!.secret}` },
+            body: JSON.stringify({ userId: members[1]!.userId, mangaTitle, rating: 0 })
+        })
+        return ((await res.json()) as { removed: boolean }).removed
+    }
+    assert.deepEqual([await removed("Never Rated"), await removed("Other Saga")], [false, true])
+
     assert.equal(await rate(members[0]!, "Clearing Saga", 3), 200)
     assert.equal(getMangaStats("Clearing Saga").ratingCount, 4)
 })

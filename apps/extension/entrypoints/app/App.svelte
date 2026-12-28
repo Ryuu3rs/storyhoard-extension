@@ -1104,10 +1104,13 @@
         const nextRating = next === 0 ? undefined : next
         libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? { ...m, rating: nextRating } : m))
         if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, rating: nextRating }
-        void sendRuntimeMessage({ type: "community:rate", mangaTitle: manga.title, rating: next }).catch(() => {
-            if (next === 0)
-                suggestionsStore.showToast("Cleared here. The community score may still count your earlier rating.")
-        })
+        const answer = await sendRuntimeMessage<{ mayStillCount: boolean } | null>({
+            type: "community:rate",
+            mangaTitle: manga.title,
+            rating: next
+        }).catch(() => ({ mayStillCount: next === 0 }))
+        if (answer?.mayStillCount)
+            suggestionsStore.showToast("Cleared here. The community score may still count your earlier rating.")
     }
 
     // On Firefox the browser's data permission decides too, and asking for it has to happen in the click.

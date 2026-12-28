@@ -475,14 +475,23 @@ export async function apiFetchCommunityStats(): Promise<CommunityStats> {
     return parseCommunityStats(await res.json())
 }
 
-export async function apiRate(userId: string, mangaTitle: string, rating: number, secret = ""): Promise<void> {
+// A rating of 0 takes the earlier one back; `removed` is false when the server had none under this title.
+export async function apiRate(
+    userId: string,
+    mangaTitle: string,
+    rating: number,
+    secret = ""
+): Promise<{ removed?: boolean }> {
     assertCommunityConfigured()
     const res = await send(`${COMMUNITY_API_BASE}/rate`, {
         method: "POST",
         headers: withSecret(secret),
-        body: JSON.stringify({ userId, mangaTitle, rating })
+        body: JSON.stringify({ userId, mangaTitle, rating }),
+        // Ratings wait for each other, so one that hangs may not hold up the rest.
+        signal: AbortSignal.timeout(15_000)
     })
     if (!res.ok) throw new Error(`Rating sync failed: ${res.status}`)
+    return (await res.json().catch(() => ({}))) as { removed?: boolean }
 }
 
 export async function apiFetchMangaStats(mangaTitle: string): Promise<CommunityMangaStats> {

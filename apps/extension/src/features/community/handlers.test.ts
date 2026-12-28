@@ -481,7 +481,7 @@ describe("community credentials and consent", () => {
     it("an existing user claims a secret on the next sync and uses it", async () => {
         await updateCommunityProfile({ enabled: true, consentVersion: CONSENT_VERSION, userId: "u1" })
         apiClaim.mockResolvedValue({ secret: "s1" })
-        apiRate.mockResolvedValue()
+        apiRate.mockResolvedValue({})
         await runCommunitySync()
         expect(apiClaim).toHaveBeenCalledWith("u1")
         expect((await getCommunityProfile()).secret).toBe("s1")
@@ -490,6 +490,48 @@ describe("community credentials and consent", () => {
         expect(apiRate).toHaveBeenCalledWith("u1", "A Title", 4, "s1")
         await communityHandlers["community:rate"]!({ type: "community:rate", mangaTitle: "A Title", rating: 0 }, ctx)
         expect(apiRate).toHaveBeenLastCalledWith("u1", "A Title", 0, "s1")
+    })
+
+    const rate = (rating: number) =>
+        communityHandlers["community:rate"]!({ type: "community:rate", mangaTitle: "A Title", rating }, ctx)
+    const MEMBER = { enabled: true, consentVersion: CONSENT_VERSION, userId: "u1", secret: "s1" }
+
+    it("says after a cleared rating whether the community score may still count it", async () => {
+        await updateCommunityProfile(MEMBER)
+        apiRate.mockResolvedValue({ removed: true })
+        expect(await rate(0)).toEqual({ mayStillCount: false })
+        apiRate.mockResolvedValue({ removed: false })
+        expect(await rate(0)).toEqual({ mayStillCount: true })
+        apiRate.mockResolvedValue({})
+        expect(await rate(4)).toEqual({ mayStillCount: false })
+    })
+
+    it("sends nothing for a member who turned community off, and says a cleared rating may still count", async () => {
+        await updateCommunityProfile({ ...MEMBER, enabled: false })
+        expect(await rate(0)).toEqual({ mayStillCount: true })
+        expect(await rate(4)).toEqual({ mayStillCount: false })
+        await updateCommunityProfile({ ...MEMBER, consentVersion: CONSENT_VERSION - 1 })
+        expect(await rate(0)).toEqual({ mayStillCount: true })
+        expect(apiRate).not.toHaveBeenCalled()
+    })
+
+    it("says nothing to someone who never joined", async () => {
+        await updateCommunityProfile({ ...MEMBER, enabled: false, userId: "", secret: "" })
+        expect(await rate(0)).toBeNull()
+    })
+
+    it("sends ratings in the order they were given, also after one that failed", async () => {
+        await updateCommunityProfile(MEMBER)
+        const arrived: number[] = []
+        apiRate.mockImplementation(async (_user: string, _title: string, rating: number) => {
+            if (rating === 4) await new Promise(resolve => setTimeout(resolve, 30))
+            arrived.push(rating)
+            if (rating === 4) throw new Error("Rating sync failed: 503")
+            return { removed: true }
+        })
+        const answers = await Promise.allSettled([rate(4), rate(0)])
+        expect(arrived).toEqual([4, 0])
+        expect(answers.map(answer => answer.status)).toEqual(["rejected", "fulfilled"])
     })
 
     it("keeps working by bare id when the server cannot issue a secret yet", async () => {

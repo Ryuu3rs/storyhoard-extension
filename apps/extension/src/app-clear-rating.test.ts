@@ -26,7 +26,15 @@ describe("taking a rating back", () => {
     }
 
     it("takes it back from the community server and says nothing more", async () => {
+        expect(await clearRating({ ok: true, data: { mayStillCount: false } })).not.toContain(NOTE)
+    })
+
+    it("says nothing of a community the reader is not part of", async () => {
         expect(await clearRating({ ok: true, data: null })).not.toContain(NOTE)
+    })
+
+    it("says so when nothing was taken back, such as for a member who turned community off", async () => {
+        expect(await clearRating({ ok: true, data: { mayStillCount: true } })).toContain(NOTE)
     })
 
     it("says that the community score may keep it when the server did not take it back", async () => {
