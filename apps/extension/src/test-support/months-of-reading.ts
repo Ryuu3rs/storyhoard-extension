@@ -834,7 +834,8 @@ export async function live(
             // title without a position. What was read before the reader set the other copy back stays out.
             const isUndone = !isUndoneBy(other, title) && isUndoneBy(title, other)
             if (!isUndoneBy(other, title)) {
-                const readAt = isUndone ? other.readAt : Math.max(title.readAt ?? 0, other.readAt ?? 0) || undefined
+                const laterRead = (title.readAt ?? 0) >= (other.readAt ?? 0) ? title.readAt : other.readAt
+                const readAt = isUndone ? other.readAt : laterRead
                 if (isUndone || title.at.has(undefined))
                     Object.assign(title, { at: new Set(other.at), setBackAt: other.setBackAt })
                 title.readAt = readAt
