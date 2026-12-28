@@ -13,7 +13,7 @@ import { databaseQuiet, dropTimers, moveClockTo, skipPauses } from "./skip-pause
 
 const LONGEST_PAUSE_MS = 4000
 const PAGE = { url: "chrome-extension://storyhoard/app.html" }
-const TAB = 7
+export const TAB = 7
 const MINUTE = 60_000
 // When a device that holds nothing yet is first used.
 const FIRST_DAY = Date.UTC(2026, 11, 1, 8)

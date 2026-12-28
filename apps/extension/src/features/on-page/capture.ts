@@ -92,6 +92,7 @@ import {
     type PageNameSignals
 } from "./series-name"
 import { removalsHeard } from "./unrecorded-visits"
+import { isStorageFailure, visitStored } from "./unstored-visit"
 
 // URLs currently being captured - deduplicate concurrent calls for the same URL
 // (e.g. rapid navigation events or the same URL from multiple listener paths).
@@ -152,6 +153,7 @@ export async function captureChapter(rawUrl: string, mayAdd: () => boolean = () 
         inBackground(capture.then(() => undefined))
         const result = await capture
         const isRecorded = result.supported && result.added
+        if (isRecorded) await visitStored()
         if (isPageTurn || isRecorded) {
             const until = Date.now() + (isRecorded ? PAGE_TURN_WAIT_MS : FAILED_PAGE_TURN_WAIT_MS)
             pageTurnWaits.set(chapterUrl, { until, mayAdd: mayAdd(), removals })
@@ -196,7 +198,7 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
                 } catch {}
             }
             try {
-                await trackExternalChapter({
+                const { tracked } = await trackExternalChapter({
                     ...visitTo(source, url),
                     completed: true,
                     createIfMissing: false,
@@ -204,7 +206,9 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
                     ...(mangaInfo ? { mangaInfo } : {}),
                     matchers: seriesMatchers(source)
                 })
+                if (tracked) await visitStored()
             } catch (error) {
+                if (isStorageFailure(error)) throw error
                 console.debug("[StoryHoard] mark-read-on-visit (auto-add off) failed", { url, error })
             }
         }
@@ -244,6 +248,7 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
                 path: parsedUrl.pathname,
                 error: trackError
             })
+            if (isStorageFailure(trackError)) throw trackError
             return { supported: true as const, added: false as const }
         }
         if (tracked.reason === "not-kept") return { supported: true as const, added: false as const }
@@ -376,6 +381,7 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
             }
             await saveProgress(progress, url)
         } catch (error) {
+            if (isStorageFailure(error)) throw error
             console.debug("[StoryHoard] mark-read-on-visit failed", { url, error })
         }
     }
