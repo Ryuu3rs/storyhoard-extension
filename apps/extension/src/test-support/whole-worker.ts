@@ -39,6 +39,10 @@ export type WebPage = {
     cover?: string
     links: { href: string; text: string }[]
     reader?: boolean
+    // What the page calls the chapter, which the panel sends along from a page of a site that is not added.
+    label?: string
+    // The address the browser loaded the page for, when a reader turned to this chapter by itself.
+    loadedUrl?: string | undefined
     script?: string
     status?: number
     headers?: Record<string, string>
@@ -265,8 +269,10 @@ export async function startWorker(
     async function panelLoads(url: string): Promise<void> {
         const sender = { tab: { id: TAB, url }, url }
         const { detected } = panel!
-        if (detected) await ask({ type: "work:track-detected", url }, sender)
-        const items = web.page(url)?.links.map(({ href, text }) => ({ url: href, text })) ?? []
+        const page = web.page(url)
+        const label = page?.label === undefined ? {} : { label: page.label }
+        if (detected) await ask({ type: "work:track-detected", url, ...label }, sender)
+        const items = page?.links.map(({ href, text }) => ({ url: href, text })) ?? []
         if (items.length > 0) await ask({ type: "work:record-chapter-list", url, items }, sender)
         await ask({ type: "work:chapter-list", url }, sender)
         await ask({ type: "chapter:siblings", url }, sender)
@@ -386,8 +392,9 @@ const htmlOf = ({ title, heading, cover, links, script = "" }: WebPage) =>
         heading === undefined ? "" : `<h1>${escaped(heading)}</h1>`
     }${links.map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`).join("")}${script}</body></html>`
 
-const signalsOf = (url: string, { title, heading, links, reader }: WebPage) => ({
+const signalsOf = (url: string, { title, heading, links, reader, loadedUrl = url }: WebPage) => ({
     url,
+    loadedUrl,
     ogTitle: title,
     docTitle: title,
     ...(heading === undefined ? {} : { heading }),

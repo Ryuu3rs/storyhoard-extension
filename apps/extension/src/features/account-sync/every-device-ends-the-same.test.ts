@@ -33,7 +33,7 @@ const { db } = await import("../../core/db/database")
 const { applyUpdateCheckResult, promoteDetectedManga, setMangaNote } = await import("../../core/repositories/library")
 const { setChapterNumbers } = await import("../../core/repositories/titles")
 const { createBackup, exportDatabase } = await import("../../core/repositories/backups")
-const { getMovedTitles, getTombstones, recordTombstone, toSyncItem } = await import("./account")
+const { getMovedTitles, getTombstones, recordNewId, toSyncItem } = await import("./account")
 const { runAccountSync } = await import("./account-handlers")
 const { answerRequest } = await import("../../background/dispatch")
 const { libraryHandlers } = await import("../library/handlers")
@@ -242,7 +242,7 @@ const addSite = (device: Device) =>
             tick()
             const moves: [string, string][] = []
             await promoteDetectedManga(DETECTED, SITE, undefined, (from, to) => moves.push([from, to]))
-            for (const [from, to] of moves) await recordTombstone(from, to)
+            for (const [from, to] of moves) await recordNewId(from, to)
         })
     )
 
@@ -920,6 +920,27 @@ describe("a detected title moves under its site", () => {
         for (const step of [...shuffled([syncA, syncB], random), syncA, syncB, syncA, syncB]) await step()
         return ends(everywhere(HARBOR, "lastReadChapterNumber", a, b), 2)
     })
+    for (const isAddedOnB of [false, true]) {
+        const act: Act = async random => {
+            const first = { ...harbor(DETECTED, 8), rating: 5 }
+            const [a, b] = (await sharing(["A", "B"], title("y"), first)) as [Device, Device]
+            await remove(a, HARBOR_DETECTED)
+            await openHarbor(a, false, 2)
+            await addSite(a)
+            if (isAddedOnB) await addSite(b)
+            const syncA = () => withSiteAdded(() => sync(a))
+            const syncB = () => (isAddedOnB ? withSiteAdded(() => sync(b)) : sync(b))
+            for (const step of [...shuffled([syncA, syncB], random), syncA, syncB, syncA, syncB]) await step()
+            const ended = ["lastReadChapterNumber", "rating"].map(field => everywhere(HARBOR, field, a, b))
+            return { right: all(ended[0]!, 2) && ended[1]!.every(value => value == null), ended }
+        }
+        // With one time for a whole title, B adding the site is a later change of it than the removal.
+        scenario(
+            `removed on A, read again there and moved before the account hears of it starts over${isAddedOnB ? ", also when B added the site" : ""}`,
+            act,
+            isAddedOnB ? { open: "WEEB-142" } : {}
+        )
+    }
     for (const start of ["never synced", "synced before"]) {
         for (const both of [false, true]) {
             scenario(

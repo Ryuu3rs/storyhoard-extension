@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { chromiumExtension } from "../../src/paths.js"
 
 // The app's left sidebar collapses to an icon rail, keeps working as navigation, remembers the

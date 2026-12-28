@@ -10,6 +10,8 @@ import {
     titleForms
 } from "@amr/source-engine"
 import {
+    isNumberedChapter,
+    parseChapterLabel,
     SHORT_ID_MIN,
     SourceChallengeError,
     SourceRequestError,
@@ -45,7 +47,8 @@ import {
     rowsAtChapter,
     saveResolvedChapter,
     titleAtAddress,
-    trackExternalChapter
+    trackExternalChapter,
+    type SeriesAddress
 } from "../../core/repositories/chapters"
 import {
     chapterUrlWithoutPage,
@@ -72,6 +75,7 @@ import {
     isDetectedSourceId,
     isHostnameTitle,
     isProfileSource,
+    isTextNumberedSource,
     resolveChapterUrl,
     resolveMangaMetadata,
     sourceAddressFor,
@@ -715,8 +719,11 @@ export async function refreshExternalMangaMetadata(
     }
 }
 
+// `loadedUrl`: the address the browser loaded the page for, which stays when its script turns to another chapter.
+type PageSignals = { url: string; loadedUrl?: string | undefined } & PageNameSignals
+
 // Injected into the reader's own tab: the texts that name the page. Self-contained so it can be serialized.
-function pageNameInspector(): { url: string } & PageNameSignals {
+function pageNameInspector(): PageSignals {
     const text = (value: string | null | undefined): string => (value ?? "").replace(/\s+/g, " ").trim().slice(0, 400)
     const meta = (property: string): string =>
         text(document.querySelector(`meta[property="${property}"]`)?.getAttribute("content"))
@@ -725,14 +732,15 @@ function pageNameInspector(): { url: string } & PageNameSignals {
         ogTitle: meta("og:title"),
         siteName: meta("og:site_name"),
         docTitle: text(document.title),
+        loadedUrl: performance.getEntriesByType("navigation")[0]?.name,
         heading: text(document.querySelector("h1")?.textContent)
     }
 }
 
-async function readPageName(tabId: number, pageUrl: URL): Promise<PageNameSignals | undefined> {
+async function readPageName(tabId: number, pageUrl: URL): Promise<PageSignals | undefined> {
     try {
         const results = await browser.scripting.executeScript({ target: { tabId }, func: pageNameInspector })
-        const signals = results[0]?.result as ({ url: string } & PageNameSignals) | undefined
+        const signals = results[0]?.result as PageSignals | undefined
         if (!signals) return undefined
         const seen = new URL(signals.url)
         return seen.origin === pageUrl.origin && seen.pathname === pageUrl.pathname ? signals : undefined
@@ -958,6 +966,48 @@ export async function nameTitleFromPage(input: {
     return { outcome: "renamed", title: name }
 }
 
+// The words that make a number in a page's title its chapter: "Mob Psycho 100" and "Kaiju No. 8" are series. A "#3" is
+// one too, but not "The #1 Manga Reader".
+const NAMES_CHAPTER =
+    /(?:\b(?:chapter|chap|ch|episode|ep|issue)\b\.?\s*|[\u7b2c\uc81c]\s*)\d|\d\s*[\u8bdd\u8a71\u7ae0\u56de\u96c6\ud654]/iu
+const HAS_NUMBER_SIGN = /#\s*\d[\d.]*(?!\s*[\p{L}\d.])/iu
+const chapterNamedIn = (text = ""): number | undefined => {
+    const named = NAMES_CHAPTER.exec(text) ?? HAS_NUMBER_SIGN.exec(text)
+    return named ? parseChapterLabel(text.slice(named.index)).number : undefined
+}
+
+// Where an address holds only the chapter's id, the site's list says which chapter it is. A title that is on another
+// site by now never reads that list, so the page open in this tab says it. Tells whether nothing is left to look for.
+async function numberChapterFromTab(
+    source: SourceAdapter,
+    page: { tabId: number; url: URL; mangaId: string; mangaInfo: SeriesAddress | undefined }
+): Promise<boolean> {
+    if (!isTextNumberedSource(source.manifest.id)) return true
+    const url = chapterUrlWithoutPage(page.url.href)
+    const rows = await db.chapters.where("mangaId").equals(page.mangaId).toArray()
+    const visited = rows.find(row => row.url === url)
+    if (!visited) return false
+    const isRead = (await db.progress.get(visited.id))?.completed
+    if (isNumberedChapter(visited.sortKey) || !isRead) return true
+    const signals = await readPageName(page.tabId, page.url)
+    if (!signals || chapterUrlWithoutPage(signals.url) !== url) return false
+    const number = chapterNamedIn(signals.docTitle) ?? chapterNamedIn(signals.heading)
+    if (number === undefined) return false
+    // A reader that turned to this chapter by itself can still show the title of the one before it.
+    const known = rows.filter(row => row.sortKey === number).map(row => row.id)
+    const isReadBefore = (await db.progress.bulkGet(known)).some(progress => progress?.completed)
+    const isLoadedHere = signals.loadedUrl !== undefined && chapterUrlWithoutPage(signals.loadedUrl) === url
+    if (isReadBefore && !isLoadedHere) return false
+    await trackExternalChapter({
+        ...visitTo(source, url),
+        createIfMissing: false,
+        number,
+        ...(page.mangaInfo ? { mangaInfo: page.mangaInfo } : {}),
+        matchers: seriesMatchers(source)
+    })
+    return true
+}
+
 // A full page load can finish before the visit's capture has written the title, and a reader drawn by its
 // own script may set its title late, so the page is looked at again after these waits.
 const PAGE_NAME_DELAYS_MS = [0, 1500, 4000]
@@ -980,7 +1030,8 @@ export async function nameTitleFromTab(tabId: number, rawUrl: string, firstDelay
         if (!manga) continue
         const hasMoved = info && hasLeft(manga, placeAt(source.manifest.id, info.sourceMangaId))
         if (hasMoved || isOnAnotherSite(manga, visitTo(source, rawUrl))) {
-            return
+            if (await numberChapterFromTab(source, { tabId, url, mangaId: manga.id, mangaInfo: info })) return
+            continue
         }
         const sourceMangaId = manga.sourceMangaId ?? info?.sourceMangaId
         if (!sourceMangaId) return

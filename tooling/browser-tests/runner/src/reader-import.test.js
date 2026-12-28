@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import path from "node:path"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { chromiumExtension } from "../../src/paths.js"
 import { extensionDb } from "./extension-db.js"
 

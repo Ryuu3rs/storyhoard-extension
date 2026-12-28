@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { chromiumExtension } from "../../src/paths.js"
 
 // Keyboard use of the title view, opened from a weeb.ltd rail or a title search. It is a modal dialog: opening
