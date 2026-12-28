@@ -185,6 +185,28 @@ describe("titles that wait for their page", () => {
         expect(await upToDate(worker, all)).toBe(30)
     }, 120_000)
 
+    it("keep their place in the next check, also one whose first page the browser was closed on", async () => {
+        const { web, device, asked } = await library({ big: 30 })
+        const keys = rowsOf<Title>(device, "manga").map(title => `${title.sourceId}:${title.sourceMangaId}`)
+        const at = device.at - 4 * HOUR
+        const cutOff = { at, misses: 1, isOpen: true }
+        device.storage["tabListRenderedAt"] = {
+            looks: Object.fromEntries(keys.map((key, i) => [key, { page: i === 3 ? cutOff : { at, misses: 0 } }])),
+            pages: keys.slice(-24).map(key => ({ key, at, cost: 1 })),
+            short: {}
+        }
+        const worker = await startWorker(ENTRY, web, device)
+        const orders = []
+        for (let check = 0; check < 2; check++) {
+            asked.length = 0
+            await worker.check(1)
+            orders.push([...asked])
+        }
+        expect(worker.openedPages).toEqual([])
+        expect(orders[0]).toHaveLength(30)
+        expect(orders[1]).toEqual(orders[0])
+    }, 120_000)
+
     it("leave the check on the schedule nothing to do over again", async () => {
         const { web, device } = await library({ big: 30 })
         const worker = await startWorker(ENTRY, web, device)
