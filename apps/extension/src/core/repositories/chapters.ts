@@ -809,7 +809,8 @@ export async function foldVisitRows(
 export async function foldVisitsOntoList(mangaId: string): Promise<void> {
     const title = await db.manga.get(mangaId)
     const stored = title ? await chaptersOf(mangaId) : []
-    const listed = stored.filter(row => !isVisitRow(row.id))
+    // Chapters left of a site the title was moved from are no list of the one it is on.
+    const listed = stored.filter(row => !isVisitRow(row.id) && !isOnAnotherSite(title!, row))
     if (!title || listed.length === 0 || listed.length === stored.length) return
     await dropRenumberedRows(title, stored, listed, true)
     const { lastReadChapterNumber } = title
@@ -1252,7 +1253,7 @@ export async function foldIdRows(title: LibraryManga, listed: readonly ChapterRe
 }
 
 // The one written the same first: a list can have two chapters at one page, as "?lang=en" and "?lang=fr".
-function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
+export function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
     const byUrl = new Map(listed.map(chapter => [chapter.url, chapter]))
     const byPage = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
     return ({ url }) => byUrl.get(url) ?? (URL.canParse(url) ? byPage.get(chapterPage(url)) : undefined)
@@ -1684,7 +1685,7 @@ function placesOnSite(sourceId: string, { mangaUrl }: SeriesAddress): string[] {
 }
 
 // The one title that was read at a series before it moved. Of two nothing says which one the reader means.
-async function titleOnceAt(sourceId: string, series: SeriesAddress): Promise<LibraryManga | undefined> {
+export async function titleOnceAt(sourceId: string, series: SeriesAddress): Promise<LibraryManga | undefined> {
     const places = placesOnSite(sourceId, series).map(site => site + series.sourceMangaId)
     const named = (await db.manga.bulkGet(places)).find(title => title && siteOf(title.sourceId) !== siteOf(sourceId))
     if (named) return named
