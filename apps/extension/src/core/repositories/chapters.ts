@@ -804,6 +804,19 @@ export async function foldVisitRows(
     await moveReadRows(title, moves)
 }
 
+// The same with the list a title already has, for one that came with a file: the file can bring visits from before its
+// site was added, or a list that has chapters opened here. Must run inside a transaction over CHAPTER_TABLES.
+export async function foldVisitsOntoList(mangaId: string): Promise<void> {
+    const title = await db.manga.get(mangaId)
+    const stored = title ? await chaptersOf(mangaId) : []
+    const listed = stored.filter(row => !isVisitRow(row.id))
+    if (!title || listed.length === 0 || listed.length === stored.length) return
+    await dropRenumberedRows(title, stored, listed, true)
+    const { lastReadChapterNumber } = title
+    const moved = (await db.manga.get(mangaId))!
+    await foldVisitRows({ ...moved, lastReadChapterNumber }, await chaptersOf(mangaId), listed)
+}
+
 type ReadTitle = Pick<LibraryManga, "id"> & {
     [Field in "lastReadChapterNumber" | "progressResetAt"]?: LibraryManga[Field] | undefined
 }

@@ -54,8 +54,18 @@ import {
 } from "./act-times"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
 import { isOnAnotherSite, mergeTitleRows } from "./titles"
-import { CHAPTER_STORES, CHAPTER_TABLES, foldRowsOnto, replaceList, rowsOfTitle, ownSeriesId } from "./chapters"
+import {
+    CHAPTER_STORES,
+    CHAPTER_TABLES,
+    foldRowsOnto,
+    foldVisitsOntoList,
+    ownSeriesId,
+    replaceList,
+    rowsOfTitle
+} from "./chapters"
 import { matchReadings, neverReadHere } from "./history"
+import { chapterPage, isVisitRow } from "../chapter-urls"
+import { DETECTED_SOURCE_PREFIX } from "../config"
 import { incomingArchProfileRow } from "./sources"
 import { restoreSourceLink } from "./shadows"
 import { impliedSourceLink, isLaterMove, linkToKeep, onSourceOf, settledCopy } from "./title-site"
@@ -607,6 +617,63 @@ function fresherProgress(held: ReadingProgress | undefined, p: ReadingProgress):
     return base === held && completed === held.completed ? held : { ...base, completed }
 }
 
+// A chapter of a file can be here under another id: it was opened before its site was added, or version 0.35.3 read
+// another number in its address. What opens the same page is one chapter, so it takes the row of the library with all
+// that was read there, and a title read up to it takes the number it has here.
+async function takeRowsHere({
+    manga,
+    chapters,
+    progress,
+    historyEvents,
+    pageBookmarks
+}: ReturnType<typeof parseImportData>) {
+    const pagesOf = async ({ id }: LibraryManga) => {
+        const rows = await db.chapters.where("mangaId").equals(id).toArray()
+        const listed = rows.filter(row => !isVisitRow(row.id))
+        const byPage = (some: readonly ChapterRecord[]) =>
+            new Map(some.map(row => [chapterPage(row.url), row] as const))
+        return {
+            ids: new Map(rows.map(row => [row.id, row])),
+            listed: byPage(listed),
+            all: byPage([...rows, ...listed])
+        }
+    }
+    const inFile = Map.groupBy(chapters, row => row.mangaId)
+    const rowsNow = new Map<ChapterRecord, ChapterRecord>()
+    for (const title of manga) {
+        const rows = inFile.get(title.id)
+        if (!rows) continue
+        const { ids, listed, all } = await pagesOf(title)
+        if (ids.size === 0) continue
+        for (const row of rows) {
+            const page = chapterPage(row.url)
+            const same = ids.get(row.id)
+            if (page === undefined || (same && chapterPage(same.url) === page)) continue
+            // A list in the file that the library has not read yet stays: the visits here go onto it.
+            const here = (isVisitRow(row.id) ? all : listed).get(page)
+            if (here) rowsNow.set(row, here)
+        }
+        const numberNow = (id: string | undefined, number: number | undefined) => {
+            const row = rows.find(row => row.id === id && row.sortKey === number)
+            return row && rowsNow.get(row)
+        }
+        const [read, latest] = [
+            numberNow(title.lastReadChapterId, title.lastReadChapterNumber),
+            numberNow(title.latestChapterId, title.latestChapterNumber)
+        ]
+        if (read) Object.assign(title, { lastReadChapterId: read.id, lastReadChapterNumber: read.sortKey })
+        if (latest) Object.assign(title, { latestChapterId: latest.id, latestChapterNumber: latest.sortKey })
+    }
+    if (rowsNow.size === 0) return
+    const idNow = new Map([...rowsNow].map(([row, here]) => [row.id, here.id]))
+    for (const row of [...progress, ...historyEvents]) row.chapterId = idNow.get(row.chapterId) ?? row.chapterId
+    for (const mark of pageBookmarks) {
+        const id = idNow.get(mark.chapterId)
+        if (id !== undefined) Object.assign(mark, { id: `${id}:${mark.pageIndex}`, chapterId: id })
+    }
+    for (const [row, here] of rowsNow) Object.assign(row, here)
+}
+
 // The chapter list of each title in a file, and the chapters it read that are in no list of its own (`elsewhere`): two
 // titles can be on one series, and a title can have left one. Up to version 0.35.3 the chapters of some sources stayed
 // under the source's own id of the series, which need not be a title (see filedUnder). They go to the one that is there.
@@ -862,6 +929,7 @@ export async function importDatabase(
 ): Promise<ImportResult> {
     const held = byId(before?.titles ?? (await db.manga.toArray()))
     const { wasId, ...data } = before ? { ...parseImportData(value), wasId: undefined } : parseAddedData(value, held)
+    if (!before) await takeRowsHere(data)
     const { rows: rowsInFile, lists: listsInFile, elsewhere } = await chaptersByTitle(data)
     const placed: string[] = []
 
@@ -1145,6 +1213,12 @@ export async function importDatabase(
                         )
                         if (toWrite.length > 0) await db.archProfiles.bulkPut(toWrite)
                     }
+                    const followed = new Set<string>(await db.archProfiles.toCollection().primaryKeys())
+                    const isFollowed = ({ sourceId }: LibraryManga) =>
+                        followed.has(sourceId) || sourceId.startsWith(DETECTED_SOURCE_PREFIX)
+                    const withRows = new Set(chaptersToWrite.map(row => row.mangaId))
+                    for (const title of mangaToWrite)
+                        if (withRows.has(title.id) && isFollowed(title)) await foldVisitsOntoList(title.id)
                     // ARCH TRACK A: version pool merges by the fresher lastSeenAt (the pool is a cache,
                     // so a newer observation always wins); overrides merge by the fresher updatedAt
                     // (user intent, last-writer-wins - same rule the device sync uses).
