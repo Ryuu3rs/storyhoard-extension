@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { siteOf, webOf } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
+import { moveClockTo } from "../test-support/skip-pauses"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
 // The same title on two of the reader's devices, each with the real background, over one account.
@@ -77,12 +78,14 @@ describe("one title on two devices", { timeout: 60_000 }, () => {
         await sync(worker)
         const shared = await worker.save()
 
-        const rated = async (...ratings: number[]) => {
+        const rated = async (minutes: number, ...ratings: number[]) => {
             const device = await start(shared)
+            moveClockTo(shared.at + minutes * 60_000)
             for (const rating of ratings) await device.ask({ type: "library:rate", mangaId, rating })
+            moveClockTo(shared.at + 60 * 60_000)
             return device.save()
         }
-        const [other, mine] = [await rated(2), await rated(3, 4)]
+        const [other, mine] = [await rated(1, 2), await rated(5, 3, 4)]
         const heard = await start(mine)
         await sync(heard)
         const next = await start(other)
