@@ -31,6 +31,7 @@
         supported: boolean
         pageType?: "chapter" | "manga" | "none"
         url?: string
+        inLibrary?: boolean
         sourceName?: string
     }
 
@@ -385,6 +386,7 @@
     // After something here may have put a title in the library.
     async function rereadOverview(): Promise<void> {
         const next = await sendRuntimeMessage<LibraryOverview>({ type: "library:overview" }).catch(() => undefined)
+        await loadCurrentPage()
         if (next) await showOverview(next, true)
     }
 
@@ -476,9 +478,7 @@
                 : result.created
                   ? "Added to your library. This chapter is marked read."
                   : "Already in your library. This chapter is marked read."
-            if (result.created) {
-                void rereadOverview()
-            }
+            if (result.created) void rereadOverview()
         } catch (cause) {
             message = readableError(cause, "This title could not be added.")
         } finally {
@@ -504,7 +504,11 @@
             <section class="card">
                 <span class="source">{page.sourceName ?? "Supported source"} · chapter</span>
                 <button type="button" class="primary" onclick={addChapterTitle} disabled={busy}>
-                    {busy ? "Adding…" : "Add to library"}
+                    {#if page.inLibrary}
+                        {busy ? "Marking…" : "Mark this chapter read"}
+                    {:else}
+                        {busy ? "Adding…" : "Add to library"}
+                    {/if}
                 </button>
             </section>
         {/if}

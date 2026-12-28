@@ -514,3 +514,17 @@ describe("a post in a news or blog area", () => {
         }
     )
 })
+
+describe("whether the library holds the title of the page", () => {
+    const isHeld = async (path: string) =>
+        await readerHandlers["page:current"]!({ type: "page:current" }, senderAt(path))
+
+    it("is told to the popup for this series alone, on any of its chapters", async () => {
+        addSiteFrom("/manga/demo-title/chapter-12")
+        expect(await isHeld("/manga/demo-title/chapter-12")).not.toHaveProperty("inLibrary")
+        await visit("/manga/demo-title/chapter-12")
+        expect(await isHeld("/manga/demo-title/chapter-12")).toMatchObject({ inLibrary: true })
+        expect(await isHeld("/manga/demo-title/chapter-13")).toMatchObject({ inLibrary: true })
+        expect(await isHeld("/manga/demo-title-two/chapter-12")).not.toHaveProperty("inLibrary")
+    })
+})

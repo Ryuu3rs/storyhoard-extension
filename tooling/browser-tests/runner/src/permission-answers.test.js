@@ -147,6 +147,8 @@ test("adding a site: Deny says what is missing and changes nothing, Allow record
     // The add has put the title on screen in the library, which the popup read before.
     await expect(popup.getByRole("listitem")).toHaveText(/Demo Title/)
     await expect(popup.getByText("Your library is empty.")).toHaveCount(0)
+    await expect(popup.getByRole("button", { name: "Mark this chapter read" })).toBeVisible()
+    await expect(popup.getByRole("button", { name: "Add to library" })).toHaveCount(0)
     await shoot(popup, "add-site-allowed")
     expect(await holdsAccess(popup, `${ORIGIN}/*`)).toBe(true)
     await expect(page.locator(FOLLOWED)).toBeAttached()
