@@ -81,7 +81,10 @@ jobs:
               if: matrix.part == 'other packages'
               run: npm pkg delete scripts.test --workspace @amr/extension && npm run test
 
+    # The coverage report runs every unit test a second time, and unit-tests already ran them on the pull request. So
+    # it is made once a change is on main.
     coverage-parts:
+        if: github.event_name == 'push'
         name: coverage (${{ matrix.part }} of 4)
         runs-on: ubuntu-latest
         timeout-minutes: 20
@@ -205,7 +208,8 @@ jobs:
                   include-hidden-files: true
                   retention-days: 14
 
-    # Branch protection requires a check named validate; it passes only when every job it needs passed.
+    # Branch protection requires a check named validate; it passes only when every job it needs passed. On a pull
+    # request there is no coverage report to wait for.
     validate:
         needs: [static-checks, unit-tests, coverage, build]
         if: always()
@@ -214,8 +218,9 @@ jobs:
         steps:
             - name: All checks passed
               run: >-
-                  test "${{ needs.static-checks.result }} ${{ needs.unit-tests.result }}
-                  ${{ needs.coverage.result }} ${{ needs.build.result }}" = "success success success success"
+                  test "${{ needs.static-checks.result }} ${{ needs.unit-tests.result }} ${{ needs.build.result }}
+                  ${{ needs.coverage.result }}" = "success success success
+                  ${{ github.event_name == 'push' && 'success' || 'skipped' }}"
 
     browser-smoke-builds:
         name: Browser smoke (${{ matrix.label }})
