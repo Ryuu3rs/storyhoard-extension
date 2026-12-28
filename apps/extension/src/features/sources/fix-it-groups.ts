@@ -77,6 +77,7 @@ export type UpdateStatusLike = {
     emptyLists?: Record<string, number>
     listTitles?: ListRow[]
     failedTitleIds?: Record<string, string[]>
+    relinkTitleIds?: Record<string, string[]>
     notReachedIds?: Record<string, string[]>
     pausedUntil?: Record<string, number>
 }
@@ -117,6 +118,22 @@ export const errorDetail = (row: ErrorRow): string => ERROR_DETAIL[causeOf(row)]
 export const plainDetail = (detail: string): string => (/\bstatus \d{3}\b/.test(detail) ? "Site had a problem" : detail)
 export const relinkDetail = (row: RelinkRow): string => RELINK_DETAIL[row.reason ?? "no-link"]
 
+// Every title to relink. The stored rows are capped and the ids are not, so a title that has no row is taken to need
+// what the others of its site need, and has no name here.
+export function relinkRows(status: UpdateStatusLike | null | undefined): RelinkRow[] {
+    const rows = status?.relinkTitles ?? []
+    const named = new Set(rows.map(row => row.mangaId))
+    const reasons = new Map<string, RelinkReason>()
+    for (const { sourceId, reason = "no-link" } of rows) {
+        if (reason === "site-off" || !reasons.has(sourceId)) reasons.set(sourceId, reason)
+    }
+    const unnamed = Object.entries(status?.relinkTitleIds ?? {}).flatMap(([sourceId, ids]) => {
+        const reason = reasons.get(sourceId) ?? "site-off"
+        return ids.filter(id => !named.has(id)).map(mangaId => ({ mangaId, title: "", sourceId, reason }))
+    })
+    return [...rows, ...unnamed]
+}
+
 const titleCount = (counts: Record<string, number> | undefined, sourceId: string): number => {
     const n = counts?.[sourceId]
     return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0
@@ -142,7 +159,7 @@ export function groupUpdateProblems(
     // Titles their site's rate limit kept from being read.
     const paused = new Set(Object.values(status?.notReachedIds ?? {}).flat())
     const seen = new Set(paused)
-    for (const row of status?.relinkTitles ?? []) {
+    for (const row of relinkRows(status)) {
         if (seen.has(row.mangaId)) continue
         seen.add(row.mangaId)
         const reason = row.reason ?? "no-link"
