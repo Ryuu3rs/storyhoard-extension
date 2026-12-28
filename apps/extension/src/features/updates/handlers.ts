@@ -341,9 +341,13 @@ async function isSitePaused(title: AskedTitle): Promise<boolean> {
     return isBackedOff(backoff, host, Date.now()) || isBackedOff(backoff, sourceKey(sourceId), Date.now())
 }
 
-async function isRateLimitedNow(title: AskedTitle): Promise<boolean> {
+// Until when a title's site is left alone because it asked for that, and how many times in a row it did.
+export async function siteLimit(title: AskedTitle): Promise<{ until: number; times: number } | undefined> {
     const [host, sourceId] = siteOf(title)
-    return pauseEnd(await backoffNow(), [host, sourceKey(sourceId)], Date.now()) !== undefined
+    const keys = [host, sourceKey(sourceId)]
+    const backoff = await backoffNow()
+    const until = pauseEnd(backoff, keys, Date.now())
+    return until === undefined ? undefined : { until, times: Math.max(...keys.map(key => backoff[key]?.step ?? 0)) + 1 }
 }
 
 let pausing: Promise<void> = Promise.resolve()
@@ -411,7 +415,8 @@ export async function askSite<T>(
         }
         for (let ms = left(); ms > 0; ms = left()) await delay(ms)
         const giveBack = take()
-        const isPaused = Math.abs(Date.now() - installAskedAt) < INSTALL_WAIT_MS || (await isRateLimitedNow(title))
+        const isPaused =
+            Math.abs(Date.now() - installAskedAt) < INSTALL_WAIT_MS || (await siteLimit(title)) !== undefined
         if (!isPaused) return askNow(giveBack)
         giveBack()
         return "paused"
@@ -1918,7 +1923,7 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
             // fetch + 350ms delay before the loop-top break yields.
             if (genreBackfillAborted) break
             let waitsForSite = false
-            if (!manga.coverUrl && (!(await isSitePaused(source)) || (await isRateLimitedNow(source)))) {
+            if (!manga.coverUrl && (!(await isSitePaused(source)) || (await siteLimit(source)))) {
                 try {
                     waitsForSite = await findMissingCover(manga.id, source)
                 } catch {

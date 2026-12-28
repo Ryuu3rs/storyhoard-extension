@@ -56,6 +56,7 @@ export type CoverAnswer = {
     times?: number
     noPage?: true
     took?: string
+    limited?: true
 }
 // Failed requests in a row to a source, and until when it is left alone because of them. `limits`: how many times in a
 // row it asked for that itself (429).

@@ -2,6 +2,7 @@
     import type { LibraryManga } from "../../src/ui/row-types"
     import type { ChangeBatch } from "../../src/core/events"
     import { AMR_KOFI_URL } from "../../src/support"
+    import { isCoverPassDue, noteCoverPass } from "../../src/core/cover-pass"
     import { isStillSample } from "../../src/core/sample-rows"
     import { withTags, type TagChange } from "../../src/core/tags"
     import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
@@ -786,13 +787,9 @@
     // killed and restarted between reading sessions, so an in-memory dedup set alone
     // doesn't prevent that. Gate the automatic onMount trigger behind this TTL; the
     // manual "Refresh covers" button and post-import call still bypass it below.
-    const COVER_BACKFILL_TTL_MS = 8 * 60 * 60 * 1000
-
     async function maybeBackfillCovers() {
         try {
-            const stored = await browser.storage.local.get("lastCoverBackfillAt")
-            const last = stored["lastCoverBackfillAt"] as number | undefined
-            if (last && Date.now() - last < COVER_BACKFILL_TTL_MS) return
+            if (!(await isCoverPassDue())) return
         } catch {
             // storage read failed - fall through and attempt the backfill anyway
         }
@@ -805,7 +802,7 @@
         // Reset at the start of THIS run - must not carry a stale done/total from a
         // previous invocation into a fresh one.
         coverProgress = undefined
-        void browser.storage.local.set({ lastCoverBackfillAt: Date.now() }).catch(() => {})
+        void noteCoverPass().catch(() => {})
         try {
             let anyUpdated = false
             // `total` reflects the handler's remaining target-set size at the start of
