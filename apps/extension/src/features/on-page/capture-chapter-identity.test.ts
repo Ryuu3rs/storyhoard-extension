@@ -460,7 +460,7 @@ describe("a chapter page that carries no cover", () => {
         await capture(chapterUrl(1))
 
         await vi.waitFor(async () => expect((await db.manga.get(mangaId))?.coverUrl).toBe(COVER))
-        expect(mocks.resolveCoverFor).toHaveBeenCalledWith({
+        expect(mocks.resolveCoverFor.mock.calls[0]?.[0]).toEqual({
             sourceId: SOURCE_ID,
             sourceMangaId: "real-title",
             mangaUrl: `${ORIGIN}/title/real-title`

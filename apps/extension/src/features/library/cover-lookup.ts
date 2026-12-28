@@ -6,7 +6,8 @@ import {
     type CoverAnswer,
     type CoverLookups
 } from "../../core/repositories/covers"
-import { resolveCoverFor } from "../sources"
+import { resolveCoverFor, type UpdateCheckRequest } from "../sources"
+import { askSite, siteLimit } from "../updates"
 
 export const COVER_ANSWER_MS = 86_400_000
 export const COVER_RETRY_MS = 3_600_000
@@ -37,7 +38,12 @@ const canAsk = (title: SiteTitle) => sourceRegistry.get(title.sourceId)?.resolve
 // "cooldown" follows every rule below, "refresh" skips the wait of a single title (the reader asked for covers), and
 // "insist" skips all of them (the reader is waiting on this one title).
 export type CoverAsk = "cooldown" | "refresh" | "insist"
-export type SiteCover = Pick<CoverAnswer, "url" | "refused" | "times" | "noPage" | "took">
+// `waitsUntil`: the site asked to slow down, which says nothing about the cover, so the title waits for a look after that.
+export type SiteCover = Pick<CoverAnswer, "url" | "refused" | "times" | "noPage" | "took"> & { waitsUntil?: number }
+
+// A site that asks for it `times` in a row does not keep its titles waiting for good.
+const waitFor = (waitsUntil: number, times = 0): SiteCover | undefined =>
+    times > 0 && times < COVER_MAX_FAILURES ? { waitsUntil } : undefined
 
 // The cover a title's series page names, or undefined when it gave no answer. The page is asked at most once a day
 // per title, and once an hour after a failure; in between, its last answer stands. A source that asks to slow down
@@ -52,32 +58,52 @@ export async function siteCoverOf(
         const lookups = await readCoverLookups()
         const last = lastSiteCover(lookups, title)
         const stands = last && isRecent(last, now) && (last.url === undefined || last.url !== gone || last.gone)
-        if (ask === "cooldown" && stands) return last.failed ? undefined : last
-        const pausedUntil = lookups.sources[title.sourceId]?.pausedUntil ?? 0
-        if (pausedUntil > now && pausedUntil <= now + COVER_RETRY_MS) return undefined
+        const { pausedUntil = 0, limits } = lookups.sources[title.sourceId] ?? {}
+        const isPaused = pausedUntil > now && pausedUntil <= now + COVER_RETRY_MS
+        if (ask === "cooldown" && stands && !last.failed) return last
+        if (isPaused) return waitFor(pausedUntil, limits)
+        if (ask === "cooldown" && stands) return last.limited && waitFor(last.at + COVER_RETRY_MS, limits ?? 1)
     }
     try {
         let noPage = false
-        const url = await resolveCoverFor(title).catch((error: unknown) => {
-            noPage = error instanceof SourceRequestError && (error.status === 404 || error.status === 410)
-            if (noPage) return undefined
-            throw error
-        })
+        const read = (check: UpdateCheckRequest) =>
+            resolveCoverFor(title, check).catch((error: unknown) => {
+                noPage = error instanceof SourceRequestError && (error.status === 404 || error.status === 410)
+                if (noPage) return undefined
+                throw error
+            })
+        const url = await (canAsk(title) ? askSite(title, read, ask === "insist") : read({}))
+        if (url === "paused") {
+            const { until = Date.now() + 60_000, times = 1 } = (await siteLimit(title)) ?? {}
+            return waitFor(until, times)
+        }
         return await noteSiteCover(title, url, { gone: url !== undefined && url === gone, noPage })
     } catch (error) {
         if (!canAsk(title)) return undefined
+        let limits: number | undefined
         await updateCoverLookups(({ answers, sources }) => {
             const now = Date.now()
             const key = answerKey(title)
             const took = key === undefined ? undefined : answers[key]?.took
-            if (key !== undefined) answers[key] = { at: now, failed: true, ...(took ? { took } : {}) }
+            const slowDown = error instanceof SourceRequestError && error.status === 429
+            if (key !== undefined) {
+                answers[key] = {
+                    at: now,
+                    failed: true,
+                    ...(took ? { took } : {}),
+                    ...(slowDown ? { limited: true } : {})
+                }
+            }
             if (!(error instanceof SourceError && error.code === "request-failed")) return
             const failures = (sources[title.sourceId]?.failures ?? 0) + 1
-            const slowDown = error instanceof SourceRequestError && error.status === 429
             const pause = slowDown || failures >= COVER_MAX_FAILURES
-            sources[title.sourceId] = pause ? { failures: 0, pausedUntil: now + COVER_RETRY_MS } : { failures }
+            if (slowDown) limits = (sources[title.sourceId]?.limits ?? 0) + 1
+            sources[title.sourceId] = {
+                ...(pause ? { failures: 0, pausedUntil: now + COVER_RETRY_MS } : { failures }),
+                ...(limits ? { limits } : {})
+            }
         })
-        return undefined
+        return ask === "insist" ? undefined : waitFor(Date.now() + COVER_RETRY_MS, limits)
     }
 }
 

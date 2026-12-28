@@ -31,7 +31,7 @@ import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
-import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
+import { cacheCover, dropCachedCover, dropPlaceholderCover, readCoverLookups } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
@@ -55,6 +55,7 @@ import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
 import { addBySeriesPage, addUnread } from "./add-series"
 import { fetchCoverBlob } from "./covers"
+import { dueCoverPassAt } from "../../core/cover-pass"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { proxiedCoverUrl } from "./cover-crossorigin"
 import { resolveMetadata } from "../metadata"
@@ -75,6 +76,7 @@ import {
 } from "./cover-fill"
 import {
     COVER_SETTLED_TIMES,
+    lastSiteCover,
     pruneSiteCovers,
     refuseSiteCover,
     siteCoverOf,
@@ -439,6 +441,10 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
         targets = candidates.filter(
             m => placeholders.has(m.id) || suspects.has(m.id) || !(m.coverUrl && cachedIds.has(m.id))
         )
+        // The longest unasked first, or a site that answers only a few at a time never gets to the last ones.
+        const lookups = await readCoverLookups()
+        const askedAt = new Map(targets.map(m => [m.id, lastSiteCover(lookups, m)?.at ?? 0]))
+        targets.sort((a, b) => askedAt.get(a.id)! - askedAt.get(b.id)!)
     }
 
     // Titles on different sources have no reason to block each other - each
@@ -528,6 +534,11 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             // Catalog covers come from one place, and it being down is not news about this one.
                             if (storedRemoteCover && isCatalogCoverUrl(storedRemoteCover) && !gone) continue
                             const answer = await siteCoverOf(m, { ask, gone: gone ? storedRemoteCover : undefined })
+                            // A catalog's cover would stay for good.
+                            if (answer?.waitsUntil !== undefined) {
+                                await dueCoverPassAt(answer.waitsUntil)
+                                continue
+                            }
                             if (!answer || answer.noPage) unanswered = true
                             const named = answer?.refused ? undefined : answer?.url
                             // This address was given to the title before and is not what it has now: another device,

@@ -56,9 +56,11 @@ export type CoverAnswer = {
     times?: number
     noPage?: true
     took?: string
+    limited?: true
 }
-// Failed requests in a row to a source, and until when it is left alone because of them.
-export type CoverSourceState = { failures: number; pausedUntil?: number }
+// Failed requests in a row to a source, and until when it is left alone because of them. `limits`: how many times in a
+// row it asked for that itself (429).
+export type CoverSourceState = { failures: number; pausedUntil?: number; limits?: number }
 export type CoverLookups = { answers: Record<string, CoverAnswer>; sources: Record<string, CoverSourceState> }
 
 const COVER_LOOKUPS_KEY = "coverLookups"

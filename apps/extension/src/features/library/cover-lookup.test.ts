@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const resolveCoverFor = vi.fn<(title: unknown) => Promise<string | undefined>>()
 vi.mock("../sources", () => ({ resolveCoverFor }))
+// How far apart a site is asked is tested in added-site-covers.test.ts.
+vi.mock("../updates", () => ({ askSite: (_title: unknown, ask: (check: object) => Promise<unknown>) => ask({}) }))
 const added = ["reader", "other"]
 vi.mock("@amr/sources", () => ({
     sourceRegistry: { get: (id: string) => (added.includes(id) ? { resolveCover: resolveCoverFor } : undefined) }

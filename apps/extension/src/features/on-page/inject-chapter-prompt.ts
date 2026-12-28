@@ -400,6 +400,7 @@ export function injectChapterPrompt(
       :host{all:initial}
       *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,sans-serif}
       .wrap{position:fixed;right:16px;bottom:16px;z-index:2147483647;touch-action:none}
+      .handle[hidden]{display:none}
       .handle{height:48px;display:inline-flex;align-items:center;gap:8px;background:${T.surface};
         border:1px solid ${T.border};border-radius:999px;padding:0 16px 0 6px;cursor:grab;user-select:none;
         box-shadow:0 12px 40px rgba(0,0,0,.45);color:${T.text};font-size:13px;font-weight:600}
@@ -932,8 +933,7 @@ export function injectChapterPrompt(
         const y = corner.startsWith("b") ? -hidden(window.innerHeight - shown.bottom) : hidden(shown.top)
         const shift = x || y ? `translate(${x}px, ${y}px)` : ""
         if (wrap.style.transform !== shift) wrap.style.transform = shift
-        // Its padding (48px) and the space around it (32px) come on top of this height.
-        const height = `min(70vh, ${Math.floor(shown.bottom - shown.top) - 80}px)`
+        const height = `min(70vh, ${Math.floor(shown.bottom - shown.top) - 32}px)`
         if (panel.style.maxHeight !== height) panel.style.maxHeight = height
     }
     // A reader who zooms in looks at the page, and one who types needs the space above the keyboard.
@@ -1000,11 +1000,15 @@ export function injectChapterPrompt(
     window.visualViewport?.addEventListener("resize", keepInSight, { passive: true })
     let startX = 0,
         startY = 0,
-        moved = false
+        moved = false,
+        isTouch = false,
+        isHeld = false
     handle.addEventListener("pointerdown", e => {
         if (!e.isTrusted) return
         dragging = true
         moved = false
+        isTouch = e.pointerType !== "mouse"
+        isHeld = false
         startX = e.clientX
         startY = e.clientY
         handle.setPointerCapture(e.pointerId)
@@ -1027,7 +1031,7 @@ export function injectChapterPrompt(
             handle.releasePointerCapture(e.pointerId)
         } catch {}
         if (!moved) {
-            show(true)
+            if (isHeld) show(true)
             return
         }
         // Snap to nearest corner by pointer position.
@@ -1039,6 +1043,14 @@ export function injectChapterPrompt(
         try {
             localStorage.setItem(CORNER_KEY, corner)
         } catch {}
+    })
+    // Not on pointerup: a touch clicks after it, on what is under the finger by then, and that would be the open panel.
+    // Firefox for Android sends no click after a long press, but asks for a menu while the finger is still down.
+    handle.addEventListener("contextmenu", event => {
+        isHeld = event.isTrusted && dragging && isTouch
+    })
+    handle.addEventListener("click", event => {
+        if (event.isTrusted && !moved) show(true)
     })
     handle.addEventListener("pointercancel", () => {
         if (!dragging) return
