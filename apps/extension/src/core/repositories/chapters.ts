@@ -823,14 +823,16 @@ export async function foldVisitsOntoList(mangaId: string): Promise<void> {
 
 const isUnnumberedVisit = ({ id, sortKey }: ChapterRecord) => isVisitRow(id) && !isNumberedChapter(sortKey)
 
-// Puts what was opened without a number onto the visit that has one, where that is the only one at the very address.
+// Puts what was opened without a number onto the visit that has one, where that is the only one at the very address, else
+// at its page ("/read/3f2a/" or "?page=2").
 async function numberVisits(mangaId: string): Promise<void> {
     const rows = (await chaptersOf(mangaId)).filter(row => isVisitRow(row.id))
     const numberedAt = new Map<string, ChapterRecord | undefined>()
-    for (const row of rows)
-        if (isNumberedChapter(row.sortKey)) numberedAt.set(row.url, numberedAt.has(row.url) ? undefined : row)
+    for (const row of rows.filter(({ sortKey }) => isNumberedChapter(sortKey)))
+        for (const key of new Set([row.url, chapterPage(row.url)]))
+            if (key !== undefined) numberedAt.set(key, numberedAt.has(key) ? undefined : row)
     const moves = rows.filter(isUnnumberedVisit).flatMap(row => {
-        const numbered = numberedAt.get(row.url)
+        const numbered = numberedAt.get(numberedAt.has(row.url) ? row.url : (chapterPage(row.url) ?? row.url))
         return numbered ? [[row, numbered] as const] : []
     })
     await moveReadRows((await db.manga.get(mangaId))!, new Map(moves))

@@ -295,9 +295,12 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
     const inAnyLanguage = (address: string) => {
         const folders = seriesOf(address)?.split("/") ?? []
         const names = folders.filter((folder, at) => at === folders.length - 1 || !isLanguageFolder(folder))
-        // The series of "/manga/it/season-2" is named by that folder alone.
+        // The series of "/manga/it/season-2" is named by that folder alone, the last one that can be a language.
         const isUnnamed = isPieceOfSeries(names.at(-1) ?? "") && names.slice(0, -1).every(isNamedLikeAFolder)
-        return (isUnnamed ? folders : names).join("/")
+        const name = isUnnamed ? folders.slice(0, -1).findLastIndex(isLanguageFolder) : -1
+        const isKept = (folder: string, at: number) =>
+            at === folders.length - 1 || at === name || !isLanguageFolder(folder)
+        return folders.filter(isKept).join("/")
     }
     const anyLanguage = inAnyLanguage(page.mangaUrl)
     const same = titles
