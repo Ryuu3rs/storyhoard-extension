@@ -31,7 +31,8 @@ const net = {
     aniListStatus: 200,
     page: undefined as undefined | ((url: string) => Response),
     images: { answer: (_url: string): Response | undefined => undefined },
-    calls: [] as string[]
+    calls: [] as string[],
+    askedAt: [] as number[]
 }
 const image = (text: string) =>
     new Response(new Blob([text], { type: "image/jpeg" }), { headers: { "content-type": "image/jpeg" } })
@@ -48,6 +49,7 @@ const answer = (url: string): Response => {
     if (/\.(jpg|png)|_next\/image/.test(url))
         return net.coverUp ? image(`img:${url}`) : new Response("no", { status: 403 })
     if (url.startsWith("https://reader.example/comics/")) {
+        net.askedAt.push(Date.now())
         if (net.page) return net.page(url)
         if (!net.seriesUp) return new Response("Just a moment...", { status: 403 })
         return new Response(
@@ -70,7 +72,7 @@ const { registerProfile } = await import("../sources/arch-sources")
 const { clearSourceResponseCaches, resolveCoverFor, resolveMangaMetadata } = await import("../sources/sources")
 const { backgroundWorkSettled, captureChapter, nameTitleFromTab } = await import("../on-page/capture")
 const { libraryHandlers } = await import("./handlers")
-const { backfillMangaGenres } = await import("../updates/handlers")
+const { backfillMangaGenres, checkUpdates } = await import("../updates/handlers")
 const { applyRemoteItem } = await import("../account-sync/account-handlers")
 const { toSyncItem } = await import("../account-sync/account")
 const { COVER_ANSWER_MS, COVER_RETRY_MS } = await import("./cover-lookup")
@@ -1115,4 +1117,67 @@ describe("a large library", () => {
         for (const row of rows) expect(addresses.isShared(row, logo)).toBe(true)
         expect(cpuMs() - start).toBeLessThan(1000)
     }, 120_000)
+})
+
+describe("a site is asked for covers by the rules of the update check", () => {
+    const slugs = ["one", "two", "three", "four"]
+    const addTitles = () => db.manga.bulkPut(slugs.map(slug => title(slug, `Title ${slug}`)))
+    const gaps = () => net.askedAt.slice(1).map((at, i) => at - net.askedAt[i]!)
+    const pausedUntil = async () => {
+        const { updateHostBackoff = {} } = await fakeBrowser.storage.local.get("updateHostBackoff")
+        return Object.keys(updateHostBackoff as object).sort()
+    }
+
+    beforeEach(() => {
+        net.askedAt = []
+        net.page = () => page("")
+    })
+
+    it("two seconds apart, also when the genre pass asks the site at the same time", async () => {
+        await addTitles()
+        await Promise.all([backfill(), backfillMangaGenres()])
+        expect(net.askedAt.length).toBeGreaterThanOrEqual(slugs.length)
+        expect(Math.min(...gaps())).toBeGreaterThanOrEqual(1990)
+    })
+
+    it("two seconds apart, also while an update check asks the site for its lists", async () => {
+        await addTitles()
+        // What is asked for a cover answers for the list too, so the check gets titles of its own.
+        const others = ["five", "six", "seven", "eight"]
+        await db.manga.bulkPut(others.map(slug => title(slug, `Title ${slug}`, { coverUrl: `${ORIGIN}/${slug}.jpg` })))
+        await db.covers.bulkPut(others.map(slug => ({ mangaId: idOf(slug), blob: new Blob(["x"]), cachedAt: 1 })))
+        await db.sourceLinks.bulkPut(
+            others.map(slug => ({
+                id: `${idOf(slug)}:link`,
+                mangaId: idOf(slug),
+                sourceId: SOURCE,
+                sourceMangaId: slug,
+                url: `${ORIGIN}/comics/${slug}`,
+                primary: true
+            })) as never
+        )
+        await Promise.all([backfill(), checkUpdates(undefined, others.map(idOf))])
+        expect(net.askedAt.length).toBeGreaterThanOrEqual(slugs.length + others.length)
+        expect(Math.min(...gaps())).toBeGreaterThanOrEqual(1990)
+    })
+
+    it("not at all while the site wants to be left alone, unless the reader waits on the one title", async () => {
+        await addTitles()
+        await fakeBrowser.storage.local.set({
+            updateHostBackoff: { "reader.example": { until: Date.now() + 3_600_000, failures: 1 } }
+        })
+        await backfill()
+        await refreshCovers()
+        expect(net.askedAt).toEqual([])
+        await backfill(idOf("one"))
+        expect(net.askedAt).toHaveLength(1)
+    })
+
+    it("and what it answers a cover request with holds for the update check", async () => {
+        await addTitles()
+        net.page = () => new Response("", { status: 429, headers: { "retry-after": "600" } })
+        await backfill()
+        expect(net.askedAt).toHaveLength(1)
+        expect(await pausedUntil()).toEqual(["reader.example", `source:${SOURCE}`])
+    })
 })

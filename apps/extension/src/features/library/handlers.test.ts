@@ -1027,7 +1027,10 @@ describe("library:covers:backfill", () => {
             remaining: number
         }
 
-        expect(resolveCoverFor).toHaveBeenCalledWith(expect.objectContaining({ id: "webtoons:manga:8579" }))
+        expect(resolveCoverFor).toHaveBeenCalledWith(
+            expect.objectContaining({ id: "webtoons:manga:8579" }),
+            expect.anything()
+        )
         expect(fetchCoverBlob).toHaveBeenCalledWith("https://fresh-cdn.example/new-cover.jpg")
         expect(result.updated).toBe(1)
 
@@ -1301,7 +1304,7 @@ describe("library:covers:backfill targeted (mangaId)", () => {
 
         expect(result.total).toBe(1)
         expect(resolveCoverFor).toHaveBeenCalledTimes(1)
-        expect(resolveCoverFor).toHaveBeenCalledWith(expect.objectContaining({ id: target.id }))
+        expect(resolveCoverFor).toHaveBeenCalledWith(expect.objectContaining({ id: target.id }), expect.anything())
         expect(await db.covers.get(target.id)).toBeDefined()
         expect(await db.covers.get(other.id)).toBeUndefined()
     })
@@ -1394,7 +1397,10 @@ describe("library:covers:backfill targeted (mangaId)", () => {
         )) as { updated: number }
 
         expect(fetchCoverBlob).toHaveBeenCalledWith("https://dead-source.example/old-cover.jpg")
-        expect(resolveCoverFor).toHaveBeenCalledWith(expect.objectContaining({ id: relinkedManga.id }))
+        expect(resolveCoverFor).toHaveBeenCalledWith(
+            expect.objectContaining({ id: relinkedManga.id }),
+            expect.anything()
+        )
         expect(fetchCoverBlob).toHaveBeenCalledWith("https://live-source.example/fresh-cover.jpg")
         expect(result.updated).toBe(1)
 

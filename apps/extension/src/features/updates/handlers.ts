@@ -41,7 +41,8 @@ import {
     rollBackHealedRecipe,
     searchManga,
     type ListRow,
-    type ProfileRunObservation
+    type ProfileRunObservation,
+    type UpdateCheckRequest
 } from "../sources"
 import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { abortAniListSync, answerStatus } from "../anilist"
@@ -239,6 +240,8 @@ const TITLE_PAUSE_MS = 400
 // When each source and host was last asked, kept between runs so one started right after another still leaves the
 // pause.
 const askedAt = new Map<string, number>()
+// When a site was last asked for something else than its lists, so that a check leaves its pause after that too.
+const askedAside = new Map<string, number>()
 // The back-offs of the running check, which writes them over the stored ones as it goes.
 let runBackoff: HostBackoff | undefined
 
@@ -318,6 +321,91 @@ async function pauseSite(
     const retryAfterMs = backoff[host]!.until - now
     for (const key of keys.slice(1)) recordHostBlock(backoff, key, now, { retryAfterMs })
     return keys
+}
+
+type AskedTitle = { sourceId: string; mangaUrl?: string }
+const siteOf = ({ sourceId, mangaUrl }: AskedTitle) => [hostOf(mangaUrl ?? "") ?? sourceId, sourceId] as const
+const backoffNow = async () => runBackoff ?? (await readSchedule()).backoff
+
+async function isSitePaused(title: AskedTitle): Promise<boolean> {
+    const [host, sourceId] = siteOf(title)
+    const backoff = await backoffNow()
+    return isBackedOff(backoff, host, Date.now()) || isBackedOff(backoff, sourceKey(sourceId), Date.now())
+}
+
+// Notes that a site is asked now. The answer takes that back, for when nothing was sent after all.
+function noteAsked(title: AskedTitle): () => void {
+    const now = Date.now()
+    const [host] = siteOf(title)
+    const stamps = [...siteOf(title).map(key => [askedAt, key] as const), [askedAside, host] as const]
+    const before = stamps.map(([map, key]) => map.get(key))
+    for (const [map, key] of stamps) map.set(key, now)
+    return () =>
+        stamps.forEach(([map, key], i) => {
+            if (map.get(key) === now) map.set(key, before[i] ?? -Infinity)
+        })
+}
+// How much of a pause since then is left. A stamp ahead of the clock means the clock moved back, and costs one full
+// pause at most.
+const pauseLeft = (pauseMs: number, since = -Infinity) => pauseMs - Math.max(0, Date.now() - since)
+
+async function leaveSiteAlone(title: AskedTitle, limit: SourceRequestError): Promise<void> {
+    const backoff = await backoffNow()
+    await pauseSite(backoff, ...siteOf(title), limit)
+    await browser.storage.local.set({ [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now()) })
+}
+
+async function untilItsTurn(title: AskedTitle): Promise<void> {
+    const lastAsked = () => Math.max(...siteOf(title).map(key => askedAt.get(key) ?? -Infinity))
+    // A check may have asked the site during the pause.
+    for (let last = lastAsked(), before = NaN; last !== before; last = lastAsked()) {
+        before = last
+        const left = pauseLeft(HOST_MIN_GAP_MS, last)
+        if (left > 0) await delay(left)
+    }
+}
+
+const turns = new Map<string, Promise<unknown>>()
+
+// Asks a site about a title outside of an update check, but by its rules: one request after another, each no sooner
+// after the last than a check would, and none while the site wants to be left alone, which "paused" says. `isUrgent` is
+// for a reader who waits on it.
+export async function askSite<T>(
+    title: AskedTitle,
+    ask: (check: UpdateCheckRequest) => Promise<T>,
+    isUrgent = false
+): Promise<T | "paused"> {
+    const askNow = async () => {
+        let limit: SourceRequestError | undefined
+        let isSent = false
+        const takeBack = noteAsked(title)
+        const onSend = () => {
+            isSent = true
+            noteAsked(title)
+        }
+        try {
+            return await ask({ onRateLimit: error => (limit = error), onSend })
+        } finally {
+            if (!isSent) takeBack()
+            if (limit) await leaveSiteAlone(title, limit)
+        }
+    }
+    if (isUrgent) return askNow()
+
+    const [host] = siteOf(title)
+    const before = turns.get(host)
+    const mine = (async () => {
+        await before?.catch(() => {})
+        if (await isSitePaused(title)) return "paused"
+        await untilItsTurn(title)
+        return askNow()
+    })()
+    turns.set(host, mine)
+    try {
+        return await mine
+    } finally {
+        if (turns.get(host) === mine) turns.delete(host)
+    }
 }
 
 // The host a title's request goes to, or a private key for a title that never touches the network
@@ -1001,20 +1089,24 @@ async function runUpdateCheck(
                 if (scheduled) total -= 1
                 continue
             }
-            // The queue spaces requests per host, and one source's titles can be saved under several hosts. A
-            // stamp ahead of the clock means the clock moved back, and costs one full pause at most.
-            const sinceSourceMs = Date.now() - (askedAt.get(link.sourceId) ?? -Infinity)
-            if (sinceSourceMs < TITLE_PAUSE_MS) {
-                await delay(TITLE_PAUSE_MS - Math.max(0, sinceSourceMs))
+            // The queue spaces its own requests per host, but one source's titles can be saved under several hosts, and
+            // the site may have been asked for a cover or genres meanwhile.
+            const host = hostOf(link.url) ?? pulled.host
+            const left = Math.max(
+                pauseLeft(TITLE_PAUSE_MS, askedAt.get(link.sourceId)),
+                pauseLeft(HOST_MIN_GAP_MS, askedAside.get(host))
+            )
+            if (left > 0) {
+                await delay(left)
                 if (updateCheckAborted) break
             }
+            for (const key of [host, link.sourceId]) askedAt.set(key, Date.now())
             // Its turn for a page in a background tab has not come, or the address of its list did not answer, so it is
             // not checked yet.
             let isWaiting = false
             {
                 await writeProgress(item.title)
                 beginTrace(item.id, link.sourceId)
-                const host = hostOf(link.url) ?? pulled.host
                 let stampChecked = true
                 let isLeftOut = false
                 let newlyBlocked = false
@@ -1784,7 +1876,6 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
             })
             .toArray()
         if (toFetch.length === 0) return
-        const backoffNow = async () => runBackoff ?? (await readSchedule()).backoff
         for (const manga of toFetch) {
             // Yield to a pending extension update - same between-items abort as checkUpdates.
             if (genreBackfillAborted) break
@@ -1794,28 +1885,12 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
                 ...(manga.sourceMangaId ? { sourceMangaId: manga.sourceMangaId } : {}),
                 ...(manga.mangaUrl ? { mangaUrl: manga.mangaUrl } : {})
             }
-            const site = [hostOf(manga.mangaUrl ?? "") ?? manga.sourceId, manga.sourceId] as const
-            const paused = async (backoff: HostBackoff) =>
-                isBackedOff(backoff, site[0], Date.now()) || isBackedOff(backoff, sourceKey(site[1]), Date.now())
-            if (!manga.genres?.length && !(await paused(await backoffNow()))) {
-                // A site is asked no faster than by an update check.
-                const sinceMs = Date.now() - Math.max(...site.map(key => askedAt.get(key) ?? -Infinity))
-                if (sinceMs < HOST_MIN_GAP_MS) await delay(HOST_MIN_GAP_MS - Math.max(0, sinceMs))
-                if (genreBackfillAborted) break
-                let limit: SourceRequestError | undefined
+            if (!manga.genres?.length) {
                 try {
-                    const genres = await resolveGenresFor(source, {
-                        onRateLimit: error => (limit = error),
-                        onSend: () => site.forEach(key => askedAt.set(key, Date.now()))
-                    })
-                    if (limit) {
-                        const backoff = await backoffNow()
-                        await pauseSite(backoff, ...site, limit)
-                        await browser.storage.local.set({ [HOST_BACKOFF_KEY]: pruneBackoff(backoff, Date.now()) })
-                    }
-                    if (genres.length > 0) {
-                        await setGenres(manga.id, genres)
-                    }
+                    const genres = await askSite(source, async check =>
+                        genreBackfillAborted ? [] : resolveGenresFor(source, check)
+                    )
+                    if (genres !== "paused" && genres.length > 0) await setGenres(manga.id, genres)
                 } catch {
                     // Skip - source may not support genres or fetch failed transiently
                 }
@@ -1824,7 +1899,7 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
             // update flipped mid-genre-fetch must not still cost this title a full cover
             // fetch + 350ms delay before the loop-top break yields.
             if (genreBackfillAborted) break
-            if (!manga.coverUrl && !(await paused(await backoffNow()))) {
+            if (!manga.coverUrl && !(await isSitePaused(source))) {
                 try {
                     await findMissingCover(manga.id, source)
                 } catch {

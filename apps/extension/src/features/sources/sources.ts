@@ -227,11 +227,10 @@ export async function resolveSeriesPage(url: URL): Promise<SourceManga> {
     return result
 }
 
-export async function resolveCoverFor(manga: {
-    sourceId: string
-    sourceMangaId?: string
-    mangaUrl?: string
-}): Promise<string | undefined> {
+export async function resolveCoverFor(
+    manga: { sourceId: string; sourceMangaId?: string; mangaUrl?: string },
+    check?: UpdateCheckRequest
+): Promise<string | undefined> {
     const source = sourceRegistry.get(manga.sourceId)
     if (!source?.resolveCover) return undefined
     const input: { sourceMangaId?: string; url?: URL } = {}
@@ -248,7 +247,7 @@ export async function resolveCoverFor(manga: {
     // decides when to ask again.
     return source.resolveCover(
         input,
-        createSourceContext(source.manifest.id, source.manifest.requestRateLimit, { maxRetries: 0 })
+        createSourceContext(source.manifest.id, source.manifest.requestRateLimit, { maxRetries: 0 }, check)
     )
 }
 

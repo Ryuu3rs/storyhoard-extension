@@ -78,7 +78,8 @@ export {
     resolveSeriesPage,
     searchManga,
     tabOriginsForSource,
-    type MangaSearchResult
+    type MangaSearchResult,
+    type UpdateCheckRequest
 } from "./sources"
 export { listPageOf } from "./list-page"
 export { fetchChapterHtmlViaTab, hiddenTabOpen, isInternalTab, isInternalUrl } from "./tab-fetch"

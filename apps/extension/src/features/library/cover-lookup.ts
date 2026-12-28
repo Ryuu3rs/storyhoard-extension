@@ -6,7 +6,8 @@ import {
     type CoverAnswer,
     type CoverLookups
 } from "../../core/repositories/covers"
-import { resolveCoverFor } from "../sources"
+import { resolveCoverFor, type UpdateCheckRequest } from "../sources"
+import { askSite } from "../updates"
 
 export const COVER_ANSWER_MS = 86_400_000
 export const COVER_RETRY_MS = 3_600_000
@@ -58,11 +59,14 @@ export async function siteCoverOf(
     }
     try {
         let noPage = false
-        const url = await resolveCoverFor(title).catch((error: unknown) => {
-            noPage = error instanceof SourceRequestError && (error.status === 404 || error.status === 410)
-            if (noPage) return undefined
-            throw error
-        })
+        const read = (check: UpdateCheckRequest) =>
+            resolveCoverFor(title, check).catch((error: unknown) => {
+                noPage = error instanceof SourceRequestError && (error.status === 404 || error.status === 410)
+                if (noPage) return undefined
+                throw error
+            })
+        const url = await (canAsk(title) ? askSite(title, read, ask === "insist") : read({}))
+        if (url === "paused") return undefined
         return await noteSiteCover(title, url, { gone: url !== undefined && url === gone, noPage })
     } catch (error) {
         if (!canAsk(title)) return undefined
