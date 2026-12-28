@@ -4504,6 +4504,93 @@ describe("statusWithSiteOffTitles", () => {
         expect(stored()).toEqual(status)
     })
 
+    describe("with more titles off than have a stored row", () => {
+        const seedSites = async (sites: number, titlesEach: number) => {
+            const titles = Array.from({ length: sites * titlesEach }, (_, i) => {
+                const sourceId = `off-${String(Math.floor(i / titlesEach)).padStart(3, "0")}`
+                return makeManga({ id: `m-${String(i).padStart(4, "0")}`, sourceId })
+            })
+            await db.manga.bulkPut(titles)
+            await db.sourceLinks.bulkPut(titles.map(({ id, sourceId }) => makeLink(id, sourceId)))
+            for (const { sourceId } of titles) noAccessIds.add(sourceId)
+            return titles
+        }
+        const shownSites = async (status: unknown) => {
+            const { groupUpdateProblems } = await import("../sources/fix-it-groups")
+            const { sites } = groupUpdateProblems(status as Parameters<typeof groupUpdateProblems>[0])
+            return { sites: sites.length, titles: sites.map(site => site.titles.length) }
+        }
+
+        it.each([
+            [3, 200, 200],
+            [200, 1, 200],
+            [250, 1, 250],
+            [250, 2, 250]
+        ])("names each of %d sites with %d titles in %d rows", async (sites, titlesEach, rows) => {
+            const { checkUpdates, statusWithSiteOffTitles } = await import("./handlers")
+            await seedSites(sites, titlesEach)
+            const all = { sites, titles: Array(sites).fill(titlesEach) }
+
+            const local = (await statusWithSiteOffTitles()) as Status
+            expect(local.relinkTitles).toHaveLength(rows)
+            expect(await shownSites(local)).toEqual(all)
+
+            await checkUpdates()
+            expect(stored().relinkTitles).toHaveLength(rows)
+            expect(await shownSites(stored())).toEqual(all)
+        })
+
+        it.each([
+            [3, 200, 200],
+            [250, 1, 250]
+        ])("counts the failed titles of %d sites with %d titles in %d rows", async (sites, titlesEach, rows) => {
+            const { checkUpdates } = await import("./handlers")
+            const { countFixProblems, groupUpdateProblems } = await import("../sources/fix-it-groups")
+            const titles = await seedSites(sites, titlesEach)
+            noAccessIds.clear()
+            const unregister = registerFakeSites(...new Set(titles.map(title => title.sourceId)))
+            listMangaChaptersMock.mockRejectedValue(new SourceRequestError("Request failed with status 500", 500))
+
+            await checkUpdates().finally(unregister)
+            const status = stored() as Status & Parameters<typeof groupUpdateProblems>[0] & { failed: number }
+            const groups = groupUpdateProblems(status)
+            expect(status.failed).toBe(sites * titlesEach)
+            expect(status?.errors).toHaveLength(rows)
+            expect(new Set(groups.retry.map(title => title.sourceId)).size).toBe(sites)
+            expect(groups.retry).toHaveLength(sites * titlesEach)
+            expect(countFixProblems(groups, {})).toBe(sites * titlesEach)
+        })
+        it("completes a report that 0.35.3 stored with rows of one site only", async () => {
+            const { statusWithSiteOffTitles } = await import("./handlers")
+            const titles = await seedSites(3, 200)
+            const relinkTitleIds: Record<string, string[]> = {}
+            for (const { id, sourceId } of titles) (relinkTitleIds[sourceId] ??= []).push(id)
+            const old = {
+                checked: 600,
+                updated: 0,
+                failed: 0,
+                checkedAt: 1,
+                relinkTitles: titles
+                    .slice(0, 200)
+                    .map(({ id, title, sourceId }) => ({ mangaId: id, title, sourceId, reason: "site-off" })),
+                relinkTitleIds,
+                relinkUnlisted: {},
+                needsRelink: { "off-000": 200, "off-001": 200, "off-002": 200 }
+            }
+            storageLocal.store.set("updateStatus", old)
+            const all = { sites: 3, titles: [200, 200, 200] }
+            expect(await shownSites(old)).toEqual(all)
+
+            const status = (await statusWithSiteOffTitles()) as Status
+            expect(new Set(status.relinkTitles?.map(row => row.sourceId))).toEqual(
+                new Set(["off-000", "off-001", "off-002"])
+            )
+            expect(status.relinkTitles).toHaveLength(200)
+            expect(status.needsRelink).toEqual(old.needsRelink)
+            expect(await shownSites(status)).toEqual(all)
+        })
+    })
+
     it("stores nothing when no title waits and no check has run", async () => {
         const { statusWithSiteOffTitles } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m-on", sourceId: "kagane" }))

@@ -23,6 +23,13 @@ describe("titleCheckLine", () => {
         expect(line(null, { lastCheckedAt: null })).toBe("Not checked for new chapters yet")
     })
 
+    it("says that its site is off, also for a title that has no row of its own", () => {
+        const relinkTitles = [{ mangaId: "b", title: "B", sourceId: "site-a", reason: "site-off" as const }]
+        expect(line({ relinkTitles, relinkTitleIds: { "site-a": ["b", "a"] } })).toBe(
+            "Site not connected. Your progress is kept."
+        )
+    })
+
     it("says why the last check failed, in the words of the Fix updates page", () => {
         const row = { mangaId: "a", title: "A", message: "Request failed with status 404" }
         expect(line({ errors: [{ ...row, cause: "http-404" }] })).toBe("Last check failed: Page gone")

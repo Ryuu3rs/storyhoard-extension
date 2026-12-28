@@ -18,7 +18,8 @@ import {
     waitingLine,
     recheckNote,
     visitNote,
-    type CheckRun
+    type CheckRun,
+    type UpdateStatusLike
 } from "./fix-it-groups"
 
 describe("titles left out because their site asked for a pause", () => {
@@ -35,7 +36,7 @@ describe("titles left out because their site asked for a pause", () => {
     it("are shown and counted as waiting, not as failed", () => {
         const groups = groupUpdateProblems(status)
         expect(groups.waiting).toEqual([{ sourceId: "s1", mangaIds: ["n1", "n2"], until: 5_000 }])
-        expect(countFixProblems(groups)).toBe(4)
+        expect(countFixProblems(groups)).toBe(5)
         expect(hasFixItWork(groupUpdateProblems({ notReachedIds: { s1: ["n1"] } }))).toBe(true)
         expect(waitingLine(5_000, 1_000)).toMatch(/Nothing is sent to it before .+\./)
         expect(waitingLine(5_000, 6_000)).toContain("The next check starts with these titles.")
@@ -54,8 +55,8 @@ describe("titles left out because their site asked for a pause", () => {
         const open = openGroups(groups, hidden)
         expect(open.short).toEqual([])
         expect(open.waiting).toEqual([{ sourceId: "s1", mangaIds: ["n2", "n1"], until: 5_000 }])
-        expect(open.retry.map(title => title.mangaId)).toEqual(["busy"])
-        expect([countFixProblems(groups), countFixProblems(groups, hidden)]).toEqual([4, 4])
+        expect(open.retry.map(title => title.mangaId)).toEqual(["unlisted", "busy"])
+        expect([countFixProblems(groups), countFixProblems(groups, hidden)]).toEqual([5, 5])
     })
 
     it("are retried with every failed title, also one no row names, but not with a title whose page is gone", () => {
@@ -64,9 +65,8 @@ describe("titles left out because their site asked for a pause", () => {
 })
 
 describe("groupUpdateProblems", () => {
-    // A check stores 200 rows of titles to relink at most, in the order of the library, but every title's id. To name
-    // every site it would have to store one row of each site first, and the page to count by the ids.
-    it.fails("offers every site that is off, also one whose titles are all past the stored rows", () => {
+    // 0.35.3 stored the first 200 titles to relink in the order of the library, and every title's id.
+    it("offers every site that is off with all its titles, also one whose titles are all past the stored rows", () => {
         const ids = (site: string) => Array.from({ length: 200 }, (_, i) => `${site}:${i}`)
         const status = {
             relinkTitles: ids("a").map(mangaId => ({
@@ -75,10 +75,37 @@ describe("groupUpdateProblems", () => {
                 sourceId: "a",
                 reason: "site-off" as const
             })),
-            relinkTitleIds: { a: ids("a"), b: ids("b") },
-            needsRelink: { a: 200, b: 200 }
+            relinkTitleIds: { a: ids("a"), b: ids("b"), c: ids("c") }
         }
-        expect(groupUpdateProblems(status).sites.map(site => site.sourceId)).toEqual(["a", "b"])
+        const groups = groupUpdateProblems(status)
+        expect(groups.sites.map(site => [site.sourceId, site.titles.length])).toEqual([
+            ["a", 200],
+            ["b", 200],
+            ["c", 200]
+        ])
+        expect(countFixProblems(groups)).toBe(600)
+        expect(relinkCandidates(groups)).toHaveLength(600)
+        const closed = Object.fromEntries(groups.sites[1]!.titles.map(title => [fixRowKey(title), true as const]))
+        expect(countFixProblems(groups, closed)).toBe(400)
+    })
+
+    it("takes a title without a row to need what the others of its site need", () => {
+        const row = (mangaId: string, sourceId: string, reason: "no-link" | "site-off" | "bad-link") => ({
+            mangaId,
+            title: mangaId,
+            sourceId,
+            reason
+        })
+        const groups = groupUpdateProblems({
+            relinkTitles: [row("a1", "a", "bad-link"), row("b1", "b", "no-link"), row("b2", "b", "site-off")],
+            relinkTitleIds: { a: ["a1", "a2"], b: ["b1", "b2", "b3"] }
+        })
+        expect(groups.lost.map(title => [title.mangaId, title.detail])).toEqual([
+            ["a1", "Link can't be read"],
+            ["b1", "No link saved"],
+            ["a2", "Link can't be read"]
+        ])
+        expect(groups.sites.map(site => site.titles.map(title => title.mangaId))).toEqual([["b2", "b3"]])
     })
 
     it("sorts problems by the action that fixes them", () => {
@@ -494,5 +521,58 @@ describe("visitNote", () => {
     it("says nothing of the site when the check did not finish", () => {
         expect(visitNote(undefined, false)).toBe(recheckNote(undefined))
         expect(visitNote({ running: false, startedAt: 1 }, true)).toBe(recheckNote(undefined))
+    })
+})
+
+describe("failed titles without a stored row", () => {
+    const row = (mangaId: string, sourceId: string, cause: string) => ({
+        mangaId,
+        title: mangaId,
+        message: "",
+        sourceId,
+        cause
+    })
+    const grouped = (status: UpdateStatusLike) => {
+        const { lost, retry, tooLong, other } = groupUpdateProblems(status)
+        const ids = (titles: { mangaId: string }[]) => titles.map(title => title.mangaId)
+        return { lost: ids(lost), retry: ids(retry), tooLong: ids(tooLong), other: ids(other) }
+    }
+    const none = { lost: [], retry: [], tooLong: [], other: [] }
+
+    it("are listed with those of their site that failed for a moment", () => {
+        const errors = [row("gone", "a", "http-404"), row("busy", "a", "http-503")]
+        const status = { errors, failedTitleIds: { a: ["gone", "busy", "past"] } }
+        expect(grouped(status)).toEqual({ ...none, lost: ["gone"], retry: ["busy", "past"] })
+    })
+
+    it("are listed with the others when nothing of their site is retried", () => {
+        const errors = [row("gone", "a", "http-404"), row("long", "b", "request-limit"), row("busy", "c", "timeout")]
+        const status = { errors, failedTitleIds: { a: ["gone", "gone too"], b: ["long", "long too"], c: ["busy"] } }
+        const groups = groupUpdateProblems(status)
+        expect(grouped(status)).toEqual({
+            ...none,
+            lost: ["gone", "gone too"],
+            tooLong: ["long", "long too"],
+            retry: ["busy"]
+        })
+        expect(retryTitleIds(status, groups)).toEqual(["busy"])
+    })
+
+    it("follow the causes counted for a site that has no row at all, as 0.35.3 stored it", () => {
+        const status = {
+            errors: [],
+            failedTitleIds: { a: ["gone"], b: ["busy"], c: ["unknown"] },
+            causesBySource: { a: { "http-404": 1 }, b: { parse: 3, "http-502": 1 } }
+        }
+        expect(grouped(status)).toEqual({ ...none, lost: ["gone"], retry: ["busy", "unknown"] })
+    })
+
+    it("are not listed twice while they wait for their site or need a link", () => {
+        const status = {
+            failedTitleIds: { a: ["waits", "off"] },
+            notReachedIds: { a: ["waits"] },
+            relinkTitles: [{ mangaId: "off", title: "off", sourceId: "a", reason: "site-off" as const }]
+        }
+        expect(grouped(status)).toEqual(none)
     })
 })

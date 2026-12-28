@@ -126,6 +126,18 @@ describe("privacy policy: what the build actually does", () => {
         expect(policyText("We never sell your data")).toContain("the official sources StoryHoard includes")
     })
 
+    it("says Find my titles here sends the titles of the library to that site, only on click", () => {
+        const text = policyText("Title lookups")
+        expect(text).toContain("'Find my titles here' on a site you added")
+        expect(text).toContain("sends their names to the site, straight from your browser, only when you click it")
+    })
+
+    it("says the covers of one catalog load through weeb.ltd", () => {
+        const text = policyText("Other requests")
+        expect(text).toContain("The covers of one catalog load through weeb.ltd instead, also in your library")
+        expect(text).toContain("sees your IP address and which cover it is")
+    })
+
     it("says the Sources page pings every listed site, not only tracked ones", () => {
         const text = policyText("Requests to the sites you track")
         expect(text).toContain("Opening the Sources page sends a short request to the home page of every site")

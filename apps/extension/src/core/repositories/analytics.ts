@@ -11,10 +11,15 @@ const ANALYTICS_TRIM_SLACK = 500
 // counted, which a new worker does on its first event.
 let roomLeft: number | undefined
 
+// Never rejects: hardly any caller waits for a count, and none can do anything about one that storage would not take.
 export async function recordAnalyticsEvent(event: Omit<AnalyticsEvent, "id">): Promise<void> {
-    await db.analyticsEvents.add(event)
-    if (roomLeft !== undefined && roomLeft > 0) roomLeft -= 1
-    else await trimAnalyticsEvents()
+    try {
+        await db.analyticsEvents.add(event)
+        if (roomLeft !== undefined && roomLeft > 0) roomLeft -= 1
+        else await trimAnalyticsEvents()
+    } catch (error) {
+        console.debug("[StoryHoard] A usage event was not counted", { event: event.event, error })
+    }
 }
 
 // Drops the oldest events once the table holds more than ANALYTICS_MAX.

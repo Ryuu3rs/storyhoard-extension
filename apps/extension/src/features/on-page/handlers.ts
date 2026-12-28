@@ -65,6 +65,7 @@ import {
     refreshExternalMangaMetadata
 } from "./capture"
 import { onVisit, takeVisit, type MayAdd } from "./unrecorded-visits"
+import { visitNotStored, visitStored } from "./unstored-visit"
 import {
     contentScriptPage,
     fromContentScript,
@@ -621,8 +622,15 @@ export const readerHandlers: HandlerMap = {
                     })
                     result.title = title
                 }
-                if (result.tracked && tabId !== undefined) await takeVisit(tabId, request.url)
+                if (result.tracked) {
+                    await visitStored()
+                    if (tabId !== undefined) await takeVisit(tabId, request.url)
+                }
                 return result
+            }).catch(async error => {
+                // The panel answers a Mark read itself.
+                if (!request.markRead) await visitNotStored(error)
+                throw error
             })
             if (!tracked) return markOnSite(mayCreate)
             const onSite = await recordOnTwinSite()

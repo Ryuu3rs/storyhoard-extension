@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+    capErrorRows,
     dropSettledTitles,
     keepUnreadLists,
     mergeRetryStatus,
@@ -481,5 +482,26 @@ describe("dropSettledTitles", () => {
     it("keeps the row of a check that could not start", () => {
         const failed = { ...previous, errors: [{ mangaId: "", title: "Update check" }], failuresBySource: {} }
         expect(dropSettledTitles(failed, library(everyTitle)).errors).toHaveLength(1)
+    })
+})
+
+describe("capErrorRows", () => {
+    const rows = (sourceId: string, cause: string, n: number) =>
+        Array.from({ length: n }, (_, i) => ({ mangaId: `${sourceId}-${cause}-${i}`, sourceId, cause }))
+
+    it("keeps a row of every site and cause, then those that need the reader", () => {
+        const kept = capErrorRows(
+            [...rows("s1", "http-503", 300), ...rows("s2", "timeout", 5), ...rows("s2", "http-404", 50)],
+            ERROR_ROWS_CAP
+        )
+        expect(kept).toHaveLength(ERROR_ROWS_CAP)
+        expect(kept.filter(row => row.cause === "http-404")).toHaveLength(50)
+        expect(kept.some(row => row.cause === "timeout")).toBe(true)
+        expect(kept.filter(row => row.sourceId === "s1").length).toBeGreaterThan(100)
+    })
+
+    it("changes nothing below the limit", () => {
+        const few = rows("s1", "http-503", 3)
+        expect(capErrorRows(few, ERROR_ROWS_CAP)).toBe(few)
     })
 })

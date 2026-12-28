@@ -58,7 +58,7 @@ export type SiteTitles = {
 }
 
 type ErrorRow = { mangaId: string; title: string; message: string; sourceId?: string; cause?: string }
-type RelinkRow = { mangaId: string; title: string; sourceId: string; reason?: RelinkReason }
+export type RelinkRow = { mangaId: string; title: string; sourceId: string; reason?: RelinkReason }
 // "visit": this device opens no tab on schedule to read the list, so the title updates when the reader visits.
 // "short": the chapter the list ended at, and the higher one the title is saved with, unless it was read past the list.
 export type ListRow = {
@@ -77,12 +77,16 @@ export type UpdateStatusLike = {
     emptyLists?: Record<string, number>
     listTitles?: ListRow[]
     failedTitleIds?: Record<string, string[]>
+    causesBySource?: Record<string, Record<string, number>>
+    relinkTitleIds?: Record<string, string[]>
     notReachedIds?: Record<string, string[]>
     pausedUntil?: Record<string, number>
 }
 
 const LOST_CAUSES = new Set(["http-404", "http-410", "parse"])
 const RETRY_CAUSES = new Set(["network", "timeout", "blocked", "http-429"])
+// Trouble that ends by itself: the next check tries again.
+export const isRetryCause = (cause: string): boolean => RETRY_CAUSES.has(cause) || /^http-5\d\d$/.test(cause)
 
 // Older stored statuses have no cause on their rows, so the message is read as a fallback.
 function causeOf(row: ErrorRow): string {
@@ -117,6 +121,43 @@ export const errorDetail = (row: ErrorRow): string => ERROR_DETAIL[causeOf(row)]
 export const plainDetail = (detail: string): string => (/\bstatus \d{3}\b/.test(detail) ? "Site had a problem" : detail)
 export const relinkDetail = (row: RelinkRow): string => RELINK_DETAIL[row.reason ?? "no-link"]
 
+// Every title to relink. The stored rows are capped and the ids are not, so a title that has no row is taken to need
+// what the others of its site need, and has no name here.
+export function relinkRows(status: UpdateStatusLike | null | undefined): RelinkRow[] {
+    const rows = status?.relinkTitles ?? []
+    const named = new Set(rows.map(row => row.mangaId))
+    const reasons = new Map<string, RelinkReason>()
+    for (const { sourceId, reason = "no-link" } of rows) {
+        if (reason === "site-off" || !reasons.has(sourceId)) reasons.set(sourceId, reason)
+    }
+    const unnamed = Object.entries(status?.relinkTitleIds ?? {}).flatMap(([sourceId, ids]) => {
+        const reason = reasons.get(sourceId) ?? "site-off"
+        return ids.filter(id => !named.has(id)).map(mangaId => ({ mangaId, title: "", sourceId, reason }))
+    })
+    return [...rows, ...unnamed]
+}
+
+// Every title that failed, those past the stored rows included. A title without a row is taken to have failed like the
+// others of its site: for a moment if any of them did, as the other kinds keep their rows first.
+export function errorRows(status: UpdateStatusLike | null | undefined): ErrorRow[] {
+    const rows = status?.errors ?? []
+    const named = new Set(rows.map(row => row.mangaId))
+    const unnamed = Object.entries(status?.failedTitleIds ?? {}).flatMap(([sourceId, ids]) => {
+        const missing = ids.filter(id => !named.has(id))
+        if (missing.length === 0) return []
+        const siteRows = rows.filter(row => row.sourceId === sourceId)
+        const counted = Object.entries(status?.causesBySource?.[sourceId] ?? {}).sort((a, b) => b[1] - a[1])
+        const causes = [...siteRows.map(causeOf), ...counted.map(([cause]) => cause)]
+        const cause = causes.find(isRetryCause) ?? causes[0] ?? "network"
+        const code = /^http-(\d{3})$/.exec(cause)?.[1]
+        const message =
+            siteRows.find(row => causeOf(row) === cause)?.message ??
+            (code ? `Request failed with status ${code}` : "Last check failed")
+        return missing.map(mangaId => ({ mangaId, title: "", message, sourceId, cause }))
+    })
+    return [...rows, ...unnamed]
+}
+
 const titleCount = (counts: Record<string, number> | undefined, sourceId: string): number => {
     const n = counts?.[sourceId]
     return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0
@@ -142,7 +183,7 @@ export function groupUpdateProblems(
     // Titles their site's rate limit kept from being read.
     const paused = new Set(Object.values(status?.notReachedIds ?? {}).flat())
     const seen = new Set(paused)
-    for (const row of status?.relinkTitles ?? []) {
+    for (const row of relinkRows(status)) {
         if (seen.has(row.mangaId)) continue
         seen.add(row.mangaId)
         const reason = row.reason ?? "no-link"
@@ -163,7 +204,7 @@ export function groupUpdateProblems(
     groups.sites = [...bySite]
         .map(([sourceId, titles]) => ({ sourceId, titles }))
         .sort((a, b) => b.titles.length - a.titles.length)
-    for (const row of status?.errors ?? []) {
+    for (const row of errorRows(status)) {
         if (seen.has(row.mangaId)) continue
         seen.add(row.mangaId)
         const cause = causeOf(row)
@@ -176,7 +217,7 @@ export function groupUpdateProblems(
         }
         if (LOST_CAUSES.has(cause)) groups.lost.push(title)
         else if (cause === "request-limit") groups.tooLong.push(title)
-        else if (RETRY_CAUSES.has(cause) || /^http-5\d\d$/.test(cause)) groups.retry.push(title)
+        else if (isRetryCause(cause)) groups.retry.push(title)
         else groups.other.push(title)
     }
     // A list that was read before is still short while its title waits to be read again. Any other trouble with a

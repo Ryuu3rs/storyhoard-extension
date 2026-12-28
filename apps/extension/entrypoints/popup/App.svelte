@@ -494,7 +494,7 @@
     <BackgroundGate>
         <UsageNotice />
 
-        {#if page?.supported && page.pageType === "chapter"}
+        {#if page?.supported && page.pageType === "chapter" && detected.status !== "off"}
             <section class="card">
                 <span class="source">{page.sourceName ?? "Supported source"} · chapter</span>
                 <button type="button" class="primary" onclick={addChapterTitle} disabled={busy}>
@@ -567,7 +567,7 @@
         {#if message}<p class="notice">{message}</p>{/if}
         {#if findOnSourceId}
             <div class="find-offer">
-                <p>This site may have more of your titles.</p>
+                <p>This site may have more of your titles. Looking for them sends their names to this site.</p>
                 <button type="button" class="primary" onclick={() => findOnSourceId && findMyTitles(findOnSourceId)}>
                     Find my other titles here
                 </button>

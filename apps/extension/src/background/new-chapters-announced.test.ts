@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { siteOf, webOf } from "../test-support/chapter-sites"
+import { moveClockTo } from "../test-support/skip-pauses"
 import { quiet, rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
 // The real background: every chapter a check stores is told to the reader once, whatever becomes of that check.
@@ -70,6 +71,35 @@ describe("new chapters found by a check that the browser stopped", () => {
         expect(worker.notices).toEqual([])
     }, 60_000)
 })
+
+// The next ring can be half a day away, while any page the reader opens starts the background again.
+it("a check on the schedule that the browser stopped goes on a minute after the background starts again", async () => {
+    const CONTINUE = "check-manga-updates-continue"
+    const alarms = new Map<string, unknown>([["official-sites-refresh", {}]])
+    const apis = {
+        "alarms.get": async (name: string) => alarms.get(name),
+        "alarms.create": async (name: string, info: unknown) => void alarms.set(name, info)
+    }
+    answers = 2
+    const first = await startWorker(ENTRY, web, before, apis)
+    moveClockTo(Date.now() + 24 * 60 * 60_000)
+    await first.tell("alarms.onAlarm", { name: "check-manga-updates" })
+    const cut = await first.save()
+    answers = Infinity
+    expect(withNews(cut)).toHaveLength(2)
+    expect(alarms.has(CONTINUE)).toBe(false)
+
+    const next = await startWorker(ENTRY, web, cut, apis)
+    expect(alarms.get(CONTINUE)).toEqual({ delayInMinutes: 1 })
+    alarms.delete(CONTINUE)
+    await next.tell("alarms.onAlarm", { name: CONTINUE })
+    const over = await next.save()
+    expect(withNews(over)).toHaveLength(SITES.length)
+    expect(told(next)).toEqual(TITLES)
+
+    await startWorker(ENTRY, web, over, apis)
+    expect(alarms.has(CONTINUE), "nothing was cut off this time").toBe(false)
+}, 60_000)
 
 it("a check stopped before any one of its writes tells every new chapter once in all", async () => {
     const first = await startWorker(ENTRY, web, before)

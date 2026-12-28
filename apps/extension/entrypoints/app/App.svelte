@@ -27,6 +27,7 @@
         groupUpdateProblems,
         hasFixItWork,
         relinkCandidates,
+        relinkRows,
         waitingCount
     } from "../../src/features/sources/fix-it-groups"
     import {
@@ -396,6 +397,7 @@
         emptyLists?: Record<string, number>
         shortLists?: Record<string, number>
         failedTitleIds?: Record<string, string[]>
+        relinkTitleIds?: Record<string, string[]>
         notReachedIds?: Record<string, string[]>
         pausedUntil?: Record<string, number>
         listTitles?: Array<{ mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }>
@@ -411,9 +413,7 @@
 
     // Titles whose site is waiting to be turned back on, which every reader site is after the update that
     // stopped bundling them. One calm notice points at the fix-it page; it can be put away for the session.
-    const reconnectTitleCount = $derived(
-        (updateStatus?.relinkTitles ?? []).filter(title => title.reason === "site-off").length
-    )
+    const reconnectTitleCount = $derived(relinkRows(updateStatus).filter(title => title.reason === "site-off").length)
     let reconnectNoticeDismissed = $state(false)
     let fixHidden = $state<Record<string, true>>({})
     // Each added site's list health, kept by the update checks apart from the status; Fix-it lists the bad ones.
@@ -1215,6 +1215,7 @@
         const onPermissionsChanged = () => {
             void refreshAllSites()
             void refreshLibraryAccess()
+            void sources.loadLabels()
             void syncDataAllowed().then(allowed => (account.syncDataGranted = allowed))
         }
         browser.permissions.onAdded.addListener(onPermissionsChanged)

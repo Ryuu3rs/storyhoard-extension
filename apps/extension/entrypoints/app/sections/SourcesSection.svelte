@@ -707,7 +707,8 @@
                         </div>
                         {#if panel.phase === "looking"}
                             <p class="muted" role="status">
-                                Looking for your titles on this site. This can take a minute.
+                                Looking for your titles on this site, which sends their names to it. This can take a
+                                minute.
                             </p>
                         {:else if panel.phase === "unavailable"}
                             <p class="muted" role="status">{panel.message}</p>
@@ -932,6 +933,7 @@
                                                 <button
                                                     type="button"
                                                     role="menuitem"
+                                                    title="Sends the names of your titles to this site"
                                                     onclick={() => void findTitlesHere(info.id)}>
                                                     Find my titles here
                                                 </button>
