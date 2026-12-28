@@ -2324,6 +2324,35 @@ describe("devices on different sources", () => {
         expect(posted().some(i => i["clientId"] === "d1" && "latestChapterNumber" in i)).toBe(false)
         expect((await db.manga.get("d1"))?.latestChapterNumber).toBe(125)
     })
+
+    // Once pulled, the account shows a title again only after it changed there.
+    it("also when the account has nothing new to show", async () => {
+        const local = manga({ id: "d1", title: "D1", mangaUrl: "https://mangadex.org/title/d1" })
+        await db.manga.put({ ...local, latestChapterNumber: 125, updatedAt: 6000 })
+        await db.syncShadow.put({
+            ...toSyncItem({ ...local, latestChapterNumber: 120 }),
+            accountSourceId: "other",
+            clientUpdatedAt: 5000
+        })
+        await linkedShadow()
+        routeFetch({
+            "GET /api/sync/status": () => json(statusBody),
+            "GET /api/sync/v2": () => json({ items: [], nextCursor: "c1", hasMore: false, serverTime: 9000 }),
+            "POST /api/sync/v2": init => {
+                const { items } = JSON.parse(init!.body as string) as { items: Array<{ clientId: string }> }
+                return json({ accepted: items.map(i => i.clientId), rejected: [], invalid: [], serverTime: 9000 })
+            }
+        })
+
+        await runAccountSync()
+        expect(posted()).toEqual([])
+
+        await setRating("d1", 4)
+        await runAccountSync()
+        expect(posted()).toMatchObject([{ clientId: "d1", rating: 4 }])
+        expect(posted()[0]).not.toHaveProperty("latestChapterNumber")
+        expect((await db.manga.get("d1"))?.latestChapterNumber).toBe(125)
+    })
 })
 
 describe("a title removed and added again elsewhere", () => {
