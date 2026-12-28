@@ -1728,7 +1728,14 @@ export async function titleAtAddress(input: Parameters<typeof titleOnSite>[0]): 
         )
     // Then at the site's other address: a title synced from a device that added the site keeps the one it
     // was added from.
-    return under(url) ?? under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
+    const twin = (address: string) =>
+        address.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www."))
+    // Its chapters need not be under it: "/the-series-chapter-5" goes with "/the-series". An added site knows its series.
+    const isAdded = !input.sourceId.startsWith(DETECTED_SOURCE_PREFIX)
+    const page = isAdded ? undefined : input.mangaInfo?.mangaUrl.replace(/\/$/, "")
+    const on = (address: string) =>
+        isSiteWideUrl(address) ? undefined : all.find(m => m.mangaUrl?.replace(/\/$/, "") === address)
+    return under(url) ?? under(twin(url)) ?? (page ? (on(page) ?? on(twin(page))) : undefined)
 }
 
 // The title a series was detected with before the source read this address (the www twin of an added site, or a chapter
