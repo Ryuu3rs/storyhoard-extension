@@ -567,7 +567,7 @@
         {#if message}<p class="notice">{message}</p>{/if}
         {#if findOnSourceId}
             <div class="find-offer">
-                <p>This site may have more of your titles.</p>
+                <p>This site may have more of your titles. Looking for them sends their names to this site.</p>
                 <button type="button" class="primary" onclick={() => findOnSourceId && findMyTitles(findOnSourceId)}>
                     Find my other titles here
                 </button>
