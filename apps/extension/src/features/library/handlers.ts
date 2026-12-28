@@ -1443,8 +1443,16 @@ export const libraryHandlers: HandlerMap = {
             now
         )
         const joined = Math.max(now, (relinked.actedAt?.joined ?? 0) + 1)
-        const placed = { placedAt: now, actedAt: { ...relinked.actedAt, joined } }
-        const next: LibraryManga = { ...relinked, ...(newId !== request.mangaId ? placed : {}) }
+        const { placedAt, restoredAt } = existing
+        // Under the same id it stays where it was last put, which tells a removal from before that.
+        const placed =
+            newId !== request.mangaId
+                ? { placedAt: now, actedAt: { ...relinked.actedAt, joined } }
+                : {
+                      ...(placedAt === undefined ? {} : { placedAt }),
+                      ...(restoredAt === undefined ? {} : { restoredAt })
+                  }
+        const next: LibraryManga = { ...relinked, ...placed }
         const newSourceLink: SourceLinkRecord = {
             mangaId: newId,
             sourceId: resolved.manga.sourceId,
