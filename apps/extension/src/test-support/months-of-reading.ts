@@ -589,6 +589,12 @@ export async function live(
     // Without a number in the address nothing says that a page is a chapter, until its site is added.
     const isSeen = (site: Site) => device().added.has(site) || (device().held.has(ALL_SITES) && !site.byText)
 
+    // "Mark read" on the page sends along what the page calls the chapter.
+    const markOf = (series: Series, chapter: Chapter) => ({
+        type: "chapter:track" as const,
+        url: address(series, chapter),
+        label: `${series.title} Chapter ${chapter.number}`
+    })
     const titleAt = (series: Series) => {
         const twin = series.twin && library.get(series.twin)
         return library.get(series) ?? (twin?.leftSite === series ? twin : undefined)
@@ -718,7 +724,7 @@ export async function live(
             )
             const chapter = title && pick(outOf(title.series), b)
             if (!title || !chapter || !readable(title.series)) return undefined
-            await worker.ask({ type: "chapter:track", url: address(title.series, chapter) })
+            await worker.ask(markOf(title.series, chapter))
             hasRead(title.series, chapter)
             return `${title.series.title} ${chapter.number}`
         },
@@ -1092,9 +1098,7 @@ export async function live(
             if (name === "remove") return worker.ask({ type: "library:remove", mangaId: id })
             if (!chapter || !readable(series) || !isSeen(series.site)) return undefined
             if (name === "next") return worker.visit(address(series, chapter))
-            return device().added.has(series.site)
-                ? worker.ask({ type: "chapter:track", url: address(series, chapter) })
-                : undefined
+            return device().added.has(series.site) ? worker.ask(markOf(series, chapter)) : undefined
         }
         const running = begin()
         if (!running) return undefined
