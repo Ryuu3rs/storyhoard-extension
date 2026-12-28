@@ -1,4 +1,5 @@
 import { normalizeTitle } from "@amr/normalize"
+import type { LibraryManga } from "../../core/db/database"
 import type { MangaStatus, MetadataProvider, MetadataQuery, MetadataResult } from "./provider"
 import {
     buildSearchTitles,
@@ -170,6 +171,9 @@ function namesOf(media: Pick<AniListMedia, "title" | "synonyms">): string[] {
     )
 }
 
+// "Name: Subtitle" and "Name - Subtitle" in their parts.
+const partsOf = (name: string): string[] => name.split(/:|\s-\s/)
+
 // The other names a typed search term goes by, or [] when no result really is that title. AniList's search
 // is fuzzy and its top hit can be another series that merely contains the words ("Demon Slayer Mother"), so
 // sharing words is not enough: the term has to be one of the names, or a whole part of one ("Demon Slayer"
@@ -179,9 +183,7 @@ export function otherNamesFrom(results: readonly AniListMedia[], term: string): 
     const wanted = normalizeTitle(term)
     const exact = results.find(media => namesOf(media).some(name => normalizeTitle(name) === wanted))
     const partly = results
-        .filter(media =>
-            namesOf(media).some(name => name.split(/:|\s-\s/).some(part => normalizeTitle(part) === wanted))
-        )
+        .filter(media => namesOf(media).some(name => partsOf(name).some(part => normalizeTitle(part) === wanted)))
         .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))[0]
     const match = exact ?? partly
     return match ? buildSearchTitles(match).filter(name => normalizeTitle(name) !== wanted) : []
@@ -239,31 +241,37 @@ function isNearName(a: string, b: string): boolean {
     return (2 * shared.length) / (a.length + b.length - 2) >= 0.5
 }
 
-export type HeldEntry = { isNamed: (title: string) => boolean; isNamedNearly: (title: string) => boolean }
+export type TitleNames = Pick<LibraryManga, "title" | "displayTitle" | "altTitles">
 
-// In one request: the entry that has the title's name, and what the entry with this id is called. Either can be
-// missing. Throws when AniList gave no answer.
-export async function askNamedAndHeld(
-    title: string,
-    id: number
-): Promise<{ named: MetadataResult | undefined; held: HeldEntry | undefined }> {
+// Whether a series is surely not the title's: it has none of the title's names, nor one written nearly like them, nor
+// one they are a part of.
+function isAnotherSeries(series: AniListMedia, { title, displayTitle, altTitles = [] }: TitleNames): boolean {
+    const names = [title, displayTitle].filter(name => name !== undefined)
+    if ([...names, ...altTitles].some(namedLike(series))) return false
+    const theirs = namesOf(series).flatMap(name => [name, ...partsOf(name)])
+    return !theirs.some(other => names.some(name => isNearName(nameKey(other), nameKey(name))))
+}
+
+// The series that has the title's name when `heldId` is surely another one, or undefined when it may be the title's. A
+// comic is often listed under its original name alone, and then only its novel has the name the title goes by. Throws
+// when AniList gave no answer.
+export async function findInPlaceOf(heldId: number, title: TitleNames): Promise<MetadataResult | undefined> {
     const data = await query<Record<"Page" | "held", { media: AniListMedia[] } | null>>(
         `query ($search: String, $id: Int) {
             Page(perPage: 10) { media(search: $search, type: MANGA) { ${MEDIA_FIELDS} popularity } }
-            held: Page(perPage: 1) { media(id_in: [$id], type: MANGA) { id title { romaji english native } synonyms } }
+            held: Page(perPage: 1) {
+                media(id_in: [$id], type: MANGA) { id title { romaji english native } synonyms format }
+            }
         }`,
-        { search: title, id }
+        { search: title.title, id: heldId }
     )
     if (!data?.Page || !data.held) throw new Error("AniList: empty response")
-    const named = namedMatch(data.Page.media, title)
-    const held = data.held.media.find(media => media.id === id)
-    return {
-        named: named && mapAniListMedia(named),
-        held: held && {
-            isNamed: namedLike(held),
-            isNamedNearly: name => namesOf(held).some(other => isNearName(nameKey(other), nameKey(name)))
-        }
-    }
+    const named = namedMatch(data.Page.media, title.title)
+    const held = data.held.media.find(media => media.id === heldId)
+    if (!named || !held || !isAnotherSeries(held, title)) return undefined
+    if (namesOf(named).some(namedLike(held))) return undefined
+    if (named.format === "NOVEL" && held.format !== "NOVEL") return undefined
+    return mapAniListMedia(named)
 }
 
 // AniList metadata provider - queries the public GraphQL API directly. Used as the

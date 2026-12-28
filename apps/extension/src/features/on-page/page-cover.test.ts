@@ -3,6 +3,7 @@ import { parseHTML } from "linkedom"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
+import type { SiteTitle } from "../library/cover-lookup"
 import { skipPauses } from "../../test-support/skip-pauses"
 
 // A site that answers the background with a bot check, and the reader's own tab, which is past it. The network and the
@@ -20,7 +21,7 @@ const SHARE = `${SITE}/og/lantern.jpg`
 
 type Size = [number, number]
 type Img = { alt?: string; src: string; srcset?: string; size?: Size | undefined; shown?: Size; in?: string }
-type Page = { ogTitle?: string; ogImage?: string; images?: Img[] }
+type Page = { ogTitle?: string; docTitle?: string; ogImage?: string; images?: Img[] }
 const tab = {
     url: "",
     page: {} as Page,
@@ -30,9 +31,19 @@ const tab = {
     probed: [] as string[],
     // Where the tab goes while the page is read.
     movesTo: undefined as string | undefined,
+    // The page the browser loaded in it, which can be another one than its address says.
+    loadedUrl: undefined as string | undefined,
     reads: 0
 }
-const net = { asked: [] as string[], imagesUp: false, readable: true, siteUp: false }
+const CATALOG = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx9-a.jpg"
+const net = {
+    asked: [] as string[],
+    imagesUp: false,
+    readable: true,
+    gone: new Set<string>(),
+    refusal: 403,
+    media: [] as unknown[]
+}
 
 const isScript = (value: unknown): value is { func: (...args: unknown[]) => unknown; args?: unknown[] } =>
     typeof (value as { func?: unknown }).func === "function"
@@ -40,14 +51,14 @@ const isScript = (value: unknown): value is { func: (...args: unknown[]) => unkn
 async function runInTab(input: unknown): Promise<unknown[]> {
     if (!isScript(input)) return []
     if ((input.args?.length ?? 0) > 0) tab.reads++
-    const { ogTitle, ogImage, images = [] } = tab.page
+    const { ogTitle, docTitle = ogTitle, ogImage, images = [] } = tab.page
     const meta = (name: string, content?: string) => (content ? `<meta property="${name}" content="${content}">` : "")
     const tags = images.map(({ in: holder, ...img }) => {
         const attrs = (["alt", "src", "srcset"] as const).map(name => (img[name] ? `${name}="${img[name]}"` : ""))
         return `<div class="${holder ?? "box"}"><img ${attrs.join(" ")}></div>`
     })
     const { document } = parseHTML(
-        `<html><head><title>${ogTitle ?? ""}</title>${meta("og:title", ogTitle)}${meta("og:image", ogImage)}</head>` +
+        `<html><head><title>${docTitle ?? ""}</title>${meta("og:title", ogTitle)}${meta("og:image", ogImage)}</head>` +
             `<body>${tags.join("")}</body></html>`
     )
     const elements = [...document.querySelectorAll("img")]
@@ -69,6 +80,7 @@ async function runInTab(input: unknown): Promise<unknown[]> {
         },
         hostname: new URL(tab.url).hostname
     })
+    vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ name: tab.loadedUrl ?? tab.url }] as never)
     vi.stubGlobal("window", { innerWidth: tab.screen[0], innerHeight: tab.screen[1] })
     vi.stubGlobal(
         "Image",
@@ -102,11 +114,15 @@ vi.stubGlobal("fetch", async (input: unknown) => {
     const url = String(input instanceof Request ? input.url : input)
     net.asked.push(url)
     const answer = () => {
+        if (net.gone.has(url)) return new Response("", { status: 404 })
+        if (url.includes("graphql.anilist.co") && net.media.length > 0) {
+            return Response.json({ data: { Page: { media: net.media }, held: { media: [] } } })
+        }
         if (/\.jpg(\?.*)?$/.test(url) && net.imagesUp) {
             const image = new Blob([`img:${url}`], { type: "image/jpeg" })
             return new Response(image, { headers: { "content-type": "image/jpeg" } })
         }
-        return new Response("Just a moment...", { status: 403 })
+        return new Response("Just a moment...", { status: net.refusal })
     }
     return Object.defineProperty(answer(), "url", { value: url })
 })
@@ -114,6 +130,7 @@ vi.stubGlobal("fetch", async (input: unknown) => {
 const { db } = await import("../../core/db/database")
 const { draftProfileFromChapterPage, parseProfile } = await import("@amr/source-engine")
 const { registerProfile } = await import("../sources/arch-sources")
+const { findMissingCover, takeSiteCover } = await import("../library")
 const { libraryHandlers } = await import("../library/handlers")
 const { forgetTab, handleTabUpdated } = await import("./tab-updated")
 
@@ -161,6 +178,11 @@ async function open(url: string, page: Page, { incognito = false, isDrawn = fals
     await settle()
     return (await db.manga.get(idOf(SLUG)))?.coverUrl
 }
+const pass = () =>
+    libraryHandlers["library:covers:backfill"]!(
+        { type: "library:covers:backfill", automatic: true } as never,
+        { sender: {} } as never
+    )
 const cover = (extra: Partial<Img> = {}): Img => ({ alt: NAME, src: COVER, size: [400, 580], ...extra })
 
 beforeEach(async () => {
@@ -169,7 +191,8 @@ beforeEach(async () => {
     fakeBrowser.reset()
     SLUG = `lantern-${++run}`
     Object.assign(tab, { page: {}, screen: [1500, 900], loads: {}, probed: [], movesTo: undefined, reads: 0 })
-    Object.assign(net, { asked: [], imagesUp: false, readable: true, siteUp: false })
+    tab.loadedUrl = undefined
+    Object.assign(net, { asked: [], imagesUp: false, readable: true, gone: new Set(), refusal: 403, media: [] })
     registerProfile(parsed.profile)
 })
 
@@ -225,10 +248,7 @@ describe("a title without a cover on a site with a bot check", () => {
     it("keeps that cover through the cover passes that follow", async () => {
         await hold()
         await open(series(SLUG), { ogTitle: NAME, images: [cover()] })
-        for (let i = 0; i < 2; i++) {
-            const pass = { type: "library:covers:backfill", automatic: true } as never
-            await libraryHandlers["library:covers:backfill"]!(pass, { sender: {} } as never)
-        }
+        for (let i = 0; i < 2; i++) await pass()
         expect((await db.manga.get(idOf(SLUG)))?.coverUrl).toBe(COVER)
     })
 })
@@ -351,13 +371,151 @@ describe("what is no cover of the title", () => {
     })
 })
 
+describe("a page whose address changed without a load", () => {
+    const other = `${SITE}/covers/side-story.jpg`
+    const stale: Page = { ogTitle: `${NAME}: Side Story`, ogImage: other }
+    beforeEach(() => {
+        tab.loads[other] = [600, 860]
+    })
+
+    it("gives no picture that its tags share, whatever they say", async () => {
+        await hold()
+        expect(await open(series(SLUG), stale, { isDrawn: true })).toBeUndefined()
+        expect(await open(series(SLUG), { ...stale, ogTitle: NAME }, { isDrawn: true })).toBeUndefined()
+        expect(tab.probed).toEqual([])
+    })
+
+    it("nor when the browser reports it as loaded", async () => {
+        await hold()
+        tab.loadedUrl = series("side-story")
+        expect(await open(series(SLUG), { ...stale, ogTitle: NAME })).toBeUndefined()
+        tab.loadedUrl = `${series(SLUG)}#top`
+        expect(await open(series(SLUG), { ...stale, ogTitle: NAME })).toBe(other)
+    })
+
+    it("nor when its own title is of another series than its tags", async () => {
+        await hold()
+        for (const page of [
+            stale,
+            { ...stale, docTitle: NAME },
+            { ...stale, ogTitle: NAME, docTitle: `${NAME}: Side Story` },
+            { ...stale, ogTitle: `${NAME} 2` },
+            { ...stale, ogTitle: NAME, docTitle: "Reader" }
+        ])
+            expect(await open(series(SLUG), page)).toBeUndefined()
+        const docTitle = `Read ${NAME} Manga Online - Chapter 12.5 | Reader Example`
+        expect(await open(series(SLUG), { ...stale, ogTitle: NAME, docTitle })).toBe(other)
+    })
+
+    it("leaves the series it came from its cover", async () => {
+        await hold()
+        net.imagesUp = true
+        const side = title("side", { title: `${NAME}: Side Story`, coverUrl: other })
+        await db.manga.put(side)
+        await db.covers.put({ mangaId: side.id, blob: new Blob(["x"]), cachedAt: Date.now(), fetchedFrom: other })
+        await open(series(SLUG), stale, { isDrawn: true })
+        net.media = [{ id: 9, title: { english: side.title }, coverImage: { extraLarge: CATALOG } }]
+        await pass()
+        expect((await db.manga.get(side.id))?.coverUrl).toBe(other)
+    })
+})
+
+describe("a picture that is not taken", () => {
+    it("is asked for once, and judged once, however many pages show it", async () => {
+        await db.manga.put(title("harbor-lights", { title: "Harbor Lights", coverUrl: `${SITE}/logo.jpg` }))
+        const readsOfAll = vi.spyOn(db.manga, "toArray")
+        for (const src of [`${SITE}/logo.jpg`, `${SITE}/gone.jpg`]) {
+            SLUG = `lantern-${++run}`
+            await hold()
+            net.gone.add(`${SITE}/gone.jpg`)
+            readsOfAll.mockClear()
+            for (let n = 1; n <= 5; n++)
+                expect(await open(chapter(SLUG, n), { ogTitle: NAME, images: [cover({ src })] })).toBeUndefined()
+            expect(readsOfAll).toHaveBeenCalledTimes(1)
+        }
+        expect(net.asked.filter(url => url === `${SITE}/gone.jpg`)).toHaveLength(1)
+    })
+
+    it("does not keep a catalog's cover away, and is not written later", async () => {
+        await hold()
+        net.gone.add(COVER)
+        await open(series(SLUG), { ogTitle: NAME, images: [cover()] })
+        const row = (await db.manga.get(idOf(SLUG)))!
+        await findMissingCover(row.id, row as SiteTitle)
+        expect((await db.manga.get(row.id))?.coverUrl).toBeUndefined()
+        net.imagesUp = true
+        net.media = [{ id: 9, title: { english: NAME }, coverImage: { extraLarge: CATALOG } }]
+        await pass()
+        expect((await db.manga.get(row.id))?.coverUrl).toBe(CATALOG)
+    })
+
+    it("nor is one that a series page read by the background names", async () => {
+        await hold()
+        net.gone.add(COVER)
+        const row = (await db.manga.get(idOf(SLUG)))!
+        for (let i = 0; i < 3; i++) await takeSiteCover(row.id, row as SiteTitle, COVER)
+        expect((await db.manga.get(row.id))?.coverUrl).toBeUndefined()
+        expect(net.asked.filter(url => url === COVER)).toHaveLength(1)
+    })
+
+    it("is one whose address was made for the reader", async () => {
+        await hold()
+        tab.loads[`${SHARE}?token=secret`] = [600, 860]
+        for (const query of ["uid=481516&token=secret", "Expires=1798417813&Signature=abc", "v=2&X-Amz-Date=20261228"])
+            expect(await open(series(SLUG), { images: [cover({ src: `${COVER}?${query}` })] })).toBeUndefined()
+        expect(await open(series(SLUG), { ogTitle: NAME, ogImage: `${SHARE}?token=secret` })).toBeUndefined()
+        expect(tab.probed).toEqual([])
+        expect(net.asked.filter(url => url.includes(".jpg"))).toEqual([])
+        const sized = `${COVER}?resize=300%2C435&ssl=1&v=1798417813`
+        expect(await open(series(SLUG), { images: [cover({ src: sized })] })).toBe(sized)
+    })
+})
+
+describe("the picture of a series page", () => {
+    it("is taken in full size, which on a chapter page would be one of its pages", async () => {
+        await hold()
+        const page = { ogTitle: NAME, images: [cover({ size: [1000, 1450] })] }
+        expect(await open(chapter(SLUG, 1), page)).toBeUndefined()
+        expect(await open(series(SLUG), page)).toBe(COVER)
+    })
+
+    it("is taken without a name when the page shares it too", async () => {
+        await hold()
+        tab.loads[COVER] = [400, 580]
+        const page = { ogTitle: NAME, ogImage: COVER, images: [cover({ alt: "" })] }
+        expect(await open(chapter(SLUG, 1), page)).toBeUndefined()
+        expect(await open(chapter(SLUG, 2), page)).toBeUndefined()
+        expect(await open(series(SLUG), page)).toBe(COVER)
+    })
+})
+
 describe("a title that has a cover", () => {
     const shown = `${SITE}/uploads/lantern.jpg`
     const page: Page = { ogTitle: NAME, images: [cover({ src: shown })] }
 
-    it("takes the page's in place of one of the same site that never loaded here", async () => {
+    it("takes the page's in place of one of the same site that is gone", async () => {
         await hold({ coverUrl: SHARE })
+        net.gone.add(SHARE)
         expect(await open(series(SLUG), page)).toBe(shown)
+    })
+
+    it("keeps one that loads, and saves its image", async () => {
+        await hold({ coverUrl: SHARE })
+        net.imagesUp = true
+        expect(await open(series(SLUG), page)).toBe(SHARE)
+        expect(await (await db.covers.get(idOf(SLUG)))?.blob.text()).toBe(`img:${SHARE}`)
+        expect(net.asked).not.toContain(shown)
+    })
+
+    it("keeps one that its host refuses or fails to send, and asks once", async () => {
+        for (const status of [403, 429, 500, 503]) {
+            SLUG = `lantern-${++run}`
+            net.asked = []
+            net.refusal = status
+            await hold({ coverUrl: SHARE })
+            for (let i = 0; i < 3; i++) expect(await open(series(SLUG), page)).toBe(SHARE)
+            expect(net.asked.filter(url => url === SHARE)).toHaveLength(1)
+        }
     })
 
     it("keeps one that loaded here, and one from a catalog, another site or a host this device cannot read", async () => {
@@ -366,7 +524,7 @@ describe("a title that has a cover", () => {
             expect(await open(series(SLUG), page)).toBe(coverUrl)
             expect(tab.reads).toBe(0)
         }
-        await keeps("https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx1-a.jpg")
+        await keeps(CATALOG)
         await keeps("https://other.example/covers/lantern.jpg")
         net.readable = false
         await keeps(SHARE)
@@ -375,17 +533,8 @@ describe("a title that has a cover", () => {
         await keeps(SHARE)
     })
 
-    it("keeps one that is the page's own in another size or on another of its image hosts", async () => {
-        const srcset = `${SHARE} 800w, ${shown} 400w`
-        await hold({ coverUrl: SHARE })
-        expect(await open(series(SLUG), { images: [cover({ src: shown, srcset })] })).toBe(SHARE)
-        const mirrored = "https://img2.reader.example/uploads/lantern.jpg?v=3"
-        await hold({ coverUrl: mirrored })
-        expect(await open(series(SLUG), page)).toBe(mirrored)
-    })
-
     it("does not trade it with another device that is shown another one", async () => {
-        // Each device: what it keeps for itself, and the picture the site shows it.
+        // Each device: what it keeps for itself, and the picture the site shows it. The other's is gone there.
         const devices = ["a", "b"].map(name => ({
             src: `${SITE}/uploads/${name}.jpg`,
             storage: {} as Record<string, unknown>
@@ -394,6 +543,7 @@ describe("a title that has a cover", () => {
             let coverUrl = SHARE
             const seen: string[] = []
             for (const device of [...order, ...order, ...order]) {
+                net.gone = new Set([SHARE, ...devices.map(({ src }) => src).filter(src => src !== device.src)])
                 await fakeBrowser.storage.local.clear()
                 await fakeBrowser.storage.local.set(device.storage)
                 await hold({ coverUrl })

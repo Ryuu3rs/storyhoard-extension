@@ -11,6 +11,11 @@ import {
     CHAPTERS,
     COVER_URL,
     NAMED,
+    PAGE_LOOK_MS,
+    SCRIPTED,
+    SCRIPTED_SHARE,
+    SIDE_STORY,
+    SIDE_STORY_SHARE,
     WIDE_SHARE,
     chapterUrl,
     firstPageOf,
@@ -24,6 +29,8 @@ import {
 
 // A site that refuses the background: only the page in the reader's own tab can say what a title's cover is. As in
 // site-gate.test.js, the site runs on this machine and its grant is written into a temp copy of the manifest.
+
+test.setTimeout(60_000)
 
 function buildWithGrant() {
     const directory = mkdtempSync(path.join(tmpdir(), "amr-page-cover-"))
@@ -111,5 +118,29 @@ test("a chapter's first page is not taken for the cover its page shares", async 
             expect(await coverOf(app, CHAPTERS)).toBeNull()
             expect(loadsOf(site, firstPageOf(chapter))).toEqual([])
         }
+    })
+})
+
+test("a page opened by the site's own script does not get the picture of the page before it", async () => {
+    await withRefusedSeries(SCRIPTED, async ({ app, site, tab }) => {
+        await tab.goto(seriesUrl(SIDE_STORY))
+        await expect.poll(() => coverOf(app, SIDE_STORY), { timeout: 20_000 }).toBe(ORIGIN + SIDE_STORY_SHARE)
+        const loads = loadsOf(site, SIDE_STORY_SHARE).length
+
+        await tab.evaluate(
+            ([url, title]) => {
+                history.pushState({}, "", url)
+                document.title = title
+            },
+            [seriesUrl(SCRIPTED), SCRIPTED.title]
+        )
+        await app.waitForTimeout(PAGE_LOOK_MS)
+        expect(await coverOf(app, SCRIPTED)).toBeNull()
+        expect(loadsOf(site, SIDE_STORY_SHARE)).toHaveLength(loads)
+
+        // Loaded, the same address names its own.
+        await tab.goto(seriesUrl(SCRIPTED))
+        await expect.poll(() => coverOf(app, SCRIPTED), { timeout: 20_000 }).toBe(ORIGIN + SCRIPTED_SHARE)
+        expect(await coverOf(app, SIDE_STORY)).toBe(ORIGIN + SIDE_STORY_SHARE)
     })
 })

@@ -2,6 +2,7 @@ export { proxiedCoverUrl } from "./cover-crossorigin"
 export {
     findMissingCover,
     isOnTitleSite,
+    mayBePageCover,
     mayFillCover,
     saveCoverImage,
     takePageCover,

@@ -8,6 +8,11 @@ import {
     CHAPTERS,
     COVER_URL,
     NAMED,
+    PAGE_LOOK_MS,
+    SCRIPTED,
+    SCRIPTED_SHARE,
+    SIDE_STORY,
+    SIDE_STORY_SHARE,
     WIDE_SHARE,
     chapterUrl,
     firstPageOf,
@@ -63,7 +68,7 @@ try {
             const app = await driver.getWindowHandle()
             const imported = await send(driver, { type: "data:import", envelope: walledLibrary() })
             assert.equal(imported.ok, true, JSON.stringify(imported))
-            for (const series of [NAMED, BANNERS, CHAPTERS]) {
+            for (const series of [NAMED, BANNERS, CHAPTERS, SIDE_STORY, SCRIPTED]) {
                 await send(driver, { type: "library:covers:backfill", mangaId: titleId(series) })
                 assert.ok(refusedFor(site, series).length > 0, "the background never asked the site")
                 assert.equal(await coverOf(driver, series), null)
@@ -111,6 +116,29 @@ try {
                 assert.deepEqual(loadsOf(site, firstPageOf(chapter)), [])
             }
             console.log("PASS a chapter's first page is not taken for the cover its page shares")
+
+            const getsShare = (series, share) =>
+                driver.wait(
+                    async () => (await coverOf(driver, series)) === ORIGIN + share,
+                    WAIT_MS,
+                    "no share was taken"
+                )
+            await open(seriesUrl(SIDE_STORY))
+            await getsShare(SIDE_STORY, SIDE_STORY_SHARE)
+            await driver.switchTo().window(tab)
+            await driver.executeScript(
+                `history.pushState({}, "", arguments[0])
+                document.title = arguments[1]`,
+                seriesUrl(SCRIPTED),
+                SCRIPTED.title
+            )
+            await driver.switchTo().window(app)
+            await driver.sleep(PAGE_LOOK_MS)
+            assert.equal(await coverOf(driver, SCRIPTED), null)
+            await open(seriesUrl(SCRIPTED))
+            await getsShare(SCRIPTED, SCRIPTED_SHARE)
+            assert.equal(await coverOf(driver, SIDE_STORY), ORIGIN + SIDE_STORY_SHARE)
+            console.log("PASS a page opened by the site's own script does not get the picture of the page before it")
         }
     )
 } finally {

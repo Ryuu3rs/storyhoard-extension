@@ -29,12 +29,13 @@ export function lastSiteCover({ answers }: CoverLookups, title: SiteTitle): Cove
 }
 
 // What an answer leaves for the next one.
-const keptFrom = (last: CoverAnswer | undefined): Pick<CoverAnswer, "took" | "share"> => ({
+const keptFrom = (last: CoverAnswer | undefined): Pick<CoverAnswer, "took" | "share" | "refusedPage"> => ({
     ...(last?.took ? { took: last.took } : {}),
-    ...(last?.share ? { share: last.share } : {})
+    ...(last?.share ? { share: last.share } : {}),
+    ...(last?.refusedPage ? { refusedPage: last.refusedPage } : {})
 })
 
-const isRecent = (answer: CoverAnswer, now: number) =>
+const isRecent = (answer: Pick<CoverAnswer, "at" | "failed">, now: number) =>
     now >= answer.at && now - answer.at < (answer.failed ? COVER_RETRY_MS : COVER_ANSWER_MS)
 
 // A title whose source is not here, such as one pulled before its site was added: nothing was asked, so there is
@@ -150,7 +151,21 @@ export async function isSharedByChapters(title: SiteTitle, url: string, chapter:
     return isShared
 }
 
-// The picture at the address a title's series page named is one other titles have, so it is not downloaded again
+// The picture a page in the reader's tab showed was not taken. Nothing is asked about it again for a day, however many
+// pages of the title show it.
+export async function refusePageCover(title: SiteTitle, url: string): Promise<void> {
+    await updateCoverLookups(({ answers }) => {
+        const key = answerKey(title)
+        if (key !== undefined) answers[key] = { at: 0, ...answers[key], refusedPage: { url, at: Date.now() } }
+    })
+}
+
+export async function isRefusedPageCover(title: SiteTitle, url: string): Promise<boolean> {
+    const refused = lastSiteCover(await readCoverLookups(), title)?.refusedPage
+    return refused?.url === url && isRecent(refused, Date.now())
+}
+
+// The picture at the address a title's series page named is one other titles have, or gone, so it is not downloaded again
 // until the page is next asked.
 export async function refuseSiteCover(title: SiteTitle, url: string): Promise<void> {
     await updateCoverLookups(lookups => {

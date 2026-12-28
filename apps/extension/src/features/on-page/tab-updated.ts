@@ -280,11 +280,12 @@ export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; ur
     )
 }
 
-// The cover comes after the name, which it is told by. Nothing of a private window is kept.
+// The cover comes after the name, which it is told by. Nothing of a private window is kept. `delayMs`: the page is drawn
+// by script, without a load.
 async function readTitleFromTab(tabId: number, rawUrl: string, { incognito }: ChangedTab, delayMs = 0): Promise<void> {
     if (isChapterOfKnownSource(rawUrl)) await nameTitleFromTab(tabId, rawUrl, delayMs).catch(() => {})
     else if (delayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, delayMs))
-    if (!incognito) await coverTitleFromTab(tabId, rawUrl).catch(() => {})
+    if (!incognito) await coverTitleFromTab(tabId, rawUrl, delayMs === 0).catch(() => {})
 }
 
 function isChapterOfKnownSource(rawUrl: string): boolean {

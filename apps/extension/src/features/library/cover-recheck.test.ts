@@ -6,7 +6,7 @@ import { moveClockTo, skipPauses } from "../../test-support/skip-pauses"
 
 // Until 0.35.1 a title took the cover of whichever series AniList ranked first for its name. The cover pass looks at
 // such covers again. Only the network is faked.
-skipPauses(2000)
+skipPauses(4000)
 
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.stubGlobal("browser", {
@@ -16,13 +16,23 @@ vi.stubGlobal("browser", {
     action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn() }
 })
 
-type Entry = { id: number; title: { english: string }; synonyms?: string[]; coverImage: { extraLarge: string } }
+type Entry = {
+    id: number
+    title: { english: string | null; romaji?: string }
+    synonyms: string[]
+    format: "MANGA" | "NOVEL" | "ONE_SHOT"
+    popularity: number
+    coverImage: { extraLarge: string }
+}
 const coverOfEntry = (id: number) => `https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx${id}-aB3.jpg`
-const entry = (id: number, name: string, synonyms: string[] = []): Entry => ({
+const entry = (id: number, name: string, extra: Partial<Entry> = {}): Entry => ({
     id,
     title: { english: name },
-    synonyms,
-    coverImage: { extraLarge: coverOfEntry(id) }
+    synonyms: [],
+    format: "MANGA",
+    popularity: 4200,
+    coverImage: { extraLarge: coverOfEntry(id) },
+    ...extra
 })
 
 const net = {
@@ -67,19 +77,12 @@ vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
     }
     return Object.defineProperty(await answer(), "url", { value: url })
 })
-const wide = new Set<string>()
-vi.stubGlobal("createImageBitmap", async (blob: Blob) => ({
-    ...(wide.has((await blob.text()).slice("img:".length))
-        ? { width: 1200, height: 630 }
-        : { width: 400, height: 580 }),
-    close: () => {}
-}))
-
 const { db } = await import("../../core/db/database")
 const { formerIdsUnder } = await import("../../core/repositories/former-ids")
 const { draftProfileFromChapterPage, parseProfile } = await import("@amr/source-engine")
 const { registerProfile } = await import("../sources/arch-sources")
 const { clearSourceResponseCaches } = await import("../sources/sources")
+const { coverRecheckSettled } = await import("./cover-recheck")
 const { libraryHandlers } = await import("./handlers")
 
 const chapterUrl = (slug: string) => `${SITE}/comics/${slug}/chapter-1`
@@ -117,11 +120,15 @@ async function hold(coverUrl: string, extra: Partial<LibraryManga> = {}): Promis
     await db.covers.put({ mangaId: row.id, blob: new Blob([`img:${coverUrl}`]), cachedAt: 1, fetchedFrom: coverUrl })
     return row.id
 }
-const pass = () =>
+const coverPass = () =>
     libraryHandlers["library:covers:backfill"]!(
         { type: "library:covers:backfill", automatic: true } as never,
         { sender: {} } as never
-    )
+    ) as Promise<{ updated: number }>
+async function pass() {
+    await coverPass()
+    await coverRecheckSettled()
+}
 async function shown(id: string) {
     const cover = await db.covers.get(id)
     return { coverUrl: (await db.manga.get(id))?.coverUrl, image: await cover?.blob.text() }
@@ -135,7 +142,6 @@ beforeEach(async () => {
     await Promise.all(db.tables.map(table => table.clear()))
     fakeBrowser.reset()
     clearSourceResponseCaches()
-    wide.clear()
     Object.assign(net, {
         entries: [],
         aniListStatus: 200,
@@ -149,28 +155,21 @@ beforeEach(async () => {
     registerProfile(parsed.profile)
 })
 
-describe("an old cover of a similarly named series", () => {
+describe("an old cover of another series", () => {
     it("gives way to the cover of the series that has the title's name", async () => {
-        const id = await hold(coverOfEntry(2), { anilistId: 2 })
-        net.entries = [entry(2, "Quiet Baker of the North"), entry(1, NAME)]
+        const id = await hold(coverOfEntry(2))
+        net.entries = [entry(2, "Loud Butcher", { popularity: 90_000 }), entry(1, NAME)]
         await pass()
         expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
-        // The id is the reader's link to their list, so it is not this pass's to change.
-        expect(await db.manga.get(id)).toMatchObject({ anilistId: 2, updatedAt: 1 })
+        expect((await db.manga.get(id))?.updatedAt).toBe(1)
     })
 
-    it("is looked at once, whatever comes of it", async () => {
-        const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "Quiet Baker of the North")]
+    it("also when the title is linked to a third one, and stays so", async () => {
+        const id = await hold(coverOfEntry(2), { anilistId: 3 })
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
         await pass()
-        expect(net.aniListAsks).toEqual([NAME])
-        net.entries.push(entry(1, NAME))
-        for (let i = 0; i < 3; i++) {
-            later(48 * HOUR)
-            await pass()
-        }
-        expect(net.aniListAsks).toEqual([NAME])
-        expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+        expect((await db.manga.get(id))?.anilistId).toBe(3)
     })
 
     it("also when it came by way of weeb.ltd", async () => {
@@ -180,122 +179,115 @@ describe("an old cover of a similarly named series", () => {
         expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
     })
 
-    it("gives way to the site's own cover when no series has the name and nothing ties it to the title", async () => {
-        const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "Demon Tailor Chronicles")]
-        net.siteCover = `${SITE}/covers/quiet-baker.jpg`
+    it("is looked at anew when a restore or an older device brings it back", async () => {
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        for (let i = 0; i < 2; i++) {
+            const id = await hold(coverOfEntry(2))
+            await pass()
+            expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+        }
+        const asks = net.aniListAsks.length
         await pass()
-        expect(await shown(id)).toEqual(showing(net.siteCover))
+        const right = net.aniListAsks.length
+        await pass()
+        expect([right - asks, net.aniListAsks.length - right]).toEqual([0, 0])
     })
 })
 
 describe("a cover that may be right", () => {
-    const stays = async (id: string, coverUrl = coverOfEntry(2)) => {
-        for (let i = 0; i < 2; i++) {
+    // Looked at once, and never again.
+    const stays = async (id: string, looks = 1, coverUrl = coverOfEntry(2)) => {
+        const before = net.aniListAsks.length
+        for (let i = 0; i < 3; i++) {
             await pass()
             later(48 * HOUR)
         }
         expect(await shown(id)).toEqual(showing(coverUrl))
+        expect(net.aniListAsks.length - before).toBe(looks)
     }
 
     it("stays when its series has the title's name too, though another one is read more", async () => {
-        const id = await hold(coverOfEntry(2))
-        net.entries = [entry(1, NAME), entry(2, "Shizuka na Panya", ["Quiet Baker"])]
-        await stays(id)
+        net.entries = [entry(1, NAME, { popularity: 90_000 }), entry(2, "Shizuka na Panya", { synonyms: [NAME] })]
+        await stays(await hold(coverOfEntry(2)))
     })
 
-    it("stays when its series has the name the account shows for the title", async () => {
-        const id = await hold(coverOfEntry(2), { displayTitle: "The Silent Baker" })
-        net.entries = [entry(1, NAME), entry(2, "The Silent Baker")]
-        await stays(id)
+    it("stays when its series has the name the account shows for the title, or another name of it", async () => {
+        net.entries = [entry(1, NAME), entry(2, "Shizuka na Panya")]
+        await stays(await hold(coverOfEntry(2), { displayTitle: "Shizuka na Panya" }))
+        await stays(await hold(coverOfEntry(2), { id: `${SOURCE}:manga:b`, altTitles: ["Shizuka na Panya"] }))
     })
 
-    it("stays when no series has the name and its own is written nearly like it", async () => {
-        const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "The Quiet Bakers")]
+    it("stays when the two series share a name", async () => {
+        net.entries = [
+            entry(1, NAME, { title: { english: NAME, romaji: "Shizuka na Panya" } }),
+            entry(2, "", { title: { english: null, romaji: "Shizuka na Panya" } })
+        ]
+        await stays(await hold(coverOfEntry(2)))
+    })
+
+    it("stays when only the novel of the work has the title's name", async () => {
+        net.entries = [entry(1, NAME, { format: "NOVEL" }), entry(2, "Shizuka na Panya")]
+        await stays(await hold(coverOfEntry(2)))
+    })
+
+    it("stays when the title is a part of its series' name, or written nearly like it", async () => {
+        const names = [`${NAME}: The Lost Recipe`, `The Lost Recipe - ${NAME}`, "The Quiet Bakers", "Quiet Bakery"]
+        for (const [i, name] of names.entries()) {
+            net.entries = [
+                entry(2, name, { popularity: 300_000 }),
+                entry(1, NAME, { popularity: 12, format: "ONE_SHOT" })
+            ]
+            await stays(await hold(coverOfEntry(2), { id: `${SOURCE}:manga:${i}` }))
+        }
+    })
+
+    it("stays when the title is part of a longer name that is as short as one letter", async () => {
+        net.entries = [entry(2, "X: The Lost Recipe"), entry(1, "X")]
+        await stays(await hold(coverOfEntry(2), { title: "X" }))
+    })
+
+    it("stays when no series has the name, whatever the title's site shows", async () => {
+        net.entries = [entry(2, "Demon Tailor Chronicles")]
         net.siteCover = `${SITE}/covers/quiet-baker.jpg`
-        await stays(id)
+        await stays(await hold(coverOfEntry(2)))
         expect(net.siteAsks).toBe(0)
     })
 
-    it("stays when no series has the name and the title is linked to its series", async () => {
-        const id = await hold(coverOfEntry(2), { anilistId: 2 })
-        net.entries = [entry(2, "Demon Tailor Chronicles")]
-        net.siteCover = `${SITE}/covers/quiet-baker.jpg`
-        await stays(id)
-    })
-
     it("stays when the series that has the name has no picture there", async () => {
-        const id = await hold(coverOfEntry(2))
         const standIn = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/default.jpg"
-        net.entries = [entry(2, "Loud Butcher"), { ...entry(1, NAME), coverImage: { extraLarge: standIn } }]
-        await stays(id)
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME, { coverImage: { extraLarge: standIn } })]
+        await stays(await hold(coverOfEntry(2)))
     })
 
     it("stays when AniList no longer has its series", async () => {
-        const id = await hold(coverOfEntry(2))
         net.entries = [entry(1, NAME)]
-        await stays(id)
-    })
-
-    it("stays when the site names a wide picture, a stand-in or none", async () => {
-        net.entries = [entry(2, "Demon Tailor Chronicles")]
-        for (const named of [`${SITE}/share/banner.jpg`, `${SITE}/images/no-image.png`, ""]) {
-            clearSourceResponseCaches()
-            await fakeBrowser.storage.local.clear()
-            wide.add(`${SITE}/share/banner.jpg`)
-            net.siteCover = named
-            await stays(await hold(coverOfEntry(2)))
-        }
-        expect(net.siteAsks).toBeGreaterThan(0)
-    })
-
-    it("stays when the site names a logo it shows for another title too", async () => {
-        const logo = `${SITE}/static/logo.jpg`
-        await db.manga.put(title("harbor-lights", { title: "Harbor Lights", coverUrl: logo }))
-        await db.covers.put({
-            mangaId: title("harbor-lights").id,
-            blob: new Blob([`img:${logo}`]),
-            cachedAt: 1,
-            fetchedFrom: logo
-        })
-        net.entries = [entry(2, "Demon Tailor Chronicles")]
-        net.siteCover = logo
         await stays(await hold(coverOfEntry(2)))
     })
 
-    it("stays when it took the place of the site's cover on another device", async () => {
-        net.siteCover = `${SITE}/covers/quiet-baker.jpg`
-        await db.manga.put(title("quiet-baker"))
-        await pass()
-        const { id } = title("quiet-baker")
-        expect(await shown(id)).toEqual(showing(net.siteCover))
-        net.entries = [entry(2, "Demon Tailor Chronicles")]
-        await stays(await hold(coverOfEntry(2)))
-        expect(net.aniListAsks.length).toBeGreaterThan(0)
+    it("is not asked about when the title is linked to its series", async () => {
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        await stays(await hold(coverOfEntry(2), { anilistId: 2 }), 0)
     })
 
     it("is not asked about when the reader picked the series in Discover, a search or their AniList list", async () => {
         const id = `anilist:manga:2`
         const formerIds = formerIdsUnder("x", { id, sourceId: "anilist.co" } as LibraryManga)
         expect(formerIds).toEqual([id])
-        net.entries = [entry(2, "Demon Tailor Chronicles"), entry(1, NAME)]
-        await stays(await hold(coverOfEntry(2), { id }))
-        await stays(await hold(coverOfEntry(2), { id: `${SOURCE}:manga:other`, formerIds: formerIds! }))
-        await stays(await hold(coverOfEntry(2), { id: "anilist:manga:9", sourceId: "anilist.co" }))
-        expect(net.aniListAsks).toEqual([])
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        await stays(await hold(coverOfEntry(2), { id }), 0)
+        await stays(await hold(coverOfEntry(2), { id: `${SOURCE}:manga:other`, formerIds: formerIds! }), 0)
+        await stays(await hold(coverOfEntry(2), { id: "anilist:manga:9", sourceId: "anilist.co" }), 0)
     })
 
     it("is not asked about when its address does not say which series it is of", async () => {
         const cover = "https://cdn.myanimelist.net/images/manga/3/216464.jpg"
         net.entries = [entry(1, NAME)]
-        await stays(await hold(cover), cover)
-        expect(net.aniListAsks).toEqual([])
+        await stays(await hold(cover), 0, cover)
     })
 
     it("is not written over when another one came in meanwhile", async () => {
         const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "Demon Tailor Chronicles"), entry(1, NAME)]
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
         const synced = coverOfEntry(7)
         net.onAniList = async () => void (await db.manga.update(id, { coverUrl: synced }))
         await pass()
@@ -304,47 +296,37 @@ describe("a cover that may be right", () => {
 })
 
 describe("a look that gets no answer", () => {
-    const isFixedLater = async (id: string, asks: () => number, fixed = coverOfEntry(1)) => {
+    const isFixedLater = async (id: string) => {
         expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
-        const asked = asks()
+        const asked = net.aniListAsks.length
         expect(asked).toBeGreaterThan(0)
         await pass()
-        expect(asks(), "asked again at once").toBe(asked)
-        Object.assign(net, { aniListStatus: 200, siteStatus: 200, imageStatus: 200 })
-        clearSourceResponseCaches()
+        expect(net.aniListAsks.length, "asked again at once").toBe(asked)
+        Object.assign(net, { aniListStatus: 200, imageStatus: 200 })
         later(25 * HOUR)
         await pass()
-        expect(await shown(id)).toEqual(showing(fixed))
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
     }
+    beforeEach(() => {
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+    })
 
     it("from AniList is made again a day later", async () => {
         const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
         net.aniListStatus = 500
         await pass()
-        await isFixedLater(id, () => net.aniListAsks.length)
+        await isFixedLater(id)
     })
 
     it("from the image host is made again a day later", async () => {
         const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
         net.imageStatus = 503
         await pass()
-        await isFixedLater(id, () => net.aniListAsks.length)
-    })
-
-    it("from a site with a bot check is made again a day later", async () => {
-        const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "Demon Tailor Chronicles")]
-        net.siteCover = `${SITE}/covers/quiet-baker.jpg`
-        net.siteStatus = 403
-        await pass()
-        await isFixedLater(id, () => net.siteAsks, net.siteCover)
+        await isFixedLater(id)
     })
 
     it("does not wait for a time that a corrected clock put in the future", async () => {
         const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
         net.aniListStatus = 500
         await pass()
         net.aniListStatus = 200
@@ -365,9 +347,11 @@ describe("a large library", () => {
         )
     }
 
-    it("is looked at a few titles a pass, no title twice", async () => {
+    it("is looked at a few titles a pass, no title twice, with time for other requests in between", async () => {
         await fill(100)
         const perPass: number[] = []
+        const times: number[] = []
+        net.onAniList = async () => void times.push(Date.now())
         for (let i = 0; i < 4; i++) {
             const before = net.aniListAsks.length
             await pass()
@@ -375,6 +359,8 @@ describe("a large library", () => {
         }
         expect(perPass).toEqual([40, 40, 20, 0])
         expect(new Set(net.aniListAsks).size).toBe(100)
+        const gaps = times.slice(1, 40).map((time, i) => time - times[i]!)
+        expect(Math.min(...gaps)).toBeGreaterThanOrEqual(3900)
     })
 
     it("stops at once while AniList gives no answers, and gets to every title after", async () => {
@@ -386,5 +372,23 @@ describe("a large library", () => {
         later(25 * HOUR)
         await pass()
         expect(new Set(net.aniListAsks).size).toBe(10)
+    })
+
+    it("does not hold up the pass that a title added meanwhile needs", async () => {
+        await fill(10)
+        net.siteCover = `${SITE}/covers/new.jpg`
+        let added: Promise<unknown> | undefined
+        const row = title("added", { title: "Added Meanwhile" })
+        net.onAniList = async () => {
+            added ??= (async () => {
+                await db.manga.put(row)
+                await coverPass()
+                expect((await db.manga.get(row.id))?.coverUrl).toBe(net.siteCover)
+                expect(net.aniListAsks.length).toBeLessThan(10)
+            })()
+        }
+        await pass()
+        await added
+        expect.assertions(2)
     })
 })

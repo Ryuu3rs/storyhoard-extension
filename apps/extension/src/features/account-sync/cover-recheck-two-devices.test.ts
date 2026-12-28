@@ -20,6 +20,7 @@ import {
     title,
     type Device
 } from "../../test-support/two-devices"
+import { coverRecheckSettled } from "../library/cover-recheck"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // Both devices look again at a cover the old lookup by name got wrong, in any order and with different answers.
@@ -29,6 +30,8 @@ describe("an old wrong cover on two devices", () => {
     const entry = (id: number, name: string) => ({
         id,
         title: { english: name },
+        format: "MANGA",
+        popularity: 4200,
         coverImage: { extraLarge: coverOf(id) }
     })
     type Entry = ReturnType<typeof entry>
@@ -48,6 +51,7 @@ describe("an old wrong cover on two devices", () => {
             const before = await clocks()
             const message = { type: "library:covers:backfill", automatic: true } as never
             await libraryHandlers["library:covers:backfill"]!(message, ctx)
+            await coverRecheckSettled()
             expect(await clocks()).toEqual(before)
         })
     }
@@ -58,7 +62,6 @@ describe("an old wrong cover on two devices", () => {
         sourceRegistry.upsert({ manifest: { id: "demo", domains: ["demo.example"] }, resolveCover: vi.fn() } as never)
         vi.mocked(resolveCoverFor).mockImplementation(async () => siteCover)
         vi.mocked(fetchCoverBlob).mockImplementation(async url => new Blob([`image of ${url}`]))
-        vi.stubGlobal("createImageBitmap", async () => ({ width: 400, height: 580, close: () => {} }))
         const syncs = fetchMock.getMockImplementation()!
         fetchMock.mockImplementation(async (input, init) => {
             const url = String(input instanceof Request ? input.url : input)
@@ -106,9 +109,9 @@ describe("an old wrong cover on two devices", () => {
         expect(await lookInAnyOrder(seed, await start())).toBe(coverOf(1))
     })
 
-    it.each(SEEDS)("one finds the series, the other only the site's cover (order %i)", async seed => {
+    it.each(SEEDS)("one is told of no series with the name (order %i)", async seed => {
         entries = { A: [WRONG, RIGHT], B: [WRONG] }
         siteCover = SITE_COVER
-        expect([coverOf(1), SITE_COVER]).toContain(await lookInAnyOrder(seed, await start()))
+        expect(await lookInAnyOrder(seed, await start())).toBe(coverOf(1))
     })
 })

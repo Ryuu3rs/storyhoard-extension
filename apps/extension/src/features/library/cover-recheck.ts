@@ -1,27 +1,31 @@
 import { db, type LibraryManga } from "../../core/db/database"
 import { diag } from "../../core/log"
-import { readCoverRechecks, updateCoverRechecks } from "../../core/repositories/covers"
+import { readCoverRechecks, updateCoverRechecks, type CoverRecheck } from "../../core/repositories/covers"
+import { isStillSample } from "../../core/sample-rows"
 import { hasNoSite, workIdOfRowId } from "../../core/work-identity"
-import { compareEntries } from "../metadata"
+import { seriesInPlaceOf } from "../metadata"
+import { whileBusy } from "../self-update"
 import { isHostnameTitle } from "../sources"
-import { downloadCover, siteCoverImage, writeCoverIfUnchanged } from "./cover-fill"
-import { COVER_ANSWER_MS, siteCoverOf, tookSiteCover } from "./cover-lookup"
+import { downloadCover, writeCoverIfUnchanged } from "./cover-fill"
+import { COVER_ANSWER_MS } from "./cover-lookup"
 import { isCatalogCoverUrl } from "./placeholder-covers"
 
 // Up to 0.35.0 a title without a cover took that of whichever series AniList ranked first for its name, often another
-// one. Such a cover loads like any other, so nothing asks for a better one. Here each is looked at again, once per
-// title and device, and gives way only to a cover that is known to be the title's.
+// one. Such a cover loads like any other, so nothing asks for a better one. Here each is looked at again, once, and
+// gives way only to the cover of a series that has the title's name, when its own is surely another. A wrong cover that
+// stays is better than a right one that is lost.
 
-// How many titles a cover pass looks at, and how long it begins new looks: each is a request to AniList, which waits its
-// turn among all others there.
+// How many titles are looked at after a cover pass, and how long new looks begin. Each is a request to AniList, whose
+// one queue a sync and the genres wait in too, so most of the time there is left to them.
 export const COVER_RECHECKS_PER_PASS = 40
-const RECHECK_TIME_MS = 60_000
+const BETWEEN_LOOKS_MS = 4000
+const RECHECK_TIME_MS = 5 * 60_000
 const MAX_FAILURES = 3
 
 const ANILIST_COVER = /\/manga\/cover\/(?:[a-z]+\/)?[a-z]{0,3}(\d{1,9})(?:-[^/]*)?\.\w+$/i
 
 // The AniList entry a cover is of, which its file is named after, also when it loads through weeb.ltd.
-export function entryOfCover(coverUrl: string | undefined): number | undefined {
+function entryOfCover(coverUrl: string | undefined): number | undefined {
     if (!coverUrl || !isCatalogCoverUrl(coverUrl)) return undefined
     const url = new URL(coverUrl)
     const inner = url.searchParams.get("u")
@@ -31,98 +35,94 @@ export function entryOfCover(coverUrl: string | undefined): number | undefined {
     return id === undefined ? undefined : Number(id)
 }
 
-// The entry whose cover a title may have got by its name alone. Not for a title the reader picked in Discover, a search
-// or their AniList list, even if it is read on a site by now: that one came with its cover.
+// The entry whose cover a title may have got by its name alone. Not for a title that is linked to that entry, nor for one
+// the reader picked in Discover, a search or their AniList list, even if it is read on a site by now: that one came with
+// its cover.
 function entryToCheck(title: LibraryManga): number | undefined {
     if (hasNoSite(title) || workIdOfRowId(title.id) !== undefined || isHostnameTitle(title.title)) return undefined
     const entry = entryOfCover(title.coverUrl)
     const isPicked = [title.id, ...(title.formerIds ?? [])].includes(`anilist:manga:${entry}`)
-    return isPicked ? undefined : entry
+    return isPicked || title.anilistId === entry ? undefined : entry
 }
 
-type Found = { coverUrl: string; image: Blob; isFromSite?: true }
+// The cover to take instead, "keep" when the one it has may be right, "unanswered" when its image did not come. Throws
+// when AniList did not answer.
+async function betterCover(title: LibraryManga, entry: number): Promise<CoverImage | "keep" | "unanswered"> {
+    const coverUrl = (await seriesInPlaceOf(entry, title))?.coverUrl
+    if (!coverUrl) return "keep"
+    const blob = await downloadCover(coverUrl)
+    if (blob === undefined) return "unanswered"
+    return blob ? { coverUrl, image: { blob, fetchedFrom: coverUrl } } : "keep"
+}
+type CoverImage = { coverUrl: string; image: { blob: Blob; fetchedFrom: string } }
 
-// "keep" when nothing shows that another cover is the right one, "unanswered" when a lookup said nothing. Throws when
-// AniList was the one that did not answer.
-async function betterCover(title: LibraryManga, entry: number): Promise<Found | "keep" | "unanswered"> {
-    const { named, held } = await compareEntries(title.title, entry)
-    const names = [title.title, title.displayTitle].filter(name => name !== undefined)
-    if (!held || names.some(held.isNamed)) return "keep"
-    if (named) {
-        if (!named.coverUrl) return "keep"
-        const image = await downloadCover(named.coverUrl)
-        if (image === null) return "keep"
-        return image ? { coverUrl: named.coverUrl, image } : "unanswered"
-    }
-    // That no entry has the name proves nothing: a series goes by many. The cover is taken for another series' only when
-    // that one's names are nothing like the title's and the title is not linked to it, and then the site has to name one.
-    if (title.anilistId === entry || names.some(held.isNamedNearly)) return "keep"
-    const site = await siteCoverOf(title)
-    if (!site || site.waitsUntil !== undefined) return "unanswered"
-    // One it was given before was changed on another device since.
-    if (!site.url || site.refused || site.url === site.took) return "keep"
-    const image = await siteCoverImage(title, site.url)
-    if (image === undefined) return "unanswered"
-    if (image === null || image === "refused" || !(await isPortrait(image))) return "keep"
-    return { coverUrl: site.url, image, isFromSite: true }
+// What was found holds for the cover the title had then. Another one, as from a restore or an older device, is looked at
+// anew.
+function isDue(last: CoverRecheck | undefined, entry: number, now: number): boolean {
+    if (last?.entry !== entry) return true
+    const { failedAt } = last
+    return failedAt !== undefined && !(now >= failedAt && now - failedAt < COVER_ANSWER_MS)
 }
 
-async function isPortrait(image: Blob): Promise<boolean> {
-    try {
-        const bitmap = await createImageBitmap(image)
-        const { width, height } = bitmap
-        bitmap.close()
-        return width >= 120 && height >= width * 1.2 && height <= width * 2
-    } catch {
-        return false
-    }
-}
-
-const isDue = (lookedAt: number | undefined, now: number): boolean =>
-    lookedAt === undefined || (lookedAt > 0 && !(now >= lookedAt && now - lookedAt < COVER_ANSWER_MS))
-
-// Tells how many covers were replaced.
-export async function recheckCatalogCovers(library: readonly LibraryManga[]): Promise<number> {
+async function recheckCatalogCovers(goesOn: () => void): Promise<void> {
     const startedAt = Date.now()
     const known = await readCoverRechecks()
-    const due = library.filter(title => isDue(known[title.id], startedAt) && entryToCheck(title) !== undefined)
-    if (due.length === 0) return 0
-    // Those that got no answer go last, or they would hold up all the others. A cover of another entry than the title is
-    // linked to is the likeliest to be wrong.
-    const rank = (title: LibraryManga) =>
-        (known[title.id] ? 2 : 0) + (title.anilistId === entryToCheck(title) || title.anilistId === undefined ? 1 : 0)
+    const library = await db.manga.toArray()
+    const due = library.filter(title => {
+        const entry = isStillSample(title) ? undefined : entryToCheck(title)
+        return entry !== undefined && isDue(known[title.id], entry, startedAt)
+    })
+    if (due.length === 0) return
+    // Those that got no answer go last, or they would hold up all the others. A title linked to another entry than its
+    // cover is of is the likeliest to have a wrong one.
+    const rank = ({ id, anilistId }: LibraryManga) => (known[id]?.failedAt ? 2 : 0) + (anilistId === undefined ? 1 : 0)
     due.sort((a, b) => rank(a) - rank(b))
     const kept = new Set(library.map(title => title.id))
     await updateCoverRechecks(rechecks => {
         for (const id of Object.keys(rechecks)) if (!kept.has(id)) delete rechecks[id]
     })
-    const note = (id: string, at: number) => updateCoverRechecks(rechecks => void (rechecks[id] = at))
+    const note = (id: string, recheck: CoverRecheck) => updateCoverRechecks(rechecks => void (rechecks[id] = recheck))
 
-    let replaced = 0
     let failures = 0
-    for (const { id } of due.slice(0, COVER_RECHECKS_PER_PASS)) {
-        if (failures >= MAX_FAILURES || Date.now() - startedAt > RECHECK_TIME_MS) break
+    for (const [index, { id }] of due.slice(0, COVER_RECHECKS_PER_PASS).entries()) {
+        if (index > 0) await new Promise<void>(resolve => setTimeout(resolve, BETWEEN_LOOKS_MS))
+        if (Date.now() - startedAt > RECHECK_TIME_MS) return
+        goesOn()
         const title = await db.manga.get(id)
         const entry = title && entryToCheck(title)
         if (!title || entry === undefined) continue
         const { coverUrl, sourceId } = title
         const seen = { coverUrl, sourceId, cachedAt: (await db.covers.get(id))?.cachedAt }
-        let found: Awaited<ReturnType<typeof betterCover>>
         try {
-            found = await betterCover(title, entry)
+            const better = await betterCover(title, entry)
             failures = 0
+            if (better === "unanswered") {
+                await note(id, { entry, failedAt: Date.now() })
+            } else if (better === "keep") {
+                await note(id, { entry })
+            } else if (await writeCoverIfUnchanged(id, seen, better)) {
+                await note(id, { entry: entryOfCover(better.coverUrl) ?? entry })
+                diag.info("cover-backfill", `cover of another series replaced for ${sourceId}`, { mangaId: id })
+            }
         } catch {
-            found = "unanswered"
+            await note(id, { entry, failedAt: Date.now() })
             failures += 1
+            if (failures === MAX_FAILURES) return
         }
-        if (typeof found === "object") {
-            const write = { coverUrl: found.coverUrl, image: { blob: found.image, fetchedFrom: found.coverUrl } }
-            if (!(await writeCoverIfUnchanged(id, seen, write))) continue
-            if (found.isFromSite) await tookSiteCover(title, found.coverUrl)
-            replaced += 1
-            diag.info("cover-backfill", `cover of another series replaced for ${sourceId}`, { mangaId: id })
-        }
-        await note(id, found === "unanswered" ? Date.now() : 0)
     }
-    return replaced
 }
+
+let recheck: Promise<void> | undefined
+
+// Nobody waits for it: it takes minutes, and every cover it writes is told as any other change.
+export function startCoverRecheck(): void {
+    recheck ??= whileBusy(recheckCatalogCovers)
+        .catch((error: unknown) => {
+            diag.warn("cover-backfill", "looking at old covers again failed", { message: String(error) })
+        })
+        .finally(() => {
+            recheck = undefined
+        })
+}
+
+export const coverRecheckSettled = async (): Promise<void> => await recheck

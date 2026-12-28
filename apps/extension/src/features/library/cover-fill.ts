@@ -1,16 +1,18 @@
 import { isOnSameSite } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { db, type LibraryManga } from "../../core/db/database"
-import { isPlaceholderCoverUrl, isPublicCoverUrl } from "../../core/cover-url"
+import { isPersonalUrl, isPlaceholderCoverUrl, isPublicCoverUrl } from "../../core/cover-url"
 import { cacheCover, dropCachedCover, dropPlaceholderCover, readCoverLookups } from "../../core/repositories/covers"
 import { isStillSample } from "../../core/sample-rows"
 import { fillCover, setCover } from "../../core/repositories/titles"
 import { fetchCoverBlob } from "./covers"
 import { proxiedCoverUrl } from "./cover-crossorigin"
 import {
+    isRefusedPageCover,
     isRefusedSiteCover,
     lastSiteCover,
     noteSiteCover,
+    refusePageCover,
     refuseSiteCover,
     remembersCover,
     siteCoverOf,
@@ -76,10 +78,7 @@ async function mayBeCoverOf(title: LibraryManga, coverUrl: string): Promise<bool
 
 // The image at an address the title's site named: "refused" when it cannot be the title's cover, no blob when it cannot
 // be downloaded from here.
-export async function siteCoverImage(
-    title: LibraryManga,
-    coverUrl: string
-): Promise<Blob | null | undefined | "refused"> {
+async function siteCoverImage(title: LibraryManga, coverUrl: string): Promise<Blob | null | undefined | "refused"> {
     if (!(await mayBeCoverOf(title, coverUrl))) return "refused"
     const blob = await downloadCover(coverUrl)
     // A logo whose address changes on every page is told by its image.
@@ -138,6 +137,8 @@ async function fillMissingCover(mangaId: string, title: SiteTitle, coverUrl: str
     if (!row || row.coverUrl) return
     const blob = await siteCoverImage(row, coverUrl)
     if (blob === "refused") return
+    // Gone at its host: a title without a cover can still get one from a catalog.
+    if (blob === null) return await refuseSiteCover(title, coverUrl)
     if ((await fillCover(mangaId, coverUrl)) && blob) await cacheIfCurrent(mangaId, coverUrl, blob)
 }
 
@@ -170,10 +171,9 @@ export async function takeSiteCover(mangaId: string, title: SiteTitle, coverUrl:
     if (coverUrl) await fillMissingCover(mangaId, title, coverUrl)
 }
 
-// Whether a title may take the cover its own page shows in the reader's tab, which is past any bot check: when it has none,
-// or one of the same site that never loaded on this device. A cover from anywhere else stays, and so does one on a host
-// this device cannot read, as it may well load on the pages. One that is there is replaced once per device: two devices
-// that are shown different pictures would trade them forever.
+// Whether a title may take the cover its own page shows in the reader's tab, which is past any bot check: when it has
+// none, or one of the same site that has not loaded on this device. A cover from anywhere else stays, and so does one on
+// a host this device cannot read, as it may well load on the pages.
 export async function wantsPageCover(title: LibraryManga): Promise<boolean> {
     const { coverUrl } = title
     if (isStillSample(title)) return false
@@ -183,23 +183,38 @@ export async function wantsPageCover(title: LibraryManga): Promise<boolean> {
     return lastSiteCover(await readCoverLookups(), title)?.took === undefined
 }
 
-// Gives a title the cover its page shows. `sizes` are the other addresses the page has for the same picture.
-export async function takePageCover(
-    mangaId: string,
-    coverUrl: string,
-    sizes: readonly string[] = []
-): Promise<boolean> {
+// Whether a picture of a title's page is worth a look at all.
+export async function mayBePageCover(title: LibraryManga, coverUrl: string): Promise<boolean> {
+    if (!isPublicCoverUrl(coverUrl) || isPersonalUrl(coverUrl)) return false
+    return !(await isRefusedPageCover(title, coverUrl)) && !(await isRefusedSiteCover(title, coverUrl))
+}
+
+// Gives a title the cover its page shows. One it has already is replaced only when its host says that it is gone, and
+// once per device: two devices that are shown different pictures would trade them forever.
+export async function takePageCover(mangaId: string, coverUrl: string): Promise<boolean> {
     const title = await db.manga.get(mangaId)
-    if (!title || !isPublicCoverUrl(coverUrl) || !(await wantsPageCover(title))) return false
+    if (!title || !(await wantsPageCover(title)) || !(await mayBePageCover(title, coverUrl))) return false
     const held = title.coverUrl
-    if (held && (held === coverUrl || sizes.includes(held) || isSiteMirror(title, held, coverUrl))) return false
-    if (await isRefusedSiteCover(title, coverUrl)) return false
     const seen = { coverUrl: held, sourceId: title.sourceId, cachedAt: (await db.covers.get(mangaId))?.cachedAt }
-    await noteSiteCover(title, coverUrl, { isFromTab: true })
+    if (held) {
+        const image = await downloadCover(held)
+        if (image) {
+            await cacheIfCurrent(mangaId, held, image)
+            return false
+        }
+        if (image === undefined || isRoutedCover(held)) {
+            await refusePageCover(title, coverUrl)
+            return false
+        }
+    }
     const blob = await siteCoverImage(title, coverUrl)
-    if (blob === "refused" || blob === null) return false
+    if (blob === "refused" || blob === null) {
+        await refusePageCover(title, coverUrl)
+        return false
+    }
     const write = { coverUrl, ...(blob ? { image: { blob, fetchedFrom: coverUrl } } : {}) }
     if (!(await writeCoverIfUnchanged(mangaId, seen, write))) return false
+    await noteSiteCover(title, coverUrl, { isFromTab: true })
     await tookSiteCover(title, coverUrl)
     return true
 }

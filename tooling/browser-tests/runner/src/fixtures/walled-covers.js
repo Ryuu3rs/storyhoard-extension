@@ -6,11 +6,19 @@ import { HOST, ORIGIN, libraryEnvelope, startGatedSite } from "./gated-site.js"
 export const NAMED = { slug: "walled-cover", title: "The Lantern Keeper's Oath" }
 export const BANNERS = { slug: "walled-banner", title: "Harbor Lights at Dusk" }
 export const CHAPTERS = { slug: "walled-chapters", title: "Quiet Baker" }
-const SERIES = [NAMED, BANNERS, CHAPTERS]
+// Two series of a site that goes from one page to the next by script.
+export const SIDE_STORY = { slug: "walled-side", title: "Moss Garden: Side Story" }
+export const SCRIPTED = { slug: "walled-moss", title: "Moss Garden" }
+const SERIES = [NAMED, BANNERS, CHAPTERS, SIDE_STORY, SCRIPTED]
 
 export const COVER_URL = `${ORIGIN}/images/lantern-400x580.bmp`
 export const WIDE_SHARE = "/images/share-1200x630.bmp"
 export const firstPageOf = chapter => `/images/quiet-ch${chapter}-page1-760x1080.bmp`
+
+export const SIDE_STORY_SHARE = "/images/moss-side-600x860.bmp"
+export const SCRIPTED_SHARE = "/images/moss-600x860.bmp"
+// Longer than the extension looks at a page for.
+export const PAGE_LOOK_MS = 9000
 
 export const titleId = ({ slug }) => `${HOST}:manga:${slug}`
 export const seriesUrl = ({ slug }) => `${ORIGIN}/manga/${slug}`
@@ -50,6 +58,8 @@ const PAGES = {
         `<img src="/images/logo-300x100.bmp" alt="${BANNERS.title}" width="150">
         <img src="/images/banner-1280x460.bmp" alt="${BANNERS.title}" width="800">`
     ),
+    [`/manga/${SIDE_STORY.slug}`]: page(SIDE_STORY.title, SIDE_STORY_SHARE, ""),
+    [`/manga/${SCRIPTED.slug}`]: page(SCRIPTED.title, SCRIPTED_SHARE, ""),
     ...Object.fromEntries(
         [1, 2].map(chapter => [
             `/manga/${CHAPTERS.slug}/ch-${chapter}`,

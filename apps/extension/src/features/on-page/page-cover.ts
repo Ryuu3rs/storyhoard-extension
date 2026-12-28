@@ -5,22 +5,28 @@ import type { LibraryManga } from "../../core/db/database"
 import { diag } from "../../core/log"
 import { hasLeft, placeAt } from "../../core/repositories/former-ids"
 import { isOnAnotherSite } from "../../core/repositories/titles"
-import { isOnTitleSite, isSharedByChapters, takePageCover, wantsPageCover } from "../library"
+import { isOnTitleSite, isSharedByChapters, mayBePageCover, takePageCover, wantsPageCover } from "../library"
 import { findSource, isHostnameTitle, titleAt, visitTo } from "../sources"
 
 // The background is refused by a site with a bot check, but the reader's own tab is past it, and the page there shows or
 // names the cover. The page is not to be trusted: all it says is checked again on this side.
 
-type PageCover = { url: string; cover?: string; sizes?: string[]; share?: string }
+type PageCover = {
+    url: string
+    loadedUrl?: string | undefined
+    names?: string[]
+    siteName?: string
+    cover?: string
+    share?: string
+}
 
 // Runs in the page. A picture counts as the series' cover when it is the only one with the series' name, has loaded, is
 // shaped like a cover and is shown as small as one: a reader that names its pages after the series has several of them,
 // or one that fills the screen. A page without such a picture may still name one to share. Nothing outside this function
 // exists there.
-function pageCoverInspector(names: string[]): PageCover {
+function pageCoverInspector({ names, isSeriesPage }: { names: string[]; isSeriesPage: boolean }): PageCover {
     const MAX_IMAGES = 400
     const MAX_ADDRESS = 2000
-    const MAX_SIZES = 20
     const READER = "#readerarea, #reader, .reading-content, .chapter-content, .reader-area, .chapter-reader"
     const key = (text: string) =>
         text
@@ -49,6 +55,17 @@ function pageCoverInspector(names: string[]): PageCover {
         [img.currentSrc, img.getAttribute("src"), img.getAttribute("data-src"), img.getAttribute("data-url")].flatMap(
             address => resolve(address) ?? []
         )
+    const isShownAsCover = (img: HTMLImageElement) => {
+        const { naturalWidth: width, naturalHeight: height } = img
+        const box = img.getBoundingClientRect()
+        const isCoverShaped = width >= 120 && height >= width * 1.2 && height <= width * 2
+        const isShownSmall =
+            box.width >= 40 &&
+            box.width <= Math.min(400, window.innerWidth * 0.6) &&
+            box.height <= window.innerHeight * 0.8
+        // On the page of a chapter a tall picture is one of its pages.
+        return isCoverShaped && isShownSmall && (isSeriesPage || height <= 1100) && !img.closest(READER)
+    }
 
     // One that has not loaded yet may be a page of the chapter, so it counts as another; a loaded banner does not.
     const named = images.filter(img => {
@@ -58,35 +75,62 @@ function pageCoverInspector(names: string[]): PageCover {
     })
     const [shown] = named
     if (shown) {
-        const { naturalWidth: width, naturalHeight: height } = shown
-        const box = shown.getBoundingClientRect()
-        const isCoverShaped = width >= 120 && height >= width * 1.2 && height <= width * 2 && height <= 1100
-        const isShownSmall =
-            box.width >= 40 &&
-            box.width <= Math.min(400, window.innerWidth * 0.6) &&
-            box.height <= window.innerHeight * 0.8
         const cover = resolve(shown.currentSrc)
         const isOnlyOne = named.every(img => addressesOf(img)[0] === cover)
-        if (!cover || !isOnlyOne || !isCoverShaped || !isShownSmall || shown.closest(READER)) return { url }
-        const offered = (shown.getAttribute("srcset") ?? "")
-            .slice(0, MAX_ADDRESS * MAX_SIZES)
-            .split(/,\s+/)
-            .map(part => part.trim().split(/\s+/)[0])
-        const sizes = [shown.getAttribute("src"), ...offered].slice(0, MAX_SIZES)
-        return { url, cover, sizes: sizes.flatMap(address => resolve(address) ?? []) }
+        return cover && isOnlyOne && isShownAsCover(shown) ? { url, cover } : { url }
     }
 
     const meta = (property: string) =>
-        document.querySelector(`meta[property="${property}"]`)?.getAttribute("content") ?? ""
-    const pageName = key(meta("og:title") || document.title)
-    // A short name stands in too many others.
-    const isOfSeries = wanted.some(name => (name.length < 4 ? pageName === name : pageName.includes(name)))
+        (document.querySelector(`meta[property="${property}"]`)?.getAttribute("content") ?? "").slice(0, MAX_ADDRESS)
     const share = resolve(meta("og:image"))
-    if (!isOfSeries || !share) return { url }
-    // One that the page shows without the series' name is a page of the chapter.
+    if (!share) return { url }
+    // One that a chapter's page shows without the series' name is a page of the chapter.
     const withoutQuery = (address: string) => address.split(/[?#]/)[0]
-    const isShown = images.some(img => addressesOf(img).some(address => withoutQuery(address) === withoutQuery(share)))
-    return isShown ? { url } : { url, share }
+    const showing = images.filter(img => addressesOf(img).some(a => withoutQuery(a) === withoutQuery(share)))
+    if (showing.length > 0 && !(isSeriesPage && showing.every(isShownAsCover))) return { url }
+    return {
+        url,
+        loadedUrl: performance.getEntriesByType("navigation")[0]?.name,
+        names: [document.title, meta("og:title")].map(name => name.slice(0, 400)),
+        siteName: meta("og:site_name").slice(0, 100),
+        share
+    }
+}
+
+// Words a site puts around the name of a series in the title of its pages.
+const PAGE_WORDS = /^(?:read|manga|manhwa|manhua|webtoon|comic|online|free|for|on|english|latest)$/
+const CHAPTER = /(?:^| )(?:chapters?|chap|ch|episode|ep)(?: \d+)*(?= |$)/g
+const wordsOf = (text: string): string[] =>
+    text
+        .normalize("NFKD")
+        .replace(/\p{M}/gu, "")
+        .toLowerCase()
+        .match(/[\p{L}\p{N}]+/gu) ?? []
+
+// Whether the title of a page names this series and nothing else but a chapter and the site: "X: Side Story" and "X 2"
+// are other series than "X".
+function isTitleOf(series: string, pageTitle: string, siteWords: string): boolean {
+    const name = wordsOf(series)
+    const words = wordsOf(pageTitle)
+    const at = words.findIndex((_, i) => name.every((word, j) => words[i + j] === word))
+    if (name.length === 0 || at < 0) return false
+    const rest = [words.slice(0, at), words.slice(at + name.length)]
+        .map(part => part.join(" ").replace(CHAPTER, "").split(" "))
+        .flat()
+        .filter(word => word && !PAGE_WORDS.test(word))
+        .join("")
+    return rest === "" || (rest.length > 2 && siteWords.includes(rest))
+}
+
+// A site that turns its pages by script leaves the tags of the page it began with, so the picture they name counts only
+// on the page that was loaded, when that names this series wherever it names one.
+function isShareOf(title: LibraryManga, page: URL, { loadedUrl, names, siteName }: PageCover): boolean {
+    if (typeof loadedUrl === "string" && (!URL.canParse(loadedUrl) || !isSamePage(new URL(loadedUrl), page)))
+        return false
+    if (!Array.isArray(names) || !names[0]) return false
+    const siteWords = [page.hostname, siteName ?? ""].map(text => wordsOf(text).join("")).join(" ")
+    const series = [title.title, title.displayTitle].filter(name => name !== undefined)
+    return names.filter(Boolean).every(name => series.some(one => isTitleOf(one, String(name), siteWords)))
 }
 
 // Runs in the page, which loads the picture it names to share: its size tells a cover from a banner or a logo.
@@ -108,6 +152,9 @@ async function sharedCoverInspector(address: string): Promise<{ url: string; isC
     return { url, isCover: width >= 120 && height >= width * 1.2 && height <= width * 2 }
 }
 
+const isSamePage = (a: URL, b: URL): boolean =>
+    a.origin === b.origin && a.pathname === b.pathname && a.search === b.search
+
 // What a script read in the tab, unless the tab is on another page than the one asked about.
 async function readInTab<Read extends { url: string }, Arg>(
     tabId: number,
@@ -118,10 +165,7 @@ async function readInTab<Read extends { url: string }, Arg>(
     try {
         const [result] = await browser.scripting.executeScript({ target: { tabId }, func, args: [arg] })
         const read = result?.result as Read | undefined
-        if (!read || !URL.canParse(read.url)) return undefined
-        const seen = new URL(read.url)
-        const isSamePage = (["origin", "pathname", "search"] as const).every(part => seen[part] === page[part])
-        return isSamePage ? read : undefined
+        return read && URL.canParse(read.url) && isSamePage(new URL(read.url), page) ? read : undefined
     } catch {
         return undefined
     }
@@ -136,7 +180,7 @@ async function sharedCover(
     page: URL,
     { title, share, isChapter }: { title: LibraryManga; share: string; isChapter: boolean }
 ): Promise<string | undefined> {
-    if (!isPublicCoverUrl(share) || !isOnTitleSite(title, share) || noCovers.has(share)) return undefined
+    if (!(await mayBePageCover(title, share)) || !isOnTitleSite(title, share) || noCovers.has(share)) return undefined
     if (isChapter) {
         const chapter = chapterNumberInAddress(page)
         if (chapter === undefined || !(await isSharedByChapters(title, share, chapter))) return undefined
@@ -161,29 +205,29 @@ async function titleOfPage(source: SourceAdapter, url: URL): Promise<LibraryMang
 const PAGE_COVER_DELAYS_MS = [0, 1500, 4000]
 
 // The page open in this tab, of a series or one of its chapters, gives its title the cover it shows, if it needs one.
-export async function coverTitleFromTab(tabId: number, rawUrl: string, firstDelayMs = 0): Promise<void> {
+// `isLoaded` false: the site changed the address by its own script.
+export async function coverTitleFromTab(tabId: number, rawUrl: string, isLoaded: boolean): Promise<void> {
     if (!URL.canParse(rawUrl)) return
     const page = new URL(rawUrl)
     const source = findSource(page)
     const kind = source?.match(page)
     if (!source || (kind !== "chapter" && kind !== "manga")) return
     for (const [attempt, delay] of PAGE_COVER_DELAYS_MS.entries()) {
-        const wait = attempt === 0 ? firstDelayMs : delay
-        if (wait > 0) await new Promise<void>(resolve => setTimeout(resolve, wait))
+        if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay))
         const title = await titleOfPage(source, page)
         if (!title) continue
         if (!(await wantsPageCover(title))) return
         const names = [title.title, title.displayTitle].filter(name => name !== undefined)
-        const read = await readInTab(tabId, page, pageCoverInspector, names)
+        const read = await readInTab(tabId, page, pageCoverInspector, { names, isSeriesPage: kind === "manga" })
         if (!read) continue
         let { cover } = read
         // Only once the page had its time to show one.
-        if (!cover && read.share && attempt === PAGE_COVER_DELAYS_MS.length - 1) {
+        const isLast = attempt === PAGE_COVER_DELAYS_MS.length - 1
+        if (!cover && read.share && isLast && isLoaded && isShareOf(title, page, read)) {
             cover = await sharedCover(tabId, page, { title, share: read.share, isChapter: kind === "chapter" })
         }
         if (!isPublicCoverUrl(cover)) continue
-        const sizes = Array.isArray(read.sizes) ? read.sizes.filter(isPublicCoverUrl) : []
-        if (await takePageCover(title.id, cover, sizes)) {
+        if (await takePageCover(title.id, cover)) {
             diag.info("capture", "Cover taken from its page", { source: title.sourceId })
         }
         return
