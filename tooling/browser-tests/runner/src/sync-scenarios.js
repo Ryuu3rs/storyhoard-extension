@@ -263,6 +263,25 @@ export const scenarios = {
             return { [X]: { rating: null } }
         }
     },
+    "WEEB-85-after-import": {
+        says: "a rating A gives after importing an older file stays, and the note B cleared does not come back with it",
+        orders: syncs(A_OR_B),
+        async play({ A, B, C, slug, sync }) {
+            const x = slug("tide")
+            const X = idOn(HARBOR, x)
+            await add(B, x)
+            await B.act(rate(X, 4))
+            await B.act(note(X, "old"))
+            await sync(B, C)
+            const file = await B.send({ type: "data:export" })
+            await B.act(rate(X, 0))
+            await B.act(note(X, ""))
+            await sync(B)
+            await importFile(A, file)
+            await A.act(rate(X, 5))
+            return { [X]: { rating: 5, notes: null } }
+        }
+    },
     "WEEB-85-restored": {
         says: "a rating B cleared stays cleared when A restores an older copy, also when they edit the title before they sync",
         orders: across(syncs(A_OR_B), [{ edits: "nobody edits" }, { edits: "B edits" }, { edits: "both edit" }]),

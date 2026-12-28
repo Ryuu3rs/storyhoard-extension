@@ -29,6 +29,7 @@ import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
 import { removedPlaces } from "./removed-places"
 import { holdPromotion } from "../promotion-lock"
 import {
+    type LocalValues,
     laterCopyValues,
     movedCopyValues,
     ownNote,
@@ -709,7 +710,7 @@ async function promoteRow(
         // that stopped halfway gives only what the account has not seen: the title here is what became of it elsewhere.
         const values = fromSync
             ? laterCopyValues(
-                  { ...here, ...(isDated ? { at: here.actedAt } : {}) } as unknown as SyncValues,
+                  { ...here, ...(isDated ? { at: here.actedAt } : {}) } as unknown as LocalValues,
                   liveShadow(shown),
                   {
                       ...row,
@@ -787,7 +788,7 @@ function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }:
     const timesOf = ({ actedAt }: LibraryManga) => (isDated ? { at: actedAt ?? {} } : {})
     const standing = movedCopyValues(
         {
-            values: { ...from, notes: ownNote(from.notes, held), ...timesOf(from) } as unknown as SyncValues,
+            values: { ...from, notes: ownNote(from.notes, held), ...timesOf(from) } as unknown as LocalValues,
             known,
             updatedAt: from.updatedAt,
             fromFile: !!from.notes && from.notes === from.fileNote

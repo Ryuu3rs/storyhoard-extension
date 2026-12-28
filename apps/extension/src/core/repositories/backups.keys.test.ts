@@ -295,7 +295,10 @@ describe("backup then restore", () => {
         await db.archProfiles.clear()
         await restoreBackup(id)
 
-        expect(await snapshot()).toEqual(before)
+        const { manga = [], ...rest } = await snapshot()
+        // Noted for account sync, which has to tell the values put back from the reader's own acts.
+        expect(manga.map(row => row.putBack)).toEqual([{ rating: 0, notes: 0 }, undefined])
+        expect({ manga: manga.map(({ putBack: _putBack, ...row }) => row), ...rest }).toEqual(before)
         expect(before.manga).toHaveLength(2)
         expect(before.historyEvents).toHaveLength(2)
         expect(before.archProfiles).toHaveLength(1)

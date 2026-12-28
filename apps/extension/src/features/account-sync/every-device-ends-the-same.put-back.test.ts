@@ -1,0 +1,430 @@
+import { describe, expect } from "vitest"
+import {
+    type Act,
+    type Device,
+    type Ending,
+    CATALOG,
+    DETECTED,
+    HARBOR,
+    account,
+    addSite,
+    catalogTitle,
+    clearLibrary,
+    everywhere,
+    goBack,
+    harbor,
+    hold,
+    importFile,
+    newDevice,
+    note,
+    on,
+    play,
+    rate,
+    readTo,
+    remove,
+    send,
+    setStatus,
+    sharing,
+    shuffled,
+    sync,
+    syncTimes,
+    tag,
+    tick,
+    title,
+    titlesOf,
+    withSiteAdded
+} from "../../test-support/devices-in-any-order"
+
+const { createBackup, exportDatabase, importDatabase } = await import("../../core/repositories/backups")
+const titles = await import("../../core/repositories/titles")
+const { setMangaNote } = await import("../../core/repositories/library")
+const { toSyncItem } = await import("./account")
+const { resetSyncBaseline } = await import("./account-handlers")
+const { libraryHandlers } = await import("../library/handlers")
+
+// A value a library file or a restore point puts back is an old one, no new act of the reader's: a clear the account
+// dates after it stands, on whichever device and in whichever order. What the reader does after that wins as ever, and
+// a value the account never had cleared stays as the file has it.
+
+const PREFS = {
+    readingDirection: "rtl",
+    pageFit: "width",
+    pageWidthPct: 70,
+    noGapContinuous: true,
+    continuousScroll: true,
+    readerTheme: "dark"
+} as const
+const act = (device: Device, run: () => Promise<unknown>) => on(device, () => (tick(), run()))
+const pref = (field: keyof typeof PREFS) => ({
+    set: (device: Device, id: string) => act(device, () => titles.setReadingPrefs(id, { [field]: PREFS[field] })),
+    clear: (device: Device, id: string) => act(device, () => titles.setReadingPrefs(id, { [field]: undefined }))
+})
+
+const VALUES = {
+    rating: {
+        set: (device: Device, id: string) => rate(device, id, 4),
+        clear: (device: Device, id: string) => rate(device, id, 0)
+    },
+    notes: {
+        set: (device: Device, id: string) => note(device, id, "old"),
+        clear: (device: Device, id: string) => act(device, () => setMangaNote(id, undefined))
+    },
+    categories: {
+        set: (device: Device, id: string) => tag(device, id, "Weekly", "Kite"),
+        clear: (device: Device, id: string) => tag(device, id)
+    },
+    onHold: {
+        set: (device: Device, id: string) => hold(device, id, true),
+        clear: (device: Device, id: string) => hold(device, id, false)
+    },
+    nsfw: {
+        set: (device: Device, id: string) => act(device, () => titles.setNsfw(id, true)),
+        clear: (device: Device, id: string) => act(device, () => titles.setNsfw(id, false))
+    },
+    manualTracking: {
+        set: (device: Device, id: string) => act(device, () => titles.setManualTracking(id, true)),
+        clear: (device: Device, id: string) => act(device, () => titles.setManualTracking(id, false))
+    },
+    readingStatus: {
+        set: (device: Device, id: string) => setStatus(device, id, "paused"),
+        clear: (device: Device, id: string) => act(device, () => titles.setReadingStatus(id, undefined))
+    },
+    readingDirection: pref("readingDirection"),
+    pageFit: pref("pageFit"),
+    pageWidthPct: pref("pageWidthPct"),
+    noGapContinuous: pref("noGapContinuous"),
+    continuousScroll: pref("continuousScroll"),
+    readerTheme: pref("readerTheme")
+}
+const FIELDS = Object.keys(VALUES) as (keyof typeof VALUES)[]
+const setAll = async (device: Device, id: string) => {
+    for (const field of FIELDS) await VALUES[field].set(device, id)
+}
+const clearAll = async (device: Device, id: string) => {
+    for (const field of FIELDS) await VALUES[field].clear(device, id)
+}
+
+type Values = Record<string, unknown>
+const NOTHING: Values = Object.fromEntries(FIELDS.map(field => [field, null]))
+const EVERYTHING: Values = {
+    ...NOTHING,
+    ...PREFS,
+    rating: 4,
+    notes: "old",
+    categories: ["Weekly", "Kite"],
+    onHold: true,
+    nsfw: true,
+    manualTracking: true,
+    readingStatus: "paused"
+}
+const plain = (value: unknown) =>
+    value === "" || (Array.isArray(value) && value.length === 0)
+        ? null
+        : Array.isArray(value)
+          ? value.toSorted()
+          : value
+
+// Every device and the account hold exactly `wanted`, and syncing again writes nothing.
+async function endsWith(id: string, wanted: Values, ...devices: Device[]): Promise<Ending> {
+    await syncTimes(3, ...devices)
+    const { seq } = account
+    await syncTimes(1, ...devices)
+    const wrong = Object.entries(wanted).flatMap(([field, value]) => {
+        const held = everywhere(id, field, ...devices).map(plain)
+        return held.every(one => JSON.stringify(one) === JSON.stringify(plain(value))) ? [] : [{ [field]: held }]
+    })
+    const isQuiet = account.seq === seq
+    return { right: wrong.length === 0 && isQuiet, ended: isQuiet ? wrong : [...wrong, "never quiet"] }
+}
+
+const fileOf = (device: Device) => on(device, async () => (tick(), structuredClone(await exportDatabase())))
+const pointOf = (device: Device) => on(device, async () => (tick(), void (await createBackup("auto"))))
+// As a pull of the backup kept elsewhere brings it: with no restore point it could be undone to.
+const pullBackup = (device: Device, file: unknown) =>
+    on(device, () => (tick(), resetSyncBaseline(side => importDatabase(file, {}, { account: side }))))
+const steps = async (random: () => number, ...acts: (() => Promise<unknown>)[]) => {
+    for (const act of shuffled(acts, random)) await act()
+}
+const syncs = (...devices: Device[]) => devices.map(device => () => sync(device))
+const ORDERS = { orders: [1, 2, 3, 4, 5, 6, 7, 8] }
+const dated = (name: string, run: Act) => play(name, run, 2, ORDERS)
+const either = (name: string, run: Act) => {
+    play(`${name} (rules 1)`, run, 1, ORDERS)
+    play(`${name} (rules 2)`, run, 2, ORDERS)
+}
+
+// A title B set every value on, a file of it, and B's clearing, all told to the account and to the devices in `met`.
+async function clearedOnB(met: readonly Device[], b: Device, id = "t") {
+    await syncTimes(1, b)
+    await setAll(b, id)
+    await syncTimes(1, b, ...met)
+    const file = await fileOf(b)
+    await clearAll(b, id)
+    return file
+}
+
+describe("a library file brings back values B cleared", { timeout: 600_000 }, () => {
+    const known = {
+        "never had the title": () => [],
+        "has the title, but on no account yet": () => [title("t")],
+        "has the title with a rating of its own": () => [title("t", { rating: 2, updatedAt: Date.now() - 5000 })]
+    }
+    for (const [what, has] of Object.entries(known)) {
+        dated(`A ${what}: the clears stand`, async (random, seed) => {
+            const [a, b, c] = [newDevice("A"), newDevice("B", title("t")), newDevice("C")] as const
+            const third = seed % 2 ? [c] : []
+            const file = await clearedOnB(third, b)
+            const isOwn = what.includes("own")
+            // Before the clear the account has a value with a time there, which one without gives way to anyhow.
+            if (isOwn) await sync(b)
+            a.stores["manga"] = has()
+            await steps(random, () => importFile(a, file), ...syncs(b, a, b, ...third))
+            await syncTimes(1, b)
+            return endsWith("t", { ...NOTHING, rating: isOwn ? 2 : null }, a, b, ...third)
+        })
+    }
+
+    dated("A knew the values: the clears stand", async (random, seed) => {
+        const [a, b, c] = [newDevice("A"), newDevice("B", title("t")), newDevice("C")] as const
+        const third = seed % 2 ? [c] : []
+        const file = await clearedOnB([a, ...third], b)
+        await steps(
+            random,
+            () => importFile(a, file),
+            () => importFile(a, file),
+            ...syncs(a, b, ...third)
+        )
+        return endsWith("t", NOTHING, a, b, ...third)
+    })
+
+    dated("a pull of the backup does the same", async random => {
+        const [a, b] = [newDevice("A"), newDevice("B", title("t"))] as const
+        const file = await clearedOnB([], b)
+        await steps(random, () => pullBackup(a, file), ...syncs(b, a, b))
+        return endsWith("t", NOTHING, a, b)
+    })
+
+    dated("what the reader sets after the import stays, and only that", async (random, seed) => {
+        const [a, b, c] = [newDevice("A"), newDevice("B", title("t")), newDevice("C")] as const
+        const third = seed % 2 ? [c] : []
+        const file = await clearedOnB(third, b)
+        await sync(b)
+        await importFile(a, file)
+        const field = FIELDS[seed % FIELDS.length]!
+        await rate(a, "t", 5)
+        await VALUES[field].clear(a, "t")
+        await VALUES[field].set(a, "t")
+        await steps(random, ...syncs(a, b, ...third))
+        const kept = { [field]: EVERYTHING[field], ...(field === "rating" ? {} : { rating: 5 }) }
+        return endsWith("t", { ...NOTHING, ...kept }, a, b, ...third)
+    })
+
+    dated("a tag set after the import stays without the old ones that were cleared", async random => {
+        const [a, b] = [newDevice("A"), newDevice("B", title("t"))] as const
+        const file = await clearedOnB([], b)
+        await sync(b)
+        await importFile(a, file)
+        await tag(a, "t", "New")
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", { ...NOTHING, categories: ["New"] }, a, b)
+    })
+
+    const oneTagOff = (heardFirst: boolean) => async (random: () => number) => {
+        const [a, b] = [newDevice("A"), newDevice("B", title("t"))] as const
+        await tag(b, "t", "Weekly", "Kite")
+        await sync(b)
+        const file = await fileOf(b)
+        await tag(b, "t", "Kite")
+        if (heardFirst) await syncTimes(1, b, a)
+        await importFile(a, file)
+        await steps(random, ...syncs(b, a, b))
+        return endsWith("t", { categories: ["Kite"] }, a, b)
+    }
+    dated("a tag B took off stays off, the others stay", oneTagOff(false))
+    // The account shows A the tags that are left, not that one was taken off: to A the file has one the title never had.
+    play("a tag taken off before A got the title stays off", oneTagOff(true), 2, { ...ORDERS, open: "no ticket yet" })
+
+    dated("a file made after the clear brings its value back, whichever A hears of first", async random => {
+        const [a, b] = [newDevice("A"), newDevice("B", title("t", { rating: 4 }))] as const
+        await sync(b)
+        const copy = titlesOf(b)
+        await rate(b, "t", 0)
+        await sync(b)
+        const file = { ...(await fileOf(b)), data: { ...(await fileOf(b)).data, manga: copy } }
+        await steps(random, () => importFile(a, file), ...syncs(a, b, a))
+        return endsWith("t", { rating: 4 }, a, b)
+    })
+
+    dated("B on an older version clears without a time: the clears stand", async random => {
+        const [a, b] = [newDevice("A"), newDevice("B", title("t", { rating: 4, notes: "old", onHold: true }))] as const
+        await sync(b)
+        const file = await fileOf(b)
+        const cleared = { rating: null, notes: "", onHold: null }
+        const clears = async () => {
+            tick()
+            const row = { ...toSyncItem(titlesOf(b)[0]!), ...cleared, clientUpdatedAt: Date.now(), patch: true }
+            expect(account.apply([row as never], "ext/1").accepted).toEqual(["t"])
+        }
+        await steps(random, () => importFile(a, file), clears)
+        await sync(a)
+        return endsWith("t", { rating: null, notes: null, onHold: null }, a, b)
+    })
+
+    dated("on a site added after the import the clears stand too", async random => {
+        const [a, b] = [newDevice("A"), newDevice("B", harbor(DETECTED, 2))] as const
+        const id = `${DETECTED}:manga:harbor`
+        await sync(b)
+        await rate(b, id, 4)
+        await hold(b, id, true)
+        await sync(b)
+        const file = await fileOf(b)
+        await rate(b, id, 0)
+        await hold(b, id, false)
+        await sync(b)
+        await importFile(a, file)
+        await steps(
+            random,
+            () => addSite(a),
+            () => addSite(b)
+        )
+        for (const device of shuffled([a, b, a, b], random)) await withSiteAdded(() => sync(device))
+        for (const device of [a, b, a, b]) await withSiteAdded(() => sync(device))
+        const values = ["rating", "onHold"].map(field => everywhere(HARBOR, field, a, b))
+        return { right: values.flat().every(value => value === null), ended: values }
+    })
+})
+
+describe("a restore point brings back values B cleared", { timeout: 600_000 }, () => {
+    for (const edits of ["nobody", "A", "B", "A and B"]) {
+        dated(`A restores a point from before, then ${edits} edits: the clears stand`, async (random, seed) => {
+            const [b, a, c] = (await sharing(seed % 2 ? ["B", "A", "C"] : ["B", "A"], title("t"))) as [
+                Device,
+                Device,
+                Device?
+            ]
+            const third = c ? [c] : []
+            await setAll(b, "t")
+            await syncTimes(1, b, a, ...third)
+            await pointOf(a)
+            await clearAll(b, "t")
+            await steps(random, ...syncs(b, a, ...third))
+            await goBack(a, "auto")
+            if (edits.includes("A")) await note(a, "t", "from A")
+            if (edits.includes("B")) await rate(b, "t", 2)
+            await steps(random, ...syncs(a, b, ...third))
+            const notes = edits.includes("A") ? "from A" : null
+            return endsWith("t", { ...NOTHING, notes, rating: edits.includes("B") ? 2 : null }, a, b, ...third)
+        })
+    }
+
+    dated("a point made after B's clear, before A heard of it, still holds the old values", async random => {
+        const [b, a] = (await sharing(["B", "A"], title("t"))) as [Device, Device]
+        await setAll(b, "t")
+        await syncTimes(1, b, a)
+        await clearAll(b, "t")
+        await sync(b)
+        await pointOf(a)
+        const isLost = random() < 0.5
+        if (isLost) a.stores["manga"] = []
+        else await sync(a)
+        await goBack(a, "auto")
+        await note(a, "t", "from A")
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", { ...NOTHING, notes: "from A" }, a, b)
+    })
+
+    dated("a value given again after the clear and lost before a sync comes back", async random => {
+        const [b, a] = (await sharing(["B", "A"], title("t", { rating: 4 }))) as [Device, Device]
+        await rate(b, "t", 0)
+        await syncTimes(1, b, a)
+        await rate(a, "t", 5)
+        await pointOf(a)
+        a.stores["manga"] = []
+        await goBack(a, "auto")
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", { rating: 5 }, a, b)
+    })
+
+    for (const told of [true, false]) {
+        dated(
+            `${told ? "a restore after a removal that synced brings all back" : "a restore after a removal that did not sync leaves the clears"}`,
+            async random => {
+                const [b, a] = (await sharing(["B", "A"], title("y"), title("t"))) as [Device, Device]
+                await setAll(b, "t")
+                await syncTimes(1, b, a)
+                await pointOf(a)
+                await clearAll(b, "t")
+                await syncTimes(1, b, a)
+                await remove(a, "t")
+                if (told) await sync(a)
+                await goBack(a, "auto")
+                await steps(random, ...syncs(a, b))
+                if (!told) return endsWith("t", NOTHING, a, b)
+                // The removal took the clears off the account. B still has that of the status, if it has not heard of it.
+                const { readingStatus: _status, ...rest } = EVERYTHING
+                return endsWith("t", rest, a, b)
+            }
+        )
+    }
+})
+
+describe("nothing else is lost", { timeout: 600_000 }, () => {
+    either("values never cleared come from the file", async (random, seed) => {
+        const [a, b, c] = [newDevice("A"), newDevice("B", title("t")), newDevice("C")] as const
+        const third = seed % 2 ? [c] : []
+        const made = newDevice("made", title("t"))
+        await setAll(made, "t")
+        const file = await fileOf(made)
+        await steps(random, () => importFile(a, file), ...syncs(b, a, ...third))
+        return endsWith("t", EVERYTHING, a, b, ...third)
+    })
+
+    either("a file imported before the first link keeps all it has", async random => {
+        const made = newDevice("made", title("t"), catalogTitle())
+        await setAll(made, "t")
+        await readTo(made, "t", 9)
+        await rate(made, CATALOG, 3)
+        const file = await fileOf(made)
+        const [a, b] = [newDevice("A"), newDevice("B")] as const
+        await importFile(a, file)
+        await steps(random, ...syncs(a, b))
+        const ended = await endsWith("t", { ...EVERYTHING, lastReadChapterNumber: 9 }, a, b)
+        const other = await endsWith(CATALOG, { rating: 3 }, a, b)
+        return { right: ended.right && other.right, ended: [ended.ended, other.ended] }
+    })
+
+    either("a library lost on A comes back from its restore point", async random => {
+        const [b, a] = (await sharing(["B", "A"], title("t"))) as [Device, Device]
+        await setAll(a, "t")
+        await readTo(a, "t", 9)
+        if (random() < 0.5) await sync(a)
+        await pointOf(a)
+        await clearLibrary(a)
+        if (random() < 0.5) await sync(a)
+        await goBack(a, "auto")
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", { ...EVERYTHING, lastReadChapterNumber: 9 }, a, b)
+    })
+
+    dated("undoing the import leaves the title as B has it", async random => {
+        const [a, b] = [newDevice("A"), newDevice("B", title("t"))] as const
+        const file = await clearedOnB([], b)
+        await sync(b)
+        await sync(a)
+        await importFile(a, file)
+        if (random() < 0.5) await sync(a)
+        await goBack(a, "pre-import")
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", NOTHING, a, b)
+    })
+
+    dated("a file does not bring back reading that was set back since", async random => {
+        const [a, b] = [newDevice("A"), newDevice("B", title("t"))] as const
+        await readTo(b, "t", 9)
+        await sync(b)
+        const file = await fileOf(b)
+        await act(b, () => send(libraryHandlers, { type: "library:numbers", mangaId: "t", lastReadChapterNumber: 2 }))
+        await steps(random, () => importFile(a, file), ...syncs(b, a, b))
+        return endsWith("t", { lastReadChapterNumber: 2 }, a, b)
+    })
+})

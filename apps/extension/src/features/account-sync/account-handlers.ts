@@ -475,7 +475,7 @@ function mergeShown(
     noted = known
 ): { mine: SyncItem; changes: SyncValues } {
     const mine = { ...toSyncItem(local), notes: ownNote(local.notes, noted) }
-    if (values.at) Object.assign(mine, { at: actsOn(local, true) })
+    if (values.at) Object.assign(mine, { at: actsOn(local, true), putBack: local.putBack })
     const shown = values.at ? { ...values, at: believableTimes(values.at) } : values
     const fromFile = !!local.notes && local.notes === local.fileNote
     const isOlder = history.isOlder || local.restoredAt !== undefined || local.imported !== undefined

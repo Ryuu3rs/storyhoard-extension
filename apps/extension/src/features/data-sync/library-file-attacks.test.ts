@@ -32,7 +32,17 @@ const TABLES = [
     "sourcePrefs"
 ] as const
 // Kept on this device only: when and how a value came here.
-const DEVICE_ONLY = ["autoAddedAt", "placedAt", "restoredAt", "actedAt", "imported", "fileNote", "pageName", "takenOff"]
+const DEVICE_ONLY = [
+    "autoAddedAt",
+    "placedAt",
+    "restoredAt",
+    "actedAt",
+    "imported",
+    "fileNote",
+    "putBack",
+    "pageName",
+    "takenOff"
+]
 
 const send = (message: Row) =>
     dataSyncSettingsHandlers[message["type"] as "data:import"]!(message as never, { sender: {} as never })

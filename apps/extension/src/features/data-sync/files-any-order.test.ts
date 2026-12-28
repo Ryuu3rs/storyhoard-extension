@@ -20,7 +20,7 @@ const TABLES = [
 ]
 // Counted from what happened on this device, so a file has none of them.
 const OF_THIS_DEVICE = new Set([
-    ...["autoAddedAt", "placedAt", "restoredAt", "actedAt", "takenOff", "imported", "fileNote", "pageName"]
+    ...["autoAddedAt", "placedAt", "restoredAt", "actedAt", "takenOff", "imported", "fileNote", "putBack", "pageName"]
 ])
 const T0 = 1_790_000_000_000
 const TEXTS = [

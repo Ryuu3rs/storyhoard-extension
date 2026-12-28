@@ -1,5 +1,5 @@
 import { isDefaultStatus } from "../../core/repositories/title-fields"
-import { ACT_FIELDS, latestPlaced, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
+import { ACT_FIELDS, latestPlaced, VALUE_ACTS, type PutBack, type ValueAct } from "../../core/repositories/act-times"
 import type { AccountClocks, SentTimes, SyncItem } from "./account"
 import { actOf, laterSide, timesToSend } from "./act-rules"
 
@@ -8,6 +8,8 @@ import { actOf, laterSide, timesToSend } from "./act-rules"
 // that matches the shadow can safely be cleared by a pull. Pure, so the rules can be tested alone.
 
 export type SyncValues = Partial<SyncItem>
+// Those of a title here. `putBack`: the ones a library file or restore point gave it.
+export type LocalValues = SyncValues & { putBack?: PutBack | undefined }
 
 // Fields a member or this device can change. Series facts the server may override stay in here as
 // hints; display values are separate and read-only.
@@ -230,7 +232,7 @@ export const READER_FIELDS = [
 // them, since the copy is removed from the account once it folds in and its text would be lost everywhere.
 // Returns the value each field should end with where it differs from what the merge keeps; undefined clears.
 export function laterCopyValues(
-    here: SyncValues,
+    here: LocalValues,
     shadow: SyncValues | undefined,
     copy: SyncValues,
     hereUpdatedAt: number
@@ -289,7 +291,7 @@ function joinTags(
 // the reader's values that stand. An edit of `moved` the account has not seen counts, a value the account knew already
 // does not, and an unsent edit of `here` stays. On `nowhere` a title has no manual tracking of its own to give.
 export function movedCopyValues(
-    moved: { values: SyncValues; known: KnownAccount | undefined; updatedAt: number; fromFile: boolean },
+    moved: { values: LocalValues; known: KnownAccount | undefined; updatedAt: number; fromFile: boolean },
     here: { values: SyncValues; shown: SyncValues | undefined; updatedAt: number },
     { nowhere }: { nowhere: boolean }
 ): SyncValues {
@@ -411,7 +413,7 @@ export type ValueHistory = {
 
 // Merges a pulled row into the local one.
 export function mergePulled(
-    local: SyncValues,
+    local: LocalValues,
     shown: KnownAccount | undefined,
     pulled: SyncValues,
     localUpdatedAt: number,
@@ -455,7 +457,8 @@ export function mergePulled(
     else if (notes !== undefined) take(changes, kept, "notes", notes)
     // Tags put on before either device saw the other's are no change of them, as with notes.
     const isUntagged = blank(known?.categories) === null && !known?.sent?.categories && known?.outdated !== "rewritten"
-    if (apart || (isUntagged && !fromFile && !isOlder)) applyTagRule(local, known, remote, changes, kept)
+    const isPutBack = (remote.at?.categories ?? 0) > (local.putBack?.categories ?? Infinity)
+    if (apart || (isUntagged && !fromFile && !isOlder && !isPutBack)) applyTagRule(local, known, remote, changes, kept)
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)

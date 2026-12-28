@@ -39,6 +39,10 @@ export const latestPlaced = (known: { placed?: number; at?: { placed?: number } 
 // "tag:" and its name. A file from before still has it (see givenByFile).
 export type TakenOff = { [name: string]: number }
 
+// The values a library file or a restore point gave a title, by their act: the latest the reader can have given each, 0
+// when nothing tells. Such a value is no act of theirs, so a clear dated after that stands.
+export type PutBack = { [key in ValueAct]?: number }
+
 export const VALUE_ACTS = Object.keys(ACT_FIELDS) as ValueAct[]
 // The site of a title and its checks are not taken off but changed.
 const TAKEN_OFF = VALUE_ACTS.filter(key => key !== "source" && key !== "manualTracking")
@@ -104,11 +108,11 @@ export function takenOffAfter(
 }
 
 // Of two copies of a title that become one: the later time of each.
-export function takenOffOf(a: TakenOff | undefined, b: TakenOff | undefined): TakenOff | undefined {
+export function laterOfEach<T extends { [name: string]: number }>(a: T | undefined, b: T | undefined): T | undefined {
     if (!a || !b) return a ?? b
-    const off = { ...a }
-    for (const [name, at] of Object.entries(b)) off[name] = Math.max(at, off[name] ?? 0)
-    return off
+    const both: { [name: string]: number } = { ...a }
+    for (const [name, at] of Object.entries(b)) both[name] = Math.max(at, both[name] ?? 0)
+    return both as T
 }
 
 // The same with the values the title does not have now and the reader took off here, or on a device that was synced.
@@ -138,6 +142,22 @@ export function timesPutBack(
         times[key] = isEmptyAct(key, row) ? (was.takenOff?.[key] ?? last) : last
     }
     return Object.keys(times).length > 0 ? times : undefined
+}
+
+// `putBack` of a title whose row is written from a file or restore point over `was`. A value the reader gave, which has
+// a time, is not among them, and one that was here already stays what it was.
+export function putBackOn(
+    row: LibraryManga,
+    was: LibraryManga | undefined,
+    givenBy: (key: ValueAct) => number
+): PutBack | undefined {
+    const back: PutBack = {}
+    for (const key of VALUE_ACTS) {
+        if (key === "source" || isEmptyAct(key, row) || row.actedAt?.[key] !== undefined) continue
+        const at = was && isSame(key, row, was) ? was.putBack?.[key] : givenBy(key)
+        if (at !== undefined) back[key] = at
+    }
+    return Object.keys(back).length > 0 ? back : undefined
 }
 
 // What the copy of a title in a file gives the one that is `here`. A value taken off here since the file was made stays

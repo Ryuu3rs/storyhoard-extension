@@ -1277,8 +1277,8 @@ describe("a title added on a device that has not pulled it yet", () => {
         await quiet(a, b)
     })
 
-    // Open: the same as a first link from where A stands. It never saw the title, the value comes from the file, and
-    // the account only shows an empty field, so the value set on the device wins here too.
+    // Open with an account that keeps no times: it only shows an empty field, not that it was cleared after the file was
+    // made. For one that does see every-device-ends-the-same.put-back.
     it.fails("a value cleared on B does not come back from a library file imported on A", async () => {
         const [a, b] = await pair()
         b.manga = [title("t")]

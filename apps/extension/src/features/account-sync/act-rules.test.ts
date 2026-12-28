@@ -64,6 +64,36 @@ describe("the side a value is taken from", () => {
             { rating: 2 },
             { rating: null, at: { rating: 30 } },
             undefined
+        ],
+        [
+            "the account when it was cleared after a file or restore point can have got it",
+            { rating: 2, putBack: { rating: 29 } },
+            { rating: null, at: { rating: 30 } },
+            "theirs"
+        ],
+        [
+            "neither by its time when a file has it from after the clear",
+            { rating: 2, putBack: { rating: 30 } },
+            { rating: null, at: { rating: 30 } },
+            undefined
+        ],
+        [
+            "neither by its time when a file gave another value",
+            { rating: 2, putBack: { notes: 1 } },
+            { rating: null, at: { rating: 30 } },
+            undefined
+        ],
+        [
+            "here when it was given again after the file and the clear",
+            { rating: 2, at: { rating: 40 }, putBack: { rating: 1 } },
+            { rating: null, at: { rating: 30 } },
+            "mine"
+        ],
+        [
+            "neither by its time when a clear without one meets a value of a file",
+            { rating: 2, putBack: { rating: 1 } },
+            { rating: null },
+            undefined
         ]
     ] as const)("%s", (_, mine, theirs, side) => {
         expect(laterSide("rating", mine, shown, theirs)).toBe(side)

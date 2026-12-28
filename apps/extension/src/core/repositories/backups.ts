@@ -46,6 +46,7 @@ import { FIELD_GROUPS, RESET_STAMPS, hasReaderValues, isAsImported, markImported
 import {
     type ValueAct,
     givenByFile,
+    putBackOn,
     resetAfter,
     standingTimes,
     timesPutBack,
@@ -237,6 +238,7 @@ const LOCAL_ONLY_FIELDS = [
     "takenOff",
     "imported",
     "fileNote",
+    "putBack",
     "pageName"
 ] as const
 
@@ -811,6 +813,7 @@ type LibraryBefore = {
     titles: readonly LibraryManga[]
     since: number
     imported?: LibraryBackup["imported"]
+    acts?: LibraryBackup["acts"]
 }
 
 // What account sync holds about titles that left the library here.
@@ -1057,6 +1060,11 @@ async function importTables(
     const written = new Map(data.manga.filter(m => resolutions[m.id] !== "skip").map(m => [m.id, m]))
     const undone = undoneRemovals(account, held, after, written, before?.since, before?.since ?? data.exportedAt)
 
+    const now = Date.now()
+    // When the file was made, unless its date cannot be true.
+    const { exportedAt = Infinity } = data
+    const madeAt = data.fromOldApp || exportedAt > now ? undefined : exportedAt
+
     if (data.manga.length > 0) {
         for (const link of await db.sourceLinks.bulkGet(ids)) {
             if (!link || resolutions[link.mangaId] === "skip") continue
@@ -1070,16 +1078,12 @@ async function importTables(
             )
         )
         const isFollowedElsewhere = await followedElsewhere(account, held, inFile, undone)
-        const now = Date.now()
         const changed =
             point === undefined ? [] : existing.flatMap(title => (title && isAsImported(title) ? title : []))
         const untouched = changed.length > 0 ? untouchedImports(changed, await storedUses()) : undefined
         // A page read or bookmarked by a clock a little ahead of this one came with the file all the same.
         const usedInFile = lastUses(data)
         const importedAt = (mangaId: string) => Math.max(now, usedInFile.get(mangaId) ?? 0)
-        // When the file was made, unless its date cannot be true.
-        const { exportedAt = Infinity } = data
-        const madeAt = data.fromOldApp || exportedAt > now ? undefined : exportedAt
         // The values that are `back` count as given when the file was made. One joined with that of the `copy` in the file
         // is still what the reader gave last.
         const againImported = (
@@ -1182,6 +1186,10 @@ async function importTables(
 
     for (const row of mangaToWrite) {
         const was = held.get(row.id)
+        const acts = before && (before.acts?.[row.id] ?? {})
+        const putBack = putBackOn(row, was, key => (acts ? acts[key] : madeAt) ?? 0)
+        if (putBack) row.putBack = putBack
+        else delete row.putBack
         if (!row.notes || row.notes !== written.get(row.id)?.notes) continue
         const isNew = before ? !was : row.notes !== was?.notes
         if (isNew || row.notes === was?.fileNote) row.fileNote = row.notes
@@ -1384,12 +1392,17 @@ const SAFETY_MAX = 5
 export async function createBackup(reason: LibraryBackup["reason"], marksAdded = false): Promise<number> {
     const envelope = await exportDatabase()
     const imported: LibraryBackup["imported"] = {}
-    for (const row of await db.manga.toArray()) if (row.imported) imported[row.id] = row.imported
+    const acts: LibraryBackup["acts"] = {}
+    for (const row of await db.manga.toArray()) {
+        if (row.imported) imported[row.id] = row.imported
+        if (row.actedAt) acts[row.id] = row.actedAt
+    }
     const id = await db.backups.add({
         createdAt: Date.now(),
         reason,
         envelope,
         imported,
+        acts,
         ...(marksAdded ? { marksAdded } : {})
     })
     await pruneBackups()
@@ -1758,13 +1771,13 @@ export async function restoreBackup(id: number, account: AccountSide = NO_ACCOUN
         ],
         () =>
             trackAllTitles(async () => {
-                const { createdAt: since, imported } = backup
+                const { createdAt: since, imported, acts } = backup
                 const titles = await db.manga.toArray()
                 const { envelope, stayed, takenOut, marks } = backup.marksAdded
                     ? await withOtherTitles(backup, id, titles)
                     : { envelope: backup.envelope, stayed: 0, takenOut: [], marks: {} }
                 await clearImportableTables()
-                const before = { titles, since, imported: { ...imported, ...marks } }
+                const before = { titles, since, imported: { ...imported, ...marks }, acts }
                 const result = await importDatabase(envelope, {}, { before, account })
                 // Covers/downloads are deliberately outside the backup envelope (see
                 // clearImportableTables), so a title present locally but absent from the backup

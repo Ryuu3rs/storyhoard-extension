@@ -12,7 +12,7 @@ const { linkMangaToUrl } = await import("./chapters")
 const { saveProgress } = await import("./progress")
 const { mergeSyncedManga, setTimesBack } = await import("./shadows")
 const { createBackup, exportDatabase, importDatabase, restoreTitleFromBackup } = await import("./backups")
-const { latestPlaced, standingTimes } = await import("./act-times")
+const { latestPlaced, putBackOn, standingTimes } = await import("./act-times")
 
 const HOST = "https://reader.example.invalid"
 const T0 = 1_800_000_000_000
@@ -188,6 +188,16 @@ describe("two copies of a title that become one", () => {
         expect(offOf(title("a"), other)).toEqual(other.takenOff)
         expect(offOf(title("a"), title("b"))).toBeUndefined()
     })
+})
+
+it("a file or restore point gives the values that are new here and have no time", () => {
+    const of = (row: Partial<LibraryManga>, was?: Partial<LibraryManga>) =>
+        putBackOn(title("t", row), was && title("t", was), () => 50)
+    expect(of({ rating: 4, categories: ["shelf"], onHold: true })).toEqual({ rating: 50, categories: 50, onHold: 50 })
+    expect(of({ rating: 4, notes: "" }, { rating: 4 })).toBeUndefined()
+    expect(of({ rating: 4 }, { rating: 4, putBack: { rating: 7 } })).toEqual({ rating: 7 })
+    expect(of({ rating: 4 }, { rating: 3, putBack: { rating: 7 } })).toEqual({ rating: 50 })
+    expect(of({ rating: 4, notes: "a", actedAt: { rating: 60 } })).toEqual({ notes: 50 })
 })
 
 it("a title was placed last at the later time the account was told, in whichever of the two ways", () => {
