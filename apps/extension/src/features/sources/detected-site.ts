@@ -21,7 +21,7 @@ import type { SourcePageMatch } from "@amr/source-sdk"
 import { detectedSourceIdFor, siteIdForHost } from "../../core/chapter-urls"
 import { DETECTED_SOURCE_PREFIX } from "../../core/config"
 import { db, type LibraryManga } from "../../core/db/database"
-import type { SeriesAddress } from "../../core/repositories/chapters"
+import { titleOnceAt, type SeriesAddress } from "../../core/repositories/chapters"
 import { siteOf } from "../../core/repositories/former-ids"
 import { isAddableUrl, isPublicSuffixHost } from "./source-scope"
 
@@ -258,7 +258,7 @@ export async function isJoinedOnAccount(title: LibraryManga, removedAt: number):
 // behind the series, and two ids would split what the reader has read. The title that lists this chapter comes first, then
 // the one whose address holds this one, then one of the same series and volume, then one the reader moved to another site.
 // One whose address is the page of this very series goes before them all. Those of the site as an added one count too, as
-// another device can have added it.
+// another device can have added it. One in another language comes last, as the moved one can be this very series.
 export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): Promise<DetectedPage | undefined> {
     const page = detectedPageFor(rawUrl, firstPage)
     if (!page) return undefined
@@ -317,6 +317,8 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
         if (moved && moved.sourceId !== sourceId && (await chaptersOf(id)).some(isOfSeries))
             title = { sourceMangaId: written, mangaUrl: page.mangaUrl }
     }
+    const isOwn = same.some(({ mangaUrl, isReadIn }) => isReadIn || seriesOf(mangaUrl) === series)
+    if (!title && !isOwn && (await titleOnceAt(sourceId, page))) return page
     title ??= same[0]
     if (!title) return page
     const { sourceMangaId, mangaUrl } = title

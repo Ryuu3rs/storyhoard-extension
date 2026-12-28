@@ -1684,7 +1684,7 @@ function placesOnSite(sourceId: string, { mangaUrl }: SeriesAddress): string[] {
 }
 
 // The one title that was read at a series before it moved. Of two nothing says which one the reader means.
-async function titleOnceAt(sourceId: string, series: SeriesAddress): Promise<LibraryManga | undefined> {
+export async function titleOnceAt(sourceId: string, series: SeriesAddress): Promise<LibraryManga | undefined> {
     const places = placesOnSite(sourceId, series).map(site => site + series.sourceMangaId)
     const named = (await db.manga.bulkGet(places)).find(title => title && siteOf(title.sourceId) !== siteOf(sourceId))
     if (named) return named
