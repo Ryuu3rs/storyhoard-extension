@@ -202,6 +202,8 @@ test("on a phone the panel is in sight on a page wider than the screen, wherever
             const [open] = await panelElements(page, ".panel", { mode: "detected" })
             expect(open.visible).toBe(true)
             expect(open.x - 132).toBeGreaterThanOrEqual(shown.left)
+            const [closed] = await panelElements(page, ".handle", { mode: "detected" })
+            expect(closed.visible, "the small button makes room for the open panel").toBe(false)
         },
         PHONE
     )
