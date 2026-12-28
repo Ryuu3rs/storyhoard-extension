@@ -76,6 +76,7 @@
 <script lang="ts">
     import { OFFLINE_DOWNLOADS_ENABLED } from "../../../src/core/config"
     import { sources } from "../../../src/ui/stores/sources.svelte"
+    import { plural } from "../../../src/features/data-sync/data-safety"
     import { sendRuntimeMessage } from "../../../src/runtime"
     import { nav } from "../../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
@@ -351,7 +352,7 @@
             {#each analyticsSummary.topAuthors as a}
                 <div class="insights-row">
                     <span class="insights-label">{a.author}</span>
-                    <span class="insights-count">{a.count} titles</span>
+                    <span class="insights-count">{plural(a.count, "title", "titles")}</span>
                 </div>
             {/each}
         </div>
@@ -362,7 +363,7 @@
             {#each [...analyticsSummary.statusBreakdown].sort((a, b) => b.count - a.count) as s}
                 <div class="insights-row">
                     <span class="insights-label" style="text-transform:capitalize">{s.status}</span>
-                    <span class="insights-count">{s.count} titles</span>
+                    <span class="insights-count">{plural(s.count, "title", "titles")}</span>
                 </div>
             {/each}
         </div>

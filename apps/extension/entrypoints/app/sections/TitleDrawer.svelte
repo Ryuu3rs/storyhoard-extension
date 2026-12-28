@@ -1,7 +1,13 @@
 <script module lang="ts">
     import { onDestroy, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import { caughtUpLine, effectiveReadingStatus, neverRead } from "../../../src/features/library/reading-status"
+    import {
+        caughtUpLine,
+        effectiveReadingStatus,
+        neverRead,
+        nextChapterNumber,
+        unreadChapterCount
+    } from "../../../src/features/library/reading-status"
     import { statusRequests, type StatusChoice } from "../../../src/features/library/status-choice"
     import { readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
@@ -10,6 +16,7 @@
     import { createGenreLookup } from "../../../src/features/library/genre-lookup"
     import { changedNote, followStoredNote, openNote } from "../../../src/features/library/note-draft"
     import { isOfficialUrl } from "../../../src/features/sources/official-sources"
+    import { relinkRows } from "../../../src/features/sources/fix-it-groups"
     import { titleCheckLine, type TitleCheckStatus } from "../../../src/features/sources/title-check-line"
     import { holdFocus } from "../../../src/ui/focus-trap"
     import { openExternal } from "../../../src/ui/open-external"
@@ -514,7 +521,7 @@
 
 {#if detailManga}
     {@const noSite = hasNoSite(detailManga)}
-    {@const relink = isFlaggedForRelink(updateStatus?.relinkTitles, detailManga.id)}
+    {@const relink = isFlaggedForRelink(relinkRows(updateStatus), detailManga.id)}
     {@const cover = coverSrc(detailManga)}
     {@const checkLine = titleCheckLine(updateStatus, {
         mangaId: detailManga.id,
@@ -526,10 +533,7 @@
     })}
     {@const readCh = detailManga.lastReadChapterNumber}
     {@const latestCh = detailManga.latestChapterNumber}
-    {@const behindBy =
-        readCh !== undefined && latestCh !== undefined && latestCh > readCh
-            ? Math.round((latestCh - readCh) * 10) / 10
-            : 0}
+    {@const newCount = unreadChapterCount(detailManga)}
     <div
         class="detail-overlay"
         role="presentation"
@@ -618,8 +622,8 @@
                                 >Ch {readCh ?? 0}{#if latestCh !== undefined}<small> / {latestCh}</small>{/if}</span>
                             {#if relink}
                                 <span class="detail-pill detail-pill-warn">Needs relink</span>
-                            {:else if behindBy > 0}
-                                <span class="detail-pill">{behindBy} new</span>
+                            {:else if newCount > 0}
+                                <span class="detail-pill">{newCount} new</span>
                             {/if}
                         </div>
                         {#if latestCh}
@@ -629,8 +633,8 @@
                             </div>
                         {/if}
                         <span class="detail-hint">
-                            {#if behindBy > 0 && readCh !== undefined && !relink}
-                                Next: Ch {readCh + 1} of {latestCh}
+                            {#if newCount > 0 && readCh !== undefined && latestCh !== undefined && !relink}
+                                Next: Ch {nextChapterNumber(readCh, latestCh)} of {latestCh}
                             {:else}
                                 {checkLine ?? caughtUpLine(detailManga)}
                             {/if}

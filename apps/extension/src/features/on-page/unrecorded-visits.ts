@@ -274,6 +274,12 @@ export async function takeVisit(tabId: number, url: string, turn?: Promise<void>
     return mayAddOn(visit)
 }
 
+// Storage would not take it after all, so the next caller may record it.
+export async function visitLost(visit: Visit): Promise<void> {
+    visit.recorded = false
+    await save(await visits())
+}
+
 async function visitIn(tabId: number): Promise<Visit | undefined> {
     const held = await visits()
     const last = lastChange.get(tabId)

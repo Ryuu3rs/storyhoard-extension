@@ -149,6 +149,7 @@ describe("site:open (weeb.ltd deep-link)", () => {
         expect(await db.manga.get("anilist:manga:555")).toMatchObject({ title: "Deep Linked", anilistId: 555 })
         expect(resolveSource).toHaveBeenCalledWith({ title: "Deep Linked", anilistId: 555 })
         expect(switchHandler).toHaveBeenCalledTimes(1)
+        expect(switchHandler.mock.lastCall).toEqual([expect.anything(), { found: true, onlyIf: expect.any(Function) }])
         // Opened the app on that title.
         expect(createSpy).toHaveBeenCalledWith({ url: "chrome-extension://x/app.html?open=anilist%3Amanga%3A555" })
     })

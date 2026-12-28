@@ -82,6 +82,21 @@ describe("Firefox sessions shorter than the period of a job", { timeout: 120_000
         expect(reasons).toContain("auto")
     })
 
+    it("of two minutes, a few times a day, run each long job once a day", async () => {
+        const answered: Web = { ...web, api: () => ({ sites: [] }) }
+        let device = await withALibrary()
+        const start = device.at
+        const rings: Ring[] = []
+        for (let day = 1; day <= 3; day++) {
+            for (const hour of [0, 1, 3]) {
+                const run = await session(device, start + day * DAY + hour * 60 * MIN, 2, undefined, answered)
+                device = run.device
+                rings.push(...run.rings)
+            }
+        }
+        for (const name of LONG) expect(times(rings, name), name).toBe(3)
+    })
+
     it("do not begin all jobs at the start, and none again that just ran", async () => {
         const answered: Web = { ...web, api: () => ({ sites: [] }) }
         const device = await withALibrary()
@@ -176,7 +191,7 @@ describe("the first ring of a lost alarm", () => {
         at(NOW + 10 * DAY)
         const soon = await first(arm)
         expect(soon, "overdue").toBeGreaterThanOrEqual(1)
-        expect(soon).toBeLessThan(5)
+        expect(soon, "in a session of two minutes").toBeLessThan(2)
         await alarms.noteJobRun(name, NOW + 10 * DAY)
         expect(await first(arm), "just ran").toBe(period)
         await alarms.noteJobRun(name, NOW + 20 * DAY)

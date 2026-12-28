@@ -34,7 +34,7 @@ const { _resetProtectedStoreForTests, getProtected, setProtected } = await impor
 const { db } = await import("../core/db/database")
 const { applyUpdateCheckResult, promoteDetectedManga, setMangaNote } = await import("../core/repositories/library")
 const { exportDatabase } = await import("../core/repositories/backups")
-const { getTombstones, recordTombstone } = await import("../features/account-sync/account")
+const { getTombstones, recordNewId } = await import("../features/account-sync/account")
 const { runAccountSync } = await import("../features/account-sync/account-handlers")
 const { libraryHandlers } = await import("../features/library/handlers")
 const { readerHandlers } = await import("../features/on-page/handlers")
@@ -246,7 +246,7 @@ export const addSite = (device: Device) =>
             tick()
             const moves: [string, string][] = []
             await promoteDetectedManga(DETECTED, SITE, undefined, (from, to) => moves.push([from, to]))
-            for (const [from, to] of moves) await recordTombstone(from, to)
+            for (const [from, to] of moves) await recordNewId(from, to)
         })
     )
 

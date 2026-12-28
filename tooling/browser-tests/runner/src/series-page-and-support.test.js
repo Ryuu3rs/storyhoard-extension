@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -146,8 +146,10 @@ test("a pasted series page adds the title unread, and the support info names no 
 
         await goTo("Sources")
         await app.getByRole("button", { name: /^Fix updates/ }).click()
-        await app.getByRole("button", { name: "Copy for support" }).click()
+        await app.getByRole("button", { name: "Copy for support" }).press("Enter")
         await expect(app.getByRole("button", { name: "Save as file" })).toBeVisible({ timeout: 15_000 })
+        // Someone on the keyboard stays on the button that was pressed.
+        await expect(app.locator("[data-support-copy]")).toBeFocused()
         const save = app.getByRole("button", { name: "Save as file" })
         await save.hover()
         // A text link stays readable with the mouse on it.

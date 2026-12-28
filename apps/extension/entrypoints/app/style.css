@@ -1846,9 +1846,14 @@ button:disabled {
     margin-top: 4px;
     margin-bottom: 12px;
 }
+/* The sidebar is dark in every theme. */
 .signin-btn.linked {
-    border-color: var(--border);
-    color: var(--text);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #f0f4fa;
+}
+
+.refused-values {
+    overflow-wrap: anywhere;
 }
 
 /* Dismissible account nudge card at the top of Settings. */

@@ -32,7 +32,7 @@ export type SourceLabelInfo = {
     // can be told apart. User data, never a shipped site name.
     host?: string
     domains: string[]
-    // False for an added site that currently has no host access, so it is not in the live registry.
+    // False for an added site that currently has no host access, so it is not read.
     registered: boolean
 }
 

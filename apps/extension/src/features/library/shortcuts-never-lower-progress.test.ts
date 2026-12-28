@@ -119,17 +119,20 @@ function isForward(code: string, at: number): boolean {
 // The shipped files a pattern is found in, once for each place.
 function mentions(pattern: RegExp): string[] {
     const root = fileURLToPath(new URL("../../..", import.meta.url))
-    return ["src", "entrypoints"]
-        .flatMap(folder =>
-            readdirSync(`${root}/${folder}`, { recursive: true, encoding: "utf8" }).map(file => `${folder}/${file}`)
-        )
-        .filter(file => /\.(ts|svelte)$/.test(file) && !/\.test\.ts$/.test(file))
-        .flatMap(file => {
-            const code = readFileSync(`${root}/${file}`, "utf8")
-            const name = file.replaceAll("\\", "/")
-            return [...code.matchAll(pattern)].map(({ index }) => name + (isForward(code, index) ? " forward" : ""))
-        })
-        .sort()
+    return (
+        ["src", "entrypoints"]
+            .flatMap(folder =>
+                readdirSync(`${root}/${folder}`, { recursive: true, encoding: "utf8" }).map(file => `${folder}/${file}`)
+            )
+            // No shipped file uses the tools of the tests (see change-events.coverage.test.ts).
+            .filter(file => /\.(ts|svelte)$/.test(file) && !/\.test\.ts$|[\\/]test-support[\\/]/.test(file))
+            .flatMap(file => {
+                const code = readFileSync(`${root}/${file}`, "utf8")
+                const name = file.replaceAll("\\", "/")
+                return [...code.matchAll(pattern)].map(({ index }) => name + (isForward(code, index) ? " forward" : ""))
+            })
+            .sort()
+    )
 }
 
 beforeEach(async () => {

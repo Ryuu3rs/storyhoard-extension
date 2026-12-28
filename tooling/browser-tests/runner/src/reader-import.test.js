@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import path from "node:path"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { chromiumExtension } from "../../src/paths.js"
 import { extensionDb } from "./extension-db.js"
 
@@ -81,7 +81,7 @@ test("reader import previews the changes, applies them, and can be undone", asyn
         expect((await readRow(page, "glass")).lastReadChapterNumber).toBe(20)
 
         await page.locator(".reader-import-preview").getByRole("button", { name: "Import", exact: true }).click()
-        await expect(page.getByText(/Added 1 titles, moved progress up on 1/)).toBeVisible()
+        await expect(page.getByText(/Added 1 title, moved progress up on 1/)).toBeVisible()
         expect((await readRow(page, "glass")).lastReadChapterNumber).toBe(44)
         if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "reader-import-done.png"), fullPage: false })
 

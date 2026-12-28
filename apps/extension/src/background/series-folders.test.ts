@@ -236,8 +236,8 @@ describe.each(Object.keys(SHAPES))("a site 0.35.3 added, removed after the updat
         const titles = titlesOn(device, added)
         expect(titles.map(({ title, read, latest }) => [title, read, latest]).sort()).toEqual([
             [nameOf(shape, HARBOR), 4, 8],
-            // A name 0.35.3 read from the page of the volume stays.
-            [shape === "volume" ? LANTERN.title : nameOf(shape, LANTERN), number, 8]
+            // The title the reader had goes on, with the name 0.35.3 read from the page of the volume.
+            [shape.startsWith("volume") ? LANTERN.title : nameOf(shape, LANTERN), number, 8]
         ])
         const rows = rowsOn(device, added)
         expect(rows).toHaveLength(16)

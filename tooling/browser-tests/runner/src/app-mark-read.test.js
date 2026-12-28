@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { chromiumExtension } from "../../src/paths.js"
 
 // Regression test for a real bug fixed in this codebase: marking a title "caught up"

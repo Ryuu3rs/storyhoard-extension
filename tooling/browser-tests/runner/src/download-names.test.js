@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { readFileSync } from "node:fs"
 import { chromiumExtension } from "../../src/paths.js"
 

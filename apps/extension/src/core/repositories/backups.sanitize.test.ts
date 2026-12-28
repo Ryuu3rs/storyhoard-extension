@@ -53,6 +53,8 @@ describe("reader-app import rows survive backup and restore", () => {
         const result = await importDatabase(envelope)
         expect(result.skipped).toEqual([])
         expect(result.manga).toBe(2)
+        // The cover and the AniList id: a blank tag held nothing.
+        expect(result.leftOut).toBe(2)
         const m1 = await db.manga.get("m1")
         expect(m1?.lastReadChapterNumber).toBe(9)
         expect(m1?.coverUrl).toBeUndefined()

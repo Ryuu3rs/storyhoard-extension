@@ -63,7 +63,7 @@ import {
     type DerivedSeedList,
     type HealTarget
 } from "./arch-sources"
-import { recordTombstone } from "../account-sync"
+import { recordNewId } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab, joinOpenTabs } from "../on-page"
 import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
 import { canHaveOlderName, chapterShownAt, detectedSourceIdFor, olderNamesOn, siteIdForHost } from "./detected-site"
@@ -1077,7 +1077,7 @@ async function moveTitles(
     // note the sync takes what the account still has under it for a copy of its own.
     const note = async (old: string, id: string) => {
         moved++
-        await recordTombstone(old, id).catch(() => undefined)
+        await recordNewId(old, id).catch(() => undefined)
     }
     await promoteDetectedManga(from, to, identify, note, options)
     return moved
@@ -1099,6 +1099,16 @@ async function withinTime<T>(read: () => Promise<T>): Promise<T> {
         timer = setTimeout(() => reject(new Error("The sites you added could not be read")), SITES_READ_LIMIT_MS)
     })
     return Promise.race([read(), late]).finally(() => clearTimeout(timer))
+}
+
+// An added site stays registered while its access is missing, so its titles keep their source.
+async function labelsForPages(): Promise<SourceLabelInfo[]> {
+    return Promise.all(
+        (await listSourceLabels()).map(async info => ({
+            ...info,
+            registered: info.registered && !(await lacksSiteAccess(info.id))
+        }))
+    )
 }
 
 export const addSourceHandlers: HandlerMap = {
@@ -1133,18 +1143,18 @@ export const addSourceHandlers: HandlerMap = {
     "source:remove": async request => ({ removed: await deleteImportedProfile(request.id) }),
     "source:labels": async (): Promise<SourceLabelInfo[]> => {
         await userSourcesReady()
-        return listSourceLabels()
+        return labelsForPages()
     },
     "source:rename": async (request, ctx) => {
         if (!fromExtensionPage(ctx)) throw new Error("Not allowed")
         await userSourcesReady()
         await setSourceName(request.id, request.name)
-        return listSourceLabels()
+        return labelsForPages()
     },
     "source:move": async (request, ctx) => {
         if (!fromExtensionPage(ctx)) throw new Error("Not allowed")
         await userSourcesReady()
         await moveSource(request.id, request.to)
-        return listSourceLabels()
+        return labelsForPages()
     }
 }

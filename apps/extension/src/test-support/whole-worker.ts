@@ -13,7 +13,7 @@ import { databaseQuiet, dropTimers, moveClockTo, skipPauses } from "./skip-pause
 
 const LONGEST_PAUSE_MS = 4000
 const PAGE = { url: "chrome-extension://storyhoard/app.html" }
-const TAB = 7
+export const TAB = 7
 const MINUTE = 60_000
 // When a device that holds nothing yet is first used.
 const FIRST_DAY = Date.UTC(2026, 11, 1, 8)
@@ -39,8 +39,13 @@ export type WebPage = {
     cover?: string
     links: { href: string; text: string }[]
     reader?: boolean
+    // What the page calls the chapter, which the panel sends along from a page of a site that is not added.
+    label?: string
+    // The address the browser loaded the page for, when a reader turned to this chapter by itself.
+    loadedUrl?: string | undefined
     script?: string
     status?: number
+    headers?: Record<string, string>
 }
 export type Web = {
     page: (url: string) => WebPage | undefined
@@ -243,7 +248,10 @@ export async function startWorker(
         if (web.hangs?.(url.href)) return new Promise(() => {})
         const page = web.page(url.href)
         const response = page
-            ? new Response(htmlOf(page), { status: page.status ?? 200, headers: { "content-type": "text/html" } })
+            ? new Response(htmlOf(page), {
+                  status: page.status ?? 200,
+                  headers: { "content-type": "text/html", ...page.headers }
+              })
             : new Response("gone", { status: 404 })
         return Object.defineProperty(response, "url", { value: url.href })
     })
@@ -266,8 +274,10 @@ export async function startWorker(
     async function panelLoads(url: string): Promise<void> {
         const sender = { tab: { id: TAB, url }, url }
         const { detected } = panel!
-        if (detected) await ask({ type: "work:track-detected", url }, sender)
-        const items = web.page(url)?.links.map(({ href, text }) => ({ url: href, text })) ?? []
+        const page = web.page(url)
+        const label = page?.label === undefined ? {} : { label: page.label }
+        if (detected) await ask({ type: "work:track-detected", url, ...label }, sender)
+        const items = page?.links.map(({ href, text }) => ({ url: href, text })) ?? []
         if (items.length > 0) await ask({ type: "work:record-chapter-list", url, items }, sender)
         await ask({ type: "work:chapter-list", url }, sender)
         await ask({ type: "chapter:siblings", url }, sender)
@@ -365,10 +375,10 @@ export async function startWorker(
             })
             return { status: updateStatus, announced, told: told.reduce((a, b) => a + b, 0) }
         },
-        // The check on the schedule, started by the browser at this time.
-        async checkOnSchedule(at: number): Promise<void> {
+        // The check on the schedule, or the rest of one, started by the browser at this time.
+        async checkOnSchedule(at: number, name = "check-manga-updates"): Promise<void> {
             moveClockTo(at)
-            emit("alarms.onAlarm", { name: "check-manga-updates" })
+            emit("alarms.onAlarm", { name })
             await checkEnds()
         },
         async save(): Promise<SavedDevice> {
@@ -387,8 +397,9 @@ const htmlOf = ({ title, heading, cover, links, script = "" }: WebPage) =>
         heading === undefined ? "" : `<h1>${escaped(heading)}</h1>`
     }${links.map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`).join("")}${script}</body></html>`
 
-const signalsOf = (url: string, { title, heading, links, reader }: WebPage) => ({
+const signalsOf = (url: string, { title, heading, links, reader, loadedUrl = url }: WebPage) => ({
     url,
+    loadedUrl,
     ogTitle: title,
     docTitle: title,
     ...(heading === undefined ? {} : { heading }),
