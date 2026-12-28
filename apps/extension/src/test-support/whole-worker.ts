@@ -4,7 +4,7 @@ import { IDBFactory } from "fake-indexeddb"
 import { vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "./fake-storage"
-import { databaseQuiet, moveClockTo, skipPauses } from "./skip-pauses"
+import { databaseQuiet, dropTimers, moveClockTo, skipPauses } from "./skip-pauses"
 
 // The real background entry point in a fake browser, driven only by what a browser and its pages send it: tab events,
 // messages, the install event. Only the network, the browser and the pauses are faked. `load` names the entry point, so
@@ -133,20 +133,16 @@ function installBrowser(answers: Record<string, unknown>): Map<string, Listener[
     return listeners
 }
 
-let workers = 0
-
-// What the browser keeps for all workers, for one of them. Once the next one has started, whatever a stopped one still
-// asks for gets no answer, so it goes no further.
-function untilNextWorker<T extends object>(api: T): T {
-    const worker = workers
-    return new Proxy(api, {
-        get(target, key) {
-            const value: unknown = Reflect.get(target, key)
-            if (typeof value !== "function") return value
-            return (...args: unknown[]) =>
-                worker === workers ? Reflect.apply(value, target, args) : new Promise(() => {})
-        }
-    })
+// The browser stops the background: its timers end, and what is still under way gets no answer to the next thing it asks
+// for, so it goes no further.
+async function stopWorker(): Promise<void> {
+    const never = () => new Promise(() => {})
+    const gone: unknown = new Proxy(never, { get: (_target, key) => (typeof key === "symbol" ? undefined : gone) })
+    vi.stubGlobal("browser", gone)
+    vi.stubGlobal("fetch", never)
+    dropTimers()
+    await databaseQuiet()
+    dropTimers()
 }
 
 // Until nothing is under way: the longest pause ends after every shorter one begun before it.
@@ -164,6 +160,7 @@ export async function startWorker(
     browserApis: Record<string, unknown> = {}
 ) {
     skipPauses(LONGEST_PAUSE_MS)
+    await stopWorker()
     moveClockTo(device ? device.at + 60 * MINUTE : FIRST_DAY)
     storageReturnsCopies()
     vi.stubEnv("VITE_ANALYTICS_API_URL", "")
@@ -176,8 +173,7 @@ export async function startWorker(
             announced = (detail as { updatedTitles: string[] }).updatedTitles
     })
 
-    // A worker the browser stopped can write nothing more: the next one gets a copy of what was stored.
-    workers++
+    // The next worker gets a copy of what was stored.
     const factory = new IDBFactory()
     Dexie.dependencies.indexedDB = factory
     await loadDatabases(factory, device?.databases ?? [])
@@ -189,12 +185,11 @@ export async function startWorker(
     const inBackground = new Map<number, string>()
     let open: { id: number; url: string; status: string } | undefined
     let panel: { url: string; detected: boolean } | undefined
-    const alarms = untilNextWorker(fakeBrowser.alarms)
     const listeners = installBrowser({
-        "storage.local": untilNextWorker(fakeBrowser.storage.local),
-        "storage.session": untilNextWorker(fakeBrowser.storage.session),
-        "alarms.get": alarms.get,
-        "alarms.create": alarms.create,
+        "storage.local": fakeBrowser.storage.local,
+        "storage.session": fakeBrowser.storage.session,
+        "alarms.get": fakeBrowser.alarms.get,
+        "alarms.create": fakeBrowser.alarms.create,
         "permissions.contains": async () => true,
         "permissions.request": async () => true,
         "permissions.getAll": async () => ({ origins: ["https://*/*"] }),

@@ -27,6 +27,8 @@ let longestPause: number | undefined
 let ending = false
 // Limits whose time is over and that wait for the database work under way.
 const overdue = new Set<unknown>()
+// Timers that keep their real length and have not ended.
+const timers = new Set<ReturnType<typeof setTimeout>>()
 
 const clock = () => real.now() + skippedMs
 
@@ -63,10 +65,29 @@ async function endPauses(): Promise<void> {
     ending = false
 }
 
+function startTimer(run: () => unknown, ms: number) {
+    const timer = real.setTimeout(() => {
+        timers.delete(timer)
+        run()
+    }, ms)
+    timers.add(timer)
+    return timer
+}
+
+// Ends every timer without running it, as it goes for those of a background the browser stops.
+export function dropTimers(): void {
+    pauses.clear()
+    overdue.clear()
+    for (const timer of timers) real.clearTimeout(timer)
+    timers.clear()
+    for (const timer of intervals.keys()) real.clearInterval(timer)
+    intervals.clear()
+}
+
 // A process that got no time from a busy computer finds its limits over before it could do the work they limit. So a
 // limit counts only once no database work is under way: what hangs is still ended.
 function setLimit(run: (...args: unknown[]) => void, ms: number, args: unknown[]) {
-    const timer = real.setTimeout(async () => {
+    const timer = startTimer(async () => {
         overdue.add(timer)
         await quietOr(() => !overdue.has(timer))
         // Not called here: what it throws must surface as it would from a real timer.
@@ -82,7 +103,7 @@ export function skipPauses(longestMs: number): void {
     longestPause = longestMs
     if (installed) return
     globalThis.setTimeout = ((run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
-        if (ms < SHORTEST_PAUSE_MS) return real.setTimeout(run, ms, ...args)
+        if (ms < SHORTEST_PAUSE_MS) return startTimer(() => run(...args), ms)
         if (ms > longestPause!) return setLimit(run, ms, args)
         const pause: Pause = { due: clock() + ms, run: () => run(...args) }
         pauses.add(pause)
@@ -91,6 +112,7 @@ export function skipPauses(longestMs: number): void {
     }) as unknown as typeof setTimeout
     globalThis.clearTimeout = ((timer: unknown) => {
         overdue.delete(timer)
+        timers.delete(timer as ReturnType<typeof setTimeout>)
         if (!pauses.delete(timer as Pause)) real.clearTimeout(timer as Parameters<typeof clearTimeout>[0])
     }) as typeof clearTimeout
     globalThis.setInterval = ((run: (...args: unknown[]) => void, every = 0, ...args: unknown[]) => {
