@@ -45,8 +45,9 @@ async function ensureAlarm(name: string, periodInMinutes: number, delayInMinutes
 
 // When a job last ran. Firefox forgets every alarm when it closes, so one that starts over with a whole period at each
 // start of the browser never rings for a reader whose sessions are shorter than that. A lost alarm therefore first rings
-// a period after the last run, or `soonest` minutes from now when that is over. The jobs that wait for that lie half a
-// minute apart, so a start does not begin them all at once.
+// a period after the last run, or `soonest` minutes from now when that is over. The jobs that wait for that lie nine
+// seconds or more apart, so a start does not begin them all at once, and all within two minutes: some readers never have
+// the browser open for longer.
 const lastRunKey = (name: string) => `lastRun:${name}`
 
 export async function noteJobRun(name: string, at: number): Promise<void> {
@@ -101,7 +102,7 @@ export async function scheduleUpdateContinuation(): Promise<void> {
 export async function configureSyncAlarm(): Promise<void> {
     const config = await getSyncConfig()
     if (config.autoSync && config.token) {
-        await ensureJob(syncAlarmName, 60, 2, { alsoAt: config.lastPushedAt })
+        await ensureJob(syncAlarmName, 60, 1.3, { alsoAt: config.lastPushedAt })
     } else {
         await stopJob(syncAlarmName)
     }
@@ -147,7 +148,7 @@ export async function configureBackupAlarm(enabled: boolean): Promise<void> {
 export async function configureCommunityAlarm(): Promise<void> {
     const profile = await getCommunityProfile()
     if (profile.enabled && profile.userId) {
-        await ensureJob(communityAlarmName, 60, 2.5, { alsoAt: profile.lastSyncAt })
+        await ensureJob(communityAlarmName, 60, 1.6, { alsoAt: profile.lastSyncAt })
     } else {
         await stopJob(communityAlarmName)
     }
@@ -156,7 +157,7 @@ export async function configureCommunityAlarm(): Promise<void> {
 export async function configureAccountAlarm(): Promise<void> {
     const profile = await getAccountProfile()
     if (profile.token && profile.autoSync && !profile.invalid) {
-        await ensureJob(accountAlarmName, 30, 1.5, { alsoAt: profile.lastSyncAt })
+        await ensureJob(accountAlarmName, 30, 1.15, { alsoAt: profile.lastSyncAt })
     } else {
         await stopJob(accountAlarmName)
     }
@@ -175,7 +176,7 @@ export async function configureAccountAlarms(): Promise<void> {
 
 export async function configureExtensionUpdateAlarm(): Promise<void> {
     if (selfUpdateAllowed()) {
-        await ensureJob(extensionUpdateAlarmName, EXTENSION_UPDATE_INTERVAL_HOURS * 60, 4)
+        await ensureJob(extensionUpdateAlarmName, EXTENSION_UPDATE_INTERVAL_HOURS * 60, 1.75)
     } else {
         await stopJob(extensionUpdateAlarmName)
     }
@@ -184,12 +185,12 @@ export async function configureExtensionUpdateAlarm(): Promise<void> {
 // The official/partner-site allowlist feed refreshes daily. Always on (no gate): the list is
 // public and the panel + ranker depend on it being current. The baked default covers any gap.
 export async function configureOfficialSitesAlarm(): Promise<void> {
-    await ensureJob(officialSitesAlarmName, 24 * 60, 3, { atOnce: true })
+    await ensureJob(officialSitesAlarmName, 24 * 60, 1.45, { atOnce: true })
 }
 
 // Every 6h the alarm prunes the local events table, which every build keeps for the Stats page. The
 // flush it also runs gates itself on the endpoint, the Settings toggle and, on Firefox, the browser's
 // data permission.
 export async function configureAnalyticsAlarm(): Promise<void> {
-    await ensureJob(analyticsAlarmName, 6 * 60, 3.5)
+    await ensureJob(analyticsAlarmName, 6 * 60, 1.9)
 }

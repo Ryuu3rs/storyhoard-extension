@@ -67,7 +67,7 @@
         type="button"
         class="btn-sm {plain ? 'btn-plain' : 'btn-outline'}"
         data-support-copy
-        disabled={busy}
+        aria-disabled={busy}
         title="Titles are included. Site names, addresses, notes and account details are not."
         onclick={() => void copy()}
         >{copied === "copied" ? "Copied ✓" : copied === "failed" ? "Copy failed" : label}</button>

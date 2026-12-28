@@ -333,9 +333,12 @@ export async function saveResolvedChapter<T extends ChapterRecord>(input: {
                 const moves = new Map(rowsRenumberedTo(chapter, stored).map(row => [row.id, chapter]))
                 const title = held && { ...held, ...followLatest(held, moves, stored) }
                 const captured = captureTitle(title, { ...input, chapter }, stored)
-                // Its list has not been read yet, and what that holds was there before.
+                // Until its list has been read, what that holds was there before. A title another device added comes from
+                // the account without a latest chapter. One the reader emptied has the chapters of its list.
+                const hasLatest = title?.latestChapterId || title?.latestChapterNumber !== undefined
+                const isRead = title && (hasLatest || stored.some(({ id }) => !isVisitRow(id)))
                 await db.manga.put(
-                    title || input.chapters?.length ? captured : { ...captured, listBaselinePending: true }
+                    isRead || input.chapters?.length ? captured : { ...captured, listBaselinePending: true }
                 )
                 if (!held) await removed.giveTo([mangaId])
                 await db.sourceLinks.put(linkAfterVisit(await db.sourceLinks.get(mangaId), input.sourceLink))
@@ -782,16 +785,57 @@ export async function foldVisitRows(
     const spelled = new Map(listed.map(chapter => [oneSpelling(chapter), chapter]))
     const byNumber = new Map<number, ChapterRecord[]>()
     for (const chapter of listed) byNumber.set(chapter.sortKey, [...(byNumber.get(chapter.sortKey) ?? []), chapter])
+    const listedAt = listedAtPage(listed)
     const moves = new Map<ChapterRecord, ChapterRecord>()
     for (const row of stored) {
         const twin = ids.has(row.id) ? undefined : spelled.get(oneSpelling(row))
         const isVisited = isVisitRow(row.id) || row.id.startsWith(DETECTED_SOURCE_PREFIX)
-        if (!twin && !(isVisited && isNumberedChapter(row.sortKey))) continue
+        // Its address says no number, and the list does.
+        if (isVisited && !isNumberedChapter(row.sortKey)) {
+            const chapter = listedAt(row)
+            if (chapter && isNumberedChapter(chapter.sortKey)) moves.set(row, chapter)
+            continue
+        }
+        if (!twin && !isVisited) continue
         const same = (byNumber.get(row.sortKey) ?? []).filter(chapter => !isOtherPart(chapter, row.url))
         const target = partOf(row) ?? twin ?? same.find(chapter => chapter.url === row.url) ?? same.at(-1)
         if (target && target.id !== row.id) moves.set(row, target)
     }
     await moveReadRows(title, moves)
+}
+
+// The same with the list a title already has, for one that came with a file: the file can bring visits from before its
+// site was added, or a list that has chapters opened here. Must run inside a transaction over CHAPTER_TABLES.
+export async function foldVisitsOntoList(mangaId: string): Promise<void> {
+    const title = await db.manga.get(mangaId)
+    const stored = title ? await chaptersOf(mangaId) : []
+    // Chapters left of a site the title was moved from are no list of the one it is on.
+    const listed = stored.filter(row => !isVisitRow(row.id) && !isOnAnotherSite(title!, row))
+    if (!title || listed.length === stored.length) return
+    if (listed.length > 0) {
+        await dropRenumberedRows(title, stored, listed, true)
+        const { lastReadChapterNumber } = title
+        const moved = (await db.manga.get(mangaId))!
+        await foldVisitRows({ ...moved, lastReadChapterNumber }, await chaptersOf(mangaId), listed)
+    }
+    if (stored.some(isUnnumberedVisit)) await numberVisits(mangaId)
+}
+
+const isUnnumberedVisit = ({ id, sortKey }: ChapterRecord) => isVisitRow(id) && !isNumberedChapter(sortKey)
+
+// Puts what was opened without a number onto the visit that has one, where that is the only one at the very address, else
+// at its page ("/read/3f2a/" or "?page=2").
+async function numberVisits(mangaId: string): Promise<void> {
+    const rows = (await chaptersOf(mangaId)).filter(row => isVisitRow(row.id))
+    const numberedAt = new Map<string, ChapterRecord | undefined>()
+    for (const row of rows.filter(({ sortKey }) => isNumberedChapter(sortKey)))
+        for (const key of new Set([row.url, chapterPage(row.url)]))
+            if (key !== undefined) numberedAt.set(key, numberedAt.has(key) ? undefined : row)
+    const moves = rows.filter(isUnnumberedVisit).flatMap(row => {
+        const numbered = numberedAt.get(numberedAt.has(row.url) ? row.url : (chapterPage(row.url) ?? row.url))
+        return numbered ? [[row, numbered] as const] : []
+    })
+    await moveReadRows((await db.manga.get(mangaId))!, new Map(moves))
 }
 
 type ReadTitle = Pick<LibraryManga, "id"> & {
@@ -1228,9 +1272,11 @@ export async function foldIdRows(title: LibraryManga, listed: readonly ChapterRe
     })
 }
 
-function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
+// The one written the same first: a list can have two chapters at one page, as "?lang=en" and "?lang=fr".
+export function listedAtPage(listed: readonly ChapterRecord[]): (row: ChapterRecord) => ChapterRecord | undefined {
+    const byUrl = new Map(listed.map(chapter => [chapter.url, chapter]))
     const byPage = new Map(listed.map(chapter => [chapterPage(chapter.url), chapter]))
-    return ({ url }) => (URL.canParse(url) ? byPage.get(chapterPage(url)) : undefined)
+    return ({ url }) => byUrl.get(url) ?? (URL.canParse(url) ? byPage.get(chapterPage(url)) : undefined)
 }
 
 const isMisread = (row: ChapterRecord, chapter: ChapterRecord) =>
@@ -1659,7 +1705,7 @@ function placesOnSite(sourceId: string, { mangaUrl }: SeriesAddress): string[] {
 }
 
 // The one title that was read at a series before it moved. Of two nothing says which one the reader means.
-async function titleOnceAt(sourceId: string, series: SeriesAddress): Promise<LibraryManga | undefined> {
+export async function titleOnceAt(sourceId: string, series: SeriesAddress): Promise<LibraryManga | undefined> {
     const places = placesOnSite(sourceId, series).map(site => site + series.sourceMangaId)
     const named = (await db.manga.bulkGet(places)).find(title => title && siteOf(title.sourceId) !== siteOf(sourceId))
     if (named) return named
@@ -1703,7 +1749,14 @@ async function titleCutShort(sourceId: string, url: string): Promise<LibraryMang
 // The title an address the reader gave or visited belongs to, wherever that title is stored.
 export async function titleAtAddress(input: Parameters<typeof titleOnSite>[0]): Promise<LibraryManga | undefined> {
     const onSite = await titleOnSite(input)
-    if (onSite) return onSite
+    const twin = (address: string) =>
+        address.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www."))
+    // Its chapters need not be under it: "/the-series-chapter-5" goes with "/the-series". An added site knows its series.
+    const isAdded = !input.sourceId.startsWith(DETECTED_SOURCE_PREFIX)
+    const page = isAdded ? undefined : input.mangaInfo?.mangaUrl.replace(/\/$/, "")
+    const isAt = (m: LibraryManga, address: string) => m.mangaUrl?.replace(/\/$/, "") === address
+    // A title of the same name can be the series in another language, beside the one of this page.
+    if (onSite && (!page || isAt(onSite, page) || isAt(onSite, twin(page)))) return onSite
     // Last, a full table scan for a title of any source whose series address this one starts with (a row
     // with a hostname as its source id is found only here). It scales with library size and this runs on
     // every navigation on tracked sites, so the indexed lookups above come first.
@@ -1725,7 +1778,9 @@ export async function titleAtAddress(input: Parameters<typeof titleOnSite>[0]): 
         )
     // Then at the site's other address: a title synced from a device that added the site keeps the one it
     // was added from.
-    return under(url) ?? under(url.replace(/^(https?:\/\/)(www\.)?/, (_, scheme, www) => scheme + (www ? "" : "www.")))
+    const on = (address: string) => (isSiteWideUrl(address) ? undefined : all.find(m => isAt(m, address)))
+    const atPage = page ? (on(page) ?? on(twin(page))) : undefined
+    return onSite ? (atPage ?? onSite) : (under(url) ?? under(twin(url)) ?? atPage)
 }
 
 // The title a series was detected with before the source read this address (the www twin of an added site, or a chapter

@@ -126,6 +126,27 @@ beforeEach(async () => {
 
 afterEach(() => vi.useRealTimers())
 
+describe("an older file over a title whose series got another address on its site", () => {
+    const newAt = "https://old.example/series/moon"
+
+    it("leaves the address it is checked at now", async () => {
+        await onOldSite()
+        const file = await exported()
+        await db.manga.update(ID, { mangaUrl: newAt, updatedAt: 9000 })
+        await db.sourceLinks.update(ID, { url: newAt, updatedAt: 9000 })
+        await imported(file)
+        expect((await db.manga.get(ID))?.mangaUrl).toBe(newAt)
+        expect(await db.sourceLinks.get(ID)).toMatchObject({ sourceId: "old", url: newAt })
+    })
+
+    it("gives a title without a link the one in the file", async () => {
+        await onOldSite()
+        const file = await exported()
+        await db.sourceLinks.clear()
+        await imported(file)
+        expect(await db.sourceLinks.get(ID)).toMatchObject({ sourceId: "old", url: at("old") })
+    })
+})
 describe("a file from before a title was moved to another site", () => {
     it.each(["merge", undefined] as const)("leaves the title on the site it was moved to (%s)", async resolution => {
         await onOldSite()

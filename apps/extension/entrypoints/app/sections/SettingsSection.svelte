@@ -79,6 +79,7 @@
         type AllSitesOff
     } from "../../../src/features/sources/detect-all-sites"
     import { ALL_SITES_ORIGIN } from "../../../src/features/sources/permissions"
+    import { plural } from "../../../src/features/data-sync/data-safety"
     import { analyticsConfigured } from "../../../src/features/stats/analytics-usage"
     import { communityConfigured } from "../../../src/features/community/community"
     import { openExternal } from "../../../src/ui/open-external"
@@ -820,10 +821,10 @@
                             </p>
                             <p class="muted">
                                 {account.profile.lastSyncAt
-                                    ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${account.profile.itemCount ?? 0} titles on the account.`
+                                    ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${plural(account.profile.itemCount ?? 0, "title", "titles")} on the account.`
                                     : "Not synced yet."}
                             </p>
-                            {#if account.notTaken}<p class="muted">{account.notTaken}</p>{/if}
+                            {#if account.notTaken}<p class="muted refused-values">{account.notTaken}</p>{/if}
                         </div>
                         <div class="sync-actions">
                             <button

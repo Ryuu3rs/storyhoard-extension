@@ -87,6 +87,8 @@ export const PRIVACY_POLICY: readonly PolicySection[] = [
                 "you or your account. The same words also go, straight from your browser, to the " +
                 "official sources StoryHoard includes and the sites you track, to show where to read " +
                 "it; opening a result sends its title to them too.",
+            "'Find my titles here' on a site you added looks for the titles in your library on that site. " +
+                "That sends their names to the site, straight from your browser, only when you click it.",
             "When you open a title from search or Discover, the 'Where to read' list asks weeb.ltd for official " +
                 "places to read or buy it, sending that title's catalog id (its weeb.ltd or AniList " +
                 "id). This is not linked to you or your account.",
@@ -179,7 +181,8 @@ export const PRIVACY_POLICY: readonly PolicySection[] = [
                 "(titles, chapter links, reading history, bookmarks, private notes, ratings and flags, " +
                 "added sites, and the names and order you gave your sources) to a secret " +
                 "gist on your GitHub account. A secret gist is hidden from search, but anyone with " +
-                "its link can open it.",
+                "its link can open it. If the first backup was cut off, the next one looks through " +
+                "your newest gists for it, so that you do not get a second one.",
             "- AniList list sync: if you add an AniList token, StoryHoard updates your AniList " +
                 "list with your progress and status, and adds or removes entries to match. " +
                 "'Import my AniList list' reads your AniList list with that token to add its titles " +
@@ -201,7 +204,9 @@ export const PRIVACY_POLICY: readonly PolicySection[] = [
                 "what any web request does: your IP address and, at most, the extension version.",
             "Cover images in search results and suggestions load from wherever the catalog keeps " +
                 "them (for example AniList's or MyAnimeList's image servers). Loading an image tells " +
-                "that server your IP address and that the image was requested, nothing else."
+                "that server your IP address and that the image was requested, nothing else.",
+            "The covers of one catalog load through weeb.ltd instead, also in your library. weeb.ltd then " +
+                "sees your IP address and which cover it is. These requests send no cookies."
         ]
     },
     {

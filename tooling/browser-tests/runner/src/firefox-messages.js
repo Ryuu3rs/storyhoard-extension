@@ -319,6 +319,45 @@ async function detectOnAllSites(driver) {
     )
 }
 
+// Access taken away in about:addons goes through the same store.
+async function accessTakenAway(driver) {
+    const needsAccess = "1 site in your library needs access to show the reading panel and check for new chapters."
+    const tag = byText("span", "Needs access")
+    await driver.get(APP_URL)
+    await goTo(driver, "Sources")
+    await visible(driver, byText("span", "Added"))
+    assert.equal((await driver.findElements(tag)).length, 0)
+    await inBrowser(
+        driver,
+        `const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs")
+        await ExtensionPermissions.remove(extension.id, { permissions: [], origins: args[0] }, extension)`,
+        [`${ORIGIN}/*`, `https://www.${HOST}/*`]
+    )
+    await visible(driver, tag)
+    await shoot(driver, "access-taken-away")
+
+    await driver.get(`${SERIES}/chapter-6/1`)
+    await openToolbarPopup(driver, "Turn this site on")
+    assert.ok(!(await popupText(driver)).includes("Add to library"))
+    await shootPopup(driver, "access-taken-away")
+    await inBrowser(driver, "popupBrowser().closest('panel').hidePopup()")
+    await popupClosed(driver)
+
+    await driver.get(APP_URL)
+    await goTo(driver, "Library")
+    const banner = byText("*", needsAccess)
+    await visible(driver, banner)
+    await driver.findElement(byText("button", "Allow access")).click()
+    await pressInPrompt(driver, "Allow")
+    await driver.wait(async () => (await driver.findElements(banner)).length === 0, 15_000)
+    await goTo(driver, "Sources")
+    await driver.wait(async () => (await driver.findElements(tag)).length === 0, 15_000)
+    assert.equal(await holds(driver, `${ORIGIN}/*`), true)
+    console.log(
+        "PASS a site whose access was taken away says so on Sources, Library and in the popup; one click repairs it"
+    )
+}
+
 const row = {
     id: "shelf-demo.example:manga:1",
     title: "Lanternfall",
@@ -386,5 +425,6 @@ await withFirefox({ systemAccess: true, failureShot: "firefox-messages-failure.p
     await addingASite(driver)
     await linkMessages(driver)
     await detectOnAllSites(driver)
+    await accessTakenAway(driver)
     await backgroundDown(driver)
 })

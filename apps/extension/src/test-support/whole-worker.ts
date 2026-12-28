@@ -13,7 +13,7 @@ import { databaseQuiet, dropTimers, moveClockTo, skipPauses } from "./skip-pause
 
 const LONGEST_PAUSE_MS = 4000
 const PAGE = { url: "chrome-extension://storyhoard/app.html" }
-const TAB = 7
+export const TAB = 7
 const MINUTE = 60_000
 // When a device that holds nothing yet is first used.
 const FIRST_DAY = Date.UTC(2026, 11, 1, 8)
@@ -41,6 +41,7 @@ export type WebPage = {
     reader?: boolean
     script?: string
     status?: number
+    headers?: Record<string, string>
 }
 export type Web = {
     page: (url: string) => WebPage | undefined
@@ -238,7 +239,10 @@ export async function startWorker(
         if (web.hangs?.(url.href)) return new Promise(() => {})
         const page = web.page(url.href)
         const response = page
-            ? new Response(htmlOf(page), { status: page.status ?? 200, headers: { "content-type": "text/html" } })
+            ? new Response(htmlOf(page), {
+                  status: page.status ?? 200,
+                  headers: { "content-type": "text/html", ...page.headers }
+              })
             : new Response("gone", { status: 404 })
         return Object.defineProperty(response, "url", { value: url.href })
     })
@@ -360,10 +364,10 @@ export async function startWorker(
             })
             return { status: updateStatus, announced, told: told.reduce((a, b) => a + b, 0) }
         },
-        // The check on the schedule, started by the browser at this time.
-        async checkOnSchedule(at: number): Promise<void> {
+        // The check on the schedule, or the rest of one, started by the browser at this time.
+        async checkOnSchedule(at: number, name = "check-manga-updates"): Promise<void> {
             moveClockTo(at)
-            emit("alarms.onAlarm", { name: "check-manga-updates" })
+            emit("alarms.onAlarm", { name })
             await checkEnds()
         },
         async save(): Promise<SavedDevice> {

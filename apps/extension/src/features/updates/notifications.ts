@@ -10,14 +10,19 @@ export const NEW_CHAPTERS_NOTIFICATION_ID = "amr-new-chapters"
 const KEPT_NOTICE_KEY = "noticeOverUpdate"
 const KEPT_FOR_MS = 10 * 60_000
 
-async function show({ title, message }: { title: string; message: string }): Promise<void> {
-    if (!(await getSettings()).notifyNewChapters || !browser.notifications?.create) return
-    await browser.notifications.create(NEW_CHAPTERS_NOTIFICATION_ID, {
+type Notice = { title: string; message: string }
+
+export async function showNotice(id: string, { title, message }: Notice): Promise<void> {
+    await browser.notifications?.create?.(id, {
         type: "basic",
         iconUrl: browser.runtime.getURL("/icons/icon_128.png"),
         title,
         message
     })
+}
+
+async function show(notice: Notice): Promise<void> {
+    if ((await getSettings()).notifyNewChapters) await showNotice(NEW_CHAPTERS_NOTIFICATION_ID, notice)
 }
 
 // Fires a single aggregate desktop notification for the titles that gained a new chapter

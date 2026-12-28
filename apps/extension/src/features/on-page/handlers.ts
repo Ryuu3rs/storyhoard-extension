@@ -1,7 +1,7 @@
 import { db, isHttpUrl } from "../../core/db/database"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { isOnAnotherSite, setSeriesDetails, type SeriesDetails } from "../../core/repositories/titles"
-import { trackExternalChapter } from "../../core/repositories/chapters"
+import { titleAtAddress, trackExternalChapter } from "../../core/repositories/chapters"
 import { chapterUrlWithoutPage, humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { chapterNumberInPath, halfNamedBy } from "../../core/chapter-number"
@@ -65,6 +65,7 @@ import {
     refreshExternalMangaMetadata
 } from "./capture"
 import { onVisit, takeVisit, type MayAdd } from "./unrecorded-visits"
+import { visitNotStored, visitStored } from "./unstored-visit"
 import {
     contentScriptPage,
     fromContentScript,
@@ -249,7 +250,12 @@ async function recordDetectedList(request: {
     if (!page) return none
     let manga = request.mangaId ? await db.manga.get(request.mangaId) : undefined
     if (manga && manga.sourceId !== page.sourceId) manga = undefined
-    if (!manga) manga = await db.manga.get(`${page.sourceId}:manga:${page.sourceMangaId}`)
+    if (!manga) {
+        manga = await db.manga.get(`${page.sourceId}:manga:${page.sourceMangaId}`)
+        // Its namesake in another language does not take the list of the title that is read here.
+        const read = manga && (await titleAtAddress({ sourceId: page.sourceId, url: shown.url, mangaInfo: page }))
+        if (read && read.id !== manga?.id) return none
+    }
     if (!manga) {
         const chapter = await db.chapters.where("url").equals(shown.url).first()
         const owner = chapter ? await db.manga.get(chapter.mangaId) : undefined
@@ -621,8 +627,15 @@ export const readerHandlers: HandlerMap = {
                     })
                     result.title = title
                 }
-                if (result.tracked && tabId !== undefined) await takeVisit(tabId, request.url)
+                if (result.tracked) {
+                    await visitStored()
+                    if (tabId !== undefined) await takeVisit(tabId, request.url)
+                }
                 return result
+            }).catch(async error => {
+                // The panel answers a Mark read itself.
+                if (!request.markRead) await visitNotStored(error)
+                throw error
             })
             if (!tracked) return markOnSite(mayCreate)
             const onSite = await recordOnTwinSite()

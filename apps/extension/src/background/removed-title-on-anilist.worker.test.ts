@@ -559,6 +559,30 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
         expect(aniList.requests.filter(isFailing)).toHaveLength(asked)
     })
 
+    it.each([
+        ["without the status sync", {}],
+        ["with it", { statusPush: true, statusPull: true }]
+    ])(
+        "stays gone when another device removed it, not heard of here before AniList is synced, %s",
+        async (_, statuses) => {
+            const worker = await start(await linked(2))
+            await worker.ask({ type: "anilist:config", config: statuses })
+            await aniListByHand(worker)
+            // Taken back here before the other device removed it: not a title to take for one gone from AniList alone.
+            await worker.ask({ type: "library:status", mangaId: idOf(1), status: "paused" })
+            await worker.ask({ type: "library:status", mangaId: idOf(1), status: null })
+            await accountByHand(worker)
+            moveClockTo(Date.now() + HOUR)
+            account.apply([{ clientId: idOf(1), deleted: true, clientUpdatedAt: Date.now() - HOUR / 2 }])
+            list.delete(1)
+            await aniListByHand(worker)
+            await accountByHand(worker)
+            expect(rowsOf<LibraryManga>(await worker.save(), "manga").map(({ id }) => id)).toEqual([idOf(2)])
+            expect([...account.live().keys()]).toEqual([idOf(2)])
+            expect([...list.keys()]).toEqual([2])
+        }
+    )
+
     it("is sent to neither while Firefox does not allow it, and to both once it does", async () => {
         const device = await linked(2)
         vi.stubEnv("BROWSER", "firefox")

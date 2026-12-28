@@ -65,7 +65,7 @@ import { refreshOfficialSites } from "../src/features/sources/official-sources"
 import { pruneAnalyticsIfOverdue, runAnalyticsAlarm } from "../src/features/stats/analytics-flush"
 import { dropStaleAnalyticsInstallId, restartUsageWindowOnUpdate } from "../src/features/stats/analytics-usage"
 import { restartUsageWindow } from "../src/core/usage-window"
-import { initUserSources } from "../src/features/sources/arch-sources"
+import { initUserSources, registerReturnedSites } from "../src/features/sources/arch-sources"
 import { loadSiteSessions } from "../src/features/sources/site-session"
 import {
     checkScheduledUpdates,
@@ -390,6 +390,16 @@ export default defineBackground(() => {
     const noteAccess = () => void startStep("site access record", noteSiteAccess)
     void startStep("access record added listener", () => browser.permissions.onAdded.addListener(noteAccess))
     void startStep("access record removed listener", () => browser.permissions.onRemoved.addListener(noteAccess))
+    // A site that was off when this worker started is read again as soon as its access is back, not only at the next start.
+    void startStep("returned site listener", () =>
+        browser.permissions.onAdded.addListener(added => {
+            if (!added.origins?.length) return
+            void startStep("returned sites", async () => {
+                await userSourcesReady()
+                await registerReturnedSites()
+            })
+        })
+    )
     // The site-off titles are kept until the library or site access changes.
     void startStep("site access added listener", () => browser.permissions.onAdded.addListener(siteAccessChanged))
     void startStep("site access removed listener", () => browser.permissions.onRemoved.addListener(siteAccessChanged))

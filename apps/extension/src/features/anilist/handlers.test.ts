@@ -513,6 +513,22 @@ describe("runAniListSync bidirectional status sync", () => {
         expect(res.statusPushed).toBe(1)
     })
 
+    it("takes over what AniList says since the title was put on hold here, although a chapter was read later", async () => {
+        const { runAniListSync } = await import("./handlers")
+        const config = { token: "t", autoSync: false, syncMembership: false, statusPush: true, statusPull: true }
+        getAniListConfigMock.mockResolvedValue(config)
+        // AniList counts in seconds.
+        const [heldAt, changedThereAt, readAt] = [1_000_000, 2_000, 3_000_000]
+        const held = { readingStatus: "paused" as const, readingStatusUpdatedAt: heldAt, lastReadAt: readAt }
+        await db.manga.add(makeManga({ id: "m9", anilistId: 79, lastReadChapterNumber: 40, ...held }))
+        getViewerProgressMock.mockResolvedValue(40)
+        getViewerListEntryMock.mockResolvedValue({ progress: 40, status: "DROPPED", updatedAt: changedThereAt })
+
+        await runAniListSync()
+
+        expect((await db.manga.get("m9"))?.readingStatus).toBe("dropped")
+        expect(saveMediaStatusMock).not.toHaveBeenCalled()
+    })
     it("pulls an AniList paused status onto the library when statusPull is on", async () => {
         const { runAniListSync } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({

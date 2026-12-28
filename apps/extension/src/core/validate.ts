@@ -3,13 +3,19 @@
 // pageBookmarks), which is leaner than the aspirational contracts ImportExportEnvelope
 // (no preferences/sourceHealth tables here). Built from the contract record schemas
 // so record-level rules stay shared.
-import { chapterRecordSchema, mangaRecordSchema, readingProgressSchema, sourceLinkRecordSchema } from "@amr/contracts"
+import {
+    chapterRecordSchema,
+    idSchema,
+    mangaRecordSchema,
+    readingProgressSchema,
+    sourceLinkRecordSchema
+} from "@amr/contracts"
 import { UNNUMBERED_SORT_KEY } from "@amr/source-sdk"
 import { z } from "zod"
 
 export const libraryMangaSchema = mangaRecordSchema
     .extend({
-        sourceId: z.string().trim().min(1),
+        sourceId: idSchema,
         sourceUrl: z.string(),
         sourceMangaId: z.string().trim().min(1).optional(),
         mangaUrl: z.string().optional(),

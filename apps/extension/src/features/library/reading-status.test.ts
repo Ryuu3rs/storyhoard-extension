@@ -9,6 +9,7 @@ import {
     effectiveReadingStatus,
     isOngoing,
     caughtUpLine,
+    nextChapterNumber,
     unreadChapterCount
 } from "./reading-status"
 
@@ -29,6 +30,19 @@ describe("unreadChapterCount", () => {
 
     it("counts a newer chapter known only by id as one", () => {
         expect(unreadChapterCount(manga({ latestChapterId: "b", lastReadChapterId: "a" }))).toBe(1)
+    })
+})
+
+describe("nextChapterNumber", () => {
+    it.each([
+        [4, 12, 5],
+        [10.5, 12, 11],
+        [10.5, 11, 11],
+        [13, 13.5, 13.5],
+        [13.1, 13.2, 13.2],
+        [0, 1, 1]
+    ])("after %d with %d out is %d", (read, latest, next) => {
+        expect(nextChapterNumber(read, latest)).toBe(next)
     })
 })
 

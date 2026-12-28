@@ -45,11 +45,12 @@ const STORE_LISTS: [RegExp, string[]][] = [
 // Schema upgrades run while the database opens, before any page or listener exists.
 const UNTRACKED = new Set(["core/db/database.ts:AmrDatabase"])
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(dir: string, kind = /\.ts$/): string[] {
     return readdirSync(dir).flatMap(name => {
         const path = join(dir, name)
-        if (statSync(path).isDirectory()) return sourceFiles(path)
-        return name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts") ? [path] : []
+        // The tools of the tests fill the database as they like; no shipped file uses them (tested below).
+        if (statSync(path).isDirectory()) return name === "test-support" ? [] : sourceFiles(path, kind)
+        return kind.test(name) && !name.endsWith(".test.ts") && !name.endsWith(".d.ts") ? [path] : []
     })
 }
 
@@ -153,6 +154,14 @@ describe("writes report change events", () => {
             expect(untrackedWriters(store)).toEqual([])
         })
     }
+
+    it("leaves out nothing that ships: only tests use the tools of the tests", () => {
+        const shipped = [SRC, join(SRC, "..", "entrypoints")].flatMap(dir => sourceFiles(dir, /\.(ts|svelte)$/))
+        expect(shipped.filter(file => file.endsWith(".svelte")).length).toBeGreaterThan(20)
+        expect(shipped.length).toBeGreaterThan(SOURCES.length)
+        const using = shipped.filter(file => /["'][^"'\n]*\/test-support\//.test(readFileSync(file, "utf8")))
+        expect(using).toEqual([])
+    })
 
     it("needs the tracker to name the store it writes", () => {
         const chapters = writePattern("chapters")

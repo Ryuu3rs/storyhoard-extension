@@ -11,8 +11,8 @@ const library = await import("./library")
 const { linkMangaToUrl } = await import("./chapters")
 const { saveProgress } = await import("./progress")
 const { mergeSyncedManga, setTimesBack } = await import("./shadows")
-const { exportDatabase, importDatabase } = await import("./backups")
-const { standingTimes } = await import("./act-times")
+const { createBackup, exportDatabase, importDatabase, restoreTitleFromBackup } = await import("./backups")
+const { latestPlaced, standingTimes } = await import("./act-times")
 
 const HOST = "https://reader.example.invalid"
 const T0 = 1_800_000_000_000
@@ -105,6 +105,25 @@ describe("when the reader gave a title its values", () => {
         expect(await actsOf("x")).toEqual({})
     })
 
+    it("stays with each value when a change of site is undone, which is one too", async () => {
+        await titles.setRating("x", 4)
+        await saveProgress({
+            mangaId: "x",
+            chapterId: "c1",
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: T0
+        } as never)
+        const point = await createBackup("pre-source-change")
+        vi.setSystemTime(T0 + 50)
+        await library.switchMangaSource(switched("x", T0 + 50))
+        vi.setSystemTime(T0 + 90)
+        expect(await restoreTitleFromBackup(point, "x")).toBe(true)
+        const times = { rating: T0, read: T0, source: T0 + 90, manualTracking: T0 + 90 }
+        expect(await db.manga.get("x")).toMatchObject({ sourceId: "site-a", rating: 4, actedAt: times })
+    })
+
     it("never leaves this device in a file, and stays when a file is merged into the library", async () => {
         await titles.setRating("x", 4)
         const file = await exportDatabase()
@@ -169,4 +188,13 @@ describe("two copies of a title that become one", () => {
         expect(offOf(title("a"), other)).toEqual(other.takenOff)
         expect(offOf(title("a"), title("b"))).toBeUndefined()
     })
+})
+
+it("a title was placed last at the later time the account was told, in whichever of the two ways", () => {
+    expect(latestPlaced({ placed: 5 })).toBe(5)
+    expect(latestPlaced({ at: { placed: 5 } })).toBe(5)
+    expect(latestPlaced({ placed: 5, at: { placed: 7 } })).toBe(7)
+    expect(latestPlaced({ placed: 7, at: {} })).toBe(7)
+    expect(latestPlaced({})).toBe(-1)
+    expect(latestPlaced(undefined)).toBe(-1)
 })

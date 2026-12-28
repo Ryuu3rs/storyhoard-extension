@@ -57,6 +57,8 @@ async function openApp(searchResults, { android = false } = {}) {
     let [worker] = context.serviceWorkers()
     worker ??= await context.waitForEvent("serviceworker")
     const page = await context.newPage()
+    // Below the limit of a whole test, so that a step that hangs is named instead of only the test it hangs in.
+    page.setDefaultTimeout(15_000)
     const errors = []
     page.on("pageerror", error => errors.push(String(error.message ?? error)))
     await page.goto(`chrome-extension://${new URL(worker.url()).host}/app.html`, { waitUntil: "domcontentloaded" })

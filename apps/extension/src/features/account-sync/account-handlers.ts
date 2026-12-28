@@ -1,3 +1,4 @@
+import { idSchema } from "@amr/contracts"
 import { normalizeTitle } from "@amr/normalize"
 import { titleKey } from "../../core/work-identity"
 import {
@@ -223,7 +224,7 @@ export function parseSyncItem(raw: unknown, now = accountNow()): SyncItem | unde
     const clientId = text(r["clientId"])
     const times = believable(r, now)
     const { clientUpdatedAt } = times
-    if (!clientId || clientUpdatedAt === undefined) return undefined
+    if (!idSchema.safeParse(clientId).success || !clientId || clientUpdatedAt === undefined) return undefined
     const title = text(r["title"])?.trim()
     if (r["deleted"] === true) {
         const [gone, removed] = [believable(r, now + clockBehind), parseRemoved(r["removed"])]
@@ -1552,6 +1553,16 @@ async function syncUntilCurrent(): Promise<AccountProfile> {
     }
 }
 
+// A restore or import that was stopped halfway has put titles back whose removal still waits, so that removal goes no
+// further (see resetSyncBaseline): it would take what other devices gave them since.
+async function forgetRemovalsPutBack(): Promise<void> {
+    const parked = await getTombstones()
+    const back = (await db.manga.bulkGet(Object.keys(parked))).filter(
+        title => title && title.restoredAt === placedHereAt(title) && title.restoredAt > parked[title.id]!
+    )
+    await forgetTombstones(back.map(title => title!.id))
+}
+
 async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile> {
     let profile = run.profile
     const { signal } = run
@@ -1584,6 +1595,7 @@ async function syncOnce(run: AccountRun, token: string): Promise<AccountProfile>
         // holds what it showed, so it pulls everything once.
         if (!profile.shadowReady) {
             profile = await commit(async () => {
+                await forgetRemovalsPutBack()
                 await outdateSyncShadows("relinked")
                 await forgetLegacyRefusedRows()
                 return updateAccountProfile({ pullCursor: undefined, shadowReady: true })
