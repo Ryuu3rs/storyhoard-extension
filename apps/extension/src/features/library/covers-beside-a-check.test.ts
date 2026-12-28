@@ -3,7 +3,7 @@ import { fakeBrowser } from "wxt/testing"
 import { beforeEach, expect, it, vi } from "vitest"
 import { isCoverPassDue } from "../../core/cover-pass"
 import type { LibraryManga } from "../../core/db/database"
-import { skipPauses } from "../../test-support/skip-pauses"
+import { moveClockTo, skipPauses } from "../../test-support/skip-pauses"
 
 // A check for new chapters, the cover pass and the genre pass, all under way at the same time. Whatever they ask one
 // site for, it is asked at most once in two seconds and not while it wants to be left alone. Only the network and the
@@ -316,6 +316,19 @@ it("a title whose request met the limit waits on when its site answers for anoth
     await covers()
     expect(asked()).toEqual(["a", "b"])
     expect((await db.manga.get(reader.title("a").id))?.coverUrl).toBeUndefined()
+})
+
+it("a site that answers only two at a time gets to every title", async () => {
+    await withoutCover(["a", "b", "c", "d", "e"])
+    const answers = web.page
+    for (let day = 0; day < 3; day++) {
+        let left = 2
+        web.page = name => (left-- > 0 ? answers(name) : tooMany())
+        await covers()
+        await fakeBrowser.storage.local.set({ updateHostBackoff: {} })
+        moveClockTo(Date.now() + 25 * 3_600_000)
+    }
+    expect(new Set(asked()).size).toBe(5)
 })
 
 it("the genre pass leaves a title of a paused site to its own cover", async () => {

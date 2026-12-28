@@ -31,7 +31,7 @@ import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
-import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
+import { cacheCover, dropCachedCover, dropPlaceholderCover, readCoverLookups } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
@@ -76,6 +76,7 @@ import {
 } from "./cover-fill"
 import {
     COVER_SETTLED_TIMES,
+    lastSiteCover,
     pruneSiteCovers,
     refuseSiteCover,
     siteCoverOf,
@@ -440,6 +441,10 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
         targets = candidates.filter(
             m => placeholders.has(m.id) || suspects.has(m.id) || !(m.coverUrl && cachedIds.has(m.id))
         )
+        // The longest unasked first, or a site that answers only a few at a time never gets to the last ones.
+        const lookups = await readCoverLookups()
+        const askedAt = new Map(targets.map(m => [m.id, lastSiteCover(lookups, m)?.at ?? 0]))
+        targets.sort((a, b) => askedAt.get(a.id)! - askedAt.get(b.id)!)
     }
 
     // Titles on different sources have no reason to block each other - each
