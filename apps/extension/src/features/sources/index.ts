@@ -37,7 +37,7 @@ export {
     MAX_PATH_LENGTH,
     olderIdsOf
 } from "./detected-site"
-export { isHostnameTitle, isRetryCause, type ListRow } from "./fix-it-groups"
+export { isHostnameTitle, isRetryCause, relinkRows, type ListRow, type RelinkRow } from "./fix-it-groups"
 export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"
 export {
     OFFICIAL_SITES_DEFAULT,
