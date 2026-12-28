@@ -41,6 +41,12 @@ export function unreadChapterCount(manga: LibraryManga): number {
     return Math.max(1, Math.round(latest - read))
 }
 
+// The number a title's page calls next. Only the last chapter read and the newest one are known, so it is the next
+// whole number, or the newest chapter when that comes before it: 10.5 after 10, never 11.5 of 11.
+export function nextChapterNumber(read: number, latest: number): number {
+    return Math.min(Math.floor(read) + 1, latest)
+}
+
 // Whether the latest available chapter is actually known. A title cannot be "caught
 // up" (completed) against an unknown latest: an AniList-imported Dropped/Paused title
 // carries read progress but no source yet, so latest is absent - reporting it as

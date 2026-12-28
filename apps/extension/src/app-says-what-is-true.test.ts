@@ -58,6 +58,22 @@ describe("a file that was imported while the page could not read the library aga
     }
 })
 
+describe("the title page of a title with half chapters", () => {
+    it.each([
+        [10.5, 11, "1 new", "Next: Ch 11 of 11"],
+        [5.5, 7, "2 new", "Next: Ch 6 of 7"],
+        [13, 13.5, "1 new", "Next: Ch 13.5 of 13.5"]
+    ])("read to %d of %d says %s, %s", async (lastReadChapterNumber, latestChapterNumber, count, next) => {
+        const row = titleRow("a", { lastReadChapterNumber, latestChapterNumber })
+        const page = await openApp({ rows: [row] })
+        await page.openTitle(row.id)
+        const card = page.target.querySelector(".detail-card")!.textContent!.replace(/\s+/g, " ")
+        expect(card).toContain(count)
+        expect(card).not.toContain(".5 new")
+        expect(card).toContain(next)
+    })
+})
+
 describe("a setting that could not be saved", () => {
     const days = 'input[aria-label="Auto-pause after days of no reading"]'
     const shown = (page: Awaited<ReturnType<typeof openApp>>) =>

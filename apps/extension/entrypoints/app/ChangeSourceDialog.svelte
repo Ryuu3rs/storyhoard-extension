@@ -1,5 +1,6 @@
 <script lang="ts">
     import { readableError, readableReadError, sendRuntimeMessage } from "../../src/runtime"
+    import { plural } from "../../src/features/data-sync/data-safety"
     import type { ChangePreview, SourceCandidate } from "../../src/features/titles/title-sources"
     import { holdFocus } from "../../src/ui/focus-trap"
 
@@ -141,7 +142,7 @@
                 </p>
                 <ul class="change-source-facts">
                     {#if preview.chapterCount !== null}
-                        <li>{preview.chapterCount} chapters on the new source</li>
+                        <li>{plural(preview.chapterCount, "chapter", "chapters")} on the new source</li>
                         <li>Latest chapter there: {fmt(preview.latestChapterNumber)}</li>
                     {/if}
                     <li>Latest chapter now: {fmt(preview.currentLatestChapterNumber)}</li>

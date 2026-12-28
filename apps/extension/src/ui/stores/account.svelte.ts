@@ -1,5 +1,5 @@
 import type { AccountProfile } from "../../features/account-sync/account"
-import type { AniListSyncState } from "../../features/data-sync/data-safety"
+import { plural, type AniListSyncState } from "../../features/data-sync/data-safety"
 import {
     INVALID_REQUEST,
     readableError,
@@ -256,7 +256,7 @@ class AccountStore {
         try {
             const profile = await sendRuntimeMessage<AccountProfile>({ type: "account:sync" })
             this.profile = profile
-            this.message = syncProblem(profile) ?? `Synced ${profile.itemCount ?? 0} titles.`
+            this.message = syncProblem(profile) ?? `Synced ${plural(profile.itemCount ?? 0, "title", "titles")}.`
             await afterSync()
         } catch (cause) {
             this.message = readableError(cause, "Sync failed.")

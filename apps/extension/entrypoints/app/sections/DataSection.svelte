@@ -136,7 +136,13 @@
     import { migrateLegacyImport } from "../../../src/features/imports/legacy-import"
     import { needsLiveSource } from "../../../src/features/titles/source-issues"
     import { encryptBackup, decryptBackup } from "../../../src/features/data-sync/backup-crypto"
-    import { aniListSyncText, dataSafety, GIST_HELD_BACK, whenText } from "../../../src/features/data-sync/data-safety"
+    import {
+        aniListSyncText,
+        dataSafety,
+        GIST_HELD_BACK,
+        plural,
+        whenText
+    } from "../../../src/features/data-sync/data-safety"
     import { leftOutText, strayText } from "../../../src/features/data-sync/left-out"
     import { requestSyncData } from "../../../src/features/account-sync/sync-data-permission"
     import { copyText } from "../../../src/ui/copy-text"
@@ -691,11 +697,11 @@
                 (meta.skipped > 0 ? ` ${meta.skipped} entries skipped (no title or URL).` : "") +
                 invalidNote +
                 (meta.needsAttention.length > 0
-                    ? ` ${meta.needsAttention.length} titles need a live source - see below.`
+                    ? ` ${plural(meta.needsAttention.length, "title needs", "titles need")} a live source - see below.`
                     : "")
             if (meta.needsAttention.length > 0) nav.section = "Data"
         } else {
-            dataMessage = `Imported ${result.manga} manga and ${result.chapters} chapters.${invalidNote}`
+            dataMessage = `Imported ${result.manga} manga and ${plural(result.chapters, "chapter", "chapters")}.${invalidNote}`
         }
         // Highest-intent moment to convert: they just showed they care about their list. Nudge a
         // free account for automatic cloud backup - only if they aren't already linked.
@@ -779,11 +785,11 @@
             await loadBackups()
             const c = result.counts
             const parts = [
-                `Added ${c.new} titles`,
+                `Added ${plural(c.new, "title", "titles")}`,
                 ...(c.progress > 0 ? [`moved progress up on ${c.progress}`] : []),
                 ...(c.updated > 0 ? [`updated ${c.updated}`] : []),
                 ...(c.unchanged > 0 ? [`${c.unchanged} already up to date`] : []),
-                ...(c.possible > 0 ? [`${c.possible} possible matches left alone`] : []),
+                ...(c.possible > 0 ? [`${plural(c.possible, "possible match", "possible matches")} left alone`] : []),
                 ...(c.invalid > 0 ? [`${c.invalid} could not be read`] : [])
             ]
             const importedMsg = `${parts.join(", ")}.`
@@ -805,7 +811,7 @@
                     const linked = auto.resolved > 0 ? ` Linked ${auto.resolved} to one of your sources.` : ""
                     const left =
                         auto.remaining > 0
-                            ? ` ${auto.remaining} titles still need a source: use Find source on each, or open one on a site you read it on.`
+                            ? ` ${plural(auto.remaining, "title still needs", "titles still need")} a source: use Find source on each, or open one on a site you read it on.`
                             : ""
                     if (linked || left) readerImportMessage = `${importedMsg}${linked}${left}`
                 } catch {
@@ -947,8 +953,11 @@
     {:else if importConflicts.length > 0}
         <div class="conflict-panel">
             <p class="conflict-title">
-                {importConflicts.length} conflict{importConflicts.length !== 1 ? "s" : ""} - {importConflicts.length}
-                title{importConflicts.length !== 1 ? "s" : ""} already exist in your library.
+                {plural(importConflicts.length, "conflict", "conflicts")} - {plural(
+                    importConflicts.length,
+                    "title already exists",
+                    "titles already exist"
+                )} in your library.
             </p>
             <div class="conflict-bulk">
                 <span class="muted">Apply to all:</span>
@@ -1045,7 +1054,7 @@
                 <dt>Account</dt>
                 <dd>{account.profile.name ?? "Linked"}</dd>
                 <dt>On the account</dt>
-                <dd>{account.profile.itemCount ?? 0} titles</dd>
+                <dd>{plural(account.profile.itemCount ?? 0, "title", "titles")}</dd>
                 <dt>Last sync</dt>
                 <dd>
                     {account.profile.lastSyncAt ? whenText(account.profile.lastSyncAt, dataNow) : "Not yet"}
@@ -1225,10 +1234,10 @@
         {#if account.linked && account.profile}
             <p class="muted">
                 {account.profile.lastSyncAt
-                    ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${account.profile.itemCount ?? 0} titles on the account.`
+                    ? `Last synced ${new Date(account.profile.lastSyncAt).toLocaleString()} · ${plural(account.profile.itemCount ?? 0, "title", "titles")} on the account.`
                     : "Not synced yet."}
             </p>
-            {#if account.notTaken}<p class="muted">{account.notTaken}</p>{/if}
+            {#if account.notTaken}<p class="muted refused-values">{account.notTaken}</p>{/if}
         {:else}
             <div class="dc-trow">
                 <div>
@@ -1602,7 +1611,8 @@
                     class="reader-import-preview"
                     style="display:flex;flex-direction:column;gap:8px;width:100%;margin-top:10px">
                     <p class="muted">
-                        {readerImportPreview.total} titles in this file, {readerImportPreview.withProgress} with read progress,
+                        {plural(readerImportPreview.total, "title", "titles")} in this file, {readerImportPreview.withProgress}
+                        with read progress,
                         {readerImportPreview.withAniList} with an AniList link.
                         {#if readerImportPreview.notInLibrary > 0}
                             {readerImportPreview.notInLibrary} were not in your library there and are left out.
