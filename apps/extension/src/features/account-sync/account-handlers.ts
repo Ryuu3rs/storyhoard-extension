@@ -1,3 +1,4 @@
+import { idSchema } from "@amr/contracts"
 import { normalizeTitle } from "@amr/normalize"
 import { titleKey } from "../../core/work-identity"
 import {
@@ -223,7 +224,7 @@ export function parseSyncItem(raw: unknown, now = accountNow()): SyncItem | unde
     const clientId = text(r["clientId"])
     const times = believable(r, now)
     const { clientUpdatedAt } = times
-    if (!clientId || clientUpdatedAt === undefined) return undefined
+    if (!idSchema.safeParse(clientId).success || !clientId || clientUpdatedAt === undefined) return undefined
     const title = text(r["title"])?.trim()
     if (r["deleted"] === true) {
         const [gone, removed] = [believable(r, now + clockBehind), parseRemoved(r["removed"])]
