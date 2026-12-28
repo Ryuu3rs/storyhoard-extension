@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
 import { beforeEach, expect, it, vi } from "vitest"
 import type { ChapterRecord } from "@amr/contracts"
+import type { LibraryManga } from "../db/database"
 
 vi.stubGlobal("browser", fakeBrowser)
 const { db } = await import("../db/database")
@@ -13,7 +14,7 @@ const ID = `${SITE}:manga:tower`
 const at = (path: string) => `https://${SITE}/tower/${path}`
 type Read = { lastReadChapterId?: string; lastReadChapterNumber?: number }
 
-const titleOf = (read: Read = {}) => ({
+const titleOf = (read: Read = {}): LibraryManga => ({
     ...{ id: ID, title: "Tower", normalizedTitle: "tower", authors: [], status: "unknown", addedAt: 1, updatedAt: 1 },
     ...{ sourceId: SITE, sourceMangaId: "tower", sourceUrl: at("chapter-1"), mangaUrl: `https://${SITE}/tower` },
     ...read
