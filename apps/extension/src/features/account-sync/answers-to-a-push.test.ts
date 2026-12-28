@@ -179,6 +179,23 @@ describe("a value the account shows already", () => {
     })
 })
 
+it.each([1, 2] as const)("a value set here last, by a clock that is behind, stands (rules %i)", async rules => {
+    await synced(rules)
+    const changedAt = NOW + 2 * HOUR
+    const patch = { clientId: "t", patch: true, rating: 2, clientUpdatedAt: changedAt }
+    const isTaken = account.apply([rules === 2 ? { ...patch, at: { rating: changedAt } } : patch], `ext/${rules}`)
+    expect(isTaken.accepted).toEqual(["t"])
+    vi.setSystemTime(changedAt + HOUR)
+    await runAccountSync()
+    expect(await db.manga.get("t")).toMatchObject({ rating: 2 })
+
+    vi.setSystemTime(changedAt - HOUR)
+    await setRating("t", 5)
+    await runAccountSync()
+    await runAccountSync()
+    expect(account.live().get("t")).toMatchObject({ rating: 5 })
+    expect(await db.manga.get("t")).toMatchObject({ rating: 5 })
+})
 // The removal is dated right after what the account showed last, so that a change of any other device comes after it.
 describe("an import another device takes back while this one sends a change of a title it brought", () => {
     beforeEach(() => synced(1))

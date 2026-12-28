@@ -12,7 +12,7 @@ const { linkMangaToUrl } = await import("./chapters")
 const { saveProgress } = await import("./progress")
 const { mergeSyncedManga, setTimesBack } = await import("./shadows")
 const { createBackup, exportDatabase, importDatabase, restoreTitleFromBackup } = await import("./backups")
-const { standingTimes } = await import("./act-times")
+const { latestPlaced, standingTimes } = await import("./act-times")
 
 const HOST = "https://reader.example.invalid"
 const T0 = 1_800_000_000_000
@@ -188,4 +188,13 @@ describe("two copies of a title that become one", () => {
         expect(offOf(title("a"), other)).toEqual(other.takenOff)
         expect(offOf(title("a"), title("b"))).toBeUndefined()
     })
+})
+
+it("a title was placed last at the later time the account was told, in whichever of the two ways", () => {
+    expect(latestPlaced({ placed: 5 })).toBe(5)
+    expect(latestPlaced({ at: { placed: 5 } })).toBe(5)
+    expect(latestPlaced({ placed: 5, at: { placed: 7 } })).toBe(7)
+    expect(latestPlaced({ placed: 7, at: {} })).toBe(7)
+    expect(latestPlaced({})).toBe(-1)
+    expect(latestPlaced(undefined)).toBe(-1)
 })
