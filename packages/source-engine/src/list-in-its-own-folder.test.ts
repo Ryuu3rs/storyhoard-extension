@@ -54,7 +54,11 @@ it("reads the list in the folder that holds all chapters of the series", async (
     expect(await askedFor("chapters/", list)).toEqual({ asked: [list], count: 41 })
 })
 
-it.each(["/manga/lantern/chapter-", "/manga/lantern/chapter", "/manga/lantern/chapter/"])(
-    "asks for no address that is only the start of a chapter: %s",
-    async start => expect(await askedFor("chapter-", start)).toEqual({ asked: [], count: 3 })
+it.each([
+    ["chapter-", "/manga/lantern/chapter-"],
+    ["chapter-", "/manga/lantern/chapter"],
+    ["chapter/", "/manga/lantern/chapter/"],
+    ["chapter/", "/manga/lantern/chapter"]
+])("asks for no address that is only the start of a chapter: %sN at %s", async (chapters, start) =>
+    expect(await askedFor(chapters, start)).toEqual({ asked: [], count: 3 })
 )
