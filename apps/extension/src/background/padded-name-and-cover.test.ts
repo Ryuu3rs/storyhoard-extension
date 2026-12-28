@@ -54,6 +54,15 @@ function aniListAnswers(): void {
         return new Response(JSON.stringify({ data: { Page: { media: search === NAME ? [media] : [] } } }))
     })
 }
+// The site holds the picture its page names.
+function siteHasItsCover(): void {
+    const others = globalThis.fetch
+    vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) =>
+        (input instanceof Request ? input.url : String(input)) === COVER
+            ? new Response(new Uint8Array(64).fill(7), { headers: { "content-type": "image/jpeg" } })
+            : others(input as string, init)
+    )
+}
 beforeEach(() => {
     searches.length = 0
 })
@@ -78,6 +87,7 @@ describe.each(Object.entries(WAYS))("a new title of a chapter that is %s", (_, o
         async (_where, slug, shown) => {
             const series = seriesAt(slug, PADDED)
             const worker = await startWorker(ENTRY, { page: pagesOf(series, shown) })
+            siteHasItsCover()
             await addFrom(worker, chapterOf(OTHER, 2))
             await open(worker, chapterOf(series, 71))
             expect(titleOf(await worker.save(), series)).toMatchObject({
