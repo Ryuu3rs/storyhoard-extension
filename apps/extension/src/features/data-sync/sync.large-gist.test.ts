@@ -9,7 +9,7 @@ vi.stubGlobal("browser", fakeBrowser)
 const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
-const { pullFromGist } = await import("./sync")
+const { getSyncStatus, pullFromGist } = await import("./sync")
 
 const GIST_ID = "abc123"
 const RAW_URL = `https://gist.githubusercontent.com/someone/${GIST_ID}/raw/0f1e2d3c/amr-library.json`
@@ -92,7 +92,10 @@ describe("pullFromGist with a backup GitHub truncates in the API response", () =
     it("still reads a small backup straight from the API response", async () => {
         fetchMock.mockImplementation(async () => gistResponse({ content: fullText, truncated: false }))
 
+        const startedAt = Date.now()
+        expect(await getSyncStatus()).not.toHaveProperty("lastPulledAt")
         await expect(pullFromGist()).resolves.toEqual(envelope)
         expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect((await getSyncStatus()).lastPulledAt).toBeGreaterThanOrEqual(startedAt)
     })
 })
