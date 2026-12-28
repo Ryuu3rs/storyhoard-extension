@@ -64,6 +64,23 @@ describe("titles left out because their site asked for a pause", () => {
 })
 
 describe("groupUpdateProblems", () => {
+    // A check stores 200 rows of titles to relink at most, in the order of the library, but every title's id. To name
+    // every site it would have to store one row of each site first, and the page to count by the ids.
+    it.fails("offers every site that is off, also one whose titles are all past the stored rows", () => {
+        const ids = (site: string) => Array.from({ length: 200 }, (_, i) => `${site}:${i}`)
+        const status = {
+            relinkTitles: ids("a").map(mangaId => ({
+                mangaId,
+                title: mangaId,
+                sourceId: "a",
+                reason: "site-off" as const
+            })),
+            relinkTitleIds: { a: ids("a"), b: ids("b") },
+            needsRelink: { a: 200, b: 200 }
+        }
+        expect(groupUpdateProblems(status).sites.map(site => site.sourceId)).toEqual(["a", "b"])
+    })
+
     it("sorts problems by the action that fixes them", () => {
         const groups = groupUpdateProblems({
             relinkTitles: [

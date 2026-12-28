@@ -90,7 +90,7 @@ export function whenText(ts: number | undefined, now: number): string {
     return at.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
 }
 
-function plural(n: number, one: string, many: string): string {
+export function plural(n: number, one: string, many: string): string {
     return `${n} ${n === 1 ? one : many}`
 }
 

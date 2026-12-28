@@ -52,7 +52,12 @@ export function disableZodEvalProbe(): void {
 }
 disableZodEvalProbe()
 
-const idSchema = z.string().trim().min(1)
+// Not "constructor" and the like: every plain object has those already, so nothing can be kept in one under that id.
+export const idSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .refine(id => !(id in Object.prototype), "Expected an id")
 const timestampSchema = z.number().int().nonnegative()
 const httpUrlSchema = z
     .url()
