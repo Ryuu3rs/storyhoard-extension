@@ -811,11 +811,29 @@ export async function foldVisitsOntoList(mangaId: string): Promise<void> {
     const stored = title ? await chaptersOf(mangaId) : []
     // Chapters left of a site the title was moved from are no list of the one it is on.
     const listed = stored.filter(row => !isVisitRow(row.id) && !isOnAnotherSite(title!, row))
-    if (!title || listed.length === 0 || listed.length === stored.length) return
-    await dropRenumberedRows(title, stored, listed, true)
-    const { lastReadChapterNumber } = title
-    const moved = (await db.manga.get(mangaId))!
-    await foldVisitRows({ ...moved, lastReadChapterNumber }, await chaptersOf(mangaId), listed)
+    if (!title || listed.length === stored.length) return
+    if (listed.length > 0) {
+        await dropRenumberedRows(title, stored, listed, true)
+        const { lastReadChapterNumber } = title
+        const moved = (await db.manga.get(mangaId))!
+        await foldVisitRows({ ...moved, lastReadChapterNumber }, await chaptersOf(mangaId), listed)
+    }
+    if (stored.some(isUnnumberedVisit)) await numberVisits(mangaId)
+}
+
+const isUnnumberedVisit = ({ id, sortKey }: ChapterRecord) => isVisitRow(id) && !isNumberedChapter(sortKey)
+
+// Puts what was opened without a number onto the visit that has one, where that is the only one at the very address.
+async function numberVisits(mangaId: string): Promise<void> {
+    const rows = (await chaptersOf(mangaId)).filter(row => isVisitRow(row.id))
+    const numberedAt = new Map<string, ChapterRecord | undefined>()
+    for (const row of rows)
+        if (isNumberedChapter(row.sortKey)) numberedAt.set(row.url, numberedAt.has(row.url) ? undefined : row)
+    const moves = rows.filter(isUnnumberedVisit).flatMap(row => {
+        const numbered = numberedAt.get(row.url)
+        return numbered ? [[row, numbered] as const] : []
+    })
+    await moveReadRows((await db.manga.get(mangaId))!, new Map(moves))
 }
 
 type ReadTitle = Pick<LibraryManga, "id"> & {
