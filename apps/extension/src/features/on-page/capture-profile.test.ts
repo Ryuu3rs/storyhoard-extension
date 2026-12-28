@@ -27,7 +27,7 @@ vi.mock("../../core/repositories/backups", () => ({ createBackup: vi.fn() }))
 
 vi.mock("../../core/repositories/chapters", () => ({
     saveResolvedChapter: mocks.saveResolvedChapter,
-    titleOnSite: vi.fn(async () => undefined),
+    titleAtAddress: vi.fn(async () => undefined),
     trackExternalChapter: mocks.trackExternalChapter
 }))
 
@@ -40,10 +40,11 @@ vi.mock("../../core/repositories/titles", async importOriginal => ({
 }))
 
 vi.mock("../../core/db/database", () => ({
-    db: { manga: { get: mocks.mangaGet } }
+    db: { manga: { get: mocks.mangaGet, where: () => ({ anyOf: () => ({ toArray: async () => [] }) }) } }
 }))
 vi.mock("../sources/sources", () => ({
     findSource: mocks.findSource,
+    getSourceById: vi.fn(),
     resolveChapterUrl: mocks.resolveChapterUrl,
     resolveMangaMetadata: mocks.resolveMangaMetadata
 }))

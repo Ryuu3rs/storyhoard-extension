@@ -40,10 +40,27 @@ export function workKeyOf(
     return fallbackId ? `id:${fallbackId}` : ""
 }
 
+// The key of a row, then the weaker ones it had before its Work id or its AniList number was known.
+export function workKeysOf(m: Parameters<typeof workKeyOf>[0], fallbackId: string): string[] {
+    const { anilistId, title } = m
+    return [...new Set([m, { anilistId, title }, { title }].map(known => workKeyOf(known, fallbackId)))]
+}
+
 // A weeb.ltd catalog Work id, as the catalog and the sync contract (C4) hand it out.
 export const WORK_ID = /^[A-Za-z0-9_-]{1,100}$/
 
 export const isWorkId = (value: unknown): value is string => typeof value === "string" && WORK_ID.test(value)
+
+// A title added from Discover or a search, keyed by its AniList id or, when AniList lacks it, its Work id.
+export function isCatalogAdd(manga: { sourceId: string }): boolean {
+    return manga.sourceId === "anilist.co" || manga.sourceId === WORK_SOURCE_ID
+}
+
+// A title kept only as catalog data (added from Discover or a search, or imported from a tracker), not yet on
+// any of the user's sites. Its manualTracking flag only keeps update checks off it: the user never chose it.
+export function hasNoSite(manga: { sourceId: string }): boolean {
+    return isCatalogAdd(manga) || manga.sourceId === "import"
+}
 
 // A title added from the catalog by its Work id alone, before AniList or any of the user's sites has it.
 // The row id carries the Work id, so the row is rebuilt the same way on every device it syncs to.

@@ -13,7 +13,7 @@
 // - the whole path is inert unless settings.linkHandoff is on, so declaring externally_connectable
 //   grants a web page nothing until the feature is turned on.
 
-import { apiRedeemHandoff } from "./account"
+import { apiRedeemHandoff, getAccountProfile } from "./account"
 import { SITE_BASE } from "../../core/config"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { linkAccountWithToken } from "./account-handlers"
@@ -223,7 +223,6 @@ export async function handleHandoffMessage(message: unknown, origin: string): Pr
 export async function openWelcomeOnInstall(): Promise<void> {
     const settings = await getSettings()
     if (!settings.linkHandoff) return
-    const { getAccountProfile } = await import("./account")
     if ((await getAccountProfile()).token) return
     await browser.tabs.create({ url: `${SITE_BASE}/welcome?client=ext` }).catch(() => {})
 }

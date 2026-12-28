@@ -1,10 +1,11 @@
 import type { PushResult, SyncItem } from "../features/account-sync/account"
+import { RulesTwo, storedTimes, type Removed } from "./fake-account-rules-2"
 
 // An in-memory account that applies the server's merge rules for rows, patches and deletes (weeb-ltd
 // lib/sync/merge-rules.ts), so held and adjusted answers come from the same decisions the real account makes.
 
 export type Row = Record<string, unknown> & { clientId: string; clientUpdatedAt: number; deleted: boolean; seq: number }
-type Merged =
+export type Merged =
     | { kind: "write"; columns: Record<string, unknown>; adjusted: string[] }
     | { kind: "noop"; adjusted: string[] }
     | { kind: "reject"; reason: "stale" | "deleted" | "held" }
@@ -29,8 +30,8 @@ const ROW_CLOCK = [
     "readerTheme"
 ]
 const NULL_KEEPS = ["sourceId", "sourceMangaId", "mangaUrl"]
-const NOT_DATA = new Set(["clientId", "clientUpdatedAt", "patch", "deleted"])
-const WIPED = Object.fromEntries(
+const NOT_DATA = new Set(["clientId", "clientUpdatedAt", "patch", "deleted", "at", "removed"])
+export const WIPED = Object.fromEntries(
     [
         ...ROW_CLOCK,
         ...NULL_KEEPS,
@@ -46,7 +47,7 @@ const WIPED = Object.fromEntries(
 )
 
 export type Item = Record<string, unknown> & { clientId: string; clientUpdatedAt: number }
-const num = (v: unknown): number | null => (typeof v === "number" ? v : null)
+export const num = (v: unknown): number | null => (typeof v === "number" ? v : null)
 const comparable = (v: unknown) => JSON.stringify(v ?? null)
 
 function inVocabulary(raw: Item): Item {
@@ -58,7 +59,15 @@ function inVocabulary(raw: Item): Item {
     return out
 }
 
-function mergeProgress(stored: Row | null, item: Item): Record<string, unknown> {
+// What counts of a message: a time further ahead than `latest` is none.
+export function counted(raw: Item, latest: number): Item {
+    const out = inVocabulary(raw)
+    for (const time of ["lastReadAt", "readingStatusUpdatedAt", "progressResetAt", "latestResetAt"])
+        if (typeof out[time] === "number" && out[time] > latest) out[time] = 0
+    return out
+}
+
+export function mergeProgress(stored: Row | null, item: Item): Record<string, unknown> {
     const reset = num(item["progressResetAt"]) || null
     const storedReset = num(stored?.["progressResetAt"])
     if (reset !== null && (storedReset === null || reset > storedReset)) {
@@ -92,7 +101,7 @@ function mergeProgress(stored: Row | null, item: Item): Record<string, unknown> 
     }
 }
 
-function mergeLatest(stored: Row | null, item: Item): Record<string, unknown> {
+export function mergeLatest(stored: Row | null, item: Item): Record<string, unknown> {
     const reset = num(item["latestResetAt"]) || null
     const storedReset = num(stored?.["latestResetAt"])
     if (reset !== null && (storedReset === null || reset > storedReset))
@@ -103,7 +112,7 @@ function mergeLatest(stored: Row | null, item: Item): Record<string, unknown> {
     return { latestChapterNumber: rises ? number : storedNumber }
 }
 
-function mergeReadingStatus(stored: Row | null, item: Item): Record<string, unknown> {
+export function mergeReadingStatus(stored: Row | null, item: Item): Record<string, unknown> {
     if (item["readingStatus"] === undefined) return {}
     const stamp = num(item["readingStatusUpdatedAt"]) || null
     const storedStamp = num(stored?.["readingStatusUpdatedAt"])
@@ -112,12 +121,12 @@ function mergeReadingStatus(stored: Row | null, item: Item): Record<string, unkn
     return { readingStatus: item["readingStatus"], readingStatusUpdatedAt: stamp }
 }
 
-function differing(stored: Row | null, columns: Record<string, unknown>): Record<string, unknown> {
+export function differing(stored: Row | null, columns: Record<string, unknown>): Record<string, unknown> {
     if (!stored) return columns
     return Object.fromEntries(Object.entries(columns).filter(([key, v]) => comparable(v) !== comparable(stored[key])))
 }
 
-function notTaken(raw: Item, stored: Row | null, columns: Record<string, unknown>): string[] {
+export function notTaken(raw: Item, stored: Row | null, columns: Record<string, unknown>): string[] {
     return Object.entries(raw)
         .filter(([key, value]) => {
             if (NOT_DATA.has(key) || value === undefined) return false
@@ -126,7 +135,7 @@ function notTaken(raw: Item, stored: Row | null, columns: Record<string, unknown
         .map(([key]) => key)
 }
 
-function mergeFullRow(cur: Row | null, raw: Item): Merged {
+export function mergeFullRow(cur: Row | null, raw: Item, latest: number): Merged {
     const clock = raw.clientUpdatedAt
     const storedClock = cur?.clientUpdatedAt ?? -1
     if (clock < storedClock) return { kind: "reject", reason: "stale" }
@@ -141,7 +150,7 @@ function mergeFullRow(cur: Row | null, raw: Item): Merged {
     }
     if (cur?.deleted && raw["deleted"] !== false) return { kind: "reject", reason: "deleted" }
     const stored = cur && !cur.deleted ? cur : null
-    const item = inVocabulary(raw)
+    const item = counted(raw, latest)
     const columns: Record<string, unknown> = {
         ...(cur?.deleted ? WIPED : {}),
         deleted: false,
@@ -153,6 +162,8 @@ function mergeFullRow(cur: Row | null, raw: Item): Merged {
     }
     for (const key of ROW_CLOCK) if (item[key] !== undefined) columns[key] = item[key]
     for (const key of NULL_KEEPS) if (item[key] != null) columns[key] = item[key]
+    // A display title describes the title it was cleaned from.
+    if (stored && item["title"] !== stored["title"]) columns["displayTitle"] = null
     const changes = differing(cur, columns)
     const adjusted = notTaken(raw, cur, columns)
     if (clock === storedClock)
@@ -160,12 +171,12 @@ function mergeFullRow(cur: Row | null, raw: Item): Merged {
     return { kind: "write", columns: changes, adjusted }
 }
 
-function mergePatchRow(cur: Row | null, raw: Item): Merged {
+export function mergePatchRow(cur: Row | null, raw: Item, latest: number): Merged {
     if (!cur) return { kind: "unknown" }
     if (cur.deleted) return { kind: "reject", reason: "deleted" }
     const clock = raw.clientUpdatedAt
     if (clock <= cur.clientUpdatedAt) return { kind: "reject", reason: "stale" }
-    const item = inVocabulary(raw)
+    const item = counted(raw, latest)
     const columns: Record<string, unknown> = {
         ...mergeProgress(cur, item),
         ...mergeLatest(cur, item),
@@ -176,6 +187,7 @@ function mergePatchRow(cur: Row | null, raw: Item): Merged {
     }
     for (const key of [...ROW_CLOCK, ...NULL_KEEPS, "title", "normalizedTitle"])
         if (item[key] !== undefined) columns[key] = item[key]
+    if (item["title"] !== undefined && item["title"] !== cur["title"]) columns["displayTitle"] = null
     const changes = differing(cur, columns)
     const adjusted = notTaken(raw, cur, columns)
     if (Object.keys(changes).length === 0 && adjusted.length > 0) return { kind: "reject", reason: "held" }
@@ -191,6 +203,12 @@ export class FakeAccount {
     // The account takes the next push, but the device never hears back.
     loseNextAnswer = false
     answers: PushResult[] = []
+    // The longest value of a field it takes; a row with a longer one is refused whole.
+    limits: Record<string, number> = {}
+    // The time where the account is, whatever a device's own clock says.
+    now = () => Date.now()
+    // 1: one time for a whole row. 2: every value has its own time (see fake-account-rules-2). Both take every client.
+    rules: 1 | 2 = 1
 
     // Puts rows an account held before into this one.
     holds(rows: Row[]): void {
@@ -198,43 +216,101 @@ export class FakeAccount {
         this.seq = Math.max(...rows.map(row => row.seq))
     }
 
-    item(row: Row): SyncItem {
-        const { seq: _seq, deleted, ...rest } = row
+    item(row: Row, client = "ext/1", pulled = false): SyncItem {
+        const { seq: _seq, deleted, at: _at, updatedAt: _updatedAt, counts: _counts, removed: why, ...rest } = row
+        const removed = why as Removed | null | undefined
+        const dated = this.rules === 2 && knowsTimes(client)
         if (deleted) {
             return {
                 clientId: row.clientId,
                 title: row.clientId,
                 normalizedTitle: row.clientId,
                 deleted: true,
-                clientUpdatedAt: row.clientUpdatedAt
-            }
+                clientUpdatedAt:
+                    this.rules === 2 && !dated && pulled && removed?.why === "moved" && removed.seen
+                        ? removed.seen
+                        : row.clientUpdatedAt,
+                ...(dated && removed ? { removed } : {})
+            } as SyncItem
         }
-        return { lastReadChapterUrl: null, ...rest } as unknown as SyncItem
+        const times = dated ? storedTimes(row) : {}
+        return {
+            lastReadChapterUrl: null,
+            ...rest,
+            ...(Object.keys(times).length > 0 ? { at: times } : {})
+        } as unknown as SyncItem
     }
 
-    pull(cursor: string | null) {
+    pull(cursor: string | null, client = "ext/1") {
         const after = Number(cursor ?? 0)
         const pending = [...this.rows.values()].filter(row => row.seq > after).sort((a, b) => a.seq - b.seq)
         const page = pending.slice(0, this.pageSize)
         const last = page.at(-1)?.seq
         return {
-            items: page.map(row => this.item(row)),
+            items: page.map(row => this.item(row, client, true)),
             nextCursor: last !== undefined ? String(last) : cursor,
             hasMore: pending.length > page.length,
-            serverTime: Date.now()
+            serverTime: this.now(),
+            ...(this.rules === 2 ? { rules: 2 } : {})
         }
     }
 
-    apply(items: Item[]): PushResult {
+    apply(items: Item[], client = "ext/1"): PushResult {
         const result: Required<Pick<PushResult, "accepted" | "rejected" | "adjusted" | "invalid">> = {
             accepted: [],
             rejected: [],
             adjusted: [],
             invalid: []
         }
-        for (const raw of items) {
+        const write = (row: Row): Row => {
+            const written = { ...row, seq: ++this.seq }
+            this.rows.set(row.clientId, written)
+            return written
+        }
+        const rulesTwo = new RulesTwo(this.rows, () => this.now(), write)
+        const twice = new Set(items.map(item => item.clientId).filter((id, i, all) => all.indexOf(id) !== i))
+        for (const sent of items) {
+            if (this.rules === 2 && knowsTimes(client) && twice.has(sent.clientId)) {
+                result.invalid.push({ clientId: sent.clientId, issues: ["clientId: more than one message"] })
+                continue
+            }
+            const latest = this.now() + 24 * 3_600_000
+            const raw: Item = { ...sent, clientUpdatedAt: Math.min(sent.clientUpdatedAt, latest) }
+            const over = Object.keys(this.limits).filter(field => String(raw[field] ?? "").length > this.limits[field]!)
+            if (over.length > 0) {
+                const issues = over.map(
+                    field => `${field}: Too big: expected string to have <=${this.limits[field]} characters`
+                )
+                result.invalid.push({ clientId: raw.clientId, issues: issues.slice(0, 3) })
+                continue
+            }
+            if (raw["patch"] === true && (raw["title"] === undefined) !== (raw["normalizedTitle"] === undefined)) {
+                const issues = [": send title and normalizedTitle together"]
+                result.invalid.push({ clientId: raw.clientId, issues })
+                continue
+            }
             const cur = this.rows.get(raw.clientId) ?? null
-            const merged = raw["patch"] === true ? mergePatchRow(cur, raw) : mergeFullRow(cur, raw)
+            if (this.rules === 2) {
+                const outcome = rulesTwo.take(sent, client)
+                if (outcome.kind === "unknown") {
+                    result.invalid.push({ clientId: raw.clientId, issues: ["patch: unknown clientId"] })
+                } else if (outcome.kind === "reject") {
+                    result.rejected.push({
+                        clientId: raw.clientId,
+                        reason: outcome.reason,
+                        server: this.item(this.rows.get(raw.clientId)!, client),
+                        ...(outcome.target && knowsTimes(client) ? { target: this.item(outcome.target, client) } : {})
+                    })
+                } else {
+                    result.accepted.push(raw.clientId)
+                    if (outcome.adjusted.length > 0 && outcome.row) {
+                        const server = this.item(outcome.row, client)
+                        result.adjusted.push({ clientId: raw.clientId, fields: outcome.adjusted, server })
+                    }
+                }
+                continue
+            }
+            const merged = raw["patch"] === true ? mergePatchRow(cur, raw, latest) : mergeFullRow(cur, raw, latest)
             if (merged.kind === "unknown") {
                 result.invalid.push({ clientId: raw.clientId, issues: ["patch: unknown clientId"] })
                 continue
@@ -249,11 +325,13 @@ export class FakeAccount {
                 row = {
                     ...base,
                     ...merged.columns,
+                    ...(cur?.["removed"] ? { removed: null } : {}),
                     clientId: raw.clientId,
                     clientUpdatedAt: raw.clientUpdatedAt,
                     deleted:
                         merged.columns["deleted"] === true ||
                         (merged.columns["deleted"] === undefined && !!cur?.deleted),
+                    ...(cur?.["updatedAt"] === undefined ? {} : { updatedAt: this.now() }),
                     seq: ++this.seq
                 } as Row
                 this.rows.set(raw.clientId, row)
@@ -263,7 +341,7 @@ export class FakeAccount {
                 result.adjusted.push({ clientId: raw.clientId, fields: merged.adjusted, server: this.item(row) })
             }
         }
-        return { ...result, serverTime: Date.now() }
+        return { ...result, serverTime: this.now(), ...(this.rules === 2 ? { rules: 2 } : {}) }
     }
 
     live(): Map<string, Row> {
@@ -271,11 +349,14 @@ export class FakeAccount {
     }
 }
 
+const knowsTimes = (client: string) => Number(/^ext\/(\d+)$/.exec(client)?.[1] ?? 0) >= 2
+
 // The account's answers to a device that asks for them over the network; undefined for any other address.
 export function accountAnswer(account: FakeAccount, url: URL, init: RequestInit | undefined): unknown {
     const key = `${init?.method ?? "GET"} ${url.pathname}`
     if (key === "GET /api/sync/status") return { userId: "u1", name: "Reader", image: null, itemCount: 0 }
-    if (key === "GET /api/sync/v2") return account.pull(url.searchParams.get("cursor"))
+    const client = new Headers(init?.headers).get("X-SH-Sync") ?? ""
+    if (key === "GET /api/sync/v2") return account.pull(url.searchParams.get("cursor"), client)
     if (key !== "POST /api/sync/v2") return undefined
-    return account.apply((JSON.parse(String(init!.body)) as { items: Item[] }).items)
+    return account.apply((JSON.parse(String(init!.body)) as { items: Item[] }).items, client)
 }

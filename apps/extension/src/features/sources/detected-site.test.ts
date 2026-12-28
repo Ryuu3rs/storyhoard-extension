@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { chaptersFromObservedList } from "../on-page/observed-chapter-list"
-import { detectedPageFor, detectedSourceIdFor, isDetectedSourceId, siteIdForHost } from "./detected-site"
+import { detectedPageFor, detectedSourceIdFor, isDetectedSourceId, olderIdsOf, siteIdForHost } from "./detected-site"
 
 const SLUG_PAGE = "https://reader.example/manga/demo-title/chapter-4"
 const BARE_PAGE = "https://reader.example/read/demo-title/12"
@@ -321,5 +321,61 @@ describe("a visit and an observed list derive one number from one address", () =
         })
         expect(visit).toBe(expected)
         expect(rows.map(row => row.sortKey)).toEqual([visit])
+    })
+})
+
+describe("the title a chapter behind a folder of its series is filed under", () => {
+    // Where the number stands alone behind the volume, each volume is a title, as releases up to 0.35.3 have it.
+    it.each([
+        ["/manga/lantern/volume-2/3", "lantern-volume-2", "/manga/lantern/volume-2"],
+        ["/manga/lantern/Vol.2/3", "lantern-vol.2", "/manga/lantern/Vol.2"],
+        ["/manga/lantern/volume-2/chapter/3", "lantern-volume-2", "/manga/lantern/volume-2"],
+        ["/lantern/volume-2-chapter-3", "lantern-volume-2", "/lantern/volume-2"],
+        ["/read/lantern/en/volume-2/3", "lantern-volume-2", "/read/lantern/en/volume-2"],
+        ["/read/lantern/en/2/3", "lantern-volume-2", "/read/lantern/en/2"],
+        ["/manga/lantern/season-2/volume-1/3", "lantern-season-2-volume-1", "/manga/lantern/season-2/volume-1"],
+        ["/manga/lantern/season-2/3", "lantern-season-2", "/manga/lantern/season-2"],
+        ["/manga/lantern/volume-2/chapter-3", "lantern", "/manga/lantern"],
+        ["/manga/lantern/volume-2-chapter-3", "lantern", "/manga/lantern"],
+        ["/reader/lantern/volume-2/c3", "lantern", "/reader/lantern"],
+        ["/read/lantern/en/chapter-3", "lantern", "/read/lantern/en"],
+        ["/comics/lantern/issue/3", "lantern", "/comics/lantern/issue"],
+        ["/comics/lantern/Issue/3", "lantern", "/comics/lantern/Issue"],
+        ["/comics/lantern/ISSUE/3", "lantern", "/comics/lantern/ISSUE"],
+        ["/comics/drama/lantern/issue/3", "lantern", "/comics/drama/lantern/issue"],
+        ["/comics/horror/issue/3", "horror", "/comics/horror/issue"],
+        ["/series/123/lantern/issue/3", "lantern", "/series/123/lantern/issue"],
+        ["/read/lantern/en/issue/3", "lantern", "/read/lantern/en/issue"],
+        ["/comics/lantern/volume-2/issue/3", "lantern-volume-2", "/comics/lantern/volume-2/issue"],
+        ["/comics/lantern/season-2/issue/3", "lantern-season-2", "/comics/lantern/season-2/issue"],
+        ["/comics/lantern/issue/chapter-3", "lantern", "/comics/lantern/issue"],
+        ["/comics/lantern/episode/3", "lantern", "/comics/lantern"],
+        ["/lantern/issue/3", "lantern", "/lantern"],
+        ["/manga/volume-2/chapter-3", "volume-2", "/manga/volume-2"],
+        // A series of that name.
+        ["/comics/issue/3", "issue", "/comics/issue"],
+        ["/comics/issue/issue/3", "issue", "/comics/issue/issue"],
+        ["/manga/en/issue/3", "issue", "/manga/en/issue"]
+    ])("%s is of %s", (path, sourceMangaId, mangaUrl) => {
+        const { ownerOf, ...found } = page(`https://reader.example${path}`)
+        expect(found).toMatchObject({ sourceMangaId, mangaUrl: `https://reader.example${mangaUrl}` })
+        expect(ownerOf(u(`https://reader.example${path.replace(/\d+$/, "9")}`))).toBe(sourceMangaId)
+        const other = path.replace(/lantern/, "harbor")
+        if (other !== path) expect(ownerOf(u(`https://reader.example${other}`))).not.toBe(sourceMangaId)
+        // An added site can give the series another address. The chapter still tells the id 0.35.3 gave the title.
+        const older = `detected:reader.example:manga:${mangaUrl.split("/").at(-1)}`
+        const chapter = `https://www.reader.example${path}`
+        expect(olderIdsOf("https://reader.example/series/9", [chapter])).toEqual([
+            "detected:reader.example:manga:9",
+            older
+        ])
+        expect(olderIdsOf(`https://reader.example${mangaUrl}`, [])).toEqual([older])
+    })
+
+    it("has no older id by a chapter without an address, and one of its own on another site", () => {
+        expect(olderIdsOf(undefined, [undefined, null, "", "no address", "https://reader.example/about"])).toEqual([])
+        expect(
+            olderIdsOf("https://reader.example/manga/lantern", ["https://other.example/read/lantern/en/chapter-3"])
+        ).toEqual(["detected:reader.example:manga:lantern", "detected:other.example:manga:en"])
     })
 })

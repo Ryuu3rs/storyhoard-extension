@@ -1,4 +1,5 @@
 import type { AccountProfile } from "../../features/account-sync/account"
+import type { AniListSyncState } from "../../features/data-sync/data-safety"
 import {
     INVALID_REQUEST,
     readableError,
@@ -6,6 +7,7 @@ import {
     safeParseRuntimeRequest,
     sendRuntimeMessage
 } from "../../runtime"
+import { leftOutText, strayText } from "../../features/data-sync/left-out"
 import { requestSyncData, syncDataSupported } from "../../features/account-sync/sync-data-permission"
 
 export const MALFORMED_LINK_TOKEN = "That doesn't look like a full link token. Copy it again from weeb.ltd/account."
@@ -17,21 +19,55 @@ export function linkErrorMessage(cause: unknown): string {
     return readableError(cause, "Could not link this device. Try again in a moment.")
 }
 
+// What a finished sync has to say when it did not carry the library over; undefined when it did.
+function syncProblem(profile: AccountProfile): string | undefined {
+    if (!profile.token) return "This device is not linked to a weeb.ltd account, so nothing was synced."
+    if (profile.invalid) return "This link token was revoked on the site. Create a new one to re-link."
+    if (profile.syncProblem === "permission")
+        return "Firefox has not allowed StoryHoard to send your reading history, so nothing was synced."
+    if (profile.syncProblem === "suspended")
+        return "Your weeb.ltd account is suspended, so sync is paused. Your library here is safe."
+    if (profile.syncProblem === "failed") return "Sync failed. It will try again on its own."
+    return undefined
+}
+
+const FIELD_NAMES: Record<string, string> = {
+    title: "name",
+    normalizedTitle: "name",
+    notes: "note",
+    categories: "tags",
+    genres: "genres",
+    coverUrl: "cover"
+}
+
+// Names each value the account refused, so the reader knows what to shorten.
+export function notTakenText(profile: AccountProfile | undefined): string {
+    const refused = profile?.notTaken ?? []
+    if (refused.length === 0) return ""
+    const named = refused.map(({ title, field }) => {
+        const signs = [...title]
+        const short = signs.length > 60 ? `${signs.slice(0, 60).join("")}...` : title
+        return `the ${FIELD_NAMES[field] ?? "address"} of "${short}"`
+    })
+    const more = profile?.notTakenMore ? ` and ${profile.notTakenMore} more` : ""
+    return `Only on this device, because your account finds it too long or not valid: ${[...new Set(named)].join(", ")}${more}.`
+}
+
 export type SyncStatus = {
     hasToken: boolean
     gistId?: string
     autoSync: boolean
     lastPushedAt?: number
     lastPulledAt?: number
+    heldBack?: boolean
 }
 
-export type AniListStatus = {
+export type AniListStatus = AniListSyncState & {
     hasToken: boolean
     autoSync: boolean
     syncMembership: boolean
     statusPush?: boolean
     statusPull?: boolean
-    lastSyncAt?: number
     viewerName?: string
 }
 
@@ -61,6 +97,7 @@ class AccountStore {
         this.linked || Boolean(this.syncStatus?.hasToken) || Boolean(this.anilistStatus?.hasToken)
     )
     readonly showSyncDataPrompt = $derived(Boolean(import.meta.env.FIREFOX) && this.syncInUse && !this.syncDataGranted)
+    readonly notTaken = $derived(notTakenText(this.profile))
     // The Settings sign-in nudge is shown until the user links an account or dismisses it.
     readonly showNudge = $derived(!this.linked && !this.nudgeDismissed)
 
@@ -90,6 +127,9 @@ class AccountStore {
     }
 
     async pushGist(): Promise<void> {
+        const replace =
+            "Your gist may hold a newer copy from another device. Push anyway and replace it? Pull first to keep what it holds."
+        if (this.syncStatus?.heldBack && !confirm(replace)) return
         this.syncDataGranted = await requestSyncData()
         this.gistBusy = true
         this.gistMessage = ""
@@ -109,10 +149,22 @@ class AccountStore {
         this.gistBusy = true
         this.gistMessage = ""
         try {
-            const res = await sendRuntimeMessage<{ manga: number; chapters: number }>({ type: "sync:pull" })
-            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.`
+            const res = await sendRuntimeMessage<{
+                manga: number
+                chapters: number
+                skipped?: unknown[]
+                leftOut?: number
+                strays?: number
+            }>({
+                type: "sync:pull"
+            })
+            const skipped = res.skipped?.length ? ` ${res.skipped.length} skipped (invalid records).` : ""
+            this.gistMessage = `Pulled ${res.manga} manga and ${res.chapters} chapters.${skipped}${leftOutText(res.leftOut)}${strayText(res.strays)}`
             await afterPull()
             await this.loadSync()
+            if (this.syncStatus?.heldBack)
+                this.gistMessage +=
+                    " Auto-sync stays on hold, because not all of the gist could be read. Push to replace it."
         } catch (cause) {
             this.gistMessage = readableError(cause, "Pull failed.")
         } finally {
@@ -171,10 +223,14 @@ class AccountStore {
             const profile = await sendRuntimeMessage<AccountProfile>({ type: "account:link", token })
             this.profile = profile
             this.linkToken = ""
+            // Another sync can still be on its way when the link is made, and the first one follows it.
+            const first = profile.lastSyncAt ? "First sync done." : "The first sync is still running."
+            const problem = syncProblem(profile)
+            const next = profile.syncProblem === "permission" ? "Sync waits until Firefox allows it." : problem
             this.message =
-                profile.syncProblem === "permission"
-                    ? `Linked as ${profile.name ?? "your account"}. Sync waits until Firefox allows it.`
-                    : `Linked as ${profile.name ?? "your account"}. First sync done.`
+                problem && (profile.invalid || !profile.token)
+                    ? problem
+                    : `Linked as ${profile.name ?? "your account"}. ${next ?? first}`
         } catch (cause) {
             this.message = linkErrorMessage(cause)
         } finally {
@@ -184,8 +240,12 @@ class AccountStore {
 
     async unlink(): Promise<void> {
         if (!confirm("Unlink this device from your weeb.ltd account? Your local library stays as it is.")) return
-        this.profile = await sendRuntimeMessage<AccountProfile>({ type: "account:unlink" })
-        this.message = "Unlinked."
+        try {
+            this.profile = await sendRuntimeMessage<AccountProfile>({ type: "account:unlink" })
+            this.message = "Unlinked."
+        } catch (cause) {
+            this.message = readableError(cause, "This device could not be unlinked. Try again in a moment.")
+        }
     }
 
     // afterSync reloads what the sync changed (the library) while the account still reads as busy.
@@ -196,15 +256,7 @@ class AccountStore {
         try {
             const profile = await sendRuntimeMessage<AccountProfile>({ type: "account:sync" })
             this.profile = profile
-            this.message = profile.invalid
-                ? "This link token was revoked on the site. Create a new one to re-link."
-                : profile.syncProblem === "permission"
-                  ? "Firefox has not allowed StoryHoard to send your reading history, so nothing was synced."
-                  : profile.syncProblem === "suspended"
-                    ? "Your weeb.ltd account is suspended, so sync is paused. Your library here is safe."
-                    : profile.syncProblem === "failed"
-                      ? "Sync failed. It will try again on its own."
-                      : `Synced ${profile.itemCount ?? 0} titles.`
+            this.message = syncProblem(profile) ?? `Synced ${profile.itemCount ?? 0} titles.`
             await afterSync()
         } catch (cause) {
             this.message = readableError(cause, "Sync failed.")

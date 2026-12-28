@@ -11,12 +11,13 @@ import {
 } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import {
-    createAdapterFromProfile,
     deriveChapterShape,
+    firstPagesOf,
     profileListsChapters,
     parseProfile,
     type CaptureSignals,
     type ListSource,
+    inFoldersOfSite,
     type SiteProfile
 } from "@amr/source-engine"
 import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../core/db/database"
@@ -54,12 +55,11 @@ import {
 } from "./sources"
 import { scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
-import { detectedTitleLinks, titleAt } from "./title-on-site"
-import { halfNamedBy } from "../../core/chapter-number"
+import { chaptersFromPage, detectedTitleLinks, titleAt } from "./title-on-site"
 import { diag } from "../../core/log"
 import { seriesAddressesOf, seriesKeyOfChapterAddress, seriesKeyOfSeriesAddress } from "./chapter-address"
-import { withChapterShapes } from "./chapter-shapes"
 import { forgetOpened, noteFixedEnding, readingEveryForm } from "./every-chapter-form"
+import { noteFoldersOfSite, siteAdapterOf } from "./series-folder"
 import { forgetProfileHealth, isDegradedHealth, readProfileHealth, type ProfileHealth } from "./profile-health"
 
 // The adapters this module registered from a profile (as opposed to bundled ones), by source id.
@@ -152,12 +152,7 @@ export function registerProfile(stored: SiteProfile, learnedShapes: readonly str
     }
     const base = isArchBuild() ? profile : withoutImageExtraction(profile)
     const effective = { ...base, origin: bareOrigin(base.origin) }
-    const adapter = withChapterShapes(
-        createAdapterFromProfile(effective, halfNamedBy),
-        otherChapterShapes.map(chapter =>
-            createAdapterFromProfile({ ...effective, match: { ...effective.match, chapter } })
-        )
-    )
+    const adapter = siteAdapterOf(effective, otherChapterShapes)
     sourceRegistry.upsert(adapter)
     setExtraSourceOrigins(effective.id, [...effective.origins, ...(effective.imageOrigins ?? [])])
     profileAdapters.set(effective.id, adapter)
@@ -457,6 +452,7 @@ async function registerStoredRows(options: {
             continue
         }
         await noteFixedEnding(profile)
+        await noteFoldersOfSite(profile)
         // A visit may have taught the row a chapter address while access was checked: register what is stored now,
         // not the profile read before. A row whose origins changed meanwhile is left as it is live (a newer pass may
         // already have registered the change, and this one must not put the old origins back); the next pass
@@ -554,31 +550,52 @@ export async function existingSourceIdFor(url: URL): Promise<string | undefined>
 // it there as a chapter. Built from the source's host alone, so a port or user name the page carried is not kept.
 // A page the source reads only as a series page is not filed under it: a chapter address the source's series
 // pattern happens to cover would otherwise be dropped, tracked by neither the source nor detection.
-function twinAddressUnder(source: SourceAdapter, url: URL): URL | undefined {
+function twinAddressUnder(source: SourceAdapter, url: URL, kind: "chapter" | "manga"): URL | undefined {
     const site = withoutWww(url.hostname)
     for (const domain of source.manifest.domains) {
         if (domain.startsWith("*.") || withoutWww(domain) !== site) continue
         const own = new URL(`${url.protocol}//${domain}${url.pathname}${url.search}${url.hash}`)
-        if (source.match(own) === "chapter") return own
+        if (source.match(own) === kind) return own
+    }
+    return undefined
+}
+
+// The address under which a source reads the chapter on this page when it does not read the page itself: a later page of
+// the chapter, or one on the www twin of its site. A site is read by its first pages, whichever page it was added from.
+export function twinAddressFor(url: URL): { source: SourceAdapter; url: URL } | undefined {
+    if (findSource(url)) return undefined
+    const pages = firstPagesOf(url.pathname).map(pathname => Object.assign(new URL(url), { pathname }))
+    for (const first of pages) {
+        const source = findSource(first)
+        if (source?.match(first) === "chapter") return { source, url: first }
+    }
+    for (const page of [url, ...pages]) {
+        const twin = onTwinOf(page)
+        if (twin) return twin
     }
     return undefined
 }
 
 // A chapter page on the www twin of a registered source's site, moved to the address on the source's own host,
-// when the source reads it there. Undefined when a source reads the page as it is, when a source is registered on
+// when the source reads it there. Undefined when a source is registered on
 // the page's own host (the page is that source's, read or not), and when more than one twin source would read it.
-export function twinAddressFor(url: URL): { source: SourceAdapter; url: URL } | undefined {
-    if (findSource(url)) return undefined
+function onTwinOf(url: URL, kind: "chapter" | "manga" = "chapter"): { source: SourceAdapter; url: URL } | undefined {
     const sources = sourcesForSite(url.hostname)
     if (sources.some(adapter => matchesSourceDomain(url.hostname, adapter.manifest.domains))) return undefined
     const reads = sources.flatMap(source => {
-        const own = twinAddressUnder(source, url)
+        const own = twinAddressUnder(source, url, kind)
         return own ? [{ source, url: own }] : []
     })
     return reads.length === 1 ? reads[0] : undefined
 }
 
-// The address a page is recorded under: its twin on the source's own host when only that one is read.
+// The address of a series page the reader gave themselves, on the source's own host when they gave its www twin. No
+// visit asks for it, so no chapter page is taken for a series.
+export function seriesAddressFor(url: URL): URL {
+    return (!findSource(url) && onTwinOf(url, "manga")?.url) || url
+}
+
+// The address a page is recorded under: that of its chapter when only that one is read.
 export function sourceAddressFor(url: string): string {
     try {
         return twinAddressFor(new URL(url))?.url.toString() ?? url
@@ -587,8 +604,7 @@ export function sourceAddressFor(url: string): string {
     }
 }
 
-// The registered source the reading on this page is filed under, on its own address or, for a chapter, its www
-// twin's. While one answers, the page is not observed as a site of its own.
+// The registered source the reading on this page is filed under, on its own address or that of its chapter. While one answers, the page is not observed as a site of its own.
 export function readingSourceFor(url: URL): SourceAdapter | undefined {
     return findSource(url) ?? twinAddressFor(url)?.source
 }
@@ -664,15 +680,18 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
         if (await lacksSiteAccess(id)) continue
         const shape = deriveChapterShape(url.pathname)
         if (!shape || shape.opaqueId || !(await namesLibraryTitle(id, live, url.pathname, shape.chapterMatch))) continue
-        const taught = parseProfile({
-            ...parsed.profile,
-            match: { ...parsed.profile.match, chapter: shape.chapterMatch }
-        })
+        // In the folders the site has its series in: the ones of this page can be those of one series.
+        const { match } = inFoldersOfSite(live, {
+            ...live,
+            match: { manga: shape.mangaMatch, chapter: shape.chapterMatch },
+            series: { urlTemplate: shape.seriesTemplate }
+        } as SiteProfile)
+        const chapter = match.chapter!
+        const taught = parseProfile({ ...parsed.profile, match: { ...parsed.profile.match, chapter } })
         if (!taught.ok) continue
-        const shapes = [
-            ...learnedShapesOf(row, live).filter(known => known !== shape.chapterMatch),
-            shape.chapterMatch
-        ].slice(-MAX_LEARNED_CHAPTERS)
+        const shapes = [...learnedShapesOf(row, live).filter(known => known !== chapter), chapter].slice(
+            -MAX_LEARNED_CHAPTERS
+        )
         const before = canonical([row.profile, row.learnedChapters])
         const stored = await storeLearnedSiteAddress(
             id,
@@ -773,6 +792,9 @@ export function healCandidate(target: HealTarget, derived: DerivedSeedList): Sit
     return withDerivedList(identity as SiteProfile, derived)
 }
 
+const isSameRecipe = (a: StoredArchProfile, b: StoredArchProfile): boolean =>
+    canonical([a.profile, a.derivedList]) === canonical([b.profile, b.derivedList])
+
 // Store and register a repaired list, keeping the one it replaces so a repair that goes bad can be undone.
 // False when the row changed since the repair began: a profile imported or restored meanwhile always wins.
 export async function saveHealedRecipe(
@@ -791,13 +813,17 @@ export async function saveHealedRecipe(
             canonical(row.derivedList) === canonical(target.row.derivedList)
         )
     }
-    const stored = await replaceArchProfileRecipe(target.profile.id, row => {
-        if (!unchanged(row)) return undefined
-        if (target.kind === "seed") {
-            return { ...row, origin: "seed", derivedList: routed, previousDerivedList: row.derivedList }
-        }
-        return { ...row, profile: next, previousProfile: row.profile }
-    })
+    const stored = await replaceArchProfileRecipe(
+        target.profile.id,
+        row => {
+            if (!unchanged(row)) return undefined
+            if (target.kind === "seed") {
+                return { ...row, origin: "seed", derivedList: routed, previousDerivedList: row.derivedList }
+            }
+            return { ...row, profile: next, previousProfile: row.profile }
+        },
+        isSameRecipe
+    )
     return stored && registerProfile(next, target.kind === "seed" ? otherLearnedShapes(target.row, next) : [])
 }
 
@@ -807,26 +833,34 @@ export async function rollBackHealedRecipe(id: string): Promise<boolean> {
     let seed: SiteProfile | undefined
     let site: SiteProfile | undefined
     let rewritten: StoredArchProfile | undefined
-    const stored = await replaceArchProfileRecipe(id, row => {
-        seed = undefined
-        site = undefined
-        if (rowOrigin(row) === "seed") {
-            const { previousDerivedList, ...rest } = row
-            const base = previousDerivedList === undefined ? undefined : storedRowProfile(row)
-            if (!base || !withDerivedList(base, previousDerivedList)) return undefined
-            seed = base
-            rewritten = { ...rest, origin: "seed", derivedList: previousDerivedList }
-            return rewritten
-        }
-        const { previousProfile, ...rest } = row
-        if (previousProfile === undefined) return undefined
-        const candidate: StoredArchProfile = { ...rest, profile: previousProfile }
-        site = storedRowProfile(candidate)
-        return site ? candidate : undefined
-    })
+    const stored = await replaceArchProfileRecipe(
+        id,
+        row => {
+            seed = undefined
+            site = undefined
+            if (rowOrigin(row) === "seed") {
+                const { previousDerivedList, ...rest } = row
+                const base = previousDerivedList === undefined ? undefined : storedRowProfile(row)
+                if (!base || !withDerivedList(base, previousDerivedList)) return undefined
+                seed = base
+                rewritten = { ...rest, origin: "seed", derivedList: previousDerivedList }
+                return rewritten
+            }
+            const { previousProfile, ...rest } = row
+            if (previousProfile === undefined) return undefined
+            const candidate: StoredArchProfile = { ...rest, profile: previousProfile }
+            site = storedRowProfile(candidate)
+            return site ? candidate : undefined
+        },
+        isSameRecipe
+    )
     if (!stored) return false
     if (seed && rewritten) return registerSeedRow(seed, rewritten)
-    return site !== undefined && (await holdsHostAccess(site)) && registerProfile(site)
+    if (!site || !(await holdsHostAccess(site))) return false
+    // Removed, or changed to other origins, while its access was checked.
+    const current = await db.archProfiles.get(id)
+    const live = current && storedRowProfile(current)
+    return live !== undefined && canonical(live.origins) === canonical(site.origins) && registerProfile(live)
 }
 
 const LIST_READ_FAILURES_KEY = "listReadFailures"
@@ -1015,7 +1049,8 @@ export async function chapterListForUrl(url: string): Promise<Array<{ url: strin
     }
     if (!manga) return []
     const { language } = await getSettings()
-    const cached = await db.chapters.where("mangaId").equals(manga.id).sortBy("sortKey")
+    const rows = await db.chapters.where("mangaId").equals(manga.id).sortBy("sortKey")
+    const cached = chaptersFromPage(manga, page, url, rows)
 
     // Dedup by chapter number; keep the entry whose title is a real label over a titleless one so
     // the dropdown reads consistently (this is what caused the mixed "Episode 2 / Chapter 2" list).
@@ -1114,15 +1149,16 @@ export async function profileHostOrigins(of: HostOriginsOf = "registered"): Prom
 }
 
 // Give back the host access a user-added source held, except for any origin another registered
-// profile still uses. Best effort: a leftover grant is harmless without a registered source. `keep` is asked once
-// the stored sites are read, right before revoking: when it answers true, nothing is revoked.
+// profile still uses. Best effort: a leftover grant is harmless without a registered source. Both are asked once the
+// stored sites are read, right before revoking: `uses` whether a site needs its access, and `keep` whether nothing is
+// to be revoked after all.
 export async function revokeOriginsNotUsedByOthers(
     origins: string[],
-    exceptId: string,
+    uses: (id: string) => boolean,
     keep?: () => boolean
 ): Promise<string[]> {
     // Access a still-registered source depends on is never pulled.
-    const shared = await originsUsedByProfiles(id => id !== exceptId && isProfileSource(id))
+    const shared = await originsUsedByProfiles(uses)
     const revocable = [...new Set(origins)].filter(pattern => !shared.has(pattern))
     if (revocable.length === 0 || keep?.()) return []
     try {
@@ -1161,7 +1197,7 @@ export async function deleteImportedProfile(id: string): Promise<boolean> {
     clearExtraSourceOrigins(id)
     await forgetProfileHealth(id).catch(() => undefined)
     await forgetOpened(id).catch(() => undefined)
-    const released = await revokeOriginsNotUsedByOthers(granted, id)
+    const released = await revokeOriginsNotUsedByOthers(granted, other => other !== id && isProfileSource(other))
     // Tried twice: what is left of a removed site would count for a copy of it that a backup brings back.
     await forgetSiteOrigins(released)
         .catch(() => forgetSiteOrigins(released))
@@ -1200,7 +1236,7 @@ export function buildTabProbeContext(profile: SiteProfile, seriesUrl: string): S
     const series = new URL(seriesUrl)
     const readable = new Set([series.origin + series.pathname])
     try {
-        const adapter = createAdapterFromProfile(profile)
+        const adapter = siteAdapterOf(profile)
         const slug = adapter.parseMangaUrl?.(series)?.sourceMangaId
         const listPage = slug ? adapter.chapterListRenderUrl?.(slug, seriesUrl) : undefined
         if (listPage) {

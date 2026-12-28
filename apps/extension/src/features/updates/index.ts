@@ -2,9 +2,11 @@ export {
     ID_SIZED_CHAPTER_MIN,
     ensureChapterListRefreshed,
     mineAndCacheEpisodesFromHtml,
-    scheduleChapterListRefresh
+    scheduleChapterListRefresh,
+    tellOf
 } from "./chapter-cache"
 export { backfillMangaGenres } from "./handlers"
+export { titlesSharing } from "./further-lists"
 export { notifyNewChapters } from "./notifications"
+export { isWaiting, PAGES_PER_DAY, PAGES_PER_SITE, readState as readPageBudget } from "./page-budget"
 export type { RelinkReason } from "./update-check-cause"
-export { flatten } from "./updates-failure-log"

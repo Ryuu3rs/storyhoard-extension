@@ -1,5 +1,5 @@
 import { DETECTED_SOURCE_PREFIX, isDetectedSourceId } from "./detected-site"
-import { errorDetail, relinkDetail, type UpdateStatusLike } from "./fix-it-groups"
+import { errorDetail, plainDetail, relinkDetail, type UpdateStatusLike } from "./fix-it-groups"
 import { UPDATE_MODE_LABEL } from "./update-mode"
 
 export type TitleCheckStatus = UpdateStatusLike & {
@@ -41,7 +41,7 @@ export function titleCheckLine(
     const waits = (title.lastCheckedAt ?? 0) > (status?.checkedAt ?? Infinity) ? undefined : status
     if (names(waits?.notReachedIds)) return "Not checked yet: the site asked for a pause"
     const error = status?.errors?.find(row => row.mangaId === mangaId)
-    if (error) return `Last check failed: ${errorDetail(error)}`
+    if (error) return `Last check failed: ${plainDetail(errorDetail(error))}`
     if (names(status?.failedTitleIds)) return "Last check failed"
     // A count stored before its titles were named may hold any title of the site.
     if (

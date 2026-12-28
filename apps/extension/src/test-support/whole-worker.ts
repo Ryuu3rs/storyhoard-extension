@@ -4,7 +4,7 @@ import { IDBFactory } from "fake-indexeddb"
 import { vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import { storageReturnsCopies } from "./fake-storage"
-import { databaseQuiet, moveClockTo, skipPauses } from "./skip-pauses"
+import { databaseQuiet, dropTimers, moveClockTo, skipPauses } from "./skip-pauses"
 
 // The real background entry point in a fake browser, driven only by what a browser and its pages send it: tab events,
 // messages, the install event. Only the network, the browser and the pauses are faked. `load` names the entry point, so
@@ -27,13 +27,28 @@ type SavedStore = {
     rows: unknown[]
 }
 type Message = { type: string } & Record<string, unknown>
+type Injection = { args?: unknown[]; world?: string; target?: { tabId: number } }
 type SavedDatabase = { name: string; version: number; stores: SavedStore[] }
 export type SavedDevice = { at: number; databases: SavedDatabase[]; storage: Record<string, unknown> }
 
-// A page of the fake web. A `reader` page looks like a chapter to the extension's page check.
-export type WebPage = { title: string; links: { href: string; text: string }[]; reader?: boolean }
+// A page of the fake web. A `reader` page looks like a chapter to the extension's page check. `script` is what else its
+// HTML holds, which nobody sees on the page. With another `status` than 200 it is an error page.
+export type WebPage = {
+    title: string
+    heading?: string
+    cover?: string
+    links: { href: string; text: string }[]
+    reader?: boolean
+    script?: string
+    status?: number
+}
 export type Web = {
     page: (url: string) => WebPage | undefined
+    // What a page shows once its scripts have run. Only with this does the browser open tabs in the background.
+    rendered?: (url: string) => WebPage | undefined
+    // A page that never answers. Saved while the background waits for it, a device is as the browser leaves it when it
+    // stops the background there.
+    hangs?: (url: string) => boolean
     // The account server, asked for every address under /api/.
     api?: (url: URL, init: RequestInit | undefined) => unknown
 }
@@ -118,6 +133,18 @@ function installBrowser(answers: Record<string, unknown>): Map<string, Listener[
     return listeners
 }
 
+// The browser stops the background: its timers end, and what is still under way gets no answer to the next thing it asks
+// for, so it goes no further.
+async function stopWorker(): Promise<void> {
+    const never = () => new Promise(() => {})
+    const gone: unknown = new Proxy(never, { get: (_target, key) => (typeof key === "symbol" ? undefined : gone) })
+    vi.stubGlobal("browser", gone)
+    vi.stubGlobal("fetch", never)
+    dropTimers()
+    await databaseQuiet()
+    dropTimers()
+}
+
 // Until nothing is under way: the longest pause ends after every shorter one begun before it.
 export async function quiet(): Promise<void> {
     await databaseQuiet()
@@ -125,8 +152,15 @@ export async function quiet(): Promise<void> {
     await databaseQuiet()
 }
 
-export async function startWorker(load: () => Promise<unknown>, web: Web, device?: SavedDevice) {
+// `browserApis` are answers of the browser a test wants to give or watch itself, by path ("runtime.reload").
+export async function startWorker(
+    load: () => Promise<unknown>,
+    web: Web,
+    device?: SavedDevice,
+    browserApis: Record<string, unknown> = {}
+) {
     skipPauses(LONGEST_PAUSE_MS)
+    await stopWorker()
     moveClockTo(device ? device.at + 60 * MINUTE : FIRST_DAY)
     storageReturnsCopies()
     vi.stubEnv("VITE_ANALYTICS_API_URL", "")
@@ -135,36 +169,62 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
     // The notice names five titles at most; the log of the check that sends it names them all.
     let announced: string[] = []
     vi.spyOn(console, "debug").mockImplementation((line: string, detail: unknown) => {
-        if (line.startsWith("[AMR:update-check] run "))
+        if (line.startsWith("[StoryHoard:update-check] run "))
             announced = (detail as { updatedTitles: string[] }).updatedTitles
     })
 
-    // A worker the browser stopped can write nothing more: the next one gets a copy of what was stored.
+    // The next worker gets a copy of what was stored.
     const factory = new IDBFactory()
     Dexie.dependencies.indexedDB = factory
     await loadDatabases(factory, device?.databases ?? [])
     fakeBrowser.reset()
     await fakeBrowser.storage.local.set(structuredClone(device?.storage ?? {}))
 
+    const notices: string[] = []
+    const openedPages: string[] = []
+    const inBackground = new Map<number, string>()
     let open: { id: number; url: string; status: string } | undefined
     let panel: { url: string; detected: boolean } | undefined
     const listeners = installBrowser({
         "storage.local": fakeBrowser.storage.local,
         "storage.session": fakeBrowser.storage.session,
+        "alarms.get": fakeBrowser.alarms.get,
+        "alarms.create": fakeBrowser.alarms.create,
         "permissions.contains": async () => true,
         "permissions.request": async () => true,
         "permissions.getAll": async () => ({ origins: ["https://*/*"] }),
         "runtime.getURL": (path = "") => `chrome-extension://storyhoard/${path.replace(/^\//, "")}`,
         "runtime.getManifest": () => ({ version: "0.0.0", host_permissions: [] }),
-        "tabs.get": async () => open,
+        "tabs.get": async (id: number) =>
+            inBackground.has(id) ? { id, url: inBackground.get(id), status: "complete" } : open,
         "tabs.query": async () => (open ? [open] : []),
-        "tabs.create": async () => Promise.reject(new Error("this browser opens no tabs")),
-        "scripting.executeScript": async ({ args }: { args?: unknown[] }) => {
+        "tabs.create": async ({ url }: { url: string }) => {
+            if (!web.rendered) throw new Error("this browser opens no tabs")
+            const id = 100 + openedPages.push(url)
+            inBackground.set(id, url)
+            return { id, url, status: "loading" }
+        },
+        "tabs.remove": async (id: number) => void inBackground.delete(id),
+        "notifications.create": async (_id: string, { message }: { message: string }) => void notices.push(message),
+        "scripting.executeScript": async ({ args, world, target }: Injection) => {
+            const rendering = inBackground.get(target?.tabId ?? -1)
+            if (rendering !== undefined) {
+                if (web.hangs?.(rendering)) return new Promise(() => {})
+                const page = web.rendered?.(rendering)
+                return [{ result: page ? htmlOf(page) : "" }]
+            }
+            // A new version takes the panel of the one before off an open page, and asks whether one stood there.
+            if (args?.[0] === "__amr-chapter-prompt__" && world !== "MAIN") {
+                const stood = panel !== undefined
+                panel = undefined
+                return [{ result: stood }]
+            }
             if (args && open && args[0] === open.url) panel = { url: open.url, detected: args[4] === "detected" }
             if (args || !open) return [{ result: undefined }]
             const page = web.page(open.url)
             return page ? [{ result: signalsOf(open.url, page) }] : []
-        }
+        },
+        ...browserApis
     })
     vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input))
@@ -175,9 +235,10 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
                 headers: { "content-type": "application/json" }
             })
         }
+        if (web.hangs?.(url.href)) return new Promise(() => {})
         const page = web.page(url.href)
         const response = page
-            ? new Response(htmlOf(page), { status: 200, headers: { "content-type": "text/html" } })
+            ? new Response(htmlOf(page), { status: page.status ?? 200, headers: { "content-type": "text/html" } })
             : new Response("gone", { status: 404 })
         return Object.defineProperty(response, "url", { value: url.href })
     })
@@ -207,12 +268,53 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
         await ask({ type: "chapter:siblings", url }, sender)
     }
 
+    // What is stored at this moment, whatever is still under way.
+    const copy = async (): Promise<SavedDevice> => ({
+        at: Date.now(),
+        storage: structuredClone(await fakeBrowser.storage.local.get()),
+        databases: await saveDatabases(factory)
+    })
+
+    // Until the check for new chapters that was just started has ended, and what is stored then.
+    async function checkEnds() {
+        for (;;) {
+            await quiet()
+            const stored = (await fakeBrowser.storage.local.get()) as {
+                updateProgress?: { running: boolean }
+                updateStatus?: Record<string, unknown>
+            }
+            if (!stored.updateProgress?.running) return stored
+        }
+    }
+
     return {
         ask,
-        // The browser tells a new version that it replaced an older one.
-        async updated(): Promise<void> {
+        copy,
+        // What the browser showed the reader.
+        notices,
+        // The addresses of the tabs the extension opened by itself, and how many of them are still open.
+        openedPages,
+        stillOpen: () => inBackground.size,
+        // Something the browser tells the worker, and all the work that starts.
+        async tell(event: string, ...args: unknown[]): Promise<void> {
+            emit(event, ...args)
+            await quiet()
+        },
+        // Firefox is about to stop the idle worker. It waits for what the listeners return; later work is lost.
+        async sleeps(): Promise<void> {
+            await Promise.all((listeners.get("runtime.onSuspend") ?? []).map(listener => listener()))
+        },
+        // The browser tells a new version that it replaced an older one. `left` is the page still open in the tab with
+        // the dead panel of the old version. Answers with the panel this version put in its place.
+        async updated(left?: { url: string; detected: boolean }): Promise<{ detected: boolean } | undefined> {
+            if (left) open = { id: TAB, url: left.url, status: "complete" }
+            panel = left
             emit("runtime.onInstalled", { reason: "update", previousVersion: "0.35.3" })
             await quiet()
+            if (!panel || panel === left) return undefined
+            await panelLoads(panel.url)
+            await quiet()
+            return panel
         },
         // The page is opened in the tab and its panel, if it got one, does what it does by itself.
         async visit(url: string, { withPanel = true } = {}): Promise<{ detected: boolean } | undefined> {
@@ -241,42 +343,50 @@ export async function startWorker(load: () => Promise<unknown>, web: Web, device
             await quiet()
             return answer
         },
-        // A full check for new chapters, what it says of itself and the titles it announces.
-        async check(): Promise<{ status: Record<string, unknown>; announced: string[] }> {
+        // A check for new chapters some time later, what it says of itself, the titles it found one for and how many of
+        // them the browser told the reader of. Of the whole library, or of the `sites` named.
+        async check(
+            minutes = 360,
+            sites?: string[]
+        ): Promise<{ status: Record<string, unknown>; announced: string[]; told: number }> {
             announced = []
-            moveClockTo(Date.now() + 360 * MINUTE)
-            await ask({ type: "updates:check" })
-            for (;;) {
-                await quiet()
-                const stored = (await fakeBrowser.storage.local.get()) as {
-                    updateProgress?: { running: boolean }
-                    updateStatus?: Record<string, unknown>
-                }
-                if (!stored.updateProgress?.running) return { status: stored.updateStatus ?? {}, announced }
-            }
+            const before = notices.length
+            moveClockTo(Date.now() + minutes * MINUTE)
+            await ask({ type: "updates:check", ...(sites ? { sourceIds: sites } : {}) })
+            const { updateStatus = {} } = await checkEnds()
+            const told = notices.slice(before).map(notice => {
+                const [names, more] = notice.split(/, and (?=\d+ more$)/)
+                return names!.split(", ").length + Number.parseInt(more ?? "0")
+            })
+            return { status: updateStatus, announced, told: told.reduce((a, b) => a + b, 0) }
+        },
+        // The check on the schedule, started by the browser at this time.
+        async checkOnSchedule(at: number): Promise<void> {
+            moveClockTo(at)
+            emit("alarms.onAlarm", { name: "check-manga-updates" })
+            await checkEnds()
         },
         async save(): Promise<SavedDevice> {
             await quiet()
-            return {
-                at: Date.now(),
-                databases: await saveDatabases(factory),
-                storage: structuredClone(await fakeBrowser.storage.local.get())
-            }
+            return copy()
         }
     }
 }
 export type WholeWorker = Awaited<ReturnType<typeof startWorker>>
 
 const escaped = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
-const htmlOf = ({ title, links }: WebPage) =>
-    `<html><head><title>${escaped(title)}</title><meta property="og:title" content="${escaped(title)}"></head><body>${links
-        .map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`)
-        .join("")}</body></html>`
+const htmlOf = ({ title, heading, cover, links, script = "" }: WebPage) =>
+    `<html><head><title>${escaped(title)}</title><meta property="og:title" content="${escaped(title)}">${
+        cover === undefined ? "" : `<meta property="og:image" content="${escaped(cover)}">`
+    }</head><body>${
+        heading === undefined ? "" : `<h1>${escaped(heading)}</h1>`
+    }${links.map(({ href, text }) => `<a href="${escaped(href)}">${escaped(text)}</a>`).join("")}${script}</body></html>`
 
-const signalsOf = (url: string, { title, links, reader }: WebPage) => ({
+const signalsOf = (url: string, { title, heading, links, reader }: WebPage) => ({
     url,
     ogTitle: title,
     docTitle: title,
+    ...(heading === undefined ? {} : { heading }),
     links,
     images: [],
     largeImages: reader ? 5 : 0,

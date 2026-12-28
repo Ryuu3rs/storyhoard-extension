@@ -3,9 +3,11 @@ import { OPAQUE_ID_MIN } from "@amr/source-sdk"
 import Dexie, { type EntityTable, type Table } from "dexie"
 import { isChapterLink } from "../chapter-link"
 import type { SourcePref } from "../source-labels"
+import type { ActTimes, TakenOff } from "../repositories/act-times"
 import { trackRowWrites } from "../repositories/row-changes"
 import type { SyncShadow } from "../repositories/shadows"
 import { exportDatabase } from "../repositories/backups"
+import { readingElsewhere, withPlacesRead } from "../repositories/former-ids"
 
 export interface CoverCacheRecord {
     mangaId: string
@@ -116,17 +118,48 @@ export type LibraryManga = MangaRecord & {
     // auto-add caps (features/on-page/handlers.ts), so titles synced, imported or added by hand never use them up.
     // Local to this device: dropped on every export (file, gist, backup) and import, never in the account sync.
     autoAddedAt?: number
+    // The places this title was read at before it moved, as the ids of titles added there (see former-ids.ts). A visit to
+    // one is reading of this title, unless another title lives there. Not in the account sync; a library file has it.
+    formerIds?: string[] | undefined
     // When the user put this title under its id again: a relink to another site, a merge into it, or a restore or
     // import that brought it back. A removal of this id the account holds from before then does not take the title;
     // the push re-adds it. Local to this device like autoAddedAt.
     placedAt?: number
+    // When the reader gave the title each of its values (see act-times). Local to this device: account sync sends them
+    // to an account that asks for them.
+    actedAt?: ActTimes
+    // When values and tags were last taken off the title, so an older file does not bring them back. Local to this device.
+    takenOff?: TakenOff
     // The same time when it was a restore or import that put the title back: it goes on from what it held, while one
     // the user placed here starts over. Local to this device too.
     restoredAt?: number
-    // The name this title's own page gave it where version 0.35.3 would have cut "Read" or "Online" from it. While it is
-    // still the title, a title of the same series that arrives under the cut name takes this one along (see
-    // joinCutNames). Local to this device too.
+    // On a title an import added: the restore point made before it, when it was added, and what the reader had on it
+    // then (see readerValues). Undoing the import takes it out while that still stands. Local to this device.
+    imported?: { point: number; at: number; as: string; from?: string[] }
+    // The note a library file or restore point gave this title. While it is still the note, it may be an older one than
+    // the account's, so account sync never joins the two. Local to this device.
+    fileNote?: string
+    // The name given on this device: by the title's own page where version 0.35.3 would have cut "Read" or "Online" from
+    // it, or by taking a site's words off the saved one. While it is still the title, no visit replaces it, account sync
+    // counts it as found rather than typed, and a title of the same series that arrives under the cut name takes this
+    // one along (see joinCutNames). Local to this device too.
     pageName?: string
+    // Where the site's list ended when the latest shown says something else (see LatestWas). Local to this device too.
+    latestWas?: LatestWas | undefined
+}
+
+// A chapter that was the title's latest here: it, and those stored from `low` up to it, are no news. Without `at` the
+// title shows a number that is no chapter of the site's list (typed, emptied, or AniList's total), and this is the
+// chapter the list ends with: it holds while the title still shows `left` (-1: none). `given` says that the account gave
+// the number. With `at` the latest went below this chapter at that time, and it holds for a week. `left` is the number
+// the reader, here or on another device, put in its place, if anyone did (see isTakenAway).
+export type LatestWas = {
+    id?: string | undefined
+    number?: number | undefined
+    low?: number | undefined
+    left?: number | undefined
+    given?: true
+    at?: number
 }
 
 export type HistoryEvent = {
@@ -205,6 +238,10 @@ export type LibraryBackup = {
         | "pre-source-change"
         | "pre-update"
         | "auto"
+    // Made before an import that marks the titles it adds, so restoring it can leave every other title alone.
+    marksAdded?: true
+    // The import marks of its titles, by id. They are no part of the envelope, which has the shape of a library file.
+    imported?: Record<string, NonNullable<LibraryManga["imported"]>>
     envelope: Awaited<ReturnType<typeof exportDatabase>>
 }
 
@@ -316,13 +353,19 @@ export function clampTimestamp(value: unknown, now = Date.now()): number | undef
 // placement is too, since it would outrank every later removal.
 export async function healFutureUpdatedAt(now = Date.now()): Promise<number> {
     const limit = now + CLOCK_SKEW_MS
-    const future = (row: LibraryManga) => row.updatedAt > limit || (row.placedAt !== undefined && row.placedAt > limit)
+    const isAhead = (at: number | undefined) => at !== undefined && at > limit
+    const future = (row: LibraryManga) =>
+        [row.updatedAt, row.placedAt, ...Object.values(row.actedAt ?? {}), ...Object.values(row.takenOff ?? {})].some(
+            isAhead
+        )
     const ids = await db.manga.filter(future).primaryKeys()
     if (ids.length === 0) return 0
     return trackTitles(ids, () =>
         db.manga.filter(future).modify(m => {
             if (m.updatedAt > limit) m.updatedAt = now
             if (m.placedAt !== undefined && m.placedAt > limit) m.placedAt = now
+            for (const times of [m.actedAt, m.takenOff] as (Record<string, number> | undefined)[])
+                for (const key of Object.keys(times ?? {})) if (isAhead(times![key])) times![key] = now
         })
     )
 }
@@ -474,6 +517,17 @@ export class AmrDatabase extends Dexie {
         this.version(15).stores({
             syncShadow: "clientId"
         })
+        // The places a title was read at before it moved (see LibraryManga.formerIds). Version 0.35.3 kept them only in the
+        // ids of what was read, and the first change of source takes those along, so this cannot wait. Nothing but the
+        // database is waited for (see version 8).
+        this.version(16)
+            .stores({ manga: "id, normalizedTitle, sourceId, addedAt, updatedAt, *formerIds" })
+            .upgrade(async tx => {
+                const titles = await tx.table("manga").toArray()
+                const read = await readingElsewhere([tx.table("progress"), tx.table("historyEvents")], titles)
+                const moved = withPlacesRead(titles, read)
+                if (moved.length > 0) await tx.table("manga").bulkPut(moved)
+            })
         // Choke-point tripwire for the same leak class: a future unguarded aggregation
         // site now fails loudly (throws, so a unit test catches it) instead of silently
         // persisting a sentinel that corrupts backups. Deleting the field (undefined)

@@ -1,5 +1,5 @@
 import { seriesNameFromSlug } from "@amr/source-engine"
-import type { SourceAdapter } from "@amr/source-sdk"
+import { CHAPTER_WORDS, pathToChapter, type SourceAdapter } from "@amr/source-sdk"
 import { DETECTED_SOURCE_PREFIX } from "./config"
 
 const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
@@ -49,7 +49,7 @@ export function chapterAddressKey(url: string): string | undefined {
         const parsed = new URL(url)
         const host = parsed.hostname.replace(/^www\./, "")
         const port = parsed.port ? `:${parsed.port}` : ""
-        const path = parsed.pathname.replace(/\/+$/, "")
+        const path = parsed.pathname.replace(/(?<!\/)\/+$/, "")
         // Sorted by name only: the order of a repeated parameter's values can be what tells chapters apart.
         const params = [...parsed.searchParams]
             .filter(([name]) => !TRACKING_PARAMS.test(name))
@@ -67,9 +67,9 @@ export function chapterAddressKey(url: string): string | undefined {
 }
 
 const VIEW_PARAM = /^(?:img|image|quality|from|_|\w*sess(?:ion)?[-_]?id)$/i
-const ID_PARAM = /(?:id|chapter|episode|ch|ep)(?:[-_]?no)?$/i
+const ID_PARAM = new RegExp(`(?:id|${CHAPTER_WORDS})(?:[-_]?no)?$`, "i")
 const PAGE_HASH = /^#[!/]*(?:page|pg|p|img|image)[-_/=]?\d*$/i
-const CHAPTER_HASH = /^#(?:[!/]+[^!/]|(?:v\d+)?(?:chapter|chap|ch|c|episode|ep)[-_/=]?\d)/i
+const CHAPTER_HASH = new RegExp(String.raw`^#(?:[!/]+[^!/]|(?:v\d+)?(?:${CHAPTER_WORDS}|c)[-_/=]?\d)`, "i")
 
 // What an address says behind its path that can tell one chapter from another: parameters and a hash route. The page
 // number, how the page is shown, what changes with every visit and an anchor do not. A parameter nobody knows counts:
@@ -84,10 +84,17 @@ export function chapterBehindPath({ searchParams, hash }: URL): string {
 }
 
 // The chapter page an address opens, however it is written or shown. Undefined when the address does not parse.
-export function chapterPage(url: string): string | undefined {
+// `atAnyPage`: the same for every page the chapter is open at ("/chapter-12", "/chapter-12/3").
+export function chapterPage(url: string, { atAnyPage = false } = {}): string | undefined {
     if (!URL.canParse(url)) return undefined
     const parsed = new URL(url)
-    return `${parsed.hostname.replace(/^www\./, "")}${parsed.pathname.replace(/(?<!\/)\/+$/, "")}${chapterBehindPath(parsed)}`
+    const path = parsed.pathname.replace(/(?<!\/)\/+$/, "")
+    return `${parsed.hostname.replace(/^www\./, "")}${atAnyPage ? pathToChapter(path) : path}${chapterBehindPath(parsed)}`
+}
+
+export function isOtherPageOfSite(url: string, other: string): boolean {
+    const [page, another] = [chapterPage(url), chapterPage(other)]
+    return page !== another && page?.split("/")[0] === another?.split("/")[0]
 }
 
 // A placeholder's address can be the whole site. It names no title, so nothing on the site belongs to it.
@@ -99,6 +106,13 @@ export function isSiteWideUrl(url: string): boolean {
     }
 }
 
+// The series in front of the first "-chapter-", which is how releases up to 0.35.3 cut it.
+export const slugBeforeChapter = ({ pathname }: URL): string | undefined =>
+    pathname
+        .split("/")
+        .findLast(Boolean)
+        ?.match(/^(.+?)-chapter[-_]/i)?.[1]
+
 // Returns null when no reliable per-title slug can be derived - callers must treat
 // null as "unknown", never as a value that can match another null (see sameHostSlug).
 export function deriveSlug(u: URL): string | null {
@@ -106,9 +120,10 @@ export function deriveSlug(u: URL): string | null {
     const markerIndex = segments.findIndex(s => MANGA_PATH_MARKERS.includes(s.toLowerCase()))
     const afterMarker = markerIndex >= 0 ? segments[markerIndex + 1] : undefined
     if (afterMarker) return afterMarker
-    const last = segments[segments.length - 1] ?? ""
-    const readerStyle = last.match(/^(.*?)-chapter[-_]/i)
-    if (readerStyle?.[1]) return readerStyle[1]
+    // The series can have the word in its name: "the-last-chapter-chapter-5".
+    const numbered = segments.at(-1)?.match(/^(.+?)-chapter[-_](?=\d)/i)?.[1]
+    const readerStyle = numbered ?? slugBeforeChapter(u)
+    if (readerStyle) return readerStyle
     // Webtoons paths are always /<locale>/<genre>/<slug>/... with no MANGA_PATH_MARKERS
     // segment, so falling back to segments[0] degenerates to the locale token ("en") for
     // EVERY Webtoons URL - making sameHostSlug() spuriously match any two Webtoons titles.

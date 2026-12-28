@@ -11,14 +11,12 @@
     import { USAGE_ANALYTICS_LINE } from "../../src/ui/privacy-policy"
     import { sendRuntimeMessage } from "../../src/runtime"
     import type { AppSettings } from "../../src/settings"
+    import { settingsStore } from "../../src/ui/stores/settings.svelte"
 
     // The one-time usage analytics notice. Nothing is sent until it has been on screen (the flush checks the
     // stamp), and it stays up until the user answers it. Off here is the same as Off in Settings.
     // onsettled: told once whether the notice is showing on this page.
-    let {
-        onsettings,
-        onsettled
-    }: { onsettings?: (settings: AppSettings) => void; onsettled?: (shown: boolean) => void } = $props()
+    let { onsettled }: { onsettled?: (shown: boolean) => void } = $props()
 
     let visible = $state(false)
     let busy = $state(false)
@@ -56,11 +54,7 @@
         busy = true
         try {
             if (import.meta.env.FIREFOX) await chooseUsageData(false).catch(() => {})
-            const settings = await sendRuntimeMessage<AppSettings>({
-                type: "settings:update",
-                settings: { usageAnalytics: false }
-            })
-            onsettings?.(settings)
+            await settingsStore.update({ usageAnalytics: false })
             await finishUsageNotice()
             visible = false
         } catch {

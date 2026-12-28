@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { defaultSettings } from "./settings"
+import { changedTags } from "./core/tags"
+import { defaultSettings, withSearch } from "./settings"
 import { stubDocument } from "./test-support/mounted-page"
 
 stubDocument()
@@ -71,7 +72,8 @@ type Request = {
     type: string
     ids?: string[]
     mangaId?: string
-    categories?: string[]
+    add?: string[]
+    remove?: string[]
     note?: string
     rating?: number
     status?: string | null
@@ -80,7 +82,7 @@ type Request = {
     primaryId?: string
     loserIds?: string[]
     sourceId?: string
-    settings?: { searchDisabledSourceIds?: string[] }
+    on?: boolean
 }
 
 const realImmediate = setImmediate
@@ -160,11 +162,15 @@ function background(next: () => number, failRate: number) {
                 return read(300, () => list().filter(row => request.ids!.includes(row.id)))
             case "settings:get":
                 return read(600, () => ({ ...defaultSettings, searchDisabledSourceIds: world.switchedOff }))
-            case "settings:update":
-                world.switchedOff = request.settings!.searchDisabledSourceIds ?? world.switchedOff
+            case "settings:search":
+                world.switchedOff = withSearch(
+                    { ...defaultSettings, searchDisabledSourceIds: world.switchedOff },
+                    request.ids!,
+                    request.on!
+                ).searchDisabledSourceIds
                 return written({ ...defaultSettings, searchDisabledSourceIds: world.switchedOff })
             case "library:categories":
-                write(rowId, { categories: request.categories! })
+                write(rowId, { categories: changedTags(world.rows.get(rowId)?.categories, request) })
                 return written()
             case "library:note":
                 write(rowId, { notes: request.note! })

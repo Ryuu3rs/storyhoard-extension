@@ -20,6 +20,7 @@ import {
 } from "../core/repositories/library"
 import {
     clampIdSizedChapterNumbers,
+    CHAPTER_TABLES,
     dropRenumberedRows,
     fixupDanglingChapterIds,
     linkMangaToUrl,
@@ -34,6 +35,7 @@ import { addSyncedManga, applySyncAnswer, mergeSyncedManga, patchSyncedManga } f
 import { replaceArchProfileRecipe } from "../core/repositories/sources"
 import { saveProgress } from "../core/repositories/progress"
 import {
+    changeCategories,
     dropPlaceholderChapter,
     dropRemovedFromAniList,
     markCompletedFromAniList,
@@ -203,6 +205,23 @@ const singleTitleCases: TitleCase[] = [
         seed: () => seedTitle(),
         write: () => setCategories(TITLE, ["fav"]),
         changes: true
+    },
+    {
+        name: "library:categories with a tag to add (changeCategories)",
+        seed: () => seedTitle(),
+        write: () => changeCategories(TITLE, { add: ["fav"] }),
+        changes: true
+    },
+    {
+        name: "library:categories taking away a tag the title does not have (changeCategories)",
+        seed: () => seedTitle(),
+        write: () => changeCategories(TITLE, { remove: ["fav"] }),
+        changes: false
+    },
+    {
+        name: "library:categories on a title that is gone (changeCategories)",
+        write: () => changeCategories(GONE, { add: ["fav"] }),
+        changes: false
     },
     {
         name: "library:reading-prefs (setReadingPrefs)",
@@ -661,7 +680,7 @@ const readingCases: TitleCase[] = [
             })
         },
         write: () =>
-            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents], async () =>
+            db.transaction("rw", CHAPTER_TABLES, async () =>
                 dropRenumberedRows(
                     await db.manga.get(TITLE).then(row => row!),
                     await db.chapters.where("mangaId").equals(TITLE).toArray(),

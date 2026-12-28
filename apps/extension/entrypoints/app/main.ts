@@ -9,7 +9,7 @@ import "./style.css"
 
 if (import.meta.env.PERF_HARNESS) installPagePerf()
 
-const startSection = primeStartSection().then(async section => {
+const startSection = primeStartSection(window.location.search).then(async section => {
     if (section === "Discover") await loadDiscoverSection().catch(() => undefined)
     else if (section === "Library") await loadLibrarySection().catch(() => undefined)
 })

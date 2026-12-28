@@ -568,15 +568,14 @@ describe("the title search switches when the settings could not be read", { time
         expect(switchFor("one.example")).toBeDefined()
         press(switchFor("one.example"))
         await wait(0)
-        expect(asked("settings:update")).toEqual([])
+        expect(asked("settings:search")).toEqual([])
 
         failing.clear()
         await wait(MINUTE)
         expect(switchFor("two.example").getAttribute("aria-checked")).toBe("false")
         press(switchFor("one.example"))
         await wait(0)
-        expect(asked("settings:update").map(r => r.settings)).toEqual([
-            { searchDisabledSourceIds: ["two.example", "one.example"] }
-        ])
+        expect(asked("settings:search")).toEqual([{ type: "settings:search", ids: ["one.example"], on: false }])
+        expect(asked("settings:update")).toEqual([])
     })
 })

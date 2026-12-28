@@ -34,7 +34,7 @@ export type MetadataQuery = {
 export interface MetadataProvider {
     readonly name: string
     // null on no match. `onFailure` is called when the catalog gave no answer, which says nothing about a match.
-    resolve(query: MetadataQuery, onFailure?: () => void): Promise<MetadataResult | null>
+    resolve(query: MetadataQuery, onFailure?: (error?: unknown) => void): Promise<MetadataResult | null>
     getByAnilistId?(id: number): Promise<MetadataResult | null>
     // Every Latin search title AniList knows for a media id, best-first (english,
     // romaji, then synonyms). Lets the source resolver try tracker-authoritative
@@ -43,12 +43,10 @@ export interface MetadataProvider {
     // network/parse failure so callers can fall back to the local title.
     resolveSearchTitles?(anilistId: number): Promise<string[]>
     // Titles that "readers who liked this also liked", for the Suggestions engine.
-    // Returns [] on no match or any network/parse failure so callers can fall through.
+    // Returns [] on no match. Rejects without an answer, which is not to be kept as "none"; so do the two below.
     getRecommendations?(id: number): Promise<RecCandidate[]>
     // Direct sequels/side-stories of a title, for the "continue the series" rail.
-    // Returns [] on no match or any network/parse failure.
     getSequels?(id: number): Promise<RecCandidate[]>
     // Highest-rated titles in a genre, used only to backfill a thin suggestions pool.
-    // Returns [] on no match or any network/parse failure.
     browseByGenre?(genre: string, perPage?: number): Promise<RecCandidate[]>
 }

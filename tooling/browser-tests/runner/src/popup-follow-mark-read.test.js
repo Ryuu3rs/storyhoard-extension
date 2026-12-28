@@ -219,9 +219,9 @@ async function addByLink(control, url) {
     await control.getByRole("button", { name: "Library tools" }).click()
     await control
         .getByRole("menu", { name: "Library tools" })
-        .getByRole("menuitem", { name: "Add chapter by URL" })
+        .getByRole("menuitem", { name: "Add title by URL" })
         .click()
-    await control.getByRole("textbox", { name: "Chapter URL" }).fill(url)
+    await control.getByRole("textbox", { name: "Series or chapter URL" }).fill(url)
     await control.getByRole("button", { name: "Add", exact: true }).click()
     const notice = control.locator(".lib-panel p.notice")
     await expect(notice).toBeVisible({ timeout: 15_000 })

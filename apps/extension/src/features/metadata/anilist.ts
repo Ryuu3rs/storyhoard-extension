@@ -19,10 +19,12 @@ let requestChain: Promise<unknown> = Promise.resolve()
 // Serializes every AniList query behind a single promise chain with a minimum gap
 // between requests. The covers backfill runs four concurrent source groups whose
 // metadata fallbacks all land here; without this they burst past AniList's rate
-// limit and the 429s silently degrade to "no cover".
-function rateLimited<T>(fn: () => Promise<T>): Promise<T> {
+// limit and the 429s silently degrade to "no cover". `mayAsk` throws when the turn comes and AniList is not to be asked.
+function rateLimited<T>(fn: () => Promise<T>, mayAsk: () => Promise<void>): Promise<T> {
     const run = requestChain.then(async () => {
-        const wait = MIN_INTERVAL_MS - (Date.now() - lastRequest)
+        await mayAsk()
+        // A clock that was put back makes the last request look like one that is still to come.
+        const wait = Math.min(MIN_INTERVAL_MS, MIN_INTERVAL_MS - (Date.now() - lastRequest))
         if (wait > 0) await new Promise(r => setTimeout(r, wait))
         lastRequest = Date.now()
         return fn()
@@ -95,7 +97,51 @@ const MEDIA_FIELDS = `
 // search popover with them). It is abandoned after this long.
 export const ANILIST_TIMEOUT_MS = 10_000
 
-function query<T>(gql: string, variables: Record<string, unknown>): Promise<T | null> {
+// After too many requests AniList is left alone, also by a browser that was started again meanwhile: for as long as it
+// asks for, a minute when it does not say, and an hour at most. A pause that looks longer was set before the clock was
+// put back, and is over.
+const PAUSED_UNTIL_KEY = "aniListPausedUntil"
+const MINUTE = 60_000
+const LONGEST_PAUSE_MS = 60 * MINUTE
+
+async function pauseLeft(): Promise<number> {
+    try {
+        const until = (await browser.storage.local.get(PAUSED_UNTIL_KEY))[PAUSED_UNTIL_KEY]
+        const left = typeof until === "number" ? until - Date.now() : 0
+        return left > LONGEST_PAUSE_MS ? 0 : Math.max(0, left)
+    } catch {
+        return 0
+    }
+}
+
+async function pauseFor(ms: number): Promise<void> {
+    try {
+        const pauseMs = Math.max(await pauseLeft(), Math.min(ms, LONGEST_PAUSE_MS))
+        await browser.storage.local.set({ [PAUSED_UNTIL_KEY]: Date.now() + pauseMs })
+    } catch {
+        // Without storage the next request finds out again.
+    }
+}
+
+const refusal = (status: number, why?: string, retryAfterMs?: number): Error =>
+    Object.assign(new Error(`AniList API ${status}${why ? `: ${why}` : ""}`), retryAfterMs ? { retryAfterMs } : {})
+
+// The error for a request AniList refused, with how long it asks to be left alone after too many (it says seconds).
+// The lookups nobody asked for keep to that, whichever request it was.
+export async function aniListRefusal(res: Response, why?: string): Promise<Error> {
+    const seconds = Number(res.headers?.get("Retry-After"))
+    const retryAfterMs = seconds > 0 ? seconds * 1000 : undefined
+    if (res.status === 429) await pauseFor(retryAfterMs ?? MINUTE)
+    return refusal(res.status, why, retryAfterMs)
+}
+
+async function throwWhilePaused(): Promise<void> {
+    const left = await pauseLeft()
+    if (left > 0) throw refusal(429, undefined, left)
+}
+
+// null when AniList knows nothing by that id. Throws when it gave no answer, or is not asked because it wants a pause.
+function query<T>(gql: string, variables: Record<string, unknown>, mayAsk = throwWhilePaused): Promise<T | null> {
     return rateLimited(async () => {
         const res = await fetch(ANILIST_GRAPHQL, {
             method: "POST",
@@ -104,19 +150,21 @@ function query<T>(gql: string, variables: Record<string, unknown>): Promise<T | 
             credentials: "omit",
             signal: AbortSignal.timeout(ANILIST_TIMEOUT_MS)
         })
-        if (!res.ok) return null
+        if (res.status === 404) return null
+        if (!res.ok) throw await aniListRefusal(res)
         const json = (await res.json()) as { data?: T }
         return json.data ?? null
-    })
+    }, mayAsk)
 }
 
-// The rate-limited query for other modules (the search popover's title search).
+// The rate-limited query for what the reader typed into the search popover. AniList is asked even while it wants a
+// pause: its own answer decides whether the search says that it cannot be reached.
 export function aniListQuery<T>(gql: string, variables: Record<string, unknown>): Promise<T | null> {
-    return query<T>(gql, variables)
+    return query<T>(gql, variables, async () => {})
 }
 
 // All the names a result goes by.
-function namesOf(media: AniListMedia): string[] {
+function namesOf(media: Pick<AniListMedia, "title" | "synonyms">): string[] {
     return [media.title?.english, media.title?.romaji, media.title?.native, ...(media.synonyms ?? [])].filter(
         (name): name is string => typeof name === "string" && name.trim().length > 0
     )
@@ -141,7 +189,7 @@ export function otherNamesFrom(results: readonly AniListMedia[], term: string): 
 
 export async function findOtherNames(term: string): Promise<string[]> {
     try {
-        const data = await query<{ Page: { media: AniListMedia[] } | null }>(
+        const data = await aniListQuery<{ Page: { media: AniListMedia[] } | null }>(
             `query ($search: String) { Page(perPage: 8) { media(search: $search, type: MANGA) { id popularity title { romaji english native } synonyms } } }`,
             { search: term }
         )
@@ -156,16 +204,20 @@ export async function findOtherNames(term: string): Promise<string[]> {
 const nameKey = (name: string): string =>
     normalizeTitle(name.normalize("NFKD").replace(/\p{M}/gu, "")).replace(/[^\p{L}\p{N}]+/gu, "")
 
+// Tells whether a title is one of the names of the series.
+export function namedLike(media: Pick<AniListMedia, "title" | "synonyms">): (title: string) => boolean {
+    const names = new Set(namesOf(media).map(nameKey).filter(Boolean))
+    return title => names.has(nameKey(title))
+}
+
 // The result that really is the title searched for, or undefined. AniList's search is fuzzy and answers a
 // title it does not hold with whichever series it ranks first, which put another series' cover, genres and
 // AniList id on the title. A result counts only when one of its names is the title: a parent series or a
 // spin-off sharing its first words is a different entry, and linking it would send progress to the wrong
 // AniList entry. Comics win over novels of the same name, then the most read. Pure, exported for tests.
 export function namedMatch(results: readonly AniListMedia[], term: string): AniListMedia | undefined {
-    const wanted = nameKey(term)
-    if (!wanted) return undefined
     return results
-        .filter(media => namesOf(media).some(name => nameKey(name) === wanted))
+        .filter(media => namedLike(media)(term))
         .sort(
             (a, b) =>
                 Number(a.format === "NOVEL") - Number(b.format === "NOVEL") || (b.popularity ?? 0) - (a.popularity ?? 0)
@@ -179,7 +231,7 @@ export function namedMatch(results: readonly AniListMedia[], term: string): AniL
 export const anilistProvider: MetadataProvider = {
     name: "anilist",
 
-    async resolve(q: MetadataQuery, onFailure?: () => void): Promise<MetadataResult | null> {
+    async resolve(q: MetadataQuery, onFailure?: (error?: unknown) => void): Promise<MetadataResult | null> {
         const title = q.title.trim()
         if (!title) return null
         try {
@@ -187,11 +239,11 @@ export const anilistProvider: MetadataProvider = {
                 `query ($search: String) { Page(perPage: 10) { media(search: $search, type: MANGA) { ${MEDIA_FIELDS} popularity } } }`,
                 { search: title }
             )
-            if (!data?.Page) onFailure?.()
+            if (!data?.Page) onFailure?.(new Error("AniList: empty response"))
             const match = namedMatch(data?.Page?.media ?? [], title)
             return match ? mapAniListMedia(match) : null
-        } catch {
-            onFailure?.()
+        } catch (error) {
+            onFailure?.(error)
             return null
         }
     },
@@ -221,29 +273,17 @@ export const anilistProvider: MetadataProvider = {
     },
 
     async getRecommendations(id: number): Promise<RecCandidate[]> {
-        try {
-            const data = await query<{ Media: RecommendationsResponse }>(RECOMMENDATIONS_QUERY, { id })
-            return data?.Media ? mapRecommendations(data.Media) : []
-        } catch {
-            return []
-        }
+        const data = await query<{ Media: RecommendationsResponse }>(RECOMMENDATIONS_QUERY, { id })
+        return data?.Media ? mapRecommendations(data.Media) : []
     },
 
     async getSequels(id: number): Promise<RecCandidate[]> {
-        try {
-            const data = await query<{ Media: RelationsResponse }>(RELATIONS_QUERY, { id })
-            return data?.Media ? mapSequels(data.Media) : []
-        } catch {
-            return []
-        }
+        const data = await query<{ Media: RelationsResponse }>(RELATIONS_QUERY, { id })
+        return data?.Media ? mapSequels(data.Media) : []
     },
 
     async browseByGenre(genre: string, perPage = 20): Promise<RecCandidate[]> {
-        try {
-            const data = await query<BrowseResponse>(BROWSE_QUERY, { genre, perPage })
-            return data ? mapBrowse(data) : []
-        } catch {
-            return []
-        }
+        const data = await query<BrowseResponse>(BROWSE_QUERY, { genre, perPage })
+        return data ? mapBrowse(data) : []
     }
 }

@@ -3,7 +3,7 @@ import Dexie from "dexie"
 import { fakeBrowser } from "wxt/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
-import type { LibraryManga } from "../db/database"
+import type { LibraryManga, VersionRecord, WorkOverride } from "../db/database"
 
 vi.stubGlobal("browser", fakeBrowser)
 
@@ -15,6 +15,7 @@ const { saveResolvedChapter } = await import("./chapters")
 const { applyLatest, captureTitle, keepIdsWithTheirNumbers, mergeRelinkedTitle, mergeTitleRows, recordRead } =
     await import("./titles")
 const { libraryMangaSchema } = await import("../validate")
+const { workKeyOf } = await import("../work-identity")
 const intents = await import("./titles")
 
 const HOST = "https://reader.example.invalid"
@@ -144,6 +145,84 @@ describe("mergeMangaRecords", () => {
         const merged = await mergeMangaRecords("p", ["l"])
         expect(merged?.readingStatus).toBeUndefined()
         expect(merged?.readingStatusUpdatedAt).toBe(900)
+    })
+})
+
+describe("merging a copy on no site with one that has a site", () => {
+    const onSite = (extra: Partial<LibraryManga> = {}) =>
+        title("s", { sourceMangaId: "night-walker", mangaUrl: `${HOST}/series/night-walker`, ...extra })
+    const nowhere = (sourceId: string, extra: Partial<LibraryManga> = {}) =>
+        title("c", { sourceId, sourceUrl: `https://${sourceId}/1`, manualTracking: true, ...extra })
+    const { sourceId, sourceUrl, sourceMangaId, mangaUrl } = onSite()
+    const site = { sourceId, sourceUrl, sourceMangaId, mangaUrl }
+
+    it.each(["anilist.co", "import", "weeb.ltd"])("from %s keeps the site and is still checked, either way", from => {
+        for (const [primary, other] of [
+            [nowhere(from), onSite()],
+            [onSite(), nowhere(from)]
+        ] as const) {
+            const merged = mergeTitleRows(primary, other, { sameSource: false })
+            expect(merged).toMatchObject({ ...site, id: primary.id })
+            expect(merged.manualTracking).toBeUndefined()
+        }
+    })
+
+    it("keeps manual tracking the reader set on the copy with the site", () => {
+        const merged = mergeTitleRows(nowhere("import"), onSite({ manualTracking: true }), { sameSource: false })
+        expect(merged.manualTracking).toBe(true)
+    })
+
+    it.each([
+        [9, 3],
+        [3, 9]
+    ])("keeps the further of chapters %i and %i", (mine, theirs) => {
+        const merged = mergeTitleRows(
+            onSite({ lastReadChapterNumber: mine }),
+            nowhere("import", { lastReadChapterNumber: theirs }),
+            { sameSource: false }
+        )
+        expect(merged.lastReadChapterNumber).toBe(9)
+    })
+
+    it("leaves two copies on different sites as they were", () => {
+        const other = title("o", { sourceId: "other", manualTracking: true, lastReadChapterNumber: 9 })
+        const merged = mergeTitleRows(onSite({ lastReadChapterNumber: 3 }), other, { sameSource: false })
+        expect(merged).toMatchObject({ ...site, manualTracking: true, lastReadChapterNumber: 3 })
+    })
+
+    it("moves the chapters, the reading and the source link along, also past a copy on another site", async () => {
+        await db.manga.bulkPut([
+            nowhere("anilist.co", { lastReadChapterNumber: 1 }),
+            onSite({ lastReadChapterNumber: 2 }),
+            title("o", { sourceId: "other", lastReadChapterNumber: 50, latestChapterNumber: 60 })
+        ])
+        await db.sourceLinks.put(link("s"))
+        await db.chapters.bulkPut([chapter("s", 1), chapter("s", 2)])
+        await db.progress.put({
+            chapterId: "s:chapter:2",
+            mangaId: "s",
+            pageIndex: 0,
+            pageCount: 1,
+            completed: true,
+            updatedAt: 5
+        })
+        await mergeMangaRecords("c", ["s", "o"])
+        expect(await db.manga.toArray()).toMatchObject([{ id: "c", ...site, lastReadChapterNumber: 2 }])
+        expect(await db.sourceLinks.toArray()).toEqual([{ ...link("s"), mangaId: "c" }])
+        expect((await db.chapters.toArray()).map(row => [row.id, row.mangaId])).toEqual([
+            ["s:chapter:1", "c"],
+            ["s:chapter:2", "c"]
+        ])
+        expect(await db.progress.toArray()).toMatchObject([{ chapterId: "s:chapter:2", mangaId: "c" }])
+    })
+
+    it("lets a library file bring a title its site back", async () => {
+        const file = await backups.exportDatabase()
+        await db.manga.put(nowhere("anilist.co", { rating: 4 }))
+        await backups.importDatabase({ ...file, data: { ...file.data, manga: [{ ...onSite(), id: "c" }] } })
+        const merged = (await db.manga.get("c"))!
+        expect(merged).toMatchObject({ ...site, rating: 4 })
+        expect(merged.manualTracking).toBeUndefined()
     })
 })
 
@@ -735,6 +814,33 @@ describe("the reader's own title edits", () => {
         expect(await row()).not.toHaveProperty("categories")
     })
 
+    it("changeCategories builds on the stored tags, and leaves the clock alone when none of them change", async () => {
+        await stored({ categories: ["old"] })
+        await intents.changeCategories("t", { remove: ["other"] })
+        await intents.changeCategories("t", { add: ["old"] })
+        expect((await row()).updatedAt).toBe(100)
+        await Promise.all([
+            intents.changeCategories("t", { add: ["one"] }),
+            intents.changeCategories("t", { add: ["two"] }),
+            intents.changeCategories("t", { remove: ["old"] })
+        ])
+        expect(await row()).toMatchObject({ categories: ["one", "two"], updatedAt: AT })
+        await intents.changeCategories("t", { remove: ["one", "two"] })
+        expect(await row()).not.toHaveProperty("categories")
+    })
+
+    it("changeCategories refuses more tags than an account takes, and still takes tags away", async () => {
+        const many = Array.from({ length: 105 }, (_, i) => `tag ${i}`)
+        await stored({ categories: many.slice(0, 100) })
+        await expect(intents.changeCategories("t", { add: ["one more"] })).rejects.toThrow(
+            "A title can have up to 100 tags."
+        )
+        expect((await row()).categories).toHaveLength(100)
+        await stored({ categories: many })
+        await intents.changeCategories("t", { remove: ["tag 0"] })
+        expect((await row()).categories).toHaveLength(104)
+    })
+
     it("setReadingPrefs changes only the preferences named, and naming none writes nothing", async () => {
         await stored({ pageFit: "width", readerTheme: "dark" })
         await intents.setReadingPrefs("t", {})
@@ -952,13 +1058,19 @@ describe("what AniList gives a title", () => {
 
     it("dropRemovedFromAniList drops the title with the status's own stamp and keeps the row clock", async () => {
         await db.manga.put(title("t", { readingStatus: "paused", readingStatusUpdatedAt: 10 }))
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(true)
         expect(await row()).toEqual(title("t", { readingStatus: "dropped", readingStatusUpdatedAt: 5000 }))
     })
 
     it("dropRemovedFromAniList on a title that is gone creates nothing", async () => {
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(false)
         expect(await db.manga.count()).toBe(0)
+    })
+
+    it("markCompletedFromAniList with AniList's older time does not move the latest's own time back", async () => {
+        await db.manga.put(title("t", { latestChapterNumber: 12, latestChapterAt: 6000 }))
+        await intents.markCompletedFromAniList("t", 50, 5000)
+        expect(await row()).toMatchObject({ latestChapterNumber: 50, latestChapterAt: 6000 })
     })
 
     it.each([
@@ -978,10 +1090,29 @@ describe("what AniList gives a title", () => {
         expect((await row()).lastReadChapterNumber).toBe(read)
     })
 
+    // AniList says "completed" on every sync, also long after the reader set the title back here.
+    it.each([
+        ["after the entry was completed", 4000, 10],
+        ["before the entry was completed", 2999, 50]
+    ] as const)("weighs a reset %s against the entry, not against the sync", async (_name, resetAt, read) => {
+        await db.manga.put(title("t", { lastReadChapterNumber: 10, latestChapterNumber: 50, progressResetAt: resetAt }))
+        await intents.markCompletedFromAniList("t", 50, 5000, 3000)
+        expect((await row()).lastReadChapterNumber).toBe(read)
+    })
+
+    it("markCompletedFromAniList does not write a title that already is what AniList says", async () => {
+        const finished = title("t", { status: "completed", lastReadChapterNumber: 50, latestChapterNumber: 50 })
+        for (const stored of [finished, { ...finished, lastReadChapterNumber: 10, progressResetAt: 4000 }]) {
+            await db.manga.put(stored)
+            await intents.markCompletedFromAniList("t", 50, 5000, 3000)
+            expect(await row()).toEqual(stored)
+        }
+    })
+
     it("dropRemovedFromAniList leaves a status set after its time as it is", async () => {
         const stored = title("t", { readingStatus: "paused", readingStatusUpdatedAt: 5010 })
         await db.manga.put(stored)
-        await intents.dropRemovedFromAniList("t", 5000)
+        expect(await intents.dropRemovedFromAniList("t", 5000)).toBe(false)
         expect(await row()).toEqual(stored)
     })
 })
@@ -1007,5 +1138,110 @@ describe("what the metadata pass gives a title", () => {
         await db.manga.put(title("t"))
         await intents.recordMetadataLookup("t", {}, 4000)
         expect(await row()).toEqual(title("t", { metadataUpdatedAt: 4000 }))
+    })
+})
+
+describe("a title that gets its real name back (takeCleanName)", () => {
+    const SAVED = "[Manga]: Manga Night Walker Read"
+    const saved = (id = "demo:manga:a", more: Partial<LibraryManga> = {}) =>
+        title(id, { title: SAVED, normalizedTitle: SAVED.toLowerCase(), ...more })
+    const real = { title: "Night Walker", normalizedTitle: "night walker" }
+    const OLD = "title:manga manga night walker read"
+    const NEW = "title:night walker"
+    const site = (sourceId: string, workKey: string): VersionRecord => ({
+        id: `${sourceId}:x`,
+        workKey,
+        sourceId,
+        sourceMangaId: "x",
+        url: `https://${sourceId}.example.invalid/x`,
+        languages: ["en"],
+        health: "unknown",
+        numberingKind: "chapter",
+        lastSeenAt: 1,
+        observedVia: "mirror-check"
+    })
+    const pin = (workKey: string, preferredSourceId: string): WorkOverride => ({
+        id: `prefer:${workKey}`,
+        type: "merge",
+        members: [workKey],
+        preferredSourceId,
+        updatedAt: 5
+    })
+    const filed = async () => ({
+        sites: (await db.versions.toArray()).map(row => [row.sourceId, row.workKey]).sort(),
+        pins: await db.workOverrides.toArray()
+    })
+    const clean = (id = "demo:manga:a") => intents.takeCleanName(id, { title: SAVED }, real)
+
+    beforeEach(() => db.workOverrides.clear())
+
+    it("keeps its other sites and the one its reader prefers", async () => {
+        await db.manga.put(saved())
+        await db.versions.bulkPut([site("second", OLD), site("third", OLD), site("other", "title:tide singer")])
+        await db.workOverrides.bulkPut([pin(OLD, "second"), pin("title:tide singer", "other")])
+        expect(workKeyOf(saved())).toBe(OLD)
+        expect(await clean()).toBe(true)
+        expect(await filed()).toEqual({
+            sites: [
+                ["other", "title:tide singer"],
+                ["second", NEW],
+                ["third", NEW]
+            ],
+            pins: [pin(NEW, "second"), pin("title:tide singer", "other")]
+        })
+        expect(await db.manga.get("demo:manga:a")).toEqual({ ...saved(), ...real, pageName: "Night Walker" })
+    })
+
+    it("also what was filed under its name before its AniList number was known", async () => {
+        await db.manga.put(saved(undefined, { anilistId: 7 }))
+        await db.versions.bulkPut([site("second", OLD), site("third", "anilist:7")])
+        await db.workOverrides.put(pin(OLD, "second"))
+        await clean()
+        expect(await filed()).toEqual({
+            sites: [
+                ["second", NEW],
+                ["third", "anilist:7"]
+            ],
+            pins: [pin(NEW, "second")]
+        })
+    })
+
+    it("takes the place of the name the account made out of the old one, and leaves the account's cover", async () => {
+        const shown = { displayTitle: "[Manga] Night Walker" }
+        const cover = { displayCoverUrl: `${HOST}/fixed.jpg` }
+        await db.manga.put(saved(undefined, { ...shown, ...cover }))
+        expect(await intents.takeCleanName("demo:manga:a", { title: SAVED, ...shown }, real)).toBe(true)
+        const row = await db.manga.get("demo:manga:a")
+        expect(row).toEqual({ ...saved(), ...real, ...cover, pageName: "Night Walker" })
+    })
+
+    it("does not trade the site already preferred under the real name", async () => {
+        await db.manga.bulkPut([saved(), title("demo:manga:b")])
+        await db.versions.put(site("second", OLD))
+        await db.workOverrides.bulkPut([pin(OLD, "second"), pin(NEW, "third")])
+        await clean()
+        expect(await filed()).toEqual({ sites: [["second", NEW]], pins: [pin(OLD, "second"), pin(NEW, "third")] })
+    })
+
+    it("leaves them where they are until the last title under the old name has the new one", async () => {
+        await db.manga.bulkPut([saved(), saved("demo:manga:b")])
+        await db.versions.put(site("second", OLD))
+        await db.workOverrides.put(pin(OLD, "second"))
+        await clean()
+        expect(await filed()).toEqual({ sites: [["second", OLD]], pins: [pin(OLD, "second")] })
+        await clean("demo:manga:b")
+        expect(await filed()).toEqual({ sites: [["second", NEW]], pins: [pin(NEW, "second")] })
+    })
+
+    it.each([
+        ["the account has a name for by now", saved(undefined, { displayTitle: "My Walker" })],
+        ["that has another name by now", title("demo:manga:a", { title: "Walker of Nights" })],
+        ["that is gone", undefined]
+    ])("writes nothing for a title %s", async (_, row) => {
+        if (row) await db.manga.put(row)
+        await db.workOverrides.put(pin(OLD, "second"))
+        expect(await clean()).toBe(false)
+        expect(await db.manga.toArray()).toEqual(row ? [row] : [])
+        expect((await filed()).pins).toEqual([pin(OLD, "second")])
     })
 })

@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { defaultSettings } from "./settings"
 import { fakePermissions, type PermissionBrowser } from "./test-support/fake-permissions"
 import { press, stubDocument } from "./test-support/mounted-page"
@@ -175,6 +175,14 @@ const SITES = [ONE, TWO, WWW_ONE]
 const SITES_BY_ID = [ONE, WWW_ONE, TWO]
 const LOST_REQUIRED = "so account sync, AniList and the official sources do not work"
 
+// Compiling the background and the whole page takes a busy PC longer than one test may take.
+beforeAll(async () => {
+    permissions = fakePermissions("chromium", [REQUIRED])
+    stored = {}
+    await siteBackground()
+    await import("../entrypoints/app/App.svelte")
+}, 180_000)
+
 beforeEach(() => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
@@ -194,6 +202,33 @@ describe("turning Detect on all sites off in Chromium", { timeout: 30_000 }, () 
         expect(permissions.prompts).toEqual([[REQUIRED]])
         expect(page.isOn()).toBe(false)
         expect(page.text()).not.toContain("lost access")
+    })
+
+    it("never says meanwhile that a site lost its access, however long the browser takes", async () => {
+        const page = await openPage()
+        const turns = async (count: number) => {
+            for (let i = 0; i < count; i++) await new Promise(resolve => setImmediate(resolve))
+        }
+        for (const name of ["contains", "getAll", "remove"] as const) {
+            const act = permissions.api[name].getMockImplementation() as (asked?: unknown) => Promise<unknown>
+            permissions.api[name].mockImplementation((async (asked?: unknown) => {
+                await turns(5)
+                return act(asked)
+            }) as never)
+        }
+        const said = new Set<string>()
+        let turning = true
+        const listening = (async () => {
+            for (; turning; await turns(1)) said.add(/\d+ sites? you follow lost access/.exec(page.text())?.[0] ?? "")
+        })()
+        await page.turn(false)
+        await page.settle()
+        turning = false
+        await listening
+
+        expect(page.isOn()).toBe(false)
+        expect(held()).toEqual([REQUIRED, ...SITES].sort())
+        expect([...said]).toEqual([""])
     })
 
     it("has the followed sites back before the prompt is answered", async () => {

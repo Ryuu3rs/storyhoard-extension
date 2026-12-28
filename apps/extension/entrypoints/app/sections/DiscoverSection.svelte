@@ -14,6 +14,7 @@
     import {
         hostOnDomains,
         indexLibrary,
+        isResultOwned,
         matchNames,
         ownSiteHosts,
         ownedEntry,
@@ -50,6 +51,7 @@
     import { openExternal } from "../../../src/ui/open-external"
     import { account } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"
+    import { updateSetting } from "../../../src/ui/save-setting"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { SUGGESTIONS_PAGE, suggestions as suggestionsStore } from "../../../src/ui/stores/suggestions.svelte"
@@ -652,10 +654,8 @@
     // Flip the "mix it up" ordering and re-render from the (cheap, cached) handler so the
     // change is visible immediately without a fresh AniList fetch.
     async function toggleDiversify() {
-        try {
-            await settingsStore.update({ discoverDiversify: !(settings?.discoverDiversify ?? true) })
-        } catch {}
-        void loadSuggestions(false)
+        if (await updateSetting({ discoverDiversify: !(settings?.discoverDiversify ?? true) }))
+            void loadSuggestions(false)
     }
     // Suggestions past the top-3 podium feed the paginated grid; keep its lazy-load slice
     // counting against this so the podium picks are never duplicated below. Based on the
@@ -856,17 +856,14 @@
         return () => clearTimeout(t)
     })
 
-    function resultInLibrary(result: SearchResult): boolean {
-        const id = `${result.sourceId}:manga:${result.sourceMangaId}`
-        return library.some(m => m.id === id)
-    }
+    const resultInLibrary = (result: SearchResult): boolean => isResultOwned(result, library)
 
     // Primary click on a search result adds the series in an unread state instead of
     // leaving the app. library:add takes the result's own series-level fields and works
     // for EVERY source (unlike the old page:capture path, which needed a capturable
     // chapter URL a search result never carries, so most sources fell back to
-    // "open on site"). Dedupe is handled up front by the stable library id and again in
-    // the handler, which reports added:false for a title already present.
+    // "open on site"). Dedupe is handled up front by the row's own ids and again in the handler,
+    // which also knows the site's addresses and reports added:false for a title already present.
     // `displayTitle` is the name the user picked the title under (a Discover page), kept over the source's
     // own name, which can be a romanization nobody searches for.
     async function addResult(result: SearchResult, displayTitle?: string) {
@@ -1043,7 +1040,7 @@
         <p class="muted">Track and read manga from many sources - everything stays local in your browser.</p>
         <ol class="onboarding-steps">
             <li>Grant access to the manga sites you use.</li>
-            <li>Open a chapter and click “Read in StoryHoard”, or paste a chapter URL below.</li>
+            <li>Open a chapter and click “Read in StoryHoard”, or paste a series or chapter URL under Library.</li>
             <li>Look up a title in the search box, or set up Gist sync under Data.</li>
         </ol>
         <div class="onboarding-actions">

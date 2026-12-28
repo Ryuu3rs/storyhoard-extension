@@ -1,6 +1,6 @@
 import { FOLLOW_ALL_INTENT_KEY, liveFollowAllIntent } from "./follow-all-offer"
 import { ALL_SITES_ORIGIN, allSitesPermission } from "../sources"
-import { updateSettings } from "../../settings"
+import { getSettings, updateSettings } from "../../settings"
 import type { HandlerMap } from "../../background/handler-types"
 import { recheckTab } from "./tab-updated"
 
@@ -32,5 +32,9 @@ export function onPermissionsAdded(added: { origins?: string[] | undefined }): v
 }
 
 export const followAllHandlers: HandlerMap = {
-    "source:follow-all": async () => ({ done: await completeFollowAll() })
+    // Whether sites are followed now, whichever of the two finished it.
+    "source:follow-all": async () => {
+        await completeFollowAll()
+        return { done: (await getSettings()).autoFollowDetected }
+    }
 }

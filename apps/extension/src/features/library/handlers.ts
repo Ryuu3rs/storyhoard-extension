@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import { SourceError, UNNUMBERED_SORT_KEY, latestNumberedChapter } from "@amr/source-sdk"
+import { SourceError, latestNumberedChapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
 import { removeEverywhere } from "../account-sync"
@@ -23,16 +23,19 @@ import {
     relinkMangaWithChapter,
     saveLinkedChapters,
     saveResolvedChapter,
-    startListReading
+    startListReading,
+    titleAtAddress
 } from "../../core/repositories/chapters"
-import { humanizeSlug } from "../../core/chapter-urls"
+import { humanizeSlug, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
+import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
 import { cacheCover, dropCachedCover, dropPlaceholderCover } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
+    chaptersOfOwnSite,
     fetchChapterHtmlViaTab,
     findSource,
     isProfileSource,
@@ -50,6 +53,7 @@ import { getSettings } from "../../settings"
 import { isBotBlocked, noteTitlesRemoved } from "../on-page"
 import { ensureOwnSourceVersions, matchReadChapterByUrl } from "../titles"
 import { libraryOverview, listTitles, titlesByIds, withDisplayValues } from "./library-views"
+import { addBySeriesPage, addUnread } from "./add-series"
 import { fetchCoverBlob } from "./covers"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { proxiedCoverUrl } from "./cover-crossorigin"
@@ -89,7 +93,7 @@ import { isStillSample } from "../../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
 import { isChapterLink } from "../../core/chapter-link"
 import {
-    dropPlaceholderChapter,
+    changeCategories,
     isOnAnotherSite,
     moveToManualSource,
     relinkTitle,
@@ -119,25 +123,30 @@ const isRemote = (url: string | undefined): url is string => url !== undefined &
 async function removeFromLibraryAndAccount<T>(
     ids: () => Promise<readonly string[]>,
     replacedBy: string | undefined,
-    remove: () => Promise<{ removed: readonly string[]; value: T }>
+    remove: () => Promise<{ removed: readonly string[]; value: T }>,
+    why?: "reader" | "clear"
 ): Promise<T> {
     const { removed, value } = await removeEverywhere(
         async () => {
             const leaving = await ids()
-            if (replacedBy === undefined) {
-                const titles = (await db.manga.bulkGet([...leaving])).flatMap(row => row ?? [])
-                await noteTitlesRemoved(titles).catch(() => undefined)
-            }
+            const titles = (await db.manga.bulkGet([...leaving])).flatMap(row => row ?? [])
+            await noteTitlesRemoved(titles).catch(() => undefined)
+            if (replacedBy === undefined) await noteRemovedPlaces(titles)
             return leaving
         },
         replacedBy,
-        remove
+        remove,
+        why
     )
     // The removal already happened and is parked. A shadow left behind is harmless: settling the removal
-    // forgets it, and a re-add of the id starts fresh without it.
-    await forgetSyncShadows(removed).catch((error: unknown) =>
-        diag.warn("account-sync", "could not forget the shadows of removed titles", { error: String(error) })
-    )
+    // forgets it, and a title added or read again under the id is never compared with it. A title folded into
+    // another keeps its own until then: the account may show it once more, and only that tells its old note from one
+    // written elsewhere.
+    if (replacedBy === undefined) {
+        await forgetSyncShadows(removed).catch((error: unknown) =>
+            diag.warn("account-sync", "could not forget the shadows of removed titles", { error: String(error) })
+        )
+    }
     return value
 }
 
@@ -667,16 +676,14 @@ function titleIsOnSenderSite(manga: LibraryManga, ctx: Parameters<typeof content
     return false
 }
 
-// A title's chapters on the site it is on. One read elsewhere, before a change of source or on the old site since,
-// only counts when its own site has none.
-function chaptersOfOwnSite(manga: LibraryManga, chapters: ChapterRecord[]): ChapterRecord[] {
-    const own = chapters.filter(
-        ({ sourceId, url }) => !isOnAnotherSite(manga, { sourceId, url, isSource: isReadSource })
-    )
-    return own.length > 0 ? own : chapters
-}
-
 const QUICK_ADD_READ_CHAPTER = "quick-add:read"
+
+// The title a change is for. The page that asks shows the change as made, so one that is gone is an error.
+async function storedTitle(mangaId: string): Promise<LibraryManga> {
+    const manga = await db.manga.get(mangaId)
+    if (!manga) throw new SourceError("not-found", "That title is not in your library")
+    return manga
+}
 
 type LibrarySwitchRequest = Extract<RuntimeRequest, { type: "library:switch" }>
 
@@ -684,13 +691,12 @@ type LibrarySwitchRequest = Extract<RuntimeRequest, { type: "library:switch" }>
 // position where the numbering allows. Other features change a title's source through this. A switch nobody
 // chose gives `onlyIf`, asked of the title as it is when the switch is written: a title it refuses stays where it
 // is and this throws. So does one whose new series another title is already on: that would put one series in the
-// library twice, and only the user can say the two are one title.
+// library twice, and only the user can say the two are one title. `found` for a source the user did not pick.
 export async function switchSource(
     request: LibrarySwitchRequest,
-    { onlyIf }: { onlyIf?: (manga: LibraryManga) => boolean } = {}
+    { onlyIf, found }: { onlyIf?: (manga: LibraryManga) => boolean; found?: true } = {}
 ): Promise<{ sourceId: string; latest: number | null }> {
-    const existing = await db.manga.get(request.mangaId)
-    if (!existing) throw new SourceError("not-found", "That title is not in your library")
+    const existing = await storedTitle(request.mangaId)
     // Bounded tighter than the default (~15s timeout x 2 retries, ~46s worst
     // case) because the reconcile "Search all" sweep can try up to 3 candidates
     // sequentially per title with no outer race - one hanging candidate at the
@@ -745,11 +751,10 @@ export async function switchSource(
         request.sourceId === "mangahub" &&
         existing.sourceId !== "mangahub" &&
         existing.lastReadChapterNumber !== undefined
-    // The old lastReadChapterId points at a chapter row that switchMangaSource is
-    // about to delete. Re-point it at the equivalent chapter in the new mirror by
-    // the source-independent read number, so a caught-up title stays caught up
-    // instead of resetting to unread. Skipped when the numbering may not be
-    // comparable across the two mirrors (mangahub).
+    // The old lastReadChapterId points at a chapter of the site the title leaves. Re-point
+    // it at the equivalent chapter in the new mirror by the source-independent read number,
+    // so a caught-up title stays caught up instead of resetting to unread. Skipped when the
+    // numbering may not be comparable across the two mirrors (mangahub).
     const remappedReadChapterId = numberingMayMismatch
         ? undefined
         : matchReadChapterId(chapters, existing.lastReadChapterNumber)
@@ -762,22 +767,22 @@ export async function switchSource(
         !remappedReadChapterId && existing.lastReadChapterNumber === undefined && existing.lastReadChapterId
             ? matchReadChapterByUrl(chapters, (await db.chapters.get(existing.lastReadChapterId))?.url)
             : undefined
-    // The old lastReadChapterId points at a row switchMangaSource is about to delete.
-    // When we couldn't remap OR recover it onto the new mirror (e.g. the new mirror's
-    // lowest chapter is above the read position, or a mangahub switch skips the remap),
-    // leaving it in place would dangle the id at a deleted row and break chapter:resume.
-    // Explicitly clear it so it never points at a dead row - lastReadChapterNumber (the
-    // source-independent read position) is deliberately left untouched.
+    // When we couldn't remap OR recover the old lastReadChapterId onto the new mirror (e.g.
+    // the new mirror's lowest chapter is above the read position, or a mangahub switch skips
+    // the remap), clear it so it never points at a chapter of the former site -
+    // lastReadChapterNumber (the source-independent read position) is deliberately left
+    // untouched.
     const clearDanglingReadId =
         existing.lastReadChapterId !== undefined && !remappedReadChapterId && !recoveredReadChapter
     // Old mirror's chapters are stale by definition after switching source -
-    // switchMangaSource drops them (any row whose sourceId isn't the new one)
-    // before writing the new mirror's, so chapter:siblings never interleaves
-    // dead and live URLs in prev/next.
+    // switchMangaSource drops them (any row whose sourceId isn't the new one). Only
+    // those that were read and that the new mirror lacks stay, for their numbers in
+    // Activity; prev/next and the chapter lists leave them out (see chaptersOfOwnSite).
     const switched = await switchMangaSource({
         mangaId: request.mangaId,
         sourceId: request.sourceId,
         ...(onlyIf ? { onlyIf } : {}),
+        ...(found ? { found } : {}),
         chapters,
         mangaPatch: {
             sourceId: request.sourceId,
@@ -917,85 +922,28 @@ export const libraryHandlers: HandlerMap = {
 
     // Add a series to the library in an UNREAD state from a search result's series-level
     // info. Works for every source (unlike page:capture, which needs a capturable CHAPTER
-    // URL a search result doesn't carry). Deduped by the stable source-scoped id; a title
-    // already present is a no-op that reports added:false rather than a duplicate.
+    // URL a search result doesn't carry). A series the library follows already, also under the id
+    // of the site the title was on before, is a no-op that reports added:false rather than a duplicate.
     "library:add": async request => {
-        const mangaId = `${request.sourceId}:manga:${request.sourceMangaId}`
-        if (await db.manga.get(mangaId)) return { added: false, mangaId }
-
-        const now = Date.now()
-        const manga: MangaRecord = {
-            id: mangaId,
-            title: request.title,
-            normalizedTitle: request.title.toLocaleLowerCase("en"),
-            ...(request.coverUrl ? { coverUrl: request.coverUrl } : {}),
-            authors: [],
-            status: "unknown",
-            addedAt: now,
-            updatedAt: now
-        }
-        const sourceLink: SourceLinkRecord = {
-            mangaId,
-            sourceId: request.sourceId,
-            sourceMangaId: request.sourceMangaId,
-            url: request.mangaUrl,
-            title: request.title,
-            addedAt: now,
-            updatedAt: now
-        }
+        const { sourceId, sourceMangaId, mangaUrl } = request
+        const source = sourceRegistry.get(sourceId)
+        const held = await titleAtAddress({
+            sourceId,
+            url: mangaUrl,
+            mangaInfo: { sourceMangaId, mangaUrl },
+            ...(source ? { matchers: seriesMatchers(source) } : {})
+        })
+        if (held) return { added: false, mangaId: held.id }
 
         // Best-effort: pull the series' chapter list so the unread count is right the moment
         // the title lands. A failure (offline / anti-scrape / CF-gated source) must NOT fail
         // the add - the record is still created and the background update check backfills
         // chapters + latestChapterNumber later.
-        let chapters: ChapterRecord[] = []
-        try {
-            chapters = await listChaptersBySource(request.sourceId, request.sourceMangaId, request.mangaUrl)
-        } catch {
-            chapters = []
-        }
-
-        if (chapters.length > 0) {
-            // saveResolvedChapter is the DB layer's manga + link + chapters writer. The
-            // representative (latest numbered chapter, else the first) only sets the manga's
-            // latest-chapter fields - it writes NO progress row, so the title lands unread,
-            // and latestChapterNumber is set from the max finite sortKey.
-            const numbered = chapters.filter(c => Number.isFinite(c.sortKey))
-            const representative =
-                numbered.length > 0 ? numbered.reduce((max, c) => (c.sortKey > max.sortKey ? c : max)) : chapters[0]!
-            await saveResolvedChapter({ manga, chapter: representative, sourceLink, chapters })
-        } else {
-            // No chapters resolved - still create the record (manga + link) unread. No DB
-            // primitive writes a manga+link with no chapter, so drive saveResolvedChapter
-            // with a throwaway representative and an empty chapters list (nothing is written
-            // to db.chapters), then clear the dangling latest-chapter id it stamps from that
-            // placeholder. An UNNUMBERED sortKey keeps latestChapterNumber unset.
-            const placeholder: ChapterRecord = {
-                id: `${mangaId}:pending`,
-                mangaId,
-                sourceId: request.sourceId,
-                title: request.title,
-                url: request.mangaUrl,
-                sortKey: UNNUMBERED_SORT_KEY
-            }
-            await saveResolvedChapter({ manga, chapter: placeholder, sourceLink, chapters: [] })
-            await dropPlaceholderChapter(mangaId, request.mangaUrl)
-        }
-
-        // Best-effort cover cache so the cover renders from the extension origin (some CDNs
-        // refuse a service-worker fetch of a hotlinked <img>). Never fails the add.
-        if (request.coverUrl) {
-            try {
-                const blob = await fetchCoverBlob(proxiedCoverUrl(request.coverUrl))
-                if (blob) await cacheCover(mangaId, blob, request.coverUrl)
-            } catch {
-                // best-effort; covers:backfill retries later
-            }
-        }
-
-        return { added: true, mangaId }
+        const chapters = await listChaptersBySource(sourceId, sourceMangaId, mangaUrl).catch(() => [])
+        return { added: true, mangaId: await addUnread(request, chapters) }
     },
 
+    "library:add-series": request => addBySeriesPage(new URL(request.url)),
     "library:remove": async request => {
         // Capture the AniList id before the record is gone, then mirror the removal to
         // AniList (no-op unless membership sync is on). Fire-and-forget so a slow/failed
@@ -1007,9 +955,10 @@ export const libraryHandlers: HandlerMap = {
                 const row = await db.manga.get(request.mangaId)
                 await removeManga(request.mangaId)
                 return { removed: row ? [row.id] : [], value: row }
-            }
+            },
+            "reader"
         )
-        void removeFromAniList(existing?.anilistId)
+        void removeFromAniList(existing?.anilistId, request.mangaId, existing?.mangaUrl, existing?.normalizedTitle)
         return null
     },
 
@@ -1022,7 +971,8 @@ export const libraryHandlers: HandlerMap = {
         await removeFromLibraryAndAccount(
             async () => db.manga.toCollection().primaryKeys(),
             undefined,
-            async () => ({ removed: await clearLibrary(), value: null })
+            async () => ({ removed: await clearLibrary(), value: null }),
+            "clear"
         )
         return null
     },
@@ -1033,16 +983,19 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:rate": async request => {
+        await storedTitle(request.mangaId)
         await setRating(request.mangaId, request.rating)
         return null
     },
 
     "library:manual": async request => {
+        await storedTitle(request.mangaId)
         await setManualTracking(request.mangaId, request.manual)
         return null
     },
 
     "library:hold": async request => {
+        await storedTitle(request.mangaId)
         await setOnHold(request.mangaId, request.onHold)
         return null
     },
@@ -1050,6 +1003,7 @@ export const libraryHandlers: HandlerMap = {
     // Manual reading-status override for the non-derivable states (paused/dropped/
     // planning). null clears it, restoring the derived reading/completed/unread status.
     "library:status": async request => {
+        await storedTitle(request.mangaId)
         await setReadingStatus(request.mangaId, request.status ?? undefined)
         return null
     },
@@ -1057,8 +1011,8 @@ export const libraryHandlers: HandlerMap = {
     "library:dismiss": async request => {
         // Clear the hostname-style sourceId that flags this as a broken import
         // so it no longer appears in the reconcile panel.
-        const target = await db.manga.get(request.mangaId)
-        if (target && target.sourceId.includes(".")) await moveToManualSource(request.mangaId)
+        const target = await storedTitle(request.mangaId)
+        if (target.sourceId.includes(".")) await moveToManualSource(request.mangaId)
         return null
     },
 
@@ -1461,17 +1415,20 @@ export const libraryHandlers: HandlerMap = {
         }
     },
 
-    "library:numbers": request => setChapterNumbers(request.mangaId, request, request.forwardOnly),
+    "library:numbers": async request => {
+        await storedTitle(request.mangaId)
+        return setChapterNumbers(request.mangaId, request, request.forwardOnly)
+    },
 
-    "library:categories": async request => {
-        await setCategories(request.mangaId, request.categories)
+    "library:categories": async ({ mangaId, categories, add, remove }) => {
+        await storedTitle(mangaId)
+        await (categories ? setCategories(mangaId, categories) : changeCategories(mangaId, { add, remove }))
         return null
     },
 
     "library:relink": async request => {
         const resolved = await resolveChapterUrl(request.url)
-        const existing = await db.manga.get(request.mangaId)
-        if (!existing) throw new SourceError("not-found", "That title is not in your library")
+        const existing = await storedTitle(request.mangaId)
         const newId = resolved.manga.manga.id
         const now = Date.now()
         const relinked = relinkTitle(
@@ -1485,7 +1442,9 @@ export const libraryHandlers: HandlerMap = {
             },
             now
         )
-        const next: LibraryManga = { ...relinked, ...(newId !== request.mangaId ? { placedAt: now } : {}) }
+        const joined = Math.max(now, (relinked.actedAt?.joined ?? 0) + 1)
+        const placed = { placedAt: now, actedAt: { ...relinked.actedAt, joined } }
+        const next: LibraryManga = { ...relinked, ...(newId !== request.mangaId ? placed : {}) }
         const newSourceLink: SourceLinkRecord = {
             mangaId: newId,
             sourceId: resolved.manga.sourceId,
@@ -1514,8 +1473,7 @@ export const libraryHandlers: HandlerMap = {
         // Link a library entry to a manga page URL without fetching it.
         // Used for CF-gated sources that can't appear in reconcile search
         // but whose chapters work via the tab-render fallback.
-        const existing = await db.manga.get(request.mangaId)
-        if (!existing) throw new SourceError("not-found", "That title is not in your library")
+        const existing = await storedTitle(request.mangaId)
         const url = new URL(request.mangaUrl)
         const adapter = findSource(url)
         if (!adapter || adapter.match(url) !== "manga")
@@ -1594,6 +1552,7 @@ export const libraryHandlers: HandlerMap = {
     "library:switch": request => switchSource(request),
 
     "library:nsfw": async request => {
+        await storedTitle(request.mangaId)
         await setNsfw(request.mangaId, request.nsfw)
         return null
     },
@@ -1811,6 +1770,7 @@ export const libraryHandlers: HandlerMap = {
     },
 
     "library:note": async request => {
+        await storedTitle(request.mangaId)
         await setMangaNote(request.mangaId, request.note.trim() || undefined)
         return null
     },
@@ -1819,7 +1779,7 @@ export const libraryHandlers: HandlerMap = {
         if (fromContentScript(ctx)) {
             const manga = await db.manga.get(request.mangaId)
             if (!manga || !titleIsOnSenderSite(manga, ctx)) return null
-        }
+        } else await storedTitle(request.mangaId)
         const patch: ReadingPrefs = {}
         if (request.readingDirection !== undefined) patch.readingDirection = request.readingDirection ?? undefined
         if (request.pageFit !== undefined) patch.pageFit = request.pageFit ?? undefined

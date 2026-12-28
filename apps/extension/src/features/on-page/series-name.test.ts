@@ -1,9 +1,35 @@
 import { describe, expect, it } from "vitest"
-import { nameAsOnceCut, seriesNameFromPage, seriesNameFromTitle } from "./series-name"
+import { nameAsOnceCut, seriesNameFromPage, seriesNameFromTitle, withoutPageWords } from "./series-name"
 
 const HOST = "reader-demo.net"
 const SLUG = "lantern-keeper-3f9c2b71"
 const at = { slug: SLUG, host: HOST }
+
+describe("withoutPageWords", () => {
+    it.each([
+        ["Read Lantern Keeper Manga Online for Free", SLUG, "Lantern Keeper"],
+        ["Read Lantern Keeper Manga Online for Free", "48213", "Lantern Keeper"],
+        ["Lantern Keeper Manhwa Online Free", "48213", "Lantern Keeper"],
+        ["Read Lantern Keeper Online", "48213", "Lantern Keeper"],
+        ["Read Sword World Online Manga Online Free", "48213", "Sword World Online"],
+        ["Read Lantern Keeper Manga Online for Free", "the-lamp-story", "Lantern Keeper"],
+        ["Read Lantern Keeper Manga Online for Free | Paper Lamp", "48213", "Lantern Keeper"]
+    ])("takes %s at %s for %s", (shown, slug, name) => {
+        expect(withoutPageWords(shown, { slug, host: HOST })).toBe(name)
+    })
+
+    it.each([
+        ["Sword World Online - Second Song", "48213"],
+        ["Sword World Online", "sword-world-online"],
+        ["Read or Dream", "48213"],
+        ["Read Me Later", "48213"],
+        ["Free Lantern", "48213"],
+        ["Lantern Keeper: The Long Night - Part 2", "lantern-keeper-the-long-night-part-2"],
+        ["Manga Fair Trade", "48213"]
+    ])("leaves %s at %s", (shown, slug) => {
+        expect(withoutPageWords(shown, { slug, host: HOST })).toBe(shown)
+    })
+})
 
 describe("seriesNameFromTitle", () => {
     it("takes the chapter label off", () => {
@@ -181,6 +207,41 @@ describe("seriesNameFromPage", () => {
     it("gives nothing when no text names the series", () => {
         expect(seriesNameFromPage({ ogTitle: "Reader Demo", docTitle: "Just a moment..." }, at)).toBeUndefined()
         expect(seriesNameFromPage({}, at)).toBeUndefined()
+    })
+
+    describe("an 'Online' or 'For Free' at the end of a new title's name", () => {
+        const named = (slug: string, ogTitle: string, heading = "") =>
+            seriesNameFromPage({ ogTitle, heading }, { slug, host: "reader.example" })
+
+        it.each([
+            ["blade-song-online-4821", "Blade Song Online"],
+            ["4821-blade-song-online", "Blade Song Online"],
+            ["blade-song-online-3f9c2b71", "Blade Song Online"],
+            ["harbor-of-glass-online-novel", "Harbor of Glass Online"],
+            ["harbor-of-glass-online-manga-4821", "Harbor of Glass Online"],
+            ["dream-for-free-4821", "Dream For Free"],
+            ["dream-for-free-manga", "Dream For Free"]
+        ])("stays at %s, which has it", (slug, name) => {
+            expect(named(slug, `${name} Chapter 2`)).toBe(name)
+            expect(named(slug, `${name} Chapter 2`, `${name} Chapter 2`)).toBe(name)
+            expect(named(slug, `Read ${name} Manga Online for Free`, name)).toBe(name)
+        })
+
+        it.each([
+            ["lantern-keeper-4821", "Lantern Keeper Online"],
+            ["lantern-keeper-novel", "Lantern Keeper Online"],
+            ["read-lantern-keeper-online-4821", "Read Lantern Keeper Online"],
+            ["read-lantern-keeper-online-novel", "Read Lantern Keeper Online"],
+            ["lantern-keeper-online-free-4821", "Lantern Keeper Online Free"]
+        ])("goes at %s from '%s', where it is the site's", (slug, title) => {
+            expect(named(slug, `${title} Chapter 2`)).toBe("Lantern Keeper")
+        })
+
+        it("goes when the heading leaves it out, whatever the address has", () => {
+            expect(named("lantern-keeper-online-4821", "Lantern Keeper Online", "Lantern Keeper")).toBe(
+                "Lantern Keeper"
+            )
+        })
     })
 
     describe("a share title padded with a type tag and reading words", () => {

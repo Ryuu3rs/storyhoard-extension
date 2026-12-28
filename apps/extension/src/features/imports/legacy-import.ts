@@ -1,4 +1,5 @@
 import type { ChapterRecord, SourceLinkRecord } from "@amr/contracts"
+import { deriveChapterShape, isLanguageFolder } from "@amr/source-engine"
 import { sourceRegistry } from "@amr/sources"
 import { ADDRESS_DECIMAL, addressDecimalText, UNNUMBERED_SORT_KEY } from "@amr/source-sdk"
 import { LAB_BUILD } from "../../build-flavor"
@@ -12,6 +13,8 @@ type LegacyManga = {
     ut?: number
     g?: string
     wt?: boolean
+    // The tags of the title.
+    c?: string[]
     // Last-read chapter object present in newer old-AMR exports: cn.name carries the
     // human chapter label ("Chapter 185", "Ch.112", "Episode 185", "85 - Message"),
     // which yields the read number even for sources whose chapter URL has none
@@ -35,6 +38,8 @@ type LegacyExport = { mangas: LegacyManga[]; bookmarks?: LegacyBookmark[] }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MANGA_PATH_MARKERS = ["manga", "comic", "comics", "series", "manhwa", "manhua", "title", "read"]
+const SECTION_FOLDER = /^(?:novels?|webtoons?|books?|chapters?|episodes?|viewer|reader)$/i
+const isMarker = (segment: string) => MANGA_PATH_MARKERS.includes(segment.toLowerCase())
 
 // Old AMR stored URLs on domains that have since changed or that the new registry lists under a different canonical hostname.
 //
@@ -91,9 +96,29 @@ function adapterIdFor(url: URL): string | undefined {
     return LEGACY_DOMAIN_ALIASES[url.hostname.toLowerCase()]
 }
 
-function deriveSlug(u: URL): string {
-    const segments = u.pathname.split("/").filter(Boolean)
-    const markerIndex = segments.findIndex(s => MANGA_PATH_MARKERS.includes(s.toLowerCase()))
+const segmentsOf = (u: URL) => u.pathname.split("/").filter(Boolean)
+
+// The series an address names: the folder behind "manga" or the like, unless the engine reads one further on.
+function seriesIn(u: URL): string | undefined {
+    const segments = segmentsOf(u)
+    const markerIndex = segments.findIndex(isMarker)
+    const afterMarker = markerIndex >= 0 ? segments[markerIndex + 1] : undefined
+    const asPage = `/${segments.join("/").replace(/\.html?$/i, "")}/chapter-1`
+    const read = (deriveChapterShape(u.pathname) ?? deriveChapterShape(asPage))?.slug
+    if (afterMarker) {
+        const isFurther = read && !isLanguageFolder(read) && segments.indexOf(read) > markerIndex + 1
+        return isFurther ? read : afterMarker
+    }
+    const isFolder = (segment: string) => isMarker(segment) || SECTION_FOLDER.test(segment)
+    const series = /^(.+?)-chapter[-_](?=\d)/i.exec(segments.at(-1) ?? "")?.[1] ?? read
+    if (series && !isFolder(series)) return series
+    return segments.find(segment => !isFolder(segment) && !isLanguageFolder(segment))
+}
+
+// What releases up to 0.35.3 took for it: the first folder, where nothing else told.
+function seriesUpTo0353(u: URL): string {
+    const segments = segmentsOf(u)
+    const markerIndex = segments.findIndex(isMarker)
     const afterMarker = markerIndex >= 0 ? segments[markerIndex + 1] : undefined
     if (afterMarker) return afterMarker
     const last = segments[segments.length - 1] ?? ""
@@ -138,19 +163,23 @@ function chapterNumberFromLabel(label: string | undefined): number | undefined {
     return first?.[1] !== undefined ? Number(first[1]) : undefined
 }
 
-function sanitizeKey(u: URL): string {
-    return `${u.hostname}${u.pathname}`.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "") || u.hostname
+function sanitizeKey(u: URL, search = ""): string {
+    return `${u.hostname}${u.pathname}${search}`.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "") || u.hostname
 }
 
 // Derives the canonical manga id (and source identity) from a manga URL + a chapter
 // URL, exactly as a library entry is keyed. Shared by convertEntry and the bookmark
 // converter so a bookmark attaches to the same manga id the import creates instead of
-// being dropped as an orphan.
+// being dropped as an orphan. The ids in `shared` stand for several series of the file, so
+// each of those is known by its whole address instead.
 function deriveMangaIdentity(
     mangaUrl: string | undefined,
-    chapterUrl: string | undefined
+    chapterUrl: string | undefined,
+    shared: ReadonlySet<string>
 ): {
     id: string
+    // Its id as releases up to 0.35.3 made it.
+    oldId: string
     resolvedSourceId: string
     known: boolean
     sourceMangaId: string | undefined
@@ -169,21 +198,49 @@ function deriveMangaIdentity(
 
     const isMangaDex = resolvedSourceId === "mangadex"
     const isWebtoons = resolvedSourceId === "webtoons"
-    const sourceMangaId = isMangaDex
-        ? mangaUrlParsed
-            ? mangadexId(mangaUrlParsed, "title")
-            : undefined
-        : isWebtoons
-          ? ((mangaUrlParsed ?? primary).searchParams.get("title_no") ?? undefined)
-          : deriveSlug(mangaUrlParsed ?? primary) || undefined
-
-    const idKey = sourceMangaId ?? sanitizeKey(mangaUrlParsed ?? primary)
-    const id = `${resolvedSourceId}:manga:${idKey}`
-    return { id, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary }
+    const seriesOf = (slugOf: typeof seriesIn) =>
+        isMangaDex
+            ? mangaUrlParsed
+                ? mangadexId(mangaUrlParsed, "title")
+                : undefined
+            : isWebtoons
+              ? (primary.searchParams.get("title_no") ?? undefined)
+              : slugOf(primary) || undefined
+    const sourceMangaId = seriesOf(seriesIn)
+    const idOf = (series: string | undefined) => `${resolvedSourceId}:manga:${series ?? sanitizeKey(primary)}`
+    const [id, oldId] = [idOf(sourceMangaId), idOf(seriesOf(seriesUpTo0353))]
+    const identity = { id, oldId, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary }
+    if (!mangaUrlParsed || isMangaDex || isWebtoons || !shared.has(id)) return identity
+    const wholeAddress = sanitizeKey(mangaUrlParsed, mangaUrlParsed.search)
+    return { ...identity, id: `${resolvedSourceId}:manga:${wholeAddress}`, sourceMangaId: undefined }
 }
 
-function convertEntry(entry: LegacyManga): {
+const addressOf = (url: URL) => `${url.pathname.replace(/\/+$/, "")}${url.search}`
+
+// The ids that entries of different names and addresses come to: a site can keep every series under one folder
+// ("/series/en/name") or one page ("/series.php?id=12"), and the id is made of a single part of the address.
+function sharedIds(entries: readonly unknown[]): Set<string> {
+    const series = new Map<string, { title: string; address: string }>()
+    const shared = new Set<string>()
+    for (const entry of entries) {
+        const converted = safeConvert(entry, (one: LegacyManga) => convertEntry(one))
+        const page = parseUrl(converted?.manga.mangaUrl)
+        if (!converted || !page) continue
+        const { id, normalizedTitle: title } = converted.manga
+        const address = addressOf(page)
+        const first = series.get(id)
+        if (!first) series.set(id, { title, address })
+        else if (first.title !== title && first.address !== address) shared.add(id)
+    }
+    return shared
+}
+
+function convertEntry(
+    entry: LegacyManga,
+    shared: ReadonlySet<string> = new Set()
+): {
     manga: LibraryManga
+    oldId: string
     sourceLink?: SourceLinkRecord
     chapter?: ChapterRecord
     history?: HistoryEvent
@@ -191,9 +248,9 @@ function convertEntry(entry: LegacyManga): {
     const title = entry.n?.trim()
     if (!title) return null
 
-    const identity = deriveMangaIdentity(entry.u, entry.l)
+    const identity = deriveMangaIdentity(entry.u, entry.l, shared)
     if (!identity) return null
-    const { id, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary } = identity
+    const { id, oldId, resolvedSourceId, known, sourceMangaId, mangaUrlParsed, chapterUrlParsed, primary } = identity
     const isMangaDex = resolvedSourceId === "mangadex"
     const now = typeof entry.ut === "number" && Number.isInteger(entry.ut) && entry.ut >= 0 ? entry.ut : Date.now()
     const sourceUrl = (chapterUrlParsed ?? mangaUrlParsed ?? primary).toString()
@@ -219,6 +276,7 @@ function convertEntry(entry: LegacyManga): {
         ...(sourceMangaId ? { sourceMangaId } : {}),
         ...(mangaUrlParsed ? { mangaUrl: mangaUrlParsed.toString() } : {}),
         ...(lastReadNumber !== undefined ? { lastReadChapterNumber: lastReadNumber } : {}),
+        ...(Array.isArray(entry.c) && entry.c.length > 0 ? { categories: entry.c } : {}),
         ...(known ? {} : { manualTracking: true })
     }
 
@@ -277,6 +335,7 @@ function convertEntry(entry: LegacyManga): {
 
     return {
         manga,
+        oldId,
         ...(sourceLink ? { sourceLink } : {}),
         ...(chapter ? { chapter } : {}),
         ...(history ? { history } : {})
@@ -288,8 +347,8 @@ function convertEntry(entry: LegacyManga): {
 // imported title. The legacy page number `a` is 1-based (it matches the 1-based page
 // image filename, e.g. "3-<hash>.jpg"); the reader's pageIndex is 0-based, so it maps
 // to a - 1. The primary key follows the app's `${chapterId}:${pageIndex}` convention.
-function convertBookmark(bm: LegacyBookmark): PageBookmark | null {
-    const identity = deriveMangaIdentity(bm.u, bm.c)
+function convertBookmark(bm: LegacyBookmark, shared: ReadonlySet<string>): PageBookmark | null {
+    const identity = deriveMangaIdentity(bm.u, bm.c, shared)
     if (!identity || !identity.chapterUrlParsed) return null
     const { id: mangaId, chapterUrlParsed } = identity
 
@@ -339,34 +398,32 @@ export function migrateLegacyImport(raw: unknown): {
         return { envelope: raw, migrated: false, converted: 0, skipped: 0, needsAttention: [] }
     }
 
-    const manga: LibraryManga[] = []
-    const sourceLinks: SourceLinkRecord[] = []
-    const chapters: ChapterRecord[] = []
-    const historyEvents: HistoryEvent[] = []
-    const needsAttention: string[] = []
-    const seen = new Set<string>()
+    const byId = new Map<string, NonNullable<ReturnType<typeof convertEntry>>>()
+    const shared = sharedIds(raw.mangas)
     let skipped = 0
 
     for (const entry of raw.mangas) {
-        const converted = safeConvert(entry, convertEntry)
+        const converted = safeConvert(entry, (one: LegacyManga) => convertEntry(one, shared))
         if (!converted) {
             skipped += 1
             continue
         }
-        if (seen.has(converted.manga.id)) continue
-        seen.add(converted.manga.id)
-        manga.push(converted.manga)
-        if (converted.manga.manualTracking) needsAttention.push(converted.manga.id)
-        if (converted.sourceLink) sourceLinks.push(converted.sourceLink)
-        if (converted.chapter) chapters.push(converted.chapter)
-        if (converted.history) historyEvents.push(converted.history)
+        // A series listed twice (one entry per language) is one title, at the further of its places, with all its tags.
+        const { id, lastReadChapterNumber: place = -1 } = converted.manga
+        const listed = byId.get(id)
+        const tags = new Set([listed, converted].flatMap(copy => copy?.manga.categories ?? []))
+        const kept = listed && place <= (listed.manga.lastReadChapterNumber ?? -1) ? listed : converted
+        if (tags.size > 0) kept.manga.categories = [...tags]
+        byId.set(id, kept)
     }
+    const entries = [...byId.values()]
+    const manga = entries.map(entry => entry.manga)
 
     const pageBookmarks: PageBookmark[] = []
     const seenBookmarks = new Set<string>()
     const bookmarks: unknown[] = Array.isArray(raw.bookmarks) ? raw.bookmarks : []
     for (const bm of bookmarks) {
-        const converted = safeConvert(bm, convertBookmark)
+        const converted = safeConvert(bm, (one: LegacyBookmark) => convertBookmark(one, shared))
         if (!converted || seenBookmarks.has(converted.id)) continue
         seenBookmarks.add(converted.id)
         pageBookmarks.push(converted)
@@ -377,11 +434,22 @@ export function migrateLegacyImport(raw: unknown): {
             format: "all-mangas-reader",
             version: 1,
             exportedAt: Date.now(),
-            data: { manga, sourceLinks, chapters, progress: [], historyEvents, pageBookmarks }
+            data: {
+                fromOldApp: true,
+                manga,
+                oldIds: Object.fromEntries(
+                    entries.flatMap(({ manga: { id }, oldId }) => (id === oldId ? [] : [[id, oldId]]))
+                ),
+                sourceLinks: entries.flatMap(entry => entry.sourceLink ?? []),
+                chapters: entries.flatMap(entry => entry.chapter ?? []),
+                progress: [],
+                historyEvents: entries.flatMap(entry => entry.history ?? []),
+                pageBookmarks
+            }
         },
         migrated: true,
         converted: manga.length,
         skipped,
-        needsAttention
+        needsAttention: manga.filter(row => row.manualTracking).map(row => row.id)
     }
 }

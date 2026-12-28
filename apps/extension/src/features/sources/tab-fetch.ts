@@ -1,4 +1,5 @@
 import { hasChallengeMarker } from "@amr/source-sdk"
+import { traceLook, traceStep, type Look } from "../../core/check-trace"
 
 // Tab IDs opened internally by fetchChapterHtmlViaTab. Excluded from the main
 // tabs.onUpdated listener so our own background tabs don't re-trigger captureChapter
@@ -15,24 +16,46 @@ const internalUrls = new Set<string>()
 // what the dead one left. Session storage on purpose: it is cleared when the browser restarts, when
 // tab ids start over and a stale id could name one of the user's own tabs.
 const OPEN_TABS_KEY = "internalFetchTabs"
-// Concurrent fetches each read, change and write the same record; chained so no update is lost.
-let openTabRecordQueue: Promise<void> = Promise.resolve()
 
-function updateOpenTabRecord(change: (ids: number[]) => number[]): Promise<void> {
-    const run = openTabRecordQueue
-        .then(async () => {
-            const area = browser.storage?.session
-            if (!area) return
-            const stored = (await area.get(OPEN_TABS_KEY))[OPEN_TABS_KEY]
-            const ids = Array.isArray(stored) ? stored.filter((id): id is number => typeof id === "number") : []
-            const next = change(ids)
-            if (next.length > 0) await area.set({ [OPEN_TABS_KEY]: next })
-            else if (stored !== undefined) await area.remove(OPEN_TABS_KEY)
-        })
-        .catch(() => {})
-    openTabRecordQueue = run
-    return run
+// A browser that is closed meanwhile can bring the tab back at its next start, under another id. Its address does not
+// tell whose it is: the reader can have the same page open. So the page gets a random mark in its sessionStorage, which
+// comes back with the tab and which only that tab has. The marks are kept in storage.local, for a week at most.
+const MARKED_TABS_KEY = "internalFetchTabMarks"
+const MARK_KEPT_MS = 7 * 24 * 60 * 60_000
+type MarkedTab = { id: number; url: string; mark: string; at: number; woken?: true }
+
+// Concurrent fetches each read, change and write the same record; chained so no update is lost. A change that returns
+// what it was given writes nothing.
+function recordIn<T>(area: "session" | "local", key: string, isEntry: (entry: unknown) => entry is T) {
+    let queue: Promise<unknown> = Promise.resolve()
+    return (change: (entries: T[]) => T[]): Promise<T[]> => {
+        const run = queue
+            .then(async () => {
+                const store = browser.storage?.[area]
+                if (!store) return []
+                const stored = (await store.get(key))[key]
+                const entries = Array.isArray(stored) ? stored.filter(isEntry) : []
+                const next = change(entries)
+                if (next.length === 0) {
+                    if (stored !== undefined) await store.remove(key)
+                } else if (next !== entries) await store.set({ [key]: next })
+                return next
+            })
+            .catch(() => [])
+        queue = run
+        return run
+    }
 }
+
+const updateOpenTabRecord = recordIn("session", OPEN_TABS_KEY, (id): id is number => typeof id === "number")
+const updateMarkedTabs = recordIn(
+    "local",
+    MARKED_TABS_KEY,
+    (tab): tab is MarkedTab => typeof (tab as MarkedTab | null)?.mark === "string"
+)
+
+// The marked tabs that may come back.
+let restorable: Promise<MarkedTab[]> = Promise.resolve([])
 
 // Close the fetch tabs an earlier worker opened and never got to close. A tab a fetch in this worker
 // still has open is left to that fetch.
@@ -43,6 +66,43 @@ export async function closeLeftoverInternalTabs(): Promise<void> {
         return ids.filter(id => internalTabIds.has(id))
     })
     await Promise.all(leftover.map(id => browser.tabs.remove(id).catch(() => {})))
+    restorable = updateMarkedTabs(marked => {
+        const kept = marked.filter(({ id, at }) => !leftover.includes(id) && Math.abs(Date.now() - at) < MARK_KEPT_MS)
+        return kept.length === marked.length ? marked : kept
+    })
+    const marked = await restorable
+    if (marked.length === 0) return
+    const tabs = await browser.tabs.query({})
+    await Promise.all(tabs.map(tab => tab.id !== undefined && closeRestoredTab(tab.id, tab)))
+    // Firefox leaves a tab it brought back asleep until the reader opens it, and a page that is asleep cannot be asked
+    // for its mark. It is loaded for that, once.
+    const asleep = tabs.filter(
+        ({ url, discarded, active }) => discarded && !active && marked.some(tab => tab.url === url && !tab.woken)
+    )
+    if (asleep.length === 0) return
+    restorable = updateMarkedTabs(all =>
+        all.map(tab => (asleep.some(({ url }) => url === tab.url) ? { ...tab, woken: true } : tab))
+    )
+    await restorable
+    await Promise.all(asleep.map(({ id }) => id !== undefined && browser.tabs.reload(id).catch(() => {})))
+}
+
+type OpenTab = { url?: string | undefined; status?: string | undefined; discarded?: boolean | undefined }
+
+// Closes a tab with a loaded page if it is a hidden one that the browser brought back. Without its mark it stays.
+export async function closeRestoredTab(tabId: number, { url, status, discarded }: OpenTab): Promise<void> {
+    const marks = (await restorable).filter(tab => tab.url === url).map(({ mark }) => mark)
+    if (marks.length === 0 || status !== "complete" || discarded || internalTabIds.has(tabId)) return
+    const look = browser.scripting.executeScript({
+        target: { tabId },
+        args: [marks],
+        func: (wanted: string[]) => wanted.find(mark => sessionStorage.getItem(mark) !== null)
+    })
+    const mark = (await inTime(look).catch(() => []))[0]?.result
+    if (!mark) return
+    await browser.tabs.remove(tabId).catch(() => {})
+    restorable = updateMarkedTabs(marked => marked.filter(tab => tab.mark !== mark))
+    await restorable
 }
 
 export function isInternalTab(tabId: number): boolean {
@@ -53,11 +113,13 @@ export function isInternalUrl(url: string | undefined): boolean {
     return url !== undefined && internalUrls.has(url)
 }
 
+export const hiddenTabOpen = (): boolean => internalUrls.size + internalTabIds.size > 0
+
 // A Cloudflare (or similar) managed challenge reports "complete" for the interim
 // "Just a moment..." page itself, then auto-solves and reloads the real page a
 // few seconds later - a second "complete" event we'd otherwise miss since we
 // only waited for the first one. hasChallengeMarker tells us to keep waiting
-// instead of extracting the challenge page's HTML by mistake.
+// instead of extracting the challenge page's HTML by mistake (see readPage).
 
 // A src worth replacing from a data-* lazy attr: truly empty, an inline data: URI, or a
 // URL whose FILENAME is itself a known placeholder ("loading.gif", "1x1.png", "spacer.png").
@@ -104,15 +166,19 @@ async function assertTabOnAllowedOrigin(tabId: number, allowedOrigins: string[])
     }
 }
 
-async function extractHtml(tabId: number, allowedOrigins: string[] | undefined): Promise<string> {
-    if (allowedOrigins) await assertTabOnAllowedOrigin(tabId, allowedOrigins)
+async function extractHtml(tabId: number, allowedOrigins: string[] | undefined, mark: string): Promise<string> {
     const results = await browser.scripting.executeScript({
         target: { tabId },
-        args: [allowedOrigins ?? null],
-        func: async (allowed: string[] | null) => {
+        args: [allowedOrigins ?? null, mark],
+        func: async (allowed: string[] | null, mark: string) => {
             // The tab can navigate between the check above and this injection; read nothing from
             // a page that is no longer on the requested site.
             if (allowed && !allowed.includes(location.origin)) return ""
+            try {
+                sessionStorage.setItem(mark, "1")
+            } catch {
+                // The page may not store anything. After a restart its tab stays, since nothing tells whose it is.
+            }
             // Some readers (e.g. MangaHub) server-render only a small preload window of
             // page <img> elements and inject the rest via JavaScript once a follow-up API
             // call returns - so an outerHTML snapshot taken at "load" captures only those
@@ -243,6 +309,65 @@ function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {
     })
 }
 
+// A page that hangs, in a loop of its own script or behind a dialog, never answers a look. A look at any other page
+// ends within the ten seconds it takes at most.
+const LOOK_TIMEOUT_MS = 25_000
+const HANGS = "Tab read timed out"
+
+async function inTime<T>(look: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(HANGS)), LOOK_TIMEOUT_MS)
+    })
+    try {
+        return await Promise.race([look, limit])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+// How often a page is looked at again, at least five seconds apart: while a bot check stands there, or the page is just
+// being replaced, and while it does not show yet what it was opened for.
+const MORE_LOOKS = 5
+const MORE_LOOKS_WHEN_BARE = 3
+// The browser's own page for a site that cannot be reached, as Chromium and Firefox say it. Nothing takes its place.
+const SHOWS_ERROR_PAGE = /showing error page|missing host permission for the tab/i
+
+// The page once it is there. A bot check that passes puts the real page in its place, also in the middle of a look at it:
+// that look ends in an error (Chromium) or without a page (Firefox), and only the next one tells what is there.
+async function readPage(
+    tabId: number,
+    allowed: string[] | undefined,
+    isRead: ((html: string) => Promise<boolean>) | undefined,
+    note: (saw: Look) => void,
+    mark: string
+): Promise<string> {
+    for (let look = 0; ; look++) {
+        if (allowed) await assertTabOnAllowedOrigin(tabId, allowed)
+        let html = ""
+        let error: unknown
+        try {
+            html = await inTime(extractHtml(tabId, allowed, mark))
+        } catch (failure) {
+            error = failure
+            const { message } = failure as Error
+            if (message === HANGS || SHOWS_ERROR_PAGE.test(message)) throw failure
+            // Closed meanwhile, by the reader say.
+            await browser.tabs.get(tabId)
+        }
+        const isShown = html !== "" && !!(await isRead?.(html))
+        const isThere = html !== "" && !hasChallengeMarker(html)
+        const isDone = isShown || (isThere && !isRead)
+        note(isDone ? "shown" : isThere ? "bare" : html ? "check" : "gone")
+        if (isDone) return html
+        if (look >= (isThere ? MORE_LOOKS_WHEN_BARE : MORE_LOOKS)) {
+            if (error) throw error
+            return html
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 2_000))
+    }
+}
+
 // Open a background tab, wait for it to fully load, then extract the page HTML.
 // Used as a fallback when direct fetch is blocked by bot-detection (5xx, 403).
 // The tab uses the user's real browser session (cookies, TLS fingerprint).
@@ -250,29 +375,32 @@ function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {
 // for the whole load, or the fetch fails. The untrusted probe of a user-added site passes its own
 // origins. Omitted, a redirect anywhere is tolerated: a bundled source may legitimately hop between
 // the domains it rotates through.
-export async function fetchChapterHtmlViaTab(url: string, allowedOrigins?: string[]): Promise<string> {
+// An error named NO_TAB says that the browser opened no tab at all (it has no window, say).
+// isRead: whether the page shows what it was opened for, which a script can add some time after the page has loaded.
+export async function fetchChapterHtmlViaTab(
+    url: string,
+    allowedOrigins?: string[],
+    isRead?: (html: string) => Promise<boolean>
+): Promise<string> {
     // Mark the URL internal before creating the tab: onUpdated can fire the tab's first
     // url event before tabs.create resolves and we learn its tabId, and without this
     // that event would be captured as if the user had navigated there.
     internalUrls.add(url)
+    const mark = crypto.randomUUID()
     let tabId: number | undefined
     try {
-        const tab = await browser.tabs.create({ url, active: false })
-        tabId = tab.id
-        if (!tabId) throw new Error("Tab creation failed")
+        tabId = (await browser.tabs.create({ url, active: false }).catch(() => undefined))?.id
+        if (!tabId) throw Object.assign(new Error("Tab creation failed"), { name: "NO_TAB" })
         internalTabIds.add(tabId)
         const opened = tabId
         await updateOpenTabRecord(ids => [...ids.filter(id => id !== opened), opened])
         const allowed = allowedOrigins ? toOrigins(allowedOrigins) : undefined
         await waitForTabComplete(tabId, 25_000)
-        let html = await extractHtml(tabId, allowed)
-        // The challenge auto-solves and reloads within a few seconds for a real
-        // browser session - poll a bit longer rather than giving up immediately.
-        for (let attempt = 0; attempt < 5 && hasChallengeMarker(html); attempt++) {
-            await new Promise<void>(resolve => setTimeout(resolve, 2_000))
-            html = await extractHtml(tabId, allowed)
-        }
-        return html
+        traceStep("page loaded", url)
+        // The browser brings back the address the page is at by now.
+        const landed = (await browser.tabs.get(opened).catch(() => undefined))?.url ?? url
+        await updateMarkedTabs(marked => [...marked, { id: opened, url: landed, mark, at: Date.now() }])
+        return await readPage(tabId, allowed, isRead, saw => traceLook(saw, url), mark)
     } finally {
         // Clear the internal markers only AFTER the tab is actually gone - mirroring the
         // register-before-create ordering at the top. If we cleared first, a challenge that
@@ -284,6 +412,7 @@ export async function fetchChapterHtmlViaTab(url: string, allowedOrigins?: strin
             internalTabIds.delete(tabId)
             const closed = tabId
             await updateOpenTabRecord(ids => ids.filter(id => id !== closed))
+            await updateMarkedTabs(marked => marked.filter(tab => tab.mark !== mark))
         }
         internalUrls.delete(url)
     }

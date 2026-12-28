@@ -20,6 +20,33 @@ export type Watch = {
     broad?: boolean
 }
 
+// The rows of one store before and after a write, for the event log of the support feature. `whole`: all of its rows.
+export type RowWrite = { name: string; before: Rows; after: Rows; whole: boolean }
+let watcher: ((writes: RowWrite[]) => void) | undefined
+export const watchRowWrites = (tell: typeof watcher): void => void (watcher = tell)
+
+// What the watcher is told once a transaction has committed, in the order it was written.
+const toTell = new WeakMap<Transaction, RowWrite[][]>()
+
+// Once the write has committed, and outside its transaction. It can neither break nor hold up the write.
+function tellWatcher(writes: RowWrite[], outer: Transaction | undefined): void {
+    const tell = (all: RowWrite[][]) => {
+        for (const one of all)
+            try {
+                Dexie.ignoreTransaction(() => watcher?.(one))
+            } catch (error) {
+                console.warn("[StoryHoard] The event log missed a change", error)
+            }
+    }
+    if (!outer) return tell([writes])
+    const waiting = toTell.get(outer)
+    if (waiting) return void waiting.push(writes)
+    // One listener for each transaction: Dexie calls them nested in each other and the last one first.
+    const all = [writes]
+    toTell.set(outer, all)
+    outer.on("complete", () => tell(all))
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
     if (a === b) return true
     if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false
@@ -150,6 +177,10 @@ export function trackRowWrites<T>(watches: readonly Watch[], write: () => Promis
             const event = watch.broad ? { table } : changeEventFor(table, before[index]!, after[index]!)
             if (event) record(event)
         })
+        const seen = active.flatMap(({ table: { name }, broad, all }, index) =>
+            broad ? [] : [{ name, before: before[index]!, after: after[index]!, whole: !!all }]
+        )
+        if (watcher && seen.length > 0) tellWatcher(seen, outer)
         return result
     })
 }

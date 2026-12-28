@@ -1,6 +1,7 @@
 <script module lang="ts">
     import type { LibraryManga } from "../../../src/ui/row-types"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
+    import { withTags, type TagChange } from "../../../src/core/tags"
     import {
         neverRead,
         hasNewerChapters,
@@ -9,12 +10,14 @@
         readChapterLabel,
         effectiveReadingStatus
     } from "../../../src/features/library/reading-status"
+    import { statusRequests, type StatusChoice } from "../../../src/features/library/status-choice"
     import { onDestroy, onMount, tick, type Snippet } from "svelte"
     import type { Suggestion } from "../../../src/features/discover/suggestions"
     import { blursCover } from "../../../src/ui/cover-view"
     import { hasNoSite } from "../../../src/features/titles/find-source"
     import { readableError, readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { runSettled } from "../../../src/features/library/bulk"
+    import type { AddedSeries } from "../../../src/features/library/add-series"
     import { catchUp } from "../../../src/features/library/catch-up"
     import { patternCoversUrl, sourceOrigins } from "../../../src/features/sources/permissions"
     import { pruneSelectionToVisible } from "../../../src/features/library/library-selection"
@@ -150,8 +153,6 @@
 </script>
 
 <script lang="ts">
-    type ApplyCategories = <T extends { id: string; categories?: string[] }>(item: T, id: string, next?: string[]) => T
-
     let {
         detailManga = $bindable(),
         libScanIds = $bindable(),
@@ -180,9 +181,7 @@
         rate,
         markCaughtUp,
         openSeriesPage,
-        applyCategories,
-        commitCategories,
-        removeTag,
+        changeTags,
         filterByTag,
         searchSourcesFor,
         discoverSimilarTo,
@@ -215,9 +214,7 @@
         rate: (manga: LibraryManga, value: number) => Promise<void>
         markCaughtUp: (manga: LibraryManga) => Promise<void>
         openSeriesPage: (manga: LibraryManga, e?: MouseEvent) => void
-        applyCategories: ApplyCategories
-        commitCategories: (manga: LibraryManga, change: (tags: string[]) => string[]) => Promise<void>
-        removeTag: (manga: LibraryManga, tag: string) => Promise<void>
+        changeTags: (manga: LibraryManga, change: TagChange) => Promise<boolean>
         filterByTag: (tag: string) => void
         searchSourcesFor: (term: string) => void
         discoverSimilarTo: (title: string) => void
@@ -330,25 +327,17 @@
         // tag was applied when the write never landed - only succeeded ids are patched
         // locally and cleared from the selection.
         bulkWorking = true
-        const pending = new Map(
-            ids.map(id => [
-                id,
-                [...new Set([...(libraryStore.rows.find(x => x.id === id)?.categories ?? []), ...tags])]
-            ])
-        )
         let succeeded: string[] = []
         let failed: string[] = []
         try {
             ;({ succeeded, failed } = await runSettled(ids, async id => {
-                await sendRuntimeMessage({ type: "library:categories", mangaId: id, categories: pending.get(id)! })
+                await sendRuntimeMessage({ type: "library:categories", mangaId: id, add: tags })
             }))
         } finally {
             bulkWorking = false
         }
         const done = new Set(succeeded)
-        libraryStore.rows = libraryStore.rows.map(x =>
-            done.has(x.id) ? applyCategories(x, x.id, pending.get(x.id)!) : x
-        )
+        libraryStore.rows = libraryStore.rows.map(x => (done.has(x.id) ? withTags(x, { add: tags }) : x))
         if (failed.length > 0) {
             libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
             libraryPage.bulkMessage = `Tagged ${done.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
@@ -417,9 +406,11 @@
 
     // Bulk-set a reading status (or On Hold, or clear both) across the selection - the multi-
     // select equivalent of the detail modal's status buttons.
-    async function bulkStatus(kind: "on-hold" | "planning" | "dropped" | "clear") {
+    async function bulkStatus(choice: StatusChoice) {
         const selected = selectedVisibleIds()
-        const started = new Set(kind === "planning" ? libraryStore.rows.filter(m => !neverRead(m)).map(m => m.id) : [])
+        const started = new Set(
+            choice === "planning" ? libraryStore.rows.filter(m => !neverRead(m)).map(m => m.id) : []
+        )
         const ids = selected.filter(id => !started.has(id))
         const skipped = selected.length - ids.length
         libraryPage.bulkMessage = ""
@@ -428,15 +419,7 @@
         let failed: string[] = []
         try {
             ;({ succeeded, failed } = await runSettled(ids, async id => {
-                if (kind === "on-hold") {
-                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: true })
-                } else if (kind === "clear") {
-                    await sendRuntimeMessage({ type: "library:status", mangaId: id, status: null })
-                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: false })
-                } else {
-                    await sendRuntimeMessage({ type: "library:hold", mangaId: id, onHold: false })
-                    await sendRuntimeMessage({ type: "library:status", mangaId: id, status: kind })
-                }
+                for (const request of statusRequests(id, choice)) await sendRuntimeMessage(request)
             }))
         } finally {
             bulkWorking = false
@@ -444,12 +427,9 @@
         const done = new Set(succeeded)
         libraryStore.rows = libraryStore.rows.map(m => {
             if (!done.has(m.id)) return m
-            if (kind === "on-hold") return { ...m, onHold: true }
-            if (kind === "clear") {
-                const { readingStatus: _drop, ...rest } = m
-                return { ...rest, onHold: false }
-            }
-            return { ...m, readingStatus: kind, onHold: false }
+            const { readingStatus: _former, ...rest } = m
+            const picked = choice === "planning" || choice === "dropped" ? { readingStatus: choice } : {}
+            return { ...rest, ...picked, onHold: choice === "on-hold" }
         })
         if (failed.length > 0) {
             libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
@@ -610,12 +590,12 @@
         try {
             parsed = new URL(addUrl.trim())
         } catch {
-            addMessage = "That is not a link. Paste the address of a chapter."
+            addMessage = "That is not a link. Paste the address of a series page or a chapter."
             return
         }
         if (parsed.protocol === "http:") parsed.protocol = "https:"
         if (parsed.protocol !== "https:") {
-            addMessage = "That is not a web link. Paste the address of a chapter."
+            addMessage = "That is not a web link. Paste the address of a series page or a chapter."
             return
         }
         parsed.hostname = parsed.hostname.replace(/\.$/, "")
@@ -645,11 +625,20 @@
                 url: parsed.toString()
             })
             if (result.supported === false) {
+                const series = result.seriesPage
+                    ? await sendRuntimeMessage<AddedSeries>({ type: "library:add-series", url: parsed.toString() })
+                    : undefined
+                if (series?.supported) {
+                    addMessage = series.added
+                        ? `Added “${series.title}” to your library. No chapter is marked read.`
+                        : `Already in your library as “${series.title}”. Nothing was changed.`
+                    addUrl = ""
+                    await load()
+                    return
+                }
                 addMessage = !known
                     ? "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
-                    : result.seriesPage
-                      ? "This is the title's series page. Paste the address of one of its chapters."
-                      : "StoryHoard doesn't recognise this link as a chapter on this site. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add it."
+                    : "StoryHoard doesn't recognise this link as a series page or a chapter on this site. Open a chapter in this browser, then use the StoryHoard button in the toolbar to add it."
                 return
             }
             if (!result.tracked) {
@@ -691,7 +680,7 @@
         tagBusy = true
         try {
             for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(oldTag))) {
-                await commitCategories(m, tags => tags.map(t => (t === oldTag ? newTag : t)))
+                if (!(await changeTags(m, { add: [newTag], remove: [oldTag] }))) return
             }
             // A tag currently used as the active filter no longer matches anything once
             // renamed away - follow the rename so the view doesn't silently go empty.
@@ -704,7 +693,8 @@
     async function deleteTag(tag: string) {
         tagBusy = true
         try {
-            for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(tag))) await removeTag(m, tag)
+            for (const m of libraryStore.rows.filter(x => (x.categories ?? []).includes(tag)))
+                if (!(await changeTags(m, { remove: [tag] }))) return
             // Same reasoning as renameTag - a deleted tag can't stay the active filter,
             // or the library view is stuck on "no titles match" with no way to clear it
             // (the category dropdown itself disappears once no tags remain).
@@ -1149,13 +1139,13 @@
             onchange={e => {
                 const v = e.currentTarget.value
                 e.currentTarget.value = ""
-                if (v) void bulkStatus(v as "on-hold" | "planning" | "dropped" | "clear")
+                if (v) void bulkStatus(v as StatusChoice)
             }}>
             <option value="">Set status…</option>
             <option value="on-hold">On Hold</option>
             <option value="planning">Plan to read</option>
             <option value="dropped">Dropped</option>
-            <option value="clear">Clear status</option>
+            <option value="reading">Clear status</option>
         </select>
         <button
             type="button"
@@ -1298,7 +1288,7 @@
                             showAddUrl = true
                             toolsOpen = false
                             void refreshAllSites()
-                        }}>Add chapter by URL</button>
+                        }}>Add title by URL</button>
                     {#if allCategories.length > 0}
                         <button
                             type="button"
@@ -1728,7 +1718,7 @@
 {#if showAddUrl}
     <div class="lib-panel">
         <div class="lib-panel-h">
-            <p class="row-label">Add chapter by URL</p>
+            <p class="row-label">Add title by URL</p>
             <button
                 type="button"
                 class="btn-sm btn-quiet"
@@ -1749,8 +1739,8 @@
                 type="url"
                 required
                 autofocus
-                aria-label="Chapter URL"
-                placeholder="Paste a chapter link..." />
+                aria-label="Series or chapter URL"
+                placeholder="Paste a series or chapter link..." />
             <button type="submit" disabled={adding}>{adding ? "Adding..." : "Add"}</button>
         </form>
         {#if addMessage}<p class="notice">{addMessage}</p>{/if}
@@ -1847,20 +1837,23 @@
         }}>{hiddenMatchesLabel(hiddenMatches, visibleLibrary.length, libraryFilter, libraryFilterCount > 0)}</button>
 {/if}
 {#if visibleLibrary.length === 0}
+    {@const shelf = libraryShelf({
+        loaded: libraryStore.loaded,
+        failed: libraryStore.failed,
+        count: libraryStore.rows.length
+    })}
     <p class="muted" style="margin-top:16px">
         {{
             titles: "No titles match.",
             empty: "Your library is empty.",
             unread: LIBRARY_READ_FAILED,
             loading: "Loading your library…"
-        }[
-            libraryShelf({
-                loaded: libraryStore.loaded,
-                failed: libraryStore.failed,
-                count: libraryStore.rows.length
-            })
-        ]}
+        }[shelf]}
     </p>
+    {#if shelf === "empty"}
+        <p class="muted">Open a chapter on a site you read, or look for a title in Discover.</p>
+        <button type="button" class="btn-sm" onclick={() => (nav.section = "Discover")}>Open Discover</button>
+    {/if}
     {#if query.trim()}
         <button type="button" class="btn-sm" style="margin-top:8px" onclick={() => searchSourcesFor(query)}>
             Look up “{query.trim()}” in Discover

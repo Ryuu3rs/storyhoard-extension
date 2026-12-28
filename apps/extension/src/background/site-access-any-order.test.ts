@@ -195,6 +195,27 @@ describe.each<[PermissionBrowser]>([["chromium"], ["firefox"]])("site access in 
         expect(has("https://one.example/*")).toBe(false)
     })
 
+    it("a site removed while its repaired list is taken back stays removed", async () => {
+        await start(kind)
+        const rollBack = async (meanwhile: () => Promise<unknown>) => {
+            await follow("one.example")
+            const { arch, db } = background.worker
+            const row = (await db.archProfiles.get("one.example"))!
+            await db.archProfiles.put({ ...row, previousProfile: row.profile })
+            const contains = permissions.api.contains.getMockImplementation()!
+            permissions.api.contains.mockImplementationOnce(async what => {
+                const answer = await contains(what)
+                await meanwhile()
+                return answer
+            })
+            const isBack = await arch.rollBackHealedRecipe("one.example")
+            await settle()
+            return [isBack, arch.isProfileSource("one.example"), has("https://one.example/*")]
+        }
+        expect(await rollBack(async () => {})).toEqual([true, true, true])
+        expect(await rollBack(() => removeSite("one.example"))).toEqual([false, false, false])
+        expect(await storedSites()).toEqual([])
+    })
     it.each([1, 2, 3, 4, 5, 6])("keeps every promise in a shuffled order, seed %i", async seed => {
         await start(kind)
         let state = seed * 7919

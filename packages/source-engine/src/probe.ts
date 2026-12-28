@@ -6,9 +6,11 @@
 // concrete "imported + verified" (or a specific failure) instead of a silent dud, and so a
 // rotated mirror (ww2 -> ww3 -> ...) is picked up without a manual re-import.
 
-import type { SourceChapter, SourceContext } from "@amr/source-sdk"
+import type { FurtherRead, SourceChapter, SourceContext } from "@amr/source-sdk"
 import { createAdapterFromProfile } from "./create-adapter-from-profile"
+import { withOwnVolumes } from "./own-volumes"
 import type { SiteProfile } from "./profile-schema"
+import { createSiteAdapter } from "./series-folders"
 
 export type ProbeStage = "search" | "series" | "chapters" | "pages"
 
@@ -21,6 +23,8 @@ export type ProbeReport = {
     stages: Array<{ stage: ProbeStage; ok: boolean; detail: string }>
     // What the chapters stage listed, so a caller can hold the list to more than "not empty".
     chapters?: SourceChapter[]
+    // The page links none of them: they come from its data or an address it names.
+    isUnlinked?: boolean
 }
 
 // Candidate origins to try, primary first, then each declared domain as https. Deduped,
@@ -60,7 +64,9 @@ export async function probeSource(
     context: SourceContext,
     // `seriesUrl` drives the series -> chapters stages directly for a profile with no `search` (a
     // drafted source): without it there is nothing to start from and the probe reports no stages.
-    opts?: { sampleQuery?: string; seriesUrl?: string }
+    // `known`: a chapter that series is known to have, for a page that lists only a part (see listChapters).
+    // `behind` as createSiteAdapter takes it.
+    opts?: { sampleQuery?: string; seriesUrl?: string; known?: number | undefined; behind?: string }
 ): Promise<ProbeReport> {
     const query = opts?.sampleQuery ?? "a"
     const stages: ProbeReport["stages"] = []
@@ -79,11 +85,12 @@ export async function probeSource(
     }
     const originCorrected = workingOrigin !== profile.origin.replace(/\/$/, "")
     const corrected: SiteProfile = originCorrected ? { ...profile, origin: workingOrigin } : profile
-    const adapter = createAdapterFromProfile(corrected)
+    const adapter = withOwnVolumes(createSiteAdapter(corrected, { behind: opts?.behind }), corrected)
 
     // 2) Search.
     let firstUrl: URL | undefined
     let listed: SourceChapter[] | undefined
+    let isUnlinked = false
     if (adapter.search) {
         try {
             const results = await adapter.search(query, context)
@@ -106,7 +113,9 @@ export async function probeSource(
             const manga = await adapter.resolveManga({ url: firstUrl }, context)
             stages.push({ stage: "series", ok: manga.manga.title.length > 0, detail: manga.manga.title })
             try {
-                const chapters = await adapter.listChapters({ manga }, context)
+                const known = opts?.known === undefined ? {} : { knownLatestSortKey: opts.known }
+                const further = { onRead: ({ links }: FurtherRead) => (isUnlinked = links < 0) }
+                const chapters = await adapter.listChapters({ manga, ...known, further }, context)
                 listed = chapters
                 stages.push({ stage: "chapters", ok: chapters.length > 0, detail: `${chapters.length} chapter(s)` })
                 // Page-image extraction is only probed when the profile declares `pages` (format-1
@@ -140,7 +149,7 @@ export async function probeSource(
         originCorrected,
         profile: corrected,
         stages,
-        ...(listed ? { chapters: listed } : {})
+        ...(listed ? { chapters: listed, isUnlinked } : {})
     }
 }
 

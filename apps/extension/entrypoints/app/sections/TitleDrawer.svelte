@@ -2,8 +2,10 @@
     import { onDestroy, untrack } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
     import { caughtUpLine, effectiveReadingStatus, neverRead } from "../../../src/features/library/reading-status"
+    import { statusRequests, type StatusChoice } from "../../../src/features/library/status-choice"
     import { readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
+    import type { TagChange } from "../../../src/core/tags"
     import { blursCover } from "../../../src/ui/cover-view"
     import { createGenreLookup } from "../../../src/features/library/genre-lookup"
     import { changedNote, followStoredNote, openNote } from "../../../src/features/library/note-draft"
@@ -11,6 +13,8 @@
     import { titleCheckLine, type TitleCheckStatus } from "../../../src/features/sources/title-check-line"
     import { holdFocus } from "../../../src/ui/focus-trap"
     import { openExternal } from "../../../src/ui/open-external"
+    import { tellNotSaved } from "../../../src/ui/save-setting"
+    import { settledOrLate } from "../../../src/ui/settled"
     import { normTitle } from "../../../src/features/titles/reconcile-match"
     import { entryNeedsSource, hasNoSite, isFlaggedForRelink } from "../../../src/features/titles/find-source"
     import type { SourceCandidate } from "../../../src/features/titles/title-sources"
@@ -20,6 +24,8 @@
     import type { SearchResult } from "./DiscoverSection.svelte"
     import CoverLoader from "../CoverLoader.svelte"
     import FindSource from "../FindSource.svelte"
+    import ShortListNote from "../ShortListNote.svelte"
+    import SupportCopy from "../SupportCopy.svelte"
     import TitleSources from "../TitleSources.svelte"
 
     const settings = $derived(settingsStore.value)
@@ -122,6 +128,10 @@
     let genresLoading = $state(false)
     const lookUpGenres = createGenreLookup(mangaId => sendRuntimeMessage<string[]>({ type: "manga:genres", mangaId }))
 
+    // The last click on a status button, until it is over or late. The next one waits for it: each sends two requests,
+    // and mixed with those of another click they would leave the title in a status nobody chose.
+    let statusChange: Promise<unknown> = Promise.resolve()
+
     let communityStatsForId = $state<string | null>(null)
 
     // Genres shown read-only in the detail modal: the stored (auto-enriched) genres unioned
@@ -163,8 +173,7 @@
         rate,
         markCaughtUp,
         remove,
-        addTags,
-        removeTag,
+        changeTags,
         filterByTag,
         discoverSimilarTo,
         openInReader,
@@ -187,8 +196,7 @@
         rate: (manga: LibraryManga, value: number) => Promise<void>
         markCaughtUp: (manga: LibraryManga) => Promise<void>
         remove: (mangaId: string) => Promise<void>
-        addTags: (manga: LibraryManga, incoming: string[]) => Promise<void>
-        removeTag: (manga: LibraryManga, tag: string) => Promise<void>
+        changeTags: (manga: LibraryManga, change: TagChange) => Promise<boolean>
         filterByTag: (tag: string) => void
         discoverSimilarTo: (title: string) => void
         openInReader: (manga: LibraryManga) => Promise<void>
@@ -266,14 +274,16 @@
         })
     }
 
+    // The box is empty for the next tag at once. What could not be saved goes back in, before what was typed since.
     async function addTagDraft(manga: LibraryManga) {
         const parts = tagDraft
             .split(",")
             .map(s => s.trim())
             .filter(Boolean)
         if (parts.length === 0) return
-        await addTags(manga, parts)
-        if (detailManga?.id === manga.id) tagDraft = ""
+        tagDraft = ""
+        if ((await changeTags(manga, { add: parts })) || detailManga?.id !== manga.id) return
+        tagDraft = [...parts, tagDraft].filter(Boolean).join(", ")
     }
 
     $effect(() => {
@@ -332,7 +342,8 @@
     // after the write resolves. On a failed write, revertControls() reassigns the backing
     // state to a fresh reference so Svelte snaps the control back to its true value instead
     // of leaving it showing the user's change for a setting that was never applied.
-    function revertControls() {
+    function revertControls(cause: unknown) {
+        tellNotSaved(cause)
         if (detailManga) detailManga = { ...detailManga }
         library = [...library]
     }
@@ -342,8 +353,8 @@
             await sendRuntimeMessage({ type: "library:nsfw", mangaId: manga.id, nsfw })
             library = library.map(m => (m.id === manga.id ? { ...m, nsfw } : m))
             if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, nsfw }
-        } catch {
-            revertControls()
+        } catch (cause) {
+            revertControls(cause)
         }
     }
 
@@ -352,30 +363,24 @@
             await sendRuntimeMessage({ type: "library:manual", mangaId: manga.id, manual })
             library = library.map(m => (m.id === manga.id ? { ...m, manualTracking: manual } : m))
             if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, manualTracking: manual }
-        } catch {
-            revertControls()
+        } catch (cause) {
+            revertControls(cause)
         }
     }
 
-    // The detail-modal Status buttons, kept mutually exclusive: On Hold sets the onHold flag and
-    // clears any stored override; the others clear onHold and set (or clear, for Reading) the
-    // readingStatus. Reading = the default derived state.
-    async function detailSetStatus(manga: LibraryManga, kind: "reading" | "on-hold" | "dropped" | "planning") {
+    // The detail-modal Status buttons. Reading = the default derived state.
+    async function detailSetStatus(manga: LibraryManga, choice: StatusChoice) {
+        const before = statusChange
+        const change = (async () => {
+            await before
+            for (const request of statusRequests(manga.id, choice)) await sendRuntimeMessage(request)
+        })()
+        statusChange = settledOrLate(change)
         try {
-            if (kind === "on-hold") {
-                await sendRuntimeMessage({ type: "library:status", mangaId: manga.id, status: null })
-                await sendRuntimeMessage({ type: "library:hold", mangaId: manga.id, onHold: true })
-            } else {
-                await sendRuntimeMessage({ type: "library:hold", mangaId: manga.id, onHold: false })
-                await sendRuntimeMessage({
-                    type: "library:status",
-                    mangaId: manga.id,
-                    status: kind === "reading" ? null : kind
-                })
-            }
+            await change
             await load()
-        } catch {
-            revertControls()
+        } catch (cause) {
+            revertControls(cause)
         }
     }
 
@@ -393,8 +398,8 @@
             }
             library = library.map(m => (m.id === manga.id ? applyNumber(m) : m))
             if (detailManga && detailManga.id === manga.id) detailManga = applyNumber(detailManga)
-        } catch {
-            revertControls()
+        } catch (cause) {
+            revertControls(cause)
         }
     }
 
@@ -404,8 +409,8 @@
             await sendRuntimeMessage({ type: "library:numbers", mangaId: manga.id, lastReadChapterNumber: null })
             await load()
             if (detailManga?.id === manga.id) detailManga = library.find(m => m.id === manga.id) ?? null
-        } catch {
-            revertControls()
+        } catch (cause) {
+            revertControls(cause)
         }
     }
 
@@ -421,8 +426,8 @@
             }
             library = library.map(m => (m.id === manga.id ? apply(m) : m))
             if (detailManga && detailManga.id === manga.id) detailManga = apply(detailManga)
-        } catch {
-            revertControls()
+        } catch (cause) {
+            revertControls(cause)
         }
     }
 
@@ -438,8 +443,8 @@
             }
             library = library.map(m => (m.id === manga.id ? apply(m) : m))
             if (detailManga && detailManga.id === manga.id) detailManga = apply(detailManga)
-        } catch {
-            revertControls()
+        } catch (cause) {
+            revertControls(cause)
         }
     }
 
@@ -456,8 +461,8 @@
             }
             library = library.map(m => (m.id === manga.id ? apply(m) : m))
             if (detailManga && detailManga.id === manga.id) detailManga = apply(detailManga)
-        } catch {
-            revertControls()
+        } catch (cause) {
+            revertControls(cause)
         }
     }
 
@@ -630,6 +635,7 @@
                                 {checkLine ?? caughtUpLine(detailManga)}
                             {/if}
                         </span>
+                        {#key detailManga.id}<ShortListNote status={updateStatus} mangaId={detailManga.id} />{/key}
                     </div>
                     <button type="button" class="detail-wide" onclick={() => detailManga && openInReader(detailManga)}
                         >Continue reading</button>
@@ -715,6 +721,7 @@
                         }}>
                         Merge into…
                     </button>
+                    <SupportCopy mangaId={detailManga.id} label="Copy support info" plain />
                     <button
                         type="button"
                         class="btn-sm btn-text-danger detail-remove"
@@ -727,7 +734,7 @@
                                 )
                             )
                                 return
-                            void remove(detailManga.id)
+                            void remove(detailManga.id).catch(tellNotSaved)
                             void closeDetail()
                         }}>Remove</button>
                     {#if mergeIntoFor === detailManga.id}
@@ -925,7 +932,9 @@
                                             type="button"
                                             class="tag-x"
                                             aria-label={`Remove ${tag}`}
-                                            onclick={() => detailManga && void removeTag(detailManga, tag)}>×</button>
+                                            onclick={() =>
+                                                detailManga && void changeTags(detailManga, { remove: [tag] })}
+                                            >×</button>
                                     </span>
                                 {/each}
                             </div>

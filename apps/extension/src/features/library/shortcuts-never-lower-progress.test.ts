@@ -166,6 +166,8 @@ describe("a shortcut that marks a title read", () => {
             "entrypoints/app/sections/TitleDrawer.svelte",
             "src/features/library/catch-up.ts forward",
             "src/features/library/handlers.ts",
+            // Only names who wrote a number, for the event log.
+            "src/features/support/library-log.ts",
             "src/runtime.ts",
             "src/runtime.ts"
         ])

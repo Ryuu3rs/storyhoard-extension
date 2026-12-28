@@ -1,5 +1,5 @@
 import { db } from "../core/db/database"
-import { reopenProtectedStore } from "../core/protected-store"
+import { configureAccountAlarms } from "./alarms"
 import { restartUserSourcesInit } from "./user-sources-ready"
 
 // The tables Dexie starts with. An update of the library that stops half way leaves it on those of an older version,
@@ -11,10 +11,12 @@ const tables = dexie._dbSchema
 // the reader asks for it: never on a timer. A library that is open or being opened is left alone. The added sites are
 // read from it, so they are registered again before any other request is answered.
 export async function reopenLibrary(): Promise<void> {
+    // The accounts are in a database of their own that opens anew with the next read of it, which is this one. The
+    // alarms of a browser start or an update that found it closed were never set.
+    void configureAccountAlarms()
     if (!db.hasFailed()) return
     dexie._dbSchema = tables
     const opened = db.open()
-    reopenProtectedStore()
     void restartUserSourcesInit()
     await opened
 }

@@ -117,7 +117,8 @@ describe("analytics pruning", () => {
     it("the alarm is kept in every build, since it also bounds the local table", async () => {
         const create = vi.fn(async () => undefined)
         const clear = vi.fn(async () => true)
-        vi.stubGlobal("browser", { alarms: { get: async () => undefined, create, clear } })
+        const { storage } = fakeBrowser
+        vi.stubGlobal("browser", { storage, alarms: { get: async () => undefined, create, clear } })
 
         await configureAnalyticsAlarm()
 

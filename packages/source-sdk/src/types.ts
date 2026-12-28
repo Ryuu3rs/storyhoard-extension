@@ -77,6 +77,36 @@ export type ListChaptersInput = {
     limit?: number
     // The highest chapter sortKey the caller already holds. A paginated list may stop once it reaches it.
     knownLatestSortKey?: number
+    // The chapter last read, whose language an added site lists the title in.
+    lastReadUrl?: string | undefined
+    // For a source whose page can hold only a part of its list and that looks further when it does.
+    further?: FurtherLists
+}
+
+export type FurtherLists = {
+    // Look further although the page's links reach what the caller holds.
+    isShort?: boolean
+    // The address this site's pages name goes on where the data in them ends, so it is asked although the data reaches.
+    isPastData?: boolean
+    // Whether an address the page names for its list may be asked. Allowed unless told otherwise.
+    mayAsk?: boolean
+    // Whether an address in the page's data can be the title's, on a site where other titles have the same numbers.
+    isOwn?: (address: string) => boolean
+    onRead?: (read: FurtherRead) => void
+}
+
+// Highest chapter numbers, -1 where nothing was listed.
+export type FurtherRead = {
+    links: number
+    // Of everything read before the list that went furthest. The same as `links` when none went past them.
+    cheaper: number
+    // Where that list was.
+    step?: "data" | "address"
+    // What the address the page names for its list brought. Undefined when none was wanted. "gone" is a 404, "failed" any
+    // other answer without a list: neither tells whether there is more. "unasked": `mayAsk` did not allow it.
+    address?: "more" | "nothing" | "gone" | "failed" | "unasked"
+    // That address is one page of the list, and there are more after it.
+    goesOn?: boolean
 }
 
 export type ResolveChapterInput = {
@@ -103,6 +133,8 @@ export type SourceSearchResult = {
 
 export type SourceRequestOptions = {
     headers?: Readonly<Record<string, string>>
+    // Sent once: what fails is not tried again.
+    once?: boolean
 }
 
 export interface SourceRequestClient {

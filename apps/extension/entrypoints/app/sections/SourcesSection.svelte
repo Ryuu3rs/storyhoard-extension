@@ -77,7 +77,6 @@
 <script lang="ts">
     import { onMount, untrack, type ComponentProps } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
-    import type { AppSettings } from "../../../src/settings"
     import { MAX_SOURCE_NAME_LENGTH, type SourceLabelInfo } from "../../../src/core/source-labels"
     import type { ProfileHealth } from "../../../src/features/sources/profile-health"
     import type { FixTitle } from "../../../src/features/sources/fix-it-groups"
@@ -85,13 +84,14 @@
     import { openExternal } from "../../../src/ui/open-external"
     import { isStillSample as isSeedData } from "../../../src/core/sample-rows"
     import { nav } from "../../../src/ui/stores/nav.svelte"
+    import { switchSearch, updateSetting } from "../../../src/ui/save-setting"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources, type AddedSource } from "../../../src/ui/stores/sources.svelte"
     import FixIt from "../FixIt.svelte"
+    import SupportCopy from "../SupportCopy.svelte"
 
     let {
         sourcesPage = $bindable(),
-        searchDisabledSourceIds = $bindable(),
         library,
         libraryLoaded,
         remove,
@@ -108,14 +108,11 @@
         relinkCount,
         relinkTotal,
         updateIntervalSelection,
-        updateLogCopyState,
-        copyUpdateFailureLog,
         findOn,
         onfindstarted,
         showLibraryFor
     }: {
         sourcesPage: "sites" | "fix" | "relink"
-        searchDisabledSourceIds: string[] | undefined
         library: LibraryManga[]
         libraryLoaded: boolean
         remove: (mangaId: string) => Promise<void>
@@ -132,21 +129,12 @@
         relinkCount: number
         relinkTotal: number
         updateIntervalSelection: number
-        updateLogCopyState: "idle" | "ok" | "fail"
-        copyUpdateFailureLog: () => Promise<void>
         findOn: string | null
         onfindstarted: () => void
         showLibraryFor: (sourceId: string) => void
     } = $props()
 
     const sourceName = sources.name
-    async function updateSetting(patch: Partial<AppSettings>) {
-        try {
-            await settingsStore.update(patch)
-        } catch {
-            // the store has already put the old value back
-        }
-    }
 
     // The toolbar popup's "Find my other titles here", right after a site is added.
     $effect(() => {
@@ -435,10 +423,18 @@
         return counts
     })
 
+    function openSeriesPage(mangaId: string) {
+        const row = library.find(({ id }) => id === mangaId)
+        // The title's page here says why nothing opened, and where to find the title a site.
+        if (!openExternal(row?.mangaUrl) && !openExternal(row?.sourceUrl)) nav.openTitle(mangaId)
+    }
+
     function openSourceSite(src: { homepage?: string; domains: string[] }) {
         openExternal(src.homepage ?? (src.domains[0] ? `https://${src.domains[0]}` : undefined))
     }
 
+    // Sources left out of every search. Not known until the stored settings are read.
+    const searchDisabledSourceIds = $derived(settingsStore.value && (settingsStore.value.searchDisabledSourceIds ?? []))
     const searchDisabledSet = $derived(new Set(searchDisabledSourceIds))
 
     const searchCapableSources = $derived(sources.list.filter(s => s.canSearch))
@@ -447,22 +443,18 @@
 
     async function toggleSourceSearch(src: { id: string }) {
         if (!searchDisabledSourceIds) return
-        const next = searchDisabledSet.has(src.id)
-            ? searchDisabledSourceIds.filter(id => id !== src.id)
-            : [...searchDisabledSourceIds, src.id]
-        searchDisabledSourceIds = next
-        await updateSetting({ searchDisabledSourceIds: next })
+        await switchSearch([src.id], searchDisabledSet.has(src.id))
     }
 
     async function enableAllSearch() {
-        searchDisabledSourceIds = []
         await updateSetting({ searchDisabledSourceIds: [] })
     }
 
     async function disableAllSearch() {
-        const next = searchCapableSources.map(s => s.id)
-        searchDisabledSourceIds = next
-        await updateSetting({ searchDisabledSourceIds: next })
+        await switchSearch(
+            searchCapableSources.map(s => s.id),
+            false
+        )
     }
 
     // Display-only ordering for the Sources page - registration order in
@@ -551,6 +543,7 @@
                         {lastCheckLine || "No update check has run yet. Run Check all on Activity first."}
                     </p>
                 </header>
+                <SupportCopy label="Copy for support" />
                 {#if updateStatus}
                     <FixIt
                         status={updateStatus}
@@ -560,12 +553,7 @@
                         {siteSessions}
                         onSetSiteSession={(origin, enabled) => void setSiteSession(origin, enabled)}
                         onOpenTitle={id => nav.openTitle(id)}
-                        onCopyLog={() => void copyUpdateFailureLog()}
-                        copyLabel={updateLogCopyState === "ok"
-                            ? "Copied ✓"
-                            : updateLogCopyState === "fail"
-                              ? "Copy failed"
-                              : "Copy for support"}
+                        onOpenSeries={openSeriesPage}
                         titleOf={id => libraryTitleById.get(id)}
                         {libraryLoaded}
                         onStopChecking={stopChecking}

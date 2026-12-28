@@ -249,25 +249,25 @@ describe("a page whose library is slow to read, with titles changing all the tim
         const { click } = await openTitleA()
         const saved: string[][] = []
         const plain = sendMessage.getMockImplementation()!
-        sendMessage.mockImplementation(async (request: Request & { categories?: string[] }) => {
+        sendMessage.mockImplementation(async (request: Request & { add?: string[] }) => {
             if (request.type !== "library:categories") return plain(request)
-            saved.push(request.categories!)
+            saved.push(request.add!)
             return later(200, { ok: true, data: null })
         })
         await addTag(click, "first")
         await addTag(click, "second")
         await wait(1_000)
-        expect(saved).toEqual([["first"], ["first", "second"]])
+        expect(saved).toEqual([["first"], ["second"]])
     })
 
-    it("saves the tags of other titles, still one at a time, after a save that is never answered", async () => {
+    it("saves the tags of other titles after a save that is never answered", async () => {
         const { click } = await openTitleA()
         const { nav } = await import("./ui/stores/nav.svelte")
         const saved: string[] = []
         const plain = sendMessage.getMockImplementation()!
-        sendMessage.mockImplementation(async (request: Request & { mangaId?: string; categories?: string[] }) => {
+        sendMessage.mockImplementation(async (request: Request & { mangaId?: string; add?: string[] }) => {
             if (request.type !== "library:categories") return plain(request)
-            saved.push(`${request.mangaId}: ${request.categories}`)
+            saved.push(`${request.mangaId}: ${request.add}`)
             return saved.length === 1 ? new Promise(() => undefined) : later(200, { ok: true, data: null })
         })
         await addTag(click, "stuck")
@@ -276,6 +276,6 @@ describe("a page whose library is slow to read, with titles changing all the tim
         await addTag(click, "first")
         await addTag(click, "second")
         await wait(60_000)
-        expect(saved).toEqual([`${id("a")}: stuck`, `${id("b")}: first`, `${id("b")}: first,second`])
+        expect(saved).toEqual([`${id("a")}: stuck`, `${id("b")}: first`, `${id("b")}: second`])
     })
 })

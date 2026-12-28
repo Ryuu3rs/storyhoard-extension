@@ -1,7 +1,7 @@
 import { SourceError } from "@amr/source-sdk"
 import { db, isHttpUrl, trackKeys, type LibraryManga } from "../../core/db/database"
-import { deleteVersion, listVersionsByWork } from "../../core/repositories/versions"
-import { listWorkOverrides } from "../../core/repositories/sources"
+import { deleteVersion } from "../../core/repositories/versions"
+import { markTouched } from "../../core/repositories/titles"
 import {
     findSource,
     getCachedOfficialSites,
@@ -15,6 +15,7 @@ import {
 import { hasNoSite } from "./find-source"
 import { matchReadChapterId } from "../../core/chapter-number"
 import { isStillSample } from "../../core/sample-rows"
+import { storedSitesOf } from "./stored-sites"
 import { ownSourceVersion, recordMirrorVersions, versionIdFor } from "./work-versions"
 import { workKeyOf } from "../../core/work-identity"
 
@@ -89,22 +90,15 @@ async function requireManga(mangaId: string): Promise<LibraryManga> {
     return manga
 }
 
-async function preferredFor(manga: LibraryManga, workKey: string): Promise<string | undefined> {
-    const overrides = await listWorkOverrides()
-    return overrides.find(o => o.preferredSourceId && (o.members.includes(workKey) || o.members.includes(manga.id)))
-        ?.preferredSourceId
-}
-
 export async function listTitleSources(mangaId: string): Promise<TitleSources> {
     const manga = await requireManga(mangaId)
-    const workKey = workKeyOf(manga, manga.id)
     const now = Date.now()
     const own = ownSourceVersion(manga, await getCachedOfficialSites(), now)
-    const stored = await listVersionsByWork(workKey)
-    const byId = new Map(stored.map(v => [v.id, v]))
+    const { versions, pins } = await storedSitesOf(manga)
+    const byId = new Map(versions.map(v => [v.id, v]))
     byId.set(own.id, { ...(byId.get(own.id) ?? own), ...own })
     const labels = new Map((await listSourceLabels()).map(info => [info.id, info.label]))
-    const preferredSourceId = await preferredFor(manga, workKey)
+    const preferredSourceId = pins[0]?.preferredSourceId
     const hasLink = (await db.sourceLinks.get(manga.id)) !== undefined
     const rows: TitleSourceRow[] = [...byId.values()].map(v => ({
         id: v.id,
@@ -151,10 +145,7 @@ export async function setPreferredSource(mangaId: string, sourceId: string | nul
     const workKey = workKeyOf(manga, manga.id)
     const id = overrideIdFor(workKey)
     if (sourceId === null) {
-        const stale = (await listWorkOverrides()).filter(
-            o => o.preferredSourceId && (o.members.includes(workKey) || o.members.includes(manga.id))
-        )
-        const ids = [...new Set([id, ...stale.map(o => o.id)])]
+        const ids = [...new Set([id, ...(await storedSitesOf(manga)).pins.map(pin => pin.id)])]
         await trackKeys("workOverrides", ids, () => db.workOverrides.bulkDelete(ids))
     } else {
         const known = (await listTitleSources(mangaId)).rows.some(row => row.sourceId === sourceId)
@@ -163,7 +154,7 @@ export async function setPreferredSource(mangaId: string, sourceId: string | nul
             db.workOverrides.put({
                 id,
                 type: "merge",
-                members: [workKey],
+                members: [workKey, manga.id],
                 preferredSourceId: sourceId,
                 updatedAt: Date.now()
             })
@@ -233,6 +224,7 @@ export async function linkAnotherSite(mangaId: string, rawUrl: string): Promise<
     const id = versionIdFor(candidate.sourceId, candidate.sourceMangaId, candidate.mangaUrl)
     const saved = await db.versions.get(id)
     if (!saved) throw new SourceError("invalid-input", "That address could not be recorded")
+    await markTouched(mangaId)
     return listTitleSources(mangaId)
 }
 

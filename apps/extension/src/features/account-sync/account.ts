@@ -1,14 +1,24 @@
 import { restartUsageWindow } from "../../core/usage-window"
 import { isPublicCoverUrl } from "../../core/cover-url"
-import { SITE_BASE } from "../../core/config"
+import { DETECTED_SOURCE_PREFIX, SITE_BASE } from "../../core/config"
 import { isChapterLink } from "../../core/chapter-link"
-import type { LibraryManga } from "../../core/db/database"
+import { detectedSourceIdFor } from "../../core/chapter-urls"
+import { movesOf } from "../../core/repositories/backups"
+import { REMOVED_PLACES_KEY } from "../../core/repositories/removed-places"
+import { forgetClearTimes, setTimesBack } from "../../core/repositories/shadows"
+import type { ActTimes } from "../../core/repositories/act-times"
+import { db, type LibraryManga } from "../../core/db/database"
 import { getProtected, removeProtected, setProtected } from "../../core/protected-store"
+import { canHaveOlderName, detectedNamesOf, isDetectedSourceId, isNamedByFolder, olderIdsOf } from "../sources"
+import { clockOnAccount, lastShownAct } from "./act-rules"
+import { same } from "./sync-merge"
 
 const TOMBSTONES_KEY = "accountTombstones"
 const TOMBSTONE_MOVES_KEY = "accountTombstoneMoves"
+const REMOVALS_KEY = "accountRemovals"
 const MOVED_TITLES_KEY = "accountMovedTitles"
 const MOVED_TITLES_MAX = 2000
+const HEARD_REMOVALS_KEY = "accountHeardRemovals"
 const LAST_ACCOUNT_KEY = "accountLastUserId"
 const REFUSED_ROWS_KEY = "accountRefusedRows"
 
@@ -27,6 +37,8 @@ export type AccountProfile = {
     // Explicit `| undefined` so the link handler can reset it under exactOptionalPropertyTypes.
     pullCursor?: string | undefined
     lastSyncAt: number
+    // The account's last answer said that it keeps a time for every value (see DATED_RULES). Absent: one for a whole row.
+    rules?: 2 | undefined
     // Set when the server rejected the token (revoked on the site). Sync stops until re-linked.
     invalid: boolean
     // This device has a copy of what the server showed it, which the merge rules need.
@@ -34,6 +46,10 @@ export type AccountProfile = {
     // Why the last sync did not finish. Cleared by the next one that does.
     // "permission": Firefox has not granted the browsingActivity data permission, so nothing is sent.
     syncProblem?: "suspended" | "failed" | "permission" | undefined
+    // Values the account refused in the last sync, so they are only on this device. The reader is told which.
+    notTaken?: Array<{ title: string; field: string }> | undefined
+    // How many more there were than `notTaken` names.
+    notTakenMore?: number | undefined
     autoSync: boolean
     // The community id last confirmed linked on the site; re-sent only when it changes.
     communityLinkedId?: string
@@ -135,15 +151,24 @@ export function clearAccountProfile(): Promise<AccountProfile> {
     })
 }
 
-// A different account must not inherit this device's parked removals or refused rows.
+// A different account must not inherit this device's parked removals, refused rows or cleared values.
 // Answers whether the device was on this same account before.
 export async function forgetPendingForOtherAccount(userId: string): Promise<boolean> {
     const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
     const last = (stored[LAST_ACCOUNT_KEY] as string | undefined) ?? (await getAccountProfile()).userId
     if (last !== undefined && last !== userId) {
         await withTombstoneLock(() =>
-            browser.storage.local.remove([TOMBSTONES_KEY, TOMBSTONE_MOVES_KEY, MOVED_TITLES_KEY, REFUSED_ROWS_KEY])
+            browser.storage.local.remove([
+                TOMBSTONES_KEY,
+                TOMBSTONE_MOVES_KEY,
+                REMOVALS_KEY,
+                MOVED_TITLES_KEY,
+                REMOVED_PLACES_KEY,
+                HEARD_REMOVALS_KEY,
+                REFUSED_ROWS_KEY
+            ])
         )
+        await forgetClearTimes()
     }
     await browser.storage.local.remove(LAST_ACCOUNT_KEY)
     return last === userId
@@ -174,29 +199,91 @@ export async function recordTombstone(mangaId: string, replacedBy?: string, at =
 
 type TakeBack = (mangaIds: readonly string[]) => Promise<void>
 
+// Why the reader has a title no longer: they removed it, or all of them. One that moved has the id it has now instead.
+export type RemovalReason = "reader" | "clear"
+
+// What is parked beside such a removal, read before the title goes: how far it was read here, and when the reader had
+// last joined another title into it as far as this device knew.
+export type ParkedRemoval = Pick<SyncItem, "lastReadChapterNumber" | "lastReadAt" | "progressResetAt"> & {
+    why: RemovalReason
+    seenJoined: number
+    // The last thing done with the title that this device had heard of, and the clock its row had on the account: the
+    // removal came after both, whatever the clocks of the devices say.
+    after?: number
+    clock?: number
+    // What the account showed of a title that an undone import had added: with anything else of the reader's it stays.
+    untouched?: Record<string, unknown>
+}
+
+async function removalsOf(mangaIds: readonly string[], why: RemovalReason): Promise<Map<string, ParkedRemoval>> {
+    const [rows, shown] = [await db.manga.bulkGet([...mangaIds]), await db.syncShadow.bulkGet([...mangaIds])]
+    return new Map(
+        mangaIds.map((mangaId, i) => {
+            const { actedAt, lastReadChapterNumber, lastReadAt, progressResetAt } = rows[i] ?? {}
+            const seenJoined = Math.max(actedAt?.joined ?? 0, shown[i]?.at?.joined ?? 0)
+            const read =
+                lastReadChapterNumber === undefined ? {} : { lastReadChapterNumber, lastReadAt, progressResetAt }
+            const known = shown[i] && { after: lastShownAct(shown[i], why), clock: clockOnAccount(shown[i]) }
+            return [mangaId, JSON.parse(JSON.stringify({ why, seenJoined, ...known, ...read })) as ParkedRemoval]
+        })
+    )
+}
+
+// The titles that an undone import had added and nobody touched here since, with when the account last had them changed.
+export async function recordUndone(
+    titles: ReadonlyMap<string, { at: number; untouched: Record<string, unknown> }>
+): Promise<void> {
+    if (titles.size === 0 || !(await hasAccount())) return
+    const reasons = await removalsOf([...titles.keys()], "reader")
+    await withTombstoneLock(async () => {
+        const [list, moves, removals] = [await getTombstones(), await getTombstoneMoves(), await getRemovals()]
+        for (const [mangaId, { at, untouched }] of titles) {
+            list[mangaId] = at
+            delete moves[mangaId]
+            removals[mangaId] = { ...reasons.get(mangaId)!, untouched }
+        }
+        const removed = [...titles.keys()].map(mangaId => [mangaId, ""] as const)
+        await browser.storage.local.set({
+            [TOMBSTONES_KEY]: list,
+            [TOMBSTONE_MOVES_KEY]: moves,
+            [REMOVALS_KEY]: removals,
+            [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), removed)
+        })
+    })
+}
+
+// Whether this device is on an account, or was and can come back to it.
+async function hasAccount(): Promise<boolean> {
+    if ((await getAccountProfile()).token) return true
+    return Boolean((await browser.storage.local.get(LAST_ACCOUNT_KEY))[LAST_ACCOUNT_KEY])
+}
+
 // Answers a function that takes back the removals parked here for the given ids, as long as no later removal
 // replaced them, and puts back what was parked for them before.
 export async function recordTombstones(
     mangaIds: readonly string[],
     replacedBy?: string,
-    at = Date.now()
+    at = Date.now(),
+    why?: RemovalReason
 ): Promise<TakeBack> {
     const nothing: TakeBack = async () => {}
-    if (mangaIds.length === 0) return nothing
-    const profile = await getAccountProfile()
-    if (!profile.token) {
-        const stored = await browser.storage.local.get(LAST_ACCOUNT_KEY)
-        if (!stored[LAST_ACCOUNT_KEY]) return nothing
-    }
-    const before = new Map<string, { at: number | undefined; move: string | undefined; moved: string | undefined }>()
+    if (mangaIds.length === 0 || !(await hasAccount())) return nothing
+    type Parked = { at: number | undefined; move: string | undefined; moved: string | undefined }
+    const before = new Map<string, Parked & { removal: ParkedRemoval | undefined }>()
+    const reasons = why ? await removalsOf(mangaIds, why) : undefined
     await withTombstoneLock(async () => {
         const list = await getTombstones()
+        const removals = await getRemovals()
         const moves = await getTombstoneMoves()
         const moved = await getMovedTitles()
         for (const mangaId of mangaIds) {
             if (!before.has(mangaId)) {
-                before.set(mangaId, { at: list[mangaId], move: moves[mangaId], moved: moved[mangaId] })
+                const removal = removals[mangaId]
+                before.set(mangaId, { at: list[mangaId], move: moves[mangaId], moved: moved[mangaId], removal })
             }
+            const reason = reasons?.get(mangaId)
+            if (reason) removals[mangaId] = reason
+            else delete removals[mangaId]
             list[mangaId] = at
             if (replacedBy) moves[mangaId] = replacedBy
             else delete moves[mangaId]
@@ -204,6 +291,7 @@ export async function recordTombstones(
         await browser.storage.local.set({
             [TOMBSTONES_KEY]: list,
             [TOMBSTONE_MOVES_KEY]: moves,
+            [REMOVALS_KEY]: removals,
             [MOVED_TITLES_KEY]: movedTitlesWith(
                 moved,
                 mangaIds.map(mangaId => [mangaId, replacedBy ?? ""])
@@ -214,6 +302,7 @@ export async function recordTombstones(
         withTombstoneLock(async () => {
             const list = await getTombstones()
             const moves = await getTombstoneMoves()
+            const removals = await getRemovals()
             const movedBefore: [string, string | undefined][] = []
             for (const mangaId of ids) {
                 const previous = before.get(mangaId)
@@ -222,12 +311,15 @@ export async function recordTombstones(
                 else list[mangaId] = previous.at
                 if (previous.move === undefined) delete moves[mangaId]
                 else moves[mangaId] = previous.move
+                if (previous.removal === undefined) delete removals[mangaId]
+                else removals[mangaId] = previous.removal
                 movedBefore.push([mangaId, previous.moved])
             }
             if (movedBefore.length === 0) return
             await browser.storage.local.set({
                 [TOMBSTONES_KEY]: list,
                 [TOMBSTONE_MOVES_KEY]: moves,
+                [REMOVALS_KEY]: removals,
                 [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), movedBefore)
             })
         })
@@ -239,15 +331,16 @@ export async function recordTombstones(
 // back, so `remove` must be the delete alone, one transaction: a throw from it means nothing went. Work after
 // the delete belongs to the caller, after this returns. `remove` answers the ids it removed: a parked id it left
 // alone is taken back, and one it removed that was not parked is parked after it. Like a sync write, neither
-// callback may wait on the network.
+// callback may wait on the network. `why` is the reader's reason, when it was theirs to remove the title.
 export function removeEverywhere<T>(
     ids: () => Promise<readonly string[]>,
     replacedBy: string | undefined,
-    remove: () => Promise<{ removed: readonly string[]; value: T }>
+    remove: () => Promise<{ removed: readonly string[]; value: T }>,
+    why?: RemovalReason
 ): Promise<{ removed: readonly string[]; value: T }> {
     return withAccountLock(async () => {
         const parked = await ids()
-        const takeBack = await recordTombstones(parked, replacedBy)
+        const takeBack = await recordTombstones(parked, replacedBy, Date.now(), why)
         let outcome: { removed: readonly string[]; value: T }
         try {
             outcome = await remove()
@@ -259,7 +352,9 @@ export function removeEverywhere<T>(
         await takeBack(parked.filter(id => !removed.has(id)))
         await recordTombstones(
             outcome.removed.filter(id => !parked.includes(id)),
-            replacedBy
+            replacedBy,
+            Date.now(),
+            why
         )
         return outcome
     })
@@ -271,12 +366,102 @@ export async function getTombstoneMoves(): Promise<Record<string, string>> {
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
 }
 
+// The parked removals that say why, by title.
+export async function getRemovals(): Promise<Record<string, ParkedRemoval>> {
+    const raw = (await browser.storage.local.get(REMOVALS_KEY))[REMOVALS_KEY]
+    return raw && typeof raw === "object" ? (raw as Record<string, ParkedRemoval>) : {}
+}
+
 // Where each title went that moved to another id here, kept after its removal was sent: a restore point from before
 // the move still names the old id. A title the reader removed is kept as "" until it is back: the account does not say
 // whether a detected title was removed or moved under its site, and only a removed one starts over when it is read again.
 export async function getMovedTitles(): Promise<Record<string, string>> {
     const raw = (await browser.storage.local.get(MOVED_TITLES_KEY))[MOVED_TITLES_KEY]
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {}
+}
+
+// The removals on the account that this device has heard of, by title, with the clock each row has there. A title that is
+// here again was placed after its own, whatever the clocks of the devices say. One that a pull or a restore put here is
+// taken off the list: its own time has to tell.
+async function getHeardRemovals(): Promise<Record<string, number>> {
+    const raw = (await browser.storage.local.get(HEARD_REMOVALS_KEY))[HEARD_REMOVALS_KEY]
+    return raw && typeof raw === "object" ? (raw as Record<string, number>) : {}
+}
+
+export async function isBackAfter(mangaId: string, clock: number): Promise<boolean> {
+    return (await getHeardRemovals())[mangaId]! >= clock
+}
+
+export async function noteHeardRemovals(removals: ReadonlyMap<string, number>, forget: readonly string[] = []) {
+    if (removals.size + forget.length === 0) return
+    await withTombstoneLock(async () => {
+        const heard = await getHeardRemovals()
+        if (removals.size === 0 && !forget.some(id => id in heard)) return
+        const old = new Set([...removals.keys(), ...forget])
+        const others = Object.entries(heard).filter(([id]) => !old.has(id))
+        await browser.storage.local.set({
+            [HEARD_REMOVALS_KEY]: Object.fromEntries([...others, ...removals].slice(-MOVED_TITLES_MAX))
+        })
+    })
+}
+// Titles the account shows under another id now. Noted before they move here, so one stopped in between is known.
+export async function noteMovedTitles(moves: readonly (readonly [mangaId: string, to: string])[]): Promise<void> {
+    if (moves.length === 0) return
+    await withTombstoneLock(async () => {
+        await browser.storage.local.set({ [MOVED_TITLES_KEY]: movedTitlesWith(await getMovedTitles(), moves) })
+    })
+}
+
+// The ids that titles have now, by the ones they had. A page or a reader keeps the one a title had when it was opened.
+// `sameSeries` leaves out the copies that went into another title: only one that can have got a new id counts.
+export async function movedIds(
+    mangaIds: readonly string[],
+    { sameSeries = false }: { sameSeries?: boolean } = {}
+): Promise<Map<string, string>> {
+    const now = new Map<string, string>()
+    if (mangaIds.length === 0) return now
+    const here = await db.manga.bulkGet([...mangaIds])
+    const gone = mangaIds.filter((_, i) => !here[i])
+    if (gone.length === 0) return now
+    const moved = await getMovedTitles()
+    for (const id of gone) {
+        const title = (await db.manga.bulkGet([...movesOf(id, moved)])).find(row => row !== undefined)
+        if (title && (!sameSeries || (await isOfSeries(id, title)))) now.set(id, title.id)
+    }
+    return now
+}
+
+// Whether a title can get a new id by itself: a detected one when its site is added, one that 0.35.3 named after a
+// folder when its site is added again, and a season when another device has it under such a name.
+export function canGetNewId(id: string, title?: Pick<LibraryManga, "title" | "mangaUrl">): boolean {
+    return isDetectedSourceId(id) || (!!title && (isNamedByFolder({ ...title, id }) || canHaveOlderName(title)))
+}
+
+// The id such a title has on a device that only detected its site.
+export const whereDetected = (id: string): string => (isDetectedSourceId(id) ? id : `${DETECTED_SOURCE_PREFIX}${id}`)
+
+async function isOfSeries(oldId: string, title: LibraryManga): Promise<boolean> {
+    if (!canGetNewId(oldId, title)) return false
+    const id = whereDetected(oldId)
+    if (detectedIdsOf(title).includes(id)) return true
+    const chapters = await db.chapters.where("mangaId").equals(title.id).toArray()
+    return olderIdsOf(
+        title.mangaUrl,
+        chapters.map(({ url }) => url)
+    ).includes(id)
+}
+
+type Placed = Pick<SyncItem, "sourceMangaId" | "mangaUrl">
+
+// The source a title's site has, or would have, on a device that only detected it.
+export function detectedSiteOf({ mangaUrl }: Placed): string | undefined {
+    return mangaUrl && URL.canParse(mangaUrl) ? detectedSourceIdFor(new URL(mangaUrl).hostname) : undefined
+}
+
+// The ids a title of an added site had, or would have, on a device that only detected its site.
+export function detectedIdsOf(title: Placed, chapters?: readonly (string | null | undefined)[]): string[] {
+    const site = detectedSiteOf(title)
+    return site ? detectedNamesOf(title, chapters).map(name => `${site}:manga:${name}`) : []
 }
 
 // A title removed without a move counts as moved no longer. When the list is full the removed ones go first.
@@ -319,6 +504,16 @@ export async function getTombstones(): Promise<Record<string, number>> {
     return raw && typeof raw === "object" ? (raw as Record<string, number>) : {}
 }
 
+// This device's clock runs `ahead` of the account's (0 when it is right): the times of its titles and parked removals
+// that have not come yet go back.
+export async function setClockBack(ahead: number): Promise<void> {
+    await withTombstoneLock(async () => {
+        const list = await getTombstones()
+        const back = await setTimesBack(ahead, list, (await getAccountProfile()).lastSyncAt)
+        if (!same(back, list)) await browser.storage.local.set({ [TOMBSTONES_KEY]: back })
+    })
+}
+
 // Titles put back here before their removal went out: the account may still hold them, so nothing is removed.
 export async function forgetTombstones(mangaIds: readonly string[]): Promise<void> {
     const list = await getTombstones()
@@ -334,16 +529,45 @@ export async function clearTombstones(pushed: Record<string, number>): Promise<v
     await withTombstoneLock(async () => {
         const list = await getTombstones()
         const moves = await getTombstoneMoves()
+        const removals = await getRemovals()
         let changed = false
         for (const [id, at] of Object.entries(pushed)) {
             if (list[id] === at) {
                 delete list[id]
                 delete moves[id]
+                delete removals[id]
                 changed = true
             }
         }
-        if (changed) await browser.storage.local.set({ [TOMBSTONES_KEY]: list, [TOMBSTONE_MOVES_KEY]: moves })
+        if (!changed) return
+        await browser.storage.local.set({
+            [TOMBSTONES_KEY]: list,
+            [TOMBSTONE_MOVES_KEY]: moves,
+            [REMOVALS_KEY]: removals
+        })
     })
+}
+
+export const CLOCKS = [
+    "clientUpdatedAt",
+    "readingStatusUpdatedAt",
+    "progressResetAt",
+    "latestResetAt",
+    "lastReadAt"
+] as const
+export type AccountClocks = { [clock in (typeof CLOCKS)[number]]?: number }
+
+// The times a title goes with: `placed` is when it was last put under its id.
+export type SentTimes = ActTimes & { placed?: number }
+
+// Why and when a title was removed. `to`: the id it has now, `seen`: the row clock the account had last shown the device
+// that moved it, `seenJoined`: when another title had last been joined into it as far as the device knew.
+export type Removed = {
+    at: number
+    why: RemovalReason | "moved"
+    to?: string
+    seen?: number
+    seenJoined?: number
 }
 
 export type SyncItem = {
@@ -389,6 +613,12 @@ export type SyncItem = {
     // A partial row: absent keys keep the server's value, and null clears.
     patch?: boolean
     clientUpdatedAt: number
+    // Only with an account that keeps them (see DATED_RULES), which gives one for each value it knows it of.
+    at?: SentTimes
+    removed?: Removed
+    // Never sent. The times the account holds for the title that have not come yet: a value with one of them as its
+    // clock counts there next only with a later one.
+    accountClocks?: AccountClocks | undefined
     // Read-only, from a pull: what the server shows after its own title and cover fixes.
     displayTitle?: string | null
     displayCoverUrl?: string | null
@@ -442,8 +672,12 @@ export function toSyncItem(m: LibraryManga): SyncItem {
     }
 }
 
-// Says which sync rules this build follows. The server applies per-field rules only to clients that send it.
+// Says which sync rules this build follows. The server applies per-field rules only to clients that send it. The second
+// asks for the rules where every value has its own time and a removal says why; an account that has them says so in every
+// answer, also to the first, and one that does not takes the two for the same. Contract: ECO_SYNC_RULES_2.
 export const SYNC_RULES = "ext/1"
+export const DATED_RULES = "ext/2"
+export type AskedRules = typeof SYNC_RULES | typeof DATED_RULES
 
 export class AccountAuthError extends Error {
     readonly code = "ACCOUNT_AUTH"
@@ -526,30 +760,53 @@ export function apiWallet(token: string): Promise<Wallet> {
 // nothing (dry-run) - same shape with `preview: true`.
 export type PushResult = {
     accepted: string[]
-    rejected: Array<{ clientId: string; reason?: "stale" | "deleted" | "held"; server: SyncItem }>
+    // `target`: the title it was to move to, which is refused because that one has moved to this one.
+    rejected: Array<{ clientId: string; reason?: "stale" | "deleted" | "held"; server: SyncItem; target?: SyncItem }>
     // Rows taken, but with fields the server held back. Those follow `server`.
     adjusted?: Array<{ clientId: string; fields: string[]; server: SyncItem }>
     invalid: Array<{ clientId: string | null; issues: string[] }>
     serverTime: number
     preview?: boolean
+    rules?: number
 }
 
-export function apiPush(token: string, items: SyncItem[], preview = false, signal?: AbortSignal): Promise<PushResult> {
+export function apiPush(
+    token: string,
+    items: SyncItem[],
+    preview = false,
+    signal?: AbortSignal,
+    rules: AskedRules = SYNC_RULES
+): Promise<PushResult> {
     const q = preview ? "?preview=1" : ""
     return request<PushResult>(token, `/api/sync/v2${q}`, {
         method: "POST",
         body: JSON.stringify({ items }),
+        headers: { "X-SH-Sync": rules },
         ...(signal ? { signal } : {})
     })
 }
 
 // One keyset page of a V2 pull. Loop on `hasMore`, passing `nextCursor` back in, until it is false;
 // persist the final cursor so the next sync resumes strictly after the last row seen.
-export type PullPage = { items: SyncItem[]; nextCursor: string | null; hasMore: boolean; serverTime: number }
+export type PullPage = {
+    items: SyncItem[]
+    nextCursor: string | null
+    hasMore: boolean
+    serverTime: number
+    rules?: number
+}
 
-export function apiPull(token: string, cursor?: string, signal?: AbortSignal): Promise<PullPage> {
+export function apiPull(
+    token: string,
+    cursor?: string,
+    signal?: AbortSignal,
+    rules: AskedRules = SYNC_RULES
+): Promise<PullPage> {
     const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""
-    return request<PullPage>(token, `/api/sync/v2${q}`, signal ? { signal } : {})
+    return request<PullPage>(token, `/api/sync/v2${q}`, {
+        headers: { "X-SH-Sync": rules },
+        ...(signal ? { signal } : {})
+    })
 }
 
 // Ties this device's anonymous community id (amr-api) to the account so the site can own the

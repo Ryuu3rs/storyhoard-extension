@@ -26,27 +26,60 @@ export {
     type ProfileParseResult
 } from "./profile-schema"
 export { addressNumberText } from "./address-number"
+export { isWholeList } from "./further-list"
 export { interpolate, InterpolationError, type InterpolationScope } from "./interpolate"
 export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { samplePathOf } from "./sample-path"
 export { withEveryChapterForm } from "./every-chapter-form"
-export { hintedSeriesTitle, isTitlePadding, tidySeriesTitle, type SeriesTitleHints } from "./series-title"
+export {
+    createSiteAdapter,
+    draftedForSite,
+    folderBehind,
+    foldersOfSite,
+    inFoldersOfSite,
+    type SiteAdapter
+} from "./series-folders"
+export { withOwnVolumes } from "./own-volumes"
+export {
+    hasTitlePadding,
+    hintedSeriesTitle,
+    isTitlePadding,
+    tidySeriesTitle,
+    titleForms,
+    type SeriesTitleHints
+} from "./series-title"
 export { probeSource, type ProbeReport, type ProbeStage } from "./probe"
 export {
     draftProfileFromSignals,
     draftProfileFromChapterPage,
     deriveChapterShape,
+    endsInVolume,
+    chapterOfPage,
+    firstPagesOf,
+    labelledChapter,
+    showsLaterPage,
     readChapterAddress,
     isChapterPost,
     holdsSeries,
     isFirstPageMarker,
     isFirstPageSegment,
+    isBehindSeries,
     isInAnotherFile,
+    isLanguageFolder,
     isNonReaderHost,
+    isNamedLikeAFolder,
     isNonReaderSeries,
+    isPageOfOneSeries,
+    isPieceOfSeries,
+    isSeasonOfSeries,
+    nameOfPiece,
+    pieceNameOf,
+    seriesOfPiece,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     scoreReaderPage,
+    volumeTitleOf,
+    withoutIssue,
     BADGE_THRESHOLD,
     type CaptureSignals,
     type ChapterDraft,

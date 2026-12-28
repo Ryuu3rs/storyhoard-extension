@@ -101,12 +101,23 @@ async function grantOrigin(driver) {
 // minute with the page the first one saw.
 async function restartBackground(driver) {
     await driver.setContext(firefox.Context.CHROME)
-    await driver.executeAsyncScript(
+    // Firefox takes a stop back when an open page asks for something in that moment.
+    const stopped = await driver.executeAsyncScript(
         `const [id, done] = arguments
-        Promise.resolve(WebExtensionPolicy.getByID(id).extension.terminateBackground()).then(() => done())`,
+        const { extension } = WebExtensionPolicy.getByID(id)
+        const stop = async () => {
+            for (const end = Date.now() + 15000; Date.now() < end; ) {
+                await extension.terminateBackground()
+                if (extension.backgroundState === "stopped") return true
+                await new Promise(resolve => setTimeout(resolve, 50))
+            }
+            return false
+        }
+        stop().then(done, error => done(String(error)))`,
         extensionId
     )
     await driver.setContext(firefox.Context.CONTENT)
+    assert.equal(stopped, true)
 }
 
 async function readLibrary(driver) {
@@ -286,15 +297,25 @@ await withFirefox({ systemAccess: true, failureShot: "firefox-updater-tab-failur
 
     await driver.get(APP_URL)
     assert.deepEqual((await readLibrary(driver)).listSources, ["tab"])
+    const chapterNumbers = async () =>
+        (await readLibrary(driver)).chapters
+            .map(c => c.sortKey)
+            .sort((a, b) => a - b)
+            .join()
+    await waitFor(async () => (await chapterNumbers()) === "1,2,3,4,5", "the title's first list")
     console.log("PASS a list only a rendered page shows is read through a background tab")
 
+    // The next page of a title is opened hours later. Without the record of the first one it is its turn now.
+    await driver.executeAsyncScript(
+        `const done = arguments[0]
+        browser.storage.local.remove("tabListRenderedAt").then(() => done())`
+    )
+    await setTitlePage(driver, scriptedSeriesPage(6))
     const status = await runUpdateCheck(driver)
     assert.equal(status.checked, 1)
+    assert.equal(status.updated, 1)
     assert.equal(status.failed, 0)
     assert.deepEqual(status.needsVerify ?? [], [])
-    assert.deepEqual(
-        (await readLibrary(driver)).chapters.map(c => c.sortKey).sort((a, b) => a - b),
-        [1, 2, 3, 4, 5]
-    )
-    console.log("PASS the update check lists its chapters through a background tab")
+    assert.equal(await chapterNumbers(), "1,2,3,4,5,6")
+    console.log("PASS the update check finds a new chapter through a background tab")
 })

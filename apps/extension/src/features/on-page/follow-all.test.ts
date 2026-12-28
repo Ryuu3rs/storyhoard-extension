@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const mocks = vi.hoisted(() => ({ updateSettings: vi.fn(), recheckTab: vi.fn() }))
-vi.mock("../../settings", () => ({ updateSettings: mocks.updateSettings }))
+const mocks = vi.hoisted(() => ({ updateSettings: vi.fn(), recheckTab: vi.fn(), followed: false }))
+vi.mock("../../settings", () => ({
+    updateSettings: mocks.updateSettings,
+    getSettings: async () => ({ autoFollowDetected: mocks.followed })
+}))
 vi.mock("./tab-updated", () => ({ recheckTab: mocks.recheckTab }))
 
 const { completeFollowAll, followAllHandlers, onPermissionsAdded } = await import("./follow-all")
@@ -23,7 +26,8 @@ beforeEach(() => {
         }
     })
     permissions.contains.mockResolvedValue(true)
-    mocks.updateSettings.mockResolvedValue({})
+    mocks.followed = false
+    mocks.updateSettings.mockImplementation(async () => void (mocks.followed = true))
     mocks.recheckTab.mockResolvedValue(undefined)
 })
 
@@ -61,9 +65,17 @@ describe("finishing the popup's one-click setup", () => {
         store[FOLLOW_ALL_INTENT_KEY] = intent()
         onPermissionsAdded({ origins: ["https://*/*"] })
         const reply = await followAllHandlers["source:follow-all"]!({ type: "source:follow-all" }, { sender: {} })
-        expect(reply).toEqual({ done: false })
+        expect(reply).toEqual({ done: true })
         expect(mocks.updateSettings).toHaveBeenCalledTimes(1)
         expect(mocks.recheckTab).toHaveBeenCalledTimes(1)
+    })
+
+    it("answers that it is not done when the run the grant event started could not store it", async () => {
+        store[FOLLOW_ALL_INTENT_KEY] = intent()
+        mocks.updateSettings.mockRejectedValue(new Error("the disk is full"))
+        onPermissionsAdded({ origins: ["https://*/*"] })
+        const reply = await followAllHandlers["source:follow-all"]!({ type: "source:follow-all" }, { sender: {} })
+        expect(reply).toEqual({ done: false })
     })
 
     it("ignores a grant for a single site", async () => {

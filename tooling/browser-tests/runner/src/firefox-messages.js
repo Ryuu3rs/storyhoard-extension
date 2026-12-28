@@ -269,19 +269,19 @@ async function linkMessages(driver) {
 
     await goTo(driver, "Library")
     await (await visible(driver, By.css("button[aria-label='Library tools']"))).click()
-    await (await visible(driver, byText("button", "Add chapter by URL"))).click()
-    const field = await visible(driver, By.css("input[aria-label='Chapter URL']"))
+    await (await visible(driver, byText("button", "Add title by URL"))).click()
+    const field = await visible(driver, By.css("input[aria-label='Series or chapter URL']"))
     for (const [name, address, sentence] of [
         [
             "unknown-site",
             "https://unknown-demo.org/manga/other/chapter-1",
             "StoryHoard does not know this site yet. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add the site."
         ],
-        ["series-page", SERIES, "This is the title's series page. Paste the address of one of its chapters."],
+        ["series-page", SERIES, "Already in your library as “Demo Title”. Nothing was changed."],
         [
             "not-a-chapter",
             `${ORIGIN}/about/us`,
-            "StoryHoard doesn't recognise this link as a chapter on this site. Open the chapter in this browser, then use the StoryHoard button in the toolbar to add it."
+            "StoryHoard doesn't recognise this link as a series page or a chapter on this site. Open a chapter in this browser, then use the StoryHoard button in the toolbar to add it."
         ],
         ["already", `${SERIES}/chapter-6/1`, "Already in your library. This chapter is marked read."]
     ]) {
@@ -290,7 +290,7 @@ async function linkMessages(driver) {
         await driver.findElement(byText("button", "Add")).click()
         await shoot(driver, `add-by-link-${name}`, await visible(driver, byText("p", sentence)))
     }
-    console.log("PASS Add chapter by URL says what is wrong with a link, and takes a good one after it")
+    console.log("PASS Add title by URL says what is wrong with a link, and takes a good one after it")
 }
 
 async function detectOnAllSites(driver) {
@@ -335,11 +335,14 @@ async function backgroundDown(driver) {
     await driver.get(APP_URL)
     await driverExtensionDb(driver, { put: { manga: [row] } })
     await goTo(driver, "Library")
-    const state = await inBrowser(
+    // Firefox takes a stop back when the page asks for something in that moment, as one that just opened does.
+    await inBrowser(
         driver,
-        "await extension.terminateBackground({ disableResetIdleForTest: true }); return extension.backgroundState"
+        `await until("a stopped background", async () => {
+            await extension.terminateBackground({ disableResetIdleForTest: true })
+            return extension.backgroundState === "stopped"
+        })`
     )
-    assert.equal(state, "stopped")
     await driver.navigate().refresh()
     await goTo(driver, "Library")
     await visible(driver, By.xpath("//*[contains(text(), 'Lanternfall')]"))

@@ -1,9 +1,10 @@
 import "fake-indexeddb/auto"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { defaultSettings } from "./settings"
 import { press, stubDocument } from "./test-support/mounted-page"
 
-// The three Caught up buttons of the full page, pressed on a real library behind the real request handler.
+// The three Caught up buttons and the status menu of the full page, pressed on a real library behind the real request
+// handlers.
 
 stubDocument()
 // linkedom's select has no value setter, which the title drawer needs.
@@ -58,12 +59,14 @@ Object.assign(window, {
 })
 
 type Request = { type: string; mangaId?: string }
-type Numbers = { read?: number; latest?: number; status?: "paused" | "dropped" }
+const WRITES = ["library:numbers", "library:hold", "library:status"]
+type Numbers = { read?: number; latest?: number; status?: "paused" | "dropped"; onHold?: true }
 const id = (name: string) => `reader.example:manga:${name}`
-const row = (name: string, { read, latest, status }: Numbers) => ({
+const row = (name: string, { read, latest, status, onHold }: Numbers) => ({
     ...{ id: id(name), title: `Title ${name}`, normalizedTitle: `title ${name}`, authors: [], status: "unknown" },
     ...{ sourceId: "reader.example", sourceUrl: `https://reader.example/manga/${name}/1`, addedAt: 1, updatedAt: 1 },
     ...(status === undefined ? {} : { readingStatus: status }),
+    ...(onHold === undefined ? {} : { onHold }),
     ...(read === undefined ? {} : { lastReadChapterNumber: read }),
     ...(latest === undefined ? {} : { latestChapterNumber: latest })
 })
@@ -85,8 +88,19 @@ async function untilWritten() {
     }
 }
 
+async function loadPages() {
+    await import("../entrypoints/app/sections/LibrarySection.svelte")
+    await import("../entrypoints/app/sections/TitleDrawer.svelte")
+    return (await import("../entrypoints/app/App.svelte")).default
+}
+
 // Opens the Library on the shown rows; the stored ones may be newer.
-async function openLibrary(shown: Record<string, Numbers>, stored: Record<string, Numbers>, failing: string[] = []) {
+async function openLibrary(
+    shown: Record<string, Numbers>,
+    stored: Record<string, Numbers>,
+    failing: string[] = [],
+    updateStatus: unknown = null
+) {
     const { mount } = await import("svelte")
     const { db } = await import("./core/db/database")
     const { libraryHandlers } = await import("./features/library/handlers")
@@ -99,15 +113,16 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
     const list = Object.entries(shown).map(([name, numbers]) => row(name, numbers))
     sendMessage.mockImplementation(async (request: Request) => {
         if (request.type === "library:list") return { ok: true, data: list }
-        if (request.type === "library:numbers") {
+        if (WRITES.includes(request.type)) {
             if (failing.includes(request.mangaId!)) return { ok: false, error: { code: "REQUEST_FAILED", message: "" } }
-            const write = libraryHandlers["library:numbers"]!(
+            const write = libraryHandlers[request.type as "library:numbers"]!(
                 safeParseRuntimeRequest(request).data as never,
                 {} as never
             )
             writes.push(Promise.resolve(write))
             return { ok: true, data: await write }
         }
+        if (request.type === "updates:get" && updateStatus) return { ok: true, data: updateStatus }
         if (request.type === "settings:get") return { ok: true, data: defaultSettings }
         if (request.type === "title:sources") return { ok: true, data: { rows: [], needsRelink: false } }
         if (request.type === "health:ping") return { ok: true, data: true }
@@ -115,9 +130,7 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
         return { ok: true, data: [] }
     })
     // Loaded up front, so a page's own lazy import does not outlive the fake clock.
-    await import("../entrypoints/app/sections/LibrarySection.svelte")
-    await import("../entrypoints/app/sections/TitleDrawer.svelte")
-    const { default: App } = await import("../entrypoints/app/App.svelte")
+    const App = await loadPages()
     nav.section = "Library"
     const target = document.createElement("div")
     document.body.append(target)
@@ -136,7 +149,24 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
     await click(/^All\b/)
     return {
         click,
+        text: () => target.textContent!.replace(/\s+/g, " "),
         libraryPage,
+        setStatus: async (choice: string) => {
+            libraryPage.selectMode = true
+            await wait(100)
+            await click(/^Select all/)
+            const menu = target.querySelector<HTMLElement>('[aria-label="Set status for selected"]')!
+            Object.defineProperty(menu, "value", { value: choice, writable: true, configurable: true })
+            press(menu, "change")
+            await wait(100)
+            await untilWritten()
+        },
+        statuses: async () => {
+            const { effectiveReadingStatus } = await import("./features/library/reading-status")
+            const of = (rows: Parameters<typeof effectiveReadingStatus>[0][]) =>
+                rows.map(r => effectiveReadingStatus(r, { autoPauseDays: 0, now: Date.now() }))
+            return { stored: of(await db.manga.toArray()), shown: of(libraryStore.rows) }
+        },
         openTitle: async (name: string) => {
             nav.openTitle(id(name))
             await wait(3_000)
@@ -152,6 +182,8 @@ async function openLibrary(shown: Record<string, Numbers>, stored: Record<string
     }
 }
 
+// The first load compiles every page, which on a busy computer takes longer than one test may.
+beforeAll(async () => void (await loadPages()), 180_000)
 beforeEach(() => {
     vi.resetModules()
     // The database runs on setImmediate, which stays real.
@@ -245,5 +277,50 @@ describe("Caught up on a title read past the newest chapter the site lists", { t
         await select(page)
         expect(page.libraryPage.bulkMessage).toBe("")
         expect(page.libraryPage.selectedIds.size).toBe(0)
+    })
+})
+
+describe("the page of a title whose list ended below its latest chapter in the last check", { timeout: 30_000 }, () => {
+    const status = (row: object) => ({
+        ...{ checked: 1, updated: 0, failed: 0, checkedAt: 1, shortLists: { "reader.example": 1 } },
+        listTitles: [{ mangaId: id("a"), sourceId: "reader.example", kind: "short", ...row }]
+    })
+    const open = async (numbers: Numbers, row: object) => {
+        const page = await openLibrary({ a: numbers }, { a: numbers }, [], status(row))
+        await page.openTitle("a")
+        return page
+    }
+
+    it("says which two numbers differ, that the site shows more when opened, and offers the site's number", async () => {
+        const page = await open({ read: 60, latest: 100 }, { listed: 63, saved: 100 })
+        expect(page.text()).toContain("The last check found chapters up to 63, but 100 is saved. If 100 is wrong: Use")
+        expect(page.text()).toContain("newer chapters are picked up when you open this title there.")
+        await page.click("Use the site's number")
+        expect(sendMessage).toHaveBeenCalledWith({ type: "updates:use-listed-number", mangaId: id("a") })
+    })
+
+    it("offers no number below what was read, and says nothing for a check of an older version", async () => {
+        const read = await open({ read: 80, latest: 80 }, { listed: 63 })
+        expect(read.text()).toContain("The last check found chapters up to 63. Newer chapters are picked up when")
+        expect(read.text()).not.toContain("Use the site's number")
+        document.body.innerHTML = ""
+        const older = await open({ read: 80, latest: 80 }, {})
+        expect(older.text()).not.toContain("The last check found chapters")
+    })
+})
+
+describe("a status set for several titles at once", { timeout: 30_000 }, () => {
+    it.each(["on-hold", "dropped", "planning", "reading"])("shows %s whatever they had before", async choice => {
+        const library: Record<string, Numbers> = {
+            a: {},
+            b: { onHold: true },
+            c: { status: "dropped" },
+            d: { status: "paused" },
+            e: { status: "dropped", onHold: true }
+        }
+        const page = await openLibrary(library, library)
+        await page.setStatus(choice)
+        const wanted = Array.from({ length: 5 }, () => (choice === "reading" ? "unread" : choice))
+        expect(await page.statuses()).toEqual({ stored: wanted, shown: wanted })
     })
 })

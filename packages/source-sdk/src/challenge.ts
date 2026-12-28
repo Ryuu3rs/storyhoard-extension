@@ -9,19 +9,20 @@ const SCAN_LIMIT = 128 * 1024
 
 // Markers that only a challenge page itself carries, safe to trust on a 200 response. A site behind
 // Cloudflare gets `/cdn-cgi/challenge-platform/scripts/jsd/` injected into ordinary pages, so that path
-// is deliberately not here.
+// is deliberately not here. Nor is the token of a check that was passed ("?__cf_chl_tk="), which the real page can repeat
+// in the addresses it names.
 const CHALLENGE_PAGE = [
     /<title[^>]*>\s*(?:just a moment|attention required|checking your browser|verifying you are human|ddos-guard)/i,
     /^\s*just a moment/i,
     /id=["']challenge-(?:running|error-text|form|stage)["']/i,
-    /_cf_chl_opt|__cf_chl_|cf-browser-verification/i,
+    /_cf_chl_opt|__cf_chl_(?!(?:\w*_)?tk(?:=|%3D))|cf-browser-verification/i,
     /bot challenge not passed/i
 ]
 
 // Weaker hints, only meaningful on a response that was already refused, or to keep polling a tab that
 // may still be mid-challenge.
 const CHALLENGE_HINT =
-    /challenge-platform\/(?!scripts\/jsd)|cf-turnstile|cf_chl|ddos-guard\.net|just a moment\.\.\.|attention required|checking your browser|verify(?:ing)? you are (?:a )?human|sgcaptcha|captcha-delivery/i
+    /challenge-platform\/(?!scripts\/jsd)|cf-turnstile|cf_chl(?!_(?:\w*_)?tk(?:=|%3D))|ddos-guard\.net|just a moment\.\.\.|attention required|checking your browser|verify(?:ing)? you are (?:a )?human|sgcaptcha|captcha-delivery/i
 
 export function isChallengePage(html: string): boolean {
     const head = html.slice(0, SCAN_LIMIT)

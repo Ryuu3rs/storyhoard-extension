@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FORMS, siteOf, webOf, type ReaderSite } from "../test-support/chapter-sites"
+import { FORMS, siteOf, webOf, type Chapter, type ReaderSite } from "../test-support/chapter-sites"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
 import { keptOf } from "../test-support/released-library"
 import { rowsOf, startWorker, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
@@ -141,19 +141,16 @@ describe("a half chapter and its whole one at addresses that end differently", (
     })
 })
 
-// Not to be guessed: "/2-5-demo/3" can be a series and its chapter, so a part that also names the series says nothing
-// while any page number follows it (see misreadFrom).
-it.fails.each([1, 3])(
-    "known to be wrong: a half without a series folder keeps its row with page %i in its address",
-    async page => {
-        const site = siteOf("flat-ending", "late")
-        const worker = await startWorker(ENTRY, { page: pageOf([site]) })
-        listShown = false
-        await worker.visit(site.at("11-5-vf", { page }))
-        await worker.visit(site.at("11-vf", { page: 1 }))
-        expect(keptOf(await worker.save(), site).chapters).toHaveLength(2)
-    }
-)
+// Without a word for a chapter behind the name of the series it is not to be guessed: "/2-5-demo/3" can be a series and
+// its chapter (see misreadFrom).
+it.each([1, 3])("a half without a series folder keeps its row with page %i in its address", async page => {
+    const site = siteOf("flat-ending", "late")
+    const worker = await startWorker(ENTRY, { page: pageOf([site]) })
+    listShown = false
+    await worker.visit(site.at("11-5-vf", { page }))
+    await worker.visit(site.at("11-vf", { page: 1 }))
+    expect(keptOf(await worker.save(), site).chapters).toHaveLength(2)
+})
 
 // A site can call a second upload by the number of the first and list only that one. When the address gives the number,
 // a list, a visit and the split all read it there, so they agree and no round adds anything.
@@ -213,14 +210,13 @@ it("a second upload in a page file is no half on a site numbered by the text of 
     }
 })
 
-// The number behind these is a title, a date, an id or the only half known, so nothing shows a second chapter.
+// The number behind these is a title, a date or an id, so nothing shows a second chapter.
 describe("a chapter opened at two addresses", () => {
     const TWICE = [
         ["11-2-years-later", "11-the-return"],
         ["11-2024-01-11", "11-2024-02-01"],
         ["11-9815", "11-9816"],
-        ["11-5-vf", "11-5-vf?from=home"],
-        ["11-5-vf", "11-the-return"]
+        ["11-5-vf", "11-5-vf?from=home"]
     ]
     it.each([...TWICE, ...TWICE.map(pair => pair.toReversed())])("stays one row: %s, then %s", async (...pair) => {
         const site: ReaderSite = { ...siteOf("title", "twice"), before: pair.map(ending => [ending!, 11]) }
@@ -233,9 +229,81 @@ describe("a chapter opened at two addresses", () => {
             rows: [[11, true, true]]
         })
     })
+
+    const HALF = ["11-5-vf", "11-the-return"]
+    it.each([HALF, HALF.toReversed()])("is a half beside the whole one: %s, then %s", async (...pair) => {
+        const before = pair.map((ending): Chapter => [ending!, ending === HALF[0] ? 11.5 : 11])
+        const site: ReaderSite = { ...siteOf("title", "half"), before }
+        const worker = await startWorker(ENTRY, { page: pageOf([site]) })
+        listShown = false
+        for (const ending of pair) await worker.visit(site.at(ending!))
+        const { chapters, position } = keptOf(await worker.save(), site)
+        expect({ position, chapters }).toEqual({
+            position: 11.5,
+            chapters: [
+                ["11-the-return", 11, true, true],
+                ["11-5-vf", 11.5, true, true]
+            ]
+        })
+    })
 })
 
 describe("two devices of one account", () => {
+    // Device A read part 2 of chapter 5 when an older release filed it as 5. Then the title is set back to 3 on B.
+    // Device A then syncs (A), opens the whole chapter 5 (w) and sees the list (l).
+    const SET_BACK = ["AwlAB", "AlwAB", "AwAlAB", "AlAwBAB", "AwBllAB", "ABwlwAB"]
+    it.each(SET_BACK)("stay where A reads on once B set the title back: %s", async turns => {
+        const site: ReaderSite = {
+            ...siteOf("part", "set-back"),
+            before: ["3", "4", "5", "5-part-1", "5-part-2"].map(ending => [
+                ending,
+                Number(ending.replace("-part-", "."))
+            ])
+        }
+        const account = new FakeAccount()
+        const web: Web = { page: pageOf([site]), api: (url, init) => accountAnswer(account, url, init) }
+        listShown = false
+        const sync = async (worker: WholeWorker) => {
+            await worker.ask({ type: "account:link", token: "made-up-token" })
+            await worker.ask({ type: "account:sync" })
+        }
+        const first = await startWorker(ENTRY, web)
+        for (const ending of ["4", "5-part-2"]) await first.visit(site.at(ending))
+        const saved = { A: await first.save() } as Record<Device, SavedDevice>
+        const [title] = rowsOf<Record<string, unknown>>(saved.A, "manga")
+        Object.assign(title!, { lastReadChapterNumber: 5, latestChapterNumber: 5 })
+        const row = rowsOf<Record<string, unknown>>(saved.A, "chapters").find(({ sortKey }) => sortKey === 5.2)!
+        Object.assign(row, { sortKey: 5, title: "Chapter 5" })
+
+        const before = await startWorker(ENTRY, web, saved.A)
+        await sync(before)
+        saved.A = await before.save()
+        const second = await startWorker(ENTRY, web, { databases: [], storage: {}, at: saved.A.at })
+        await sync(second)
+        await second.ask({ type: "library:numbers", mangaId: title!["id"], lastReadChapterNumber: 3 })
+        await sync(second)
+        saved.B = await second.save()
+
+        let now = Math.max(saved.A.at, saved.B.at)
+        for (const turn of turns) {
+            const device = turn === "B" ? "B" : "A"
+            const worker = await startWorker(ENTRY, web, { ...saved[device], at: now })
+            listShown = turn === "l"
+            if (turn === device) await sync(worker)
+            else await worker.visit(site.at(turn === "w" ? "5" : "4"))
+            listShown = false
+            saved[device] = await worker.save()
+            now = saved[device].at
+        }
+        expect([saved.A, saved.B].map(device => keptOf(device, site).position)).toEqual([5, 5])
+        expect(keptOf(saved.A, site).chapters).toEqual(
+            expect.arrayContaining([
+                ["5", 5, true, true],
+                ["5-part-2", 5.2, true, true]
+            ])
+        )
+    })
+
     type Device = "A" | "B"
     const BOTH: (Record<Device, string> & { titled?: true })[] = [
         { A: "HW", B: "WH" },

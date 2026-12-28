@@ -1,5 +1,6 @@
 import { db } from "../../core/db/database"
 import { seedDatabase } from "../../core/repositories/library"
+import { forgetRemovedPlaces, noteRemovedPlaces } from "../../core/repositories/removed-places"
 import {
     type AccountSide,
     createBackup,
@@ -10,10 +11,18 @@ import {
     previewImport,
     restoreBackup
 } from "../../core/repositories/backups"
-import { getSettings, updateSettings } from "../../settings"
-import { exportContentSignature, getSyncConfig, getSyncStatus, pullFromGist, pushToGist, setSyncConfig } from "./sync"
+import { getSettings, updateSettings, withSearch } from "../../settings"
+import {
+    exportContentSignature,
+    getSyncConfig,
+    getSyncStatus,
+    notePulled,
+    pullFromGist,
+    pushToGist,
+    setSyncConfig
+} from "./sync"
 import { configureBackupAlarm, configureSyncAlarm, configureUpdateAlarm } from "../../background/alarms"
-import { forgetOpened, resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
+import { forgetOpened, joinOlderNames, resyncStoredArchProfiles, runSourceMigrationSeed } from "../sources"
 import { removeReturnedSamples } from "../library"
 import type { HandlerMap } from "../../background/handler-types"
 import { beginUserSourcesInit, userSourcesReady } from "../../background/user-sources-ready"
@@ -29,16 +38,27 @@ const autoBackupSigKey = "autoBackupSig"
 // Samples it brought back with their sample covers go first (store builds), then the sources the new
 // library uses are seeded (a restore may have wiped the profile rows) and the live registry is brought in
 // line with the stored rows, dropping sources the restore removed. A sync that was running starts over at once, so
-// anything that needs the library's sites waits for them as it does when the worker starts.
+// anything that needs the library's sites waits for them as it does when the worker starts. A series the rows name as
+// releases up to 0.35.3 did joins its title here.
 async function rewriteLibrary(rewrite: (account: AccountSide) => ReturnType<typeof importDatabase>) {
     let sources: Promise<void> | undefined
-    const { manga, chapters, skipped } = await resetSyncBaseline(async account => {
+    const { manga, chapters, skipped, leftOut, strays, stayed } = await resetSyncBaseline(async account => {
         const result = await rewrite(account)
         sources = reapplyStoredSources()
         return result
     })
     await sources
-    return { manga, chapters, skipped }
+    for (const id of await db.manga.orderBy("sourceId").uniqueKeys()) {
+        await joinOlderNames(String(id)).catch(() => undefined)
+    }
+    return {
+        manga,
+        chapters,
+        skipped,
+        ...(leftOut > 0 ? { leftOut } : {}),
+        ...(strays > 0 ? { strays } : {}),
+        ...(stayed ? { stayed } : {})
+    }
 }
 
 function reapplyStoredSources(): Promise<void> {
@@ -64,8 +84,8 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     "data:import": async request => {
         // Pre-import safety net: snapshot the current library before applying any
         // mutation, so a bad import/merge can always be undone via data:backup:restore.
-        await createBackup("pre-import")
-        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account }))
+        const point = await createBackup("pre-import", true)
+        return rewriteLibrary(account => importDatabase(request.envelope, request.resolutions, { account, point }))
     },
     ...(LAB_BUILD ? { "data:seed": () => seedDatabase(sampleEntries(Date.now())) } : {}),
     // Response: BackupSummary[] = { id, createdAt, reason }[] - small and safe to
@@ -81,7 +101,10 @@ export const dataSyncSettingsHandlers: HandlerMap = {
             await noteTitlesRemoved(before).catch(() => undefined)
             const result = await restoreBackup(request.id, account)
             const kept = new Set(await db.manga.toCollection().primaryKeys())
-            await noteTitlesRemoved(before.filter(title => !kept.has(title.id))).catch(() => undefined)
+            const removed = before.filter(title => !kept.has(title.id))
+            await noteTitlesRemoved(removed).catch(() => undefined)
+            await forgetRemovedPlaces(kept).catch(() => undefined)
+            await noteRemovedPlaces(removed)
             return result
         })
     },
@@ -90,13 +113,9 @@ export const dataSyncSettingsHandlers: HandlerMap = {
     },
     "sync:config": async request => {
         const patch = Object.fromEntries(Object.entries(request.config).filter(([, v]) => v !== undefined))
-        const next = await setSyncConfig(patch)
+        await setSyncConfig(patch)
         await configureSyncAlarm()
-        return {
-            hasToken: Boolean(next.token),
-            ...(next.gistId ? { gistId: next.gistId } : {}),
-            autoSync: next.autoSync
-        }
+        return await getSyncStatus()
     },
     "sync:push": async () => {
         const envelope = await exportDatabase()
@@ -107,7 +126,10 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         // Same pre-mutation safety net as data:import - a pull overwrites/merges local
         // data too, so it deserves the same undo-via-backup guarantee.
         await createBackup("pre-sync-pull")
-        return rewriteLibrary(account => importDatabase(envelope, {}, { account }))
+        const result = await rewriteLibrary(account => importDatabase(envelope, {}, { account }))
+        // What could not be read is still only in the gist, so no automatic push may write over it.
+        if (result.skipped.length === 0 && !result.leftOut) await notePulled()
+        return result
     },
     "settings:get": async () => {
         return await getSettings()
@@ -121,10 +143,12 @@ export const dataSyncSettingsHandlers: HandlerMap = {
         await configureUpdateAlarm()
         await configureBackupAlarm(settings.autoBackup)
         return settings
-    }
+    },
+    "settings:search": ({ ids, on }) => updateSettings(now => withSearch(now, ids, on))
 }
 
-export async function autoPush() {
+// A job of an alarm answers false when it failed, so that the next start of the browser tries it again.
+export async function autoPush(): Promise<void | false> {
     await userSourcesReady()
     const config = await getSyncConfig()
     if (!config.autoSync || !config.token) return
@@ -136,9 +160,10 @@ export async function autoPush() {
         if (config.gistId && config.lastPushedSig === `${config.gistId}:${await exportContentSignature(envelope)}`) {
             return
         }
-        await pushToGist(envelope)
+        await pushToGist(envelope, true)
     } catch (error) {
         console.warn("[StoryHoard] Auto sync push failed", error)
+        return false
     }
 }
 
@@ -146,7 +171,7 @@ export async function autoPush() {
 // setting is off, the library is empty, or nothing has changed since the last auto
 // snapshot (so idle days add no churn to the bounded backups table). Never throws -
 // an alarm listener has no caller to catch a rejection.
-export async function runAutoBackup() {
+export async function runAutoBackup(): Promise<void | false> {
     try {
         const settings = await getSettings()
         if (!settings.autoBackup) return
@@ -158,5 +183,6 @@ export async function runAutoBackup() {
         await browser.storage.local.set({ [autoBackupSigKey]: signature })
     } catch (error) {
         console.warn("[StoryHoard] Auto backup failed", error)
+        return false
     }
 }

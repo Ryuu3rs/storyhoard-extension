@@ -58,6 +58,11 @@ function routeFetch(handlers: Record<string, (init?: RequestInit) => Response>) 
     })
 }
 
+// Until the sync under way has come that far. The limit is only there to end one that never does.
+const until = (isThere: () => boolean) =>
+    vi.waitFor(() => expect(isThere(), "the sync never came that far").toBe(true), { timeout: 25_000, interval: 5 })
+const hasAskedForRows = () => fetchMock.mock.calls.some(([url]) => String(url).includes("/api/sync/v2"))
+
 beforeEach(async () => {
     fakeBrowser.reset()
     fetchMock.mockReset()
@@ -386,7 +391,7 @@ describe("runAccountSync", () => {
         await runAccountSync()
 
         expect((await db.manga.get("loser"))?.rating).toBe(5)
-        expect(warn).toHaveBeenCalledWith("[AMR:account-sync] the server refused rows", {
+        expect(warn).toHaveBeenCalledWith("[StoryHoard:account-sync] the server refused rows", {
             invalid: [{ clientId: "bad", issues: ["title: Required"] }]
         })
         warn.mockRestore()
@@ -565,13 +570,36 @@ describe("applyRemoteItem", () => {
         expect(onB?.mangaUrl).toBeUndefined()
     })
 
-    it("keeps a Work-keyed title on its catalog sentinel whatever source a pulled copy names", async () => {
+    it("puts a Work-keyed title on the site another device found for it", async () => {
+        await applyRemoteItem({
+            clientId: "weeb:work:w1",
+            title: "Found Work",
+            normalizedTitle: "found work",
+            sourceId: "demo",
+            sourceMangaId: "x",
+            mangaUrl: "https://demo.example/manga/x",
+            clientUpdatedAt: 10
+        })
+        const row = await db.manga.get("weeb:work:w1")
+        expect(row).toMatchObject({
+            sourceId: "demo",
+            sourceMangaId: "x",
+            sourceUrl: "https://demo.example/manga/x",
+            workId: "w1"
+        })
+        expect(row!.manualTracking).toBeUndefined()
+        expect(await db.sourceLinks.get("weeb:work:w1")).toMatchObject({ url: "https://demo.example/manga/x" })
+    })
+
+    it.each([
+        ["no address", { sourceId: "demo", mangaUrl: null }],
+        ["a catalog", { sourceId: "anilist.co", mangaUrl: "https://anilist.co/manga/2" }]
+    ])("keeps a Work-keyed title on its catalog sentinel when the pulled copy names %s", async (_name, address) => {
         await applyRemoteItem({
             clientId: "weeb:work:w2",
             title: "Pulled Work",
             normalizedTitle: "pulled work",
-            sourceId: "mangadex",
-            mangaUrl: "https://mangadex.org/title/x",
+            ...address,
             workId: "w2",
             clientUpdatedAt: 10
         })
@@ -679,7 +707,7 @@ describe("runAccountSync re-link race", () => {
         })
 
         const syncP = runAccountSync() // running=true; pushes, then parks on the gated pull
-        for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0))
+        await until(hasAskedForRows)
 
         // Re-link to a new account while the old sync is parked on the pull.
         await accountHandlers["account:link"]!({ type: "account:link", token: "new_token_111111111111" }, ctx)
@@ -698,9 +726,6 @@ describe("an account change while a sync waits on the network", () => {
     const OLD = "old_token_000000000000"
     const NEW = "new_token_111111111111"
     const bearer = (init?: RequestInit) => (init?.headers as Record<string, string>)["Authorization"]?.slice(7)
-    const settle = async () => {
-        for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0))
-    }
     function gate<T>() {
         let open!: (value: T) => void
         const promise = new Promise<T>(res => (open = res))
@@ -732,7 +757,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => calls.length > 0)
         await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
         const removed = { ...toSyncItem(manga({ id: "m1", title: "One" })), deleted: true, clientUpdatedAt: 10 }
         pull.open(json({ items: [removed], nextCursor: "c1", hasMore: false, serverTime: 9000 }))
@@ -759,7 +784,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => signals.length > 0)
         expect(signals).toHaveLength(1)
         expect(signals[0]!.aborted).toBe(false)
         await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
@@ -794,7 +819,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => pushedBy.length > 0)
         expect(pushedBy).toEqual([OLD])
         await accountHandlers["account:link"]!({ type: "account:link", token: NEW }, ctx)
         const m1 = toSyncItem((await db.manga.get("m1"))!)
@@ -836,7 +861,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => pulls.length > 0)
         await accountHandlers["account:link"]!({ type: "account:link", token: OLD }, ctx)
         const renamed = { ...toSyncItem(manga({ id: "m1", title: "Renamed elsewhere" })), clientUpdatedAt: 99 }
         oldPull.open(json({ items: [renamed], nextCursor: "c1", hasMore: false, serverTime: 9000 }))
@@ -906,7 +931,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        for (let i = 0; i < 50 && !reached; i++) await settle()
+        await until(() => reached)
         expect(reached).toBe(true)
         await accountHandlers["account:unlink"]!({ type: "account:unlink" }, ctx)
         const atUnlink = await snapshot()
@@ -946,7 +971,7 @@ describe("an account change while a sync waits on the network", () => {
         })
 
         const sync = runAccountSync()
-        await settle()
+        await until(() => deletesSent.length > 0)
         expect(deletesSent).toEqual([["gone"]])
         await accountHandlers["account:link"]!({ type: "account:link", token: OLD }, ctx)
         expect(Object.keys(await getTombstones())).toEqual(["gone"])
@@ -1574,7 +1599,7 @@ describe("re-link during a sync", () => {
         })
 
         const syncP = runAccountSync()
-        for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0))
+        await until(hasAskedForRows)
         await accountHandlers["account:link"]!({ type: "account:link", token: NEW }, ctx)
 
         releasePull()
@@ -1673,12 +1698,12 @@ describe("shared sync rules (ext/1)", () => {
         expect(pushes()).toEqual([])
     })
 
-    it("sends a clear as null, so it reaches other devices", async () => {
-        await synced({ notes: "old" })
+    it("sends a clear as null and one of the note as an empty text, so it reaches other devices", async () => {
+        await synced({ notes: "old", rating: 4 })
         server()
-        await db.table("manga").update("r1", { notes: undefined })
+        await db.table("manga").update("r1", { notes: undefined, rating: undefined })
         await runAccountSync()
-        expect(pushes()[0]![0]).toMatchObject({ patch: true, notes: null })
+        expect(pushes()[0]![0]).toMatchObject({ patch: true, notes: "", rating: null })
     })
 
     it("takes a clear made on another device, without losing a local edit", async () => {
@@ -1940,10 +1965,13 @@ describe("restores and failures after the pull", () => {
     it("a restored older row takes the account's newer value instead of pushing its own", async () => {
         const { resetSyncBaseline } = await import("./account-handlers")
         const restored = manga({ id: "r1", title: "R1", updatedAt: 100, notes: "older" })
-        await db.manga.put(restored)
+        await db.manga.put({ ...restored, notes: "newer", updatedAt: 500 })
         await db.syncShadow.put({ ...toSyncItem(restored), notes: "newer", clientUpdatedAt: 500 })
         await linkedShadow({ pullCursor: "c9" })
-        await resetSyncBaseline(async () => ({ undone: [], placed: [] }))
+        await resetSyncBaseline(async () => {
+            await db.manga.put(restored)
+            return { undone: [], placed: [] }
+        })
         const pullUrls: string[] = []
         fetchMock.mockImplementation(async (input, init) => {
             const url = String(input)

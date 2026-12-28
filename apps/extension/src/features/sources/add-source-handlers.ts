@@ -2,18 +2,28 @@
 // source with one click. Detect infers a source from the page; add-from-tab health-checks it and
 // registers it. Nothing is stored or registered unless the user grants the site's host access.
 
-import { halvesByEnding, matchesSourceDomain, type SourceAdapter, type SourceChapter } from "@amr/source-sdk"
+import {
+    halvesByEnding,
+    latestNumberedChapter,
+    matchesSourceDomain,
+    type SourceAdapter,
+    type SourceChapter
+} from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import {
     addressNumberText,
     deriveChapterShape,
+    draftedForSite,
     draftProfileFromChapterPage,
+    firstPagesOf,
     isInAnotherFile,
+    isWholeList,
     looksLikeChapterUrl,
     looksLikeReaderPage,
     parseProfile,
     probeSource,
     type CaptureSignals,
+    type ChapterDraft,
     type ListSource,
     type ProbeReport,
     type SiteProfile
@@ -56,16 +66,17 @@ import {
 import { recordTombstone } from "../account-sync"
 import { clearAddAvailableBadge, injectPanelForTab, joinOpenTabs } from "../on-page"
 import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
-import { detectedSourceIdFor, siteIdForHost } from "./detected-site"
+import { canHaveOlderName, chapterShownAt, detectedSourceIdFor, olderNamesOn, siteIdForHost } from "./detected-site"
 import { readingEveryForm } from "./every-chapter-form"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
-import { db } from "../../core/db/database"
-import { promoteDetectedManga } from "../../core/repositories/library"
+import { db, type LibraryManga } from "../../core/db/database"
+import { promoteDetectedManga, type PromotedIdentity, type PromoteOptions } from "../../core/repositories/library"
 import { chapterUrlWithoutPage } from "../../core/chapter-urls"
 import { deleteArchProfile, putArchProfile } from "../../core/repositories/sources"
 import { forgetCoverLookups } from "../../core/repositories/covers"
 import { recordHealAttempt } from "./profile-health"
+import { folderTakenForSeries, isNamedByFolder, siteAdapterOf } from "./series-folder"
 import { approveSiteOrigins } from "./site-approvals"
 import { isAddableSiteUrl, validateProfileScope } from "./source-scope"
 import { findSource, identifyUnder } from "./sources"
@@ -239,20 +250,38 @@ function stillOnValidatedOrigin(signalsUrl: string, validated: URL, upgradeId?: 
     return !known && isAddableSiteUrl(captured)
 }
 
-// Draft from a chapter page, taking over the id and name of the tracking-only stand-in when one is
+// Draft from a chapter page, as from the first page of its chapter: other chapters have another number of pages.
+// "unclear" when nothing says whether the page is a chapter or a page of one.
+async function draftOf(signals: CaptureSignals): Promise<ChapterDraft | "unclear" | undefined> {
+    const shown = await chapterShownAt(signals.url, async () => signals)
+    if (!shown) return "unclear"
+    const url = new URL(signals.url)
+    url.pathname = shown.firstPage ?? deriveChapterShape(url.pathname)?.firstPage ?? url.pathname
+    return draftProfileFromChapterPage({ ...signals, url: url.toString() }, shown.firstPage !== undefined)
+}
+
+// The same, taking over the id and name of the tracking-only stand-in when one is
 // being upgraded so the library rows that point at it keep resolving.
-function draftFor(signals: CaptureSignals, upgrade: { id: string; name: string } | undefined) {
-    const draft = draftProfileFromChapterPage(signals)
+async function draftFor(signals: CaptureSignals, upgrade: { id: string; name: string } | undefined) {
+    const read = await draftOf(signals)
+    const draft = read === "unclear" ? draftProfileFromChapterPage(signals) : read
     if (!draft || !upgrade) return draft
     return { ...draft, profile: { ...draft.profile, id: upgrade.id, name: upgrade.name } }
 }
 
+const MISSING_DETAIL = /status (?:404|410)\b/
 const BLOCKED_DETAIL = /status (?:401|403|429|5\d\d)|request failed|timed out|redirected|\btab\b|disallowed/i
 
 // A specific reason for a failed live check, so the user knows whether to retry, try another page,
 // or give up on the site.
 function describeProbeFailure(report: ProbeReport | undefined): SourceAddResult {
     const failed = report?.stages.filter(stage => !stage.ok) ?? []
+    if (failed.some(stage => stage.stage === "series" && MISSING_DETAIL.test(stage.detail))) {
+        return fail(
+            "unverified",
+            "The site has no page for this title where its address says it is, so the site can't be added yet. Open a chapter of another title and try again."
+        )
+    }
     if (!report || failed.some(stage => BLOCKED_DETAIL.test(stage.detail))) {
         return fail(
             "blocked",
@@ -277,16 +306,23 @@ type TierDecision = { ok: true; tier: ListSource; report: ProbeReport } | { ok: 
 
 // Decide where this site's chapter list can be read from, by what the live check manages to read:
 //   * the plain background fetch lists chapters: "fetch". Links written unlike the site's own chapters, all in a page
-//     file, can be left over beside a list a script builds, so then the rendered page is taken if it lists more chapters
-//     and has some written like the site's own
+//     file, can be left over beside a list a script builds, and so can a few addresses that no link of the page has, so
+//     then the rendered page is taken if it lists more chapters and has some written like the site's own
 //   * the fetch comes back empty or refused but the page rendered in a background tab lists them
-//     (a JS/AJAX-built list, or a bot check that a real tab passes): "tab"
+//     (a JS/AJAX-built list, or a bot check that a real tab passes): "tab". So is a site whose fetched list ends before
+//     `known`, a chapter the title has, when the rendered page goes further
 //   * the title page opens but neither route finds a list: "on-visit". The site is still added, and its
 //     chapters are recorded from the user's own tab when they open it.
 // A site whose title page cannot be opened at all, by either route, is not added.
 // onVisit: nobody asked for this check, so on Android it opens no tab.
-export async function probeListTier(profile: SiteProfile, seriesUrl: string, onVisit = false): Promise<TierDecision> {
-    const probeOptions = { seriesUrl }
+export async function probeListTier(
+    profile: SiteProfile,
+    seriesUrl: string,
+    onVisit = false,
+    known?: number
+): Promise<TierDecision> {
+    const behind = folderTakenForSeries(profile)
+    const probeOptions = { seriesUrl, known, ...(behind === undefined ? {} : { behind }) }
     const attempt = async (context: ReturnType<typeof buildProbeContext>) => {
         try {
             return { report: await probeSource(profile, context, probeOptions) }
@@ -300,14 +336,22 @@ export async function probeListTier(profile: SiteProfile, seriesUrl: string, onV
         const itemPattern = profile.list?.itemPattern ?? ""
         return chapters.length > 0 && chapters.every(({ url }) => isInAnotherFile(itemPattern, url))
     }
+    const topOf = (report: ProbeReport | undefined) => latestNumberedChapter(report?.chapters ?? [])?.sortKey ?? -1
     const fetched = viaFetch.report?.ok ? viaFetch.report : undefined
-    if (fetched && !inFiles(viaFetch)) return { ok: true, tier: "fetch", report: fetched }
+    const endsEarly = known !== undefined && !!fetched?.chapters?.length && topOf(fetched) < known
+    const isUnlinked = fetched?.isUnlinked === true
+    if (fetched && !inFiles(viaFetch) && !endsEarly && !isUnlinked) return { ok: true, tier: "fetch", report: fetched }
     const viaTab =
         onVisit && (await onAndroid())
             ? { report: undefined, error: "not opened on Android" }
             : await attempt(buildTabProbeContext(profile, seriesUrl))
-    const inTab = viaTab.report?.ok && !inFiles(viaTab) ? (viaTab.report.chapters?.length ?? 0) : 0
-    if (fetched && inTab <= fetched.chapters!.length) return { ok: true, tier: "fetch", report: fetched }
+    const inTab = viaTab.report?.ok && !inFiles(viaTab) ? viaTab.report : undefined
+    const isMore =
+        endsEarly && !isUnlinked
+            ? topOf(inTab) > topOf(fetched)
+            : (inTab?.chapters?.length ?? 0) > (fetched?.chapters?.length ?? 0)
+    if (fetched && !isMore && (inTab || !isUnlinked || isWholeList(fetched.chapters!)))
+        return { ok: true, tier: "fetch", report: fetched }
     const summary = (tier: string) =>
         diag.info("add-site", `chapter list route: ${tier}`, {
             origin: profile.origin,
@@ -318,10 +362,12 @@ export async function probeListTier(profile: SiteProfile, seriesUrl: string, onV
         summary("tab")
         return { ok: true, tier: "tab", report: viaTab.report }
     }
-    const openedTitle = [viaFetch.report, viaTab.report].find(report => {
-        const failed = report?.stages.filter(stage => !stage.ok) ?? []
-        return report && failed.length > 0 && failed.every(stage => stage.stage === "chapters")
-    })
+    const openedTitle =
+        fetched ??
+        [viaFetch.report, viaTab.report].find(report => {
+            const failed = report?.stages.filter(stage => !stage.ok) ?? []
+            return report && failed.length > 0 && failed.every(stage => stage.stage === "chapters")
+        })
     if (openedTitle) {
         summary("on-visit")
         return { ok: true, tier: "on-visit", report: openedTitle }
@@ -329,6 +375,10 @@ export async function probeListTier(profile: SiteProfile, seriesUrl: string, onV
     summary("none")
     return { ok: false, report: viaFetch.report ?? viaTab.report }
 }
+
+// The chapter the reader has open, which a complete list of its title reaches.
+const chapterNumberAt = (profile: SiteProfile, url: URL): number | undefined =>
+    siteAdapterOf(profile).chapterNumberOf?.(url)
 
 // A list only a rendered tab shows is read on the update schedule, but not on Android.
 async function updateModeHere(mode: UpdateMode, inTab: boolean): Promise<UpdateMode> {
@@ -374,8 +424,10 @@ function seedListHoldsUp(
 }
 
 // Only the list comes from a draft: everything else about the source stays its own.
-function draftedList(drafted: unknown): DerivedSeedList {
-    const { list, numberSource, numberingKind } = drafted as DerivedSeedList
+function draftedList(site: SiteProfile, signals: CaptureSignals, name: string): DerivedSeedList | undefined {
+    const drafted = draftedForSite(site, signals)
+    if (!drafted?.names.includes(name)) return undefined
+    const { list, numberSource, numberingKind } = drafted.profile as DerivedSeedList
     return {
         list,
         ...(numberSource ? { numberSource } : {}),
@@ -399,15 +451,12 @@ export async function deriveSeedList(
     if (!source || !identity) {
         return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
     }
-    const draft = draftProfileFromChapterPage(signals)
-    if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
-        return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
-    }
-    const derived = draftedList(draft.profile)
+    const derived = draftedList(seed, signals, identity.sourceMangaId)
+    if (!derived) return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
     const candidate = withDerivedList(seed, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
-    const tiered = await probeListTier(candidate, identity.mangaUrl, onVisit)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, onVisit, chapterNumberAt(candidate, url))
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     if (tiered.tier === "on-visit" || !seedListHoldsUp(seed, source, url, identity, tiered.report.chapters)) {
         return fail(
@@ -438,7 +487,7 @@ async function reprobeOnVisitSite(site: SiteProfile, url: URL): Promise<SourceAd
         return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
     }
     const { listSource: _onVisit, ...candidate } = readingEveryForm(site)
-    const tiered = await probeListTier(candidate, identity.mangaUrl, true)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, true, chapterNumberAt(candidate, url))
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, tiered.report.chapters)) {
         return fail(
@@ -528,21 +577,19 @@ async function healSource(target: HealTarget, url: URL, signals: CaptureSignals)
     if (!source || !identity) {
         return fail("unverified", "This page doesn't say which title it belongs to, so try a different chapter.")
     }
-    const draft = draftProfileFromChapterPage(signals)
-    if (!draft || deriveChapterShape(url.pathname)?.slug !== identity.sourceMangaId) {
-        return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
-    }
-    const derived = draftedList(draft.profile)
+    const derived = draftedList(target.profile, signals, identity.sourceMangaId)
+    if (!derived) return fail("not-reader", "Couldn't work out this site's chapter list from this page.")
     const candidate = healCandidate(target, derived)
     if (!candidate) return fail("unsupported", "Couldn't work out this site's chapter list from this page.")
 
-    const tiered = await probeListTier(candidate, identity.mangaUrl, true)
+    const stored = await storedLatestChapter(target.profile.id, identity.sourceMangaId)
+    const known = Math.max(stored ?? -1, chapterNumberAt(candidate, url) ?? -1)
+    const tiered = await probeListTier(candidate, identity.mangaUrl, true, known)
     if (!tiered.ok) return describeProbeFailure(tiered.report)
     const chapters = tiered.report.chapters
     if (tiered.tier === "on-visit" || !seedListHoldsUp(candidate, source, url, identity, chapters)) {
         return fail("unverified", "Found this title's page but no chapter list in it, so the earlier list is kept.")
     }
-    const stored = await storedLatestChapter(target.profile.id, identity.sourceMangaId)
     if (stored !== undefined) {
         const listed = (chapters ?? []).map(chapter => chapter.sortKey).filter(n => Number.isFinite(n))
         if (listed.length === 0 || Math.max(...listed) < stored) {
@@ -609,8 +656,9 @@ export async function detectSource(request: { url: string; tabId?: number | unde
     const known = knownSourceFor(url)
     const upgrade = known ? await findUpgradeableSeed(url) : undefined
     const off = upgrade ? undefined : await offSiteFor(url, known)
+    const notOn = upgrade ?? off
+    if (notOn) turnedOnSites.delete(notOn.id)
     if (off) {
-        turnedOnSites.delete(off.id)
         return { status: "off", name: await labelForSource(off.id), permissionOrigins: off.patterns }
     }
     const mode = known ? updateModeOf(known.manifest.id) : undefined
@@ -634,7 +682,7 @@ export async function detectSource(request: { url: string; tabId?: number | unde
         const captured = await captureTabSignals(tab.id)
         if (captured && stillOnValidatedOrigin(captured.url, url, upgrade?.id)) signals = captured
     }
-    const draft = draftFor(signals, upgrade)
+    const draft = await draftFor(signals, upgrade)
     // A site already in the library is never offered as one that can't be added: its titles are still tracked
     // from its pages, only the upgrade to update checks is not possible from this one.
     if (!draft || (upgrade && !draft.matchOk)) return knownResult
@@ -684,7 +732,9 @@ export async function addSourceFromTab(request: {
 
 // Access an add or turn-on of the site obtained and no longer needs goes back, unless another one of the same site
 // is still running: it passes to that one, which gives it back when it ends. One that starts while the stored
-// sites are read still gets it, because the check is made again right before anything is revoked.
+// sites are read still gets it, because the check is made again right before anything is revoked. So does the site
+// itself (exceptId, which does not count as using the access) when it is turned on from somewhere else by then, also
+// before that has registered it.
 async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: string): Promise<void> {
     if (patterns.length === 0) return
     const passedToRunningAdd = (): boolean => {
@@ -695,7 +745,11 @@ async function giveBackSiteAccess(siteId: string, patterns: string[], exceptId: 
     }
     await holdSiteAdd(siteId, async () => {
         if (passedToRunningAdd()) return
-        await revokeOriginsNotUsedByOthers(patterns, exceptId, passedToRunningAdd)
+        await revokeOriginsNotUsedByOthers(
+            patterns,
+            id => turnedOnSites.has(id) || (id !== exceptId && isProfileSource(id)),
+            passedToRunningAdd
+        )
     })
 }
 
@@ -767,13 +821,19 @@ async function addFromPage({
     if (upgrade) {
         const derived = await deriveSeedList(upgrade, url, signals)
         if (!derived.ok) return abort(derived)
+        turnedOnSites.add(upgrade.id)
         await approveSiteOrigins([pattern]).catch(() => undefined)
         await clearAddAvailableBadge(tab.id).catch(() => undefined)
         await injectPanelForTab(tab.id, request.url).catch(() => false)
         await giveBackUnused([pattern, ...upgrade.origins, ...(upgrade.imageOrigins ?? [])], upgrade.id)
         return derived
     }
-    const draft = draftProfileFromChapterPage(signals)
+    const draft = await draftOf(signals)
+    if (draft === "unclear") {
+        return abort(
+            fail("not-reader", "This page doesn't say which chapter it shows. Open another chapter and try again.")
+        )
+    }
     if (!draft) {
         return abort(
             fail("not-reader", "This doesn't look like a chapter page. Open a chapter you are reading and try again.")
@@ -796,7 +856,18 @@ async function addFromPage({
         return abort(fail("unsupported", "This site can't be added."))
     }
 
-    const tiered = await probeListTier(draftProfile, draft.seriesUrl)
+    const open = chapterNumberAt(draftProfile, url)
+    let tiered = await probeListTier(draftProfile, draft.seriesUrl, false, open)
+    if (draft.otherSeries && (!tiered.ok || tiered.tier === "on-visit")) {
+        const { url: seriesUrl, template } = draft.otherSeries
+        const other = await probeListTier(
+            { ...draftProfile, series: { ...draftProfile.series, urlTemplate: template } },
+            seriesUrl,
+            false,
+            open
+        )
+        if (other.ok && (!tiered.ok || other.tier !== "on-visit")) tiered = other
+    }
     if (!tiered.ok) return abort(describeProbeFailure(tiered.report))
     const { tier } = tiered
 
@@ -869,7 +940,7 @@ async function addFromPage({
     // "Detect on all sites" grant (see site-approvals.ts).
     await approveSiteOrigins([...profile.origins, ...(profile.imageOrigins ?? [])]).catch(() => undefined)
     await clearAddAvailableBadge(tab.id).catch(() => undefined)
-    const moved = await carryDetectedTitlesOver(url, profile.id)
+    const moved = await carryDetectedTitlesOver(url, profile.id, true)
     // Only a move that brought the chapter on screen along records the visit; any other title moving over
     // leaves the popup to capture the page.
     const carriedOver = moved > 0 && (await movedChapterOnScreen(profile.id, request.url))
@@ -889,8 +960,8 @@ async function addFromPage({
     }
 }
 
-// Sites a turn-on worked for since they were last seen off. Another turn-on of one that fails afterwards, from a
-// second popup, leaves the site its access.
+// Sites a turn-on worked for, or that were given their chapter list, since they were last seen without it. Another try
+// that fails afterwards, from a second popup, leaves the site its access.
 export const turnedOnSites = new Set<string>()
 
 const NOT_OFF: SourceTurnOnResult = { ok: false, reason: "not-off", message: "This site is not turned off." }
@@ -921,8 +992,7 @@ export async function turnOnSiteFromTab(request: {
     } finally {
         const site = turnedOn ? undefined : await storedSiteFor(url).catch(() => undefined)
         settle()
-        const failed = site && !turnedOnSites.has(site.id) ? site.id : ""
-        await giveBackSiteAccess(siteId, grantedNow, failed).catch(() => undefined)
+        await giveBackSiteAccess(siteId, grantedNow, site?.id ?? "").catch(() => undefined)
     }
 }
 
@@ -966,23 +1036,56 @@ async function turnOnFromPage(
 // so following carries the reading history over instead of starting a second copy. Returns how many moved.
 // A linked account still holds each title under its detected id, so the old id goes out as a removal or the
 // next sync would bring it back as a second source for the same site.
-export async function carryDetectedTitlesOver(url: URL, sourceId: string): Promise<number> {
-    const moves: Array<[string, string]> = []
-    const moved = await promoteDetectedManga(
-        detectedSourceIdFor(url.hostname),
-        sourceId,
-        identifyUnder(sourceId),
-        (from, to) => moves.push([from, to])
-    ).catch(error => {
+// isNew: the site was added now. A title it had before it was removed can be named after the language or volume it was
+// read in, which is not the name the site gives now. A season keeps the name it has: another device can have it so.
+export async function carryDetectedTitlesOver(url: URL, sourceId: string, isNew = false): Promise<number> {
+    let moved = 0
+    try {
+        moved += await moveTitlesUnder(detectedSourceIdFor(url.hostname), sourceId)
+        if (isNew) moved += await moveTitlesUnder(sourceId, sourceId, { only: isRenamedOnAdd })
+        await joinOlderNames(sourceId)
+    } catch (error) {
         console.warn("[StoryHoard] Moving detected titles to the followed site failed", error)
-        return 0
-    })
-    for (const [from, to] of moves) await recordTombstone(from, to).catch(() => undefined)
+    }
+    return moved
+}
+
+const isRenamedOnAdd = (title: LibraryManga) => isNamedByFolder(title) && !canHaveOlderName(title)
+
+// Moves the titles a site has under one source id to the ids the site gives them now. The account keeps the old ones
+// until told so, and a device that has not added the site would pull both.
+export function moveTitlesUnder(from: string, to: string, options: PromoteOptions = {}): Promise<number> {
+    return moveTitles(from, to, identifyUnder(to), options)
+}
+
+// A series that came here under a second name from a device on a release up to 0.35.3 is one title again. `joined`: see
+// olderNamesOn.
+export async function joinOlderNames(sourceId: string, options: PromoteOptions = {}, joined?: string): Promise<number> {
+    const older = await olderNamesOn(sourceId, joined)
+    const only = ({ id }: LibraryManga) => older.has(id)
+    return older.size > 0 ? moveTitles(sourceId, sourceId, (_, { id }) => older.get(id), { ...options, only }) : 0
+}
+
+async function moveTitles(
+    from: string,
+    to: string,
+    identify: PromotedIdentity,
+    options: PromoteOptions
+): Promise<number> {
+    let moved = 0
+    // Each old id is noted before the next title moves: the browser can stop the background in between, and without the
+    // note the sync takes what the account still has under it for a copy of its own.
+    const note = async (old: string, id: string) => {
+        moved++
+        await recordTombstone(old, id).catch(() => undefined)
+    }
+    await promoteDetectedManga(from, to, identify, note, options)
     return moved
 }
 
 async function movedChapterOnScreen(sourceId: string, pageUrl: string): Promise<boolean> {
-    const urls = [...new Set([pageUrl, chapterUrlWithoutPage(pageUrl)])]
+    const firstPages = firstPagesOf(new URL(pageUrl).pathname).map(path => new URL(path, pageUrl).toString())
+    const urls = [...new Set([pageUrl, chapterUrlWithoutPage(pageUrl), ...firstPages])]
     const rows = await db.chapters.where("url").anyOf(urls).toArray()
     return rows.some(row => row.sourceId === sourceId)
 }

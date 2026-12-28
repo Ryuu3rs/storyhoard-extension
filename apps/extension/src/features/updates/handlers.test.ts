@@ -1075,10 +1075,7 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
         expect(changes.of("chapters")?.titleIds).toEqual([manga.id])
     })
 
-    // WEEB-76, main's own behaviour: after a list once showed a mis-numbered chapter 1000 and took it down, the update
-    // check's stored per-title high-water keeps 1000 as the previous number for a week, so the real chapters after it
-    // are written but not counted as new.
-    it.fails("counts the chapters after the first one past a bogus chapter the list took down", async () => {
+    it("counts the chapters after the first one past a bogus chapter the list took down", async () => {
         const { checkUpdates } = await import("./handlers")
         const id = "mangadex:manga:hw"
         const at = (n: number): ChapterRecord => ({
@@ -1102,8 +1099,8 @@ describe("checkUpdates latestChapterNumber advance gate", () => {
             }
         }
         expect(await updatedAfter([...upTo(50), at(1000)])).toEqual({ updated: 1, latest: 1000 })
-        expect((await updatedAfter(upTo(50))).latest).toBe(50)
-        expect((await updatedAfter(upTo(51))).latest).toBe(51)
+        expect(await updatedAfter(upTo(50))).toEqual({ updated: 0, latest: 50 })
+        expect(await updatedAfter(upTo(51))).toEqual({ updated: 1, latest: 51 })
         expect(await updatedAfter(upTo(52))).toEqual({ updated: 1, latest: 52 })
     })
 
@@ -2153,6 +2150,26 @@ describe("abortLongRunningTasks covers backfillMangaGenres", () => {
         expect(resolveGenresForMock).toHaveBeenCalledTimes(1)
     })
 
+    it("says that the pass and a check still run until they have ended", async () => {
+        const { backfillMangaGenres, checkUpdates, abortLongRunningTasks } = await import("./handlers")
+        await db.manga.put(makeManga({ id: "g-0", mangaUrl: "https://example.test/0", genres: [] }))
+        await db.sourceLinks.put(makeLink("g-0"))
+        const running: boolean[] = []
+        resolveGenresForMock.mockImplementation(async () => {
+            running.push(abortLongRunningTasks())
+            return []
+        })
+        listMangaChaptersMock.mockImplementation(async () => {
+            running.push(abortLongRunningTasks())
+            return []
+        })
+        await backfillMangaGenres()
+        expect(abortLongRunningTasks()).toBe(false)
+        await checkUpdates()
+        expect(abortLongRunningTasks()).toBe(false)
+        expect(running).toEqual([true, true])
+    })
+
     it("does not run the cover fetch for a title whose genre fetch triggered the abort", async () => {
         const { backfillMangaGenres, abortLongRunningTasks } = await import("./handlers")
 
@@ -2247,14 +2264,14 @@ describe("checkUpdates concurrency guard", () => {
         expect(listMangaChaptersMock, "alarm run and manual run both fetched the title").toHaveBeenCalledTimes(1)
     })
 
-    it("releases the guard when a pending extension update stops the run before it starts", async () => {
-        const { checkUpdates } = await import("./handlers")
+    it("releases the guard when a scheduled run ends before it starts because checks are off", async () => {
+        const { checkScheduledUpdates, checkUpdates } = await import("./handlers")
         await db.manga.put(makeManga({ id: "m-1" }))
         await db.sourceLinks.put(makeLink("m-1"))
         listMangaChaptersMock.mockResolvedValue([])
-        storageLocal.store.set("extensionUpdatePending", true)
-        await checkUpdates()
-        storageLocal.store.delete("extensionUpdatePending")
+        storageLocal.store.set("settings", { updateIntervalMinutes: 0 })
+        await checkScheduledUpdates()
+        expect(listMangaChaptersMock).not.toHaveBeenCalled()
 
         await checkUpdates()
 
@@ -2596,60 +2613,32 @@ describe("checkUpdates mid-loop throw leaves persisted progress not-running (Bug
     })
 })
 
-// Bug 22: an extension update that arrives while the worker is idle sets a persistent
-// latch; the next alarm-driven checkUpdates/backfillMangaGenres must early-return so the
-// worker stays idle and the browser applies the update, instead of starting a fresh
-// multi-minute loop that re-defers it.
-describe("pending-update latch (Bug 22)", () => {
-    it("checkUpdates early-returns without touching the library when an update is pending", async () => {
-        const { checkUpdates, markUpdatePending } = await import("./handlers")
-
-        const manga = makeManga({ id: "m-1" })
-        await db.manga.put(manga)
-        await db.sourceLinks.put(makeLink(manga.id))
+// Versions up to 0.35.3 stored this value when an update arrived and then checked nothing until the browser restarted.
+describe("a value left by an older version that waited for its update", () => {
+    beforeEach(async () => {
+        storageLocal.store.set("extensionUpdatePending", true)
+        await db.manga.put(makeManga({ id: "m-1", mangaUrl: "https://reader.example/title/a", genres: [] }))
+        await db.sourceLinks.put(makeLink("m-1"))
         listMangaChaptersMock.mockResolvedValue([])
-
-        await markUpdatePending()
-        await checkUpdates()
-
-        expect(listMangaChaptersMock).not.toHaveBeenCalled()
-    })
-
-    it("backfillMangaGenres early-returns when an update is pending", async () => {
-        const { backfillMangaGenres, markUpdatePending } = await import("./handlers")
-
-        await db.manga.put(makeManga({ id: "m-1", mangaUrl: "https://mangadex.org/title/a", genres: [] }))
         resolveGenresForMock.mockResolvedValue(["Action"])
-
-        await markUpdatePending()
-        await backfillMangaGenres()
-
-        expect(resolveGenresForMock).not.toHaveBeenCalled()
     })
 
-    it("tells the page that no check started, because none would leave a result", async () => {
-        const { markUpdatePending, updatesSourcesHandlers } = await import("./handlers")
-        await markUpdatePending()
+    it("stops neither the scheduled check nor the one asked for", async () => {
+        const { checkScheduledUpdates, updatesSourcesHandlers } = await import("./handlers")
+
+        await checkScheduledUpdates()
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
 
         expect(await updatesSourcesHandlers["updates:check"]!({ type: "updates:check" }, { sender: {} })).toEqual({
-            started: false,
-            updatePending: true
+            started: true
         })
+        await vi.waitFor(() => expect(listMangaChaptersMock).toHaveBeenCalledTimes(2))
     })
 
-    it("clearUpdatePending re-enables the checks", async () => {
-        const { checkUpdates, markUpdatePending, clearUpdatePending } = await import("./handlers")
-
-        const manga = makeManga({ id: "m-1" })
-        await db.manga.put(manga)
-        await db.sourceLinks.put(makeLink(manga.id))
-        listMangaChaptersMock.mockResolvedValue([])
-
-        await markUpdatePending()
-        await clearUpdatePending()
-        await checkUpdates()
-
-        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+    it("does not stop the pass that fills in genres", async () => {
+        const { backfillMangaGenres } = await import("./handlers")
+        await backfillMangaGenres()
+        expect(resolveGenresForMock).toHaveBeenCalledTimes(1)
     })
 })
 
@@ -2910,7 +2899,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
         expect((await db.manga.get("m-tab"))?.latestChapterNumber).toBe(4)
     })
 
-    it("skips a title the render is rate-limiting, without calling it a failure or an empty list", async () => {
+    it("leaves a title that waits for its render out of what is done, without calling it a failure or an empty list", async () => {
         const { checkUpdates } = await import("./handlers")
         await trackedTabTitle()
         listMangaChaptersMock.mockResolvedValue([])
@@ -2926,7 +2915,7 @@ describe("checkUpdates scheduled tab-render sources", () => {
             emptyLists: object
         }
         expect(status).toMatchObject({ checked: 0, failed: 0, updated: 0, emptyLists: {} })
-        expect((storageLocal.store.get("updateProgress") as { done: number }).done).toBe(1)
+        expect(storageLocal.store.get("updateProgress")).toMatchObject({ done: 0, total: 1 })
         expect((await db.manga.get("m-tab"))?.latestChapterNumber).toBe(3)
     })
 
@@ -4063,6 +4052,15 @@ describe("scheduled slow lane for a degraded site", () => {
         expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
     })
 
+    it("takes it again at the daily run a day after the one that was noted when it ended", async () => {
+        const { checkScheduledUpdates } = await import("./handlers")
+        storageLocal.store.set("settings", { updateIntervalMinutes: 1440, autoPauseDays: 0 })
+        degradedRunAgo(24 * HOUR - 60_000)
+
+        await checkScheduledUpdates()
+
+        expect(listMangaChaptersMock).toHaveBeenCalledTimes(1)
+    })
     it("treats a broken site the same, and leaves a healthy one alone", async () => {
         const { checkScheduledUpdates } = await import("./handlers")
         storageLocal.store.set("profileHealth", {
@@ -4086,6 +4084,158 @@ describe("scheduled slow lane for a degraded site", () => {
         await checkUpdates(["slow-site"])
 
         expect(listMangaChaptersMock).toHaveBeenCalledTimes(2)
+    })
+})
+
+describe("rounds of scheduled checks", () => {
+    const MIN = 60_000
+    const DAY = 24 * 60
+    const START = Date.parse("2026-01-01T12:00:00Z")
+    let alarms: Map<string, { at: number; every?: number }>
+    let reads: Map<string, number[]>
+    let rings: number
+    let handlers: typeof import("./handlers")
+
+    beforeEach(async () => {
+        handlers = await import("./handlers")
+        alarms = new Map()
+        reads = new Map()
+        rings = 0
+        fakeClock.active = true
+        fakeClock.now = START
+        vi.spyOn(Date, "now").mockImplementation(() => fakeClock.now)
+        // @ts-expect-error -- test-only shim
+        globalThis.browser.alarms = {
+            create: async (name: string, { delayInMinutes }: { delayInMinutes: number }) =>
+                void alarms.set(name, { at: fakeClock.now + delayInMinutes * MIN })
+        }
+        listMangaChaptersMock.mockImplementation(async (item: LibraryManga) => {
+            reads.set(item.id, [...(reads.get(item.id) ?? []), fakeClock.now])
+            fakeClock.now += 500
+            // An alarm rings while a check goes on too.
+            for (const [name, { at }] of [...alarms]) if (at <= fakeClock.now) await ring(name)
+            return []
+        })
+    })
+    afterEach(() => {
+        fakeClock.active = false
+    })
+
+    async function ring(name: string): Promise<void> {
+        const { every } = alarms.get(name)!
+        if (every) {
+            alarms.set(name, { at: fakeClock.now + every, every })
+            // The background may have to start first.
+            fakeClock.now += (rings++ % 3) * 4_000
+        } else alarms.delete(name)
+        await handlers.checkScheduledUpdates(!every)
+    }
+    async function pass(minutes: number): Promise<void> {
+        const end = fakeClock.now + minutes * MIN
+        for (;;) {
+            const [next] = [...alarms].sort(([, a], [, b]) => a.at - b.at)
+            if (!next || next[1].at > end) break
+            fakeClock.now = Math.max(fakeClock.now, next[1].at)
+            await ring(next[0])
+        }
+        fakeClock.now = Math.max(fakeClock.now, end)
+    }
+    async function library(minutes: number, titles: number, sites: number, extra: Partial<LibraryManga> = {}) {
+        storageLocal.store.set("settings", { updateIntervalMinutes: minutes, autoPauseDays: 0 })
+        const ids = Array.from({ length: titles }, (_, n) => `t${n}`)
+        await db.manga.bulkPut(ids.map(id => makeManga({ id, ...extra })))
+        await db.sourceLinks.bulkPut(
+            ids.map((id, n) => ({ ...makeLink(id), url: `https://s${n % sites}.test/title/${id}` }))
+        )
+        alarms.set("check-manga-updates", { at: fakeClock.now + minutes * MIN, every: minutes * MIN })
+    }
+    // How often the titles were read: one number when all were read equally often.
+    const counts = () => [...new Set([...reads.values()].map(at => at.length))]
+    const shortestGap = () =>
+        Math.min(...[...reads.values()].flatMap(at => at.slice(1).map((time, i) => time - at[i]!))) / MIN
+
+    it.each([5, 10, 15, 30, 60, 180, 360, 720, 1440])("read every title at every ring of %i minutes", async minutes => {
+        await library(minutes, 12, 3)
+        await pass(minutes * 10.5)
+        expect(reads.size).toBe(12)
+        expect(counts()).toEqual([10])
+        expect(shortestGap()).toBeGreaterThan(minutes - 1)
+    })
+
+    it.each([
+        [5, 90],
+        [10, 200],
+        [30, 500]
+    ])(
+        "every %i minutes, with %i titles on one site, too many for one run",
+        { timeout: 60_000 },
+        async (minutes, n) => {
+            await library(minutes, n, 1)
+            await pass(minutes * 6.99)
+            expect(reads.size).toBe(n)
+            expect(counts()).toEqual([6])
+            expect(shortestGap()).toBeGreaterThan(minutes * 0.8)
+        }
+    )
+
+    it("give every title its turn when a site takes longer than the interval", { timeout: 60_000 }, async () => {
+        await library(5, 300, 1)
+        await pass(60)
+        expect(Math.max(...counts()) - Math.min(...counts())).toBeLessThanOrEqual(1)
+        expect(shortestGap()).toBeGreaterThan(5)
+        const all = [...reads.values()].flat().sort((a, b) => a - b)
+        expect(Math.min(...all.slice(1).map((at, i) => at - all[i]!))).toBeGreaterThanOrEqual(2_000)
+    })
+
+    it.each([
+        [5, 360],
+        [180, 360],
+        [360, 360],
+        [720, 720],
+        [1440, 1440]
+    ])("that begin every %i minutes read a planned title every %i", { timeout: 60_000 }, async (minutes, every) => {
+        await library(minutes, 40, 1, { readingStatus: "planning" })
+        await pass(minutes + every * 5 + 4)
+        expect(counts()).toEqual([6])
+        expect(shortestGap()).toBeGreaterThan(every - 2)
+    })
+
+    it("read each title once after the PC slept, and then at every ring again", async () => {
+        await library(60, 12, 3)
+        await pass(150)
+        fakeClock.now += 3 * DAY * MIN
+        await pass(1)
+        expect(counts()).toEqual([3])
+        await pass(120)
+        expect(counts()).toEqual([5])
+    })
+
+    it("leave out what the reader checked by hand just before", async () => {
+        await library(720, 12, 3)
+        await pass(720 + 710)
+        await handlers.checkUpdates()
+        await pass(20)
+        expect(counts(), "the ring ten minutes later").toEqual([2])
+        await pass(720)
+        expect(counts()).toEqual([3])
+    })
+
+    it("make up for a ring during a check by hand, and ask for nothing twice", async () => {
+        await library(60, 100, 1)
+        await pass(119)
+        await handlers.checkUpdates()
+        await pass(10)
+        expect(counts()).toEqual([2])
+        await pass(120)
+        expect(counts()).toEqual([4])
+    })
+
+    it("go on from the reads of a version that noted no rounds, and keep only the latest", async () => {
+        await library(60, 12, 3)
+        storageLocal.store.set("updateLastChecked", { t0: START - 59 * MIN })
+        await pass(60 * 40.5)
+        expect(counts()).toEqual([40])
+        expect((storageLocal.store.get("updateRounds") as unknown[]).length).toBeLessThan(20)
     })
 })
 

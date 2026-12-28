@@ -60,7 +60,14 @@ export type SiteTitles = {
 type ErrorRow = { mangaId: string; title: string; message: string; sourceId?: string; cause?: string }
 type RelinkRow = { mangaId: string; title: string; sourceId: string; reason?: RelinkReason }
 // "visit": this device opens no tab on schedule to read the list, so the title updates when the reader visits.
-type ListRow = { mangaId: string; sourceId: string; kind: "empty" | "short" | "visit" }
+// "short": the chapter the list ended at, and the higher one the title is saved with, unless it was read past the list.
+export type ListRow = {
+    mangaId: string
+    sourceId: string
+    kind: "empty" | "short" | "visit"
+    listed?: number
+    saved?: number
+}
 
 export type UpdateStatusLike = {
     errors?: ErrorRow[]
@@ -106,6 +113,8 @@ const ERROR_DETAIL: Record<string, string> = {
 }
 
 export const errorDetail = (row: ErrorRow): string => ERROR_DETAIL[causeOf(row)] ?? row.message
+// The detail as a page says it. A row the reader hid is remembered by the stored one.
+export const plainDetail = (detail: string): string => (/\bstatus \d{3}\b/.test(detail) ? "Site had a problem" : detail)
 export const relinkDetail = (row: RelinkRow): string => RELINK_DETAIL[row.reason ?? "no-link"]
 
 const titleCount = (counts: Record<string, number> | undefined, sourceId: string): number => {

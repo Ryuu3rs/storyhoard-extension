@@ -2,6 +2,7 @@ import type { MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import {
     createBoundedRequestClient,
     matchesSourceDomain,
+    type FurtherLists,
     type SourceChallengeError,
     type SourceRequestError,
     type ResolveMangaInput,
@@ -10,6 +11,7 @@ import {
     type SourceSearchResult
 } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
+import { traceAnswer } from "../../core/check-trace"
 import type { LibraryManga } from "../../core/db/database"
 import type { PromotedIdentity } from "../../core/repositories/library"
 import { DETECTED_SOURCE_PREFIX, isDetectedSourceId } from "./detected-site"
@@ -26,14 +28,15 @@ export function getSourceById(sourceId: string) {
     return sourceRegistry.get(sourceId)
 }
 
-// How a followed source names a title from one of its chapter addresses, for moving detected titles under it.
+// How a followed source names a title from one of its chapter addresses, for moving detected titles under it, or from the
+// address an earlier release gave it, which can be no page of the site ("/manga/lantern/volume-1").
 export function identifyUnder(sourceId: string): PromotedIdentity {
-    return chapterUrl => {
+    return address => {
         try {
-            const parsedChapter = new URL(chapterUrl)
-            const followed = findSource(parsedChapter)
-            return followed?.manifest.id === sourceId
-                ? (followed.parseMangaUrl?.(parsedChapter) ?? undefined)
+            const url = new URL(address)
+            const followed = findSource(url) ?? getSourceById(sourceId)
+            return followed?.manifest.id === sourceId && matchesSourceDomain(url.hostname, followed.manifest.domains)
+                ? (followed.parseMangaUrl?.(url) ?? undefined)
                 : undefined
         } catch {
             return undefined
@@ -158,6 +161,9 @@ export type UpdateCheckRequest = {
     // The site's rate limit: nothing more is sent to it for this operation.
     onRateLimit?: (error: SourceRequestError) => void
     onSend?: () => void
+    // The furthest chapter the title has, when that is not its latest one, and how far its list may be looked for.
+    known?: number | undefined
+    further?: FurtherLists | undefined
 }
 
 function createSourceContext(
@@ -170,7 +176,9 @@ function createSourceContext(
         fetch: (url, init) => {
             check?.onSend?.()
             // The browser may keep a title page for days, and a check answered from there never sees a new chapter.
-            return wrapFetch(url, check?.onChallenge ? { ...init, cache: "no-cache" } : init)
+            return check?.onChallenge
+                ? traceAnswer(wrapFetch(url, { ...init, cache: "no-cache" }))
+                : wrapFetch(url, init)
         },
         // Pass every origin entry through as-is - exact origins like
         // "https://mangadex.org/*" and wildcard host patterns like
@@ -205,6 +213,10 @@ function createSourceContext(
 // SEO slug, not the internal ID (/title/{uuid}/{slug} → returns the UUID).
 // Falls back to last path segment for adapters that fail (e.g. CF-gated sites).
 export async function resolveMangaUrl(url: URL): Promise<string> {
+    return (await resolveSeriesPage(url)).sourceMangaId
+}
+
+export async function resolveSeriesPage(url: URL): Promise<SourceManga> {
     const source = sourceRegistry.match(url)
     if (!source) throw new Error("No adapter for this URL")
     const result = await source.resolveManga(
@@ -212,7 +224,7 @@ export async function resolveMangaUrl(url: URL): Promise<string> {
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit)
     )
     if (!result.sourceMangaId) throw new Error("Adapter returned empty sourceMangaId")
-    return result.sourceMangaId
+    return result
 }
 
 export async function resolveCoverFor(manga: {
@@ -380,7 +392,7 @@ export async function listChaptersFromSourceHtml(
     // series page's address, and nothing is fetched.
     if (source.listChaptersFromHtml) {
         const sourceManga: SourceManga = { manga, sourceId, sourceMangaId, url: mangaUrl }
-        return source.listChaptersFromHtml({ manga: sourceManga, limit: 500 }, html)
+        return source.listChaptersFromHtml({ manga: sourceManga, limit: 500, lastReadUrl: lastReadOf(manga) }, html)
     }
 
     const fallbackClient = createBoundedRequestClient({
@@ -623,6 +635,9 @@ async function languagesToList(languages?: string[]): Promise<string[] | undefin
     }
 }
 
+const lastReadOf = ({ lastReadChapterUrl, sourceUrl }: LibraryManga): string | undefined =>
+    lastReadChapterUrl ?? sourceUrl
+
 // List chapters from an arbitrary source/mirror for a manga already in the
 // library - used to switch a title to a different mirror (G8). `overrides` lets
 // the library:switch handler bound this specific fetch's timeout/retry budget
@@ -641,7 +656,7 @@ export async function listChaptersForSource(
     const sourceManga: SourceManga = { manga, sourceId, sourceMangaId, url: mangaUrl }
     const wanted = await languagesToList(languages)
     const chapters = await source.listChapters(
-        { manga: sourceManga, limit: 500, ...(wanted ? { languages: wanted } : {}) },
+        { manga: sourceManga, limit: 500, lastReadUrl: lastReadOf(manga), ...(wanted ? { languages: wanted } : {}) },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit, overrides)
     )
     diag.info("chapters", `listed ${chapters.length} chapters for ${sourceId}`, { sourceMangaId })
@@ -669,7 +684,8 @@ export async function listChaptersBySource(
     sourceId: string,
     sourceMangaId: string,
     mangaUrl: string,
-    languages?: string[]
+    languages?: string[],
+    lastReadUrl?: string
 ) {
     const source = sourceRegistry.get(sourceId)
     if (!source) throw new Error("That source is not supported")
@@ -685,7 +701,7 @@ export async function listChaptersBySource(
     const sourceManga: SourceManga = { manga: stub, sourceId, sourceMangaId, url: mangaUrl }
     const wanted = await languagesToList(languages)
     const chapters = await source.listChapters(
-        { manga: sourceManga, limit: 500, ...(wanted ? { languages: wanted } : {}) },
+        { manga: sourceManga, limit: 500, lastReadUrl, ...(wanted ? { languages: wanted } : {}) },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit)
     )
     diag.info("chapters", `listed ${chapters.length} chapters for ${sourceId}`, { sourceMangaId })
@@ -733,13 +749,15 @@ export async function listMangaChapters(
         sourceMangaId,
         url: link.url
     }
-    const known = manga.latestChapterNumber
+    const known = check?.known ?? manga.latestChapterNumber
     return source.listChapters(
         {
             manga: sourceManga,
             languages: link.language ? [link.language] : [language],
             limit: 500,
-            ...(typeof known === "number" && Number.isFinite(known) ? { knownLatestSortKey: known } : {})
+            lastReadUrl: lastReadOf(manga),
+            ...(typeof known === "number" && Number.isFinite(known) ? { knownLatestSortKey: known } : {}),
+            ...(check?.further ? { further: check.further } : {})
         },
         createSourceContext(source.manifest.id, source.manifest.requestRateLimit, undefined, check)
     )

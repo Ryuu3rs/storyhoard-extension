@@ -144,20 +144,25 @@ export const fixItHandlers: HandlerMap = {
         const patterns = await rowAccessPatterns(request.sourceId)
         const granted = patterns.length > 0 && (await browser.permissions.contains({ origins: patterns }))
         if (!granted) return { enabled: false }
-        if (!(await db.archProfiles.get(request.sourceId))) {
-            const derived = await librarySiteProfile(request.sourceId)
-            if (!derived) return { enabled: false }
-            await saveLibrarySiteProfile(derived)
-        }
-        // The user turned this site on from the fix-it page, which counts as choosing it.
-        await approveSiteOrigins(patterns)
+        // From here on, so a try from a popup that fails meanwhile leaves the access.
         turnedOnSites.add(request.sourceId)
-        await registerStoredArchProfiles({ onlyUnresolved: true })
-        await forgetCoverLookups(request.sourceId)
-        const enabled = getSourceById(request.sourceId) !== undefined && !(await lacksSiteAccess(request.sourceId))
-        if (enabled) await carryLibraryTitlesOver(request.sourceId)
-        void joinOpenTabs(request.sourceId).catch(() => undefined)
-        return { enabled }
+        try {
+            if (!(await db.archProfiles.get(request.sourceId))) {
+                const derived = await librarySiteProfile(request.sourceId)
+                if (!derived) return { enabled: false }
+                await saveLibrarySiteProfile(derived)
+            }
+            // The user turned this site on from the fix-it page, which counts as choosing it.
+            await approveSiteOrigins(patterns)
+            await registerStoredArchProfiles({ onlyUnresolved: true })
+            await forgetCoverLookups(request.sourceId)
+            const enabled = getSourceById(request.sourceId) !== undefined && !(await lacksSiteAccess(request.sourceId))
+            if (enabled) await carryLibraryTitlesOver(request.sourceId)
+            void joinOpenTabs(request.sourceId).catch(() => undefined)
+            return { enabled }
+        } finally {
+            if (!getSourceById(request.sourceId)) turnedOnSites.delete(request.sourceId)
+        }
     },
 
     // Finds each title on the user's other sites and relinks it only on a sure match, the same rule the

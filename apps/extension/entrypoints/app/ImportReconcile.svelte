@@ -438,8 +438,8 @@
         }
 
         // Safe at 6 only combined with sources.ts's searchManga skip-memo (repeated
-        // race-timeouts bench a source for the rest of the sweep) and the mangahub
-        // race-timeout exemption - both land alongside this change.
+        // race-timeouts bench a source for the rest of the sweep), which leaves out
+        // the sources that answer slowly by design.
         const CONCURRENCY = 6
         let idx = 0
 
@@ -533,9 +533,10 @@
 
     async function linkByUrl(manga: LibraryManga) {
         const card = cardOf(manga.id)
-        let url = card.urlInput.trim()
-        if (!url) return
-        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url
+        const typed = card.urlInput.trim()
+        if (!typed) return
+        // A phone's keyboard starts an address with a capital.
+        const url = typed.replace(/^(https?:\/\/)?/i, scheme => scheme.toLowerCase() || "https://")
         card.urlLinking = true
         card.message = ""
         card.error = false

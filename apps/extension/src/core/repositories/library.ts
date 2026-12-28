@@ -8,23 +8,56 @@ import {
     trackStores
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
-import { mergeRelinkedTitle, mergeTitleRows, foldFurtherRead, applyLatest } from "./titles"
-import { liveShadow, type SyncShadow } from "./shadows"
+import {
+    mergeRelinkedTitle,
+    mergeTitleRows,
+    applyLatest,
+    applyNumber,
+    compareListEnd,
+    endAt,
+    lastListEnd,
+    followLatest,
+    isOnAnotherSite,
+    isTakenAway,
+    moveLatest,
+    takeListEnd
+} from "./titles"
+import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
+import { joinShadows, liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
+import { atNewAddress } from "./title-site"
+import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
+import { removedPlaces } from "./removed-places"
 import { holdPromotion } from "../promotion-lock"
-import { laterCopyValues, type SyncValues } from "../../features/account-sync/sync-merge"
+import {
+    laterCopyValues,
+    movedCopyValues,
+    ownNote,
+    same,
+    type SyncValues
+} from "../../features/account-sync/sync-merge"
 import {
     remapExternalChapterProgress,
-    findCanonicalChapter,
+    canonicalChapterIn,
     fixupDanglingChapterIds,
+    foldIdRows,
     foldMisreadList,
     foldVisitRows,
+    followRenumbered,
     underTheirHalves,
     dropRenumberedRows,
+    filedUnder,
     partsFiledWhole,
+    isIdBeside,
+    putIdsRight,
+    isReadOnSeries,
     isStillListedFrom,
-    type ListedFrom
+    replaceList,
+    rowsOfTitle,
+    type ListedFrom,
+    CHAPTER_STORES,
+    CHAPTER_TABLES
 } from "./chapters"
-import { chapterAddressKey, sameHostSlug } from "../chapter-urls"
+import { chapterAddressKey, isVisitRow, MAX_GAP, sameHostSlug, type SeriesMatchers } from "../chapter-urls"
 import { isNumberedChapter } from "@amr/source-sdk"
 import { afterCommit } from "../events"
 import { isStillSample } from "../sample-rows"
@@ -32,8 +65,10 @@ import { normalizeTitle } from "@amr/normalize"
 import { sanitizeMangaRow } from "./backups"
 import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
-import { isDifferentWork } from "../work-identity"
+import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
+import { isAsImported, isDefaultStatus, markImported, READ_GROUP, readerValues, touchedMark } from "./title-fields"
+import { renewedMark, storedUses, untouchedImports } from "./import-marks"
 
 // Merges two optional numbers, keeping the larger; returns undefined only when
 // BOTH are undefined. Replaces the `Math.max(a ?? 0, b ?? 0) || undefined` idiom,
@@ -101,13 +136,17 @@ const mangaTables = () => [
     db.syncShadow
 ]
 
-async function deleteMangaRows(row: LibraryManga | undefined, mangaId: string): Promise<void> {
-    // The title's own ranking row (see versionIdFor); a mirror row for the same work is left alone.
+// The title's own ranking row (see versionIdFor); a mirror row for the same work is left alone.
+async function deleteOwnVersion(row: LibraryManga | undefined, mangaId: string): Promise<void> {
     const ownVersionId = row?.sourceMangaId ? `${row.sourceId}:${row.sourceMangaId}` : mangaId
     const ownVersion = await db.versions.get(ownVersionId)
     if (ownVersion?.observedVia === "own-source") {
         await trackKeys("versions", [ownVersionId], () => db.versions.delete(ownVersionId))
     }
+}
+
+async function deleteMangaRows(row: LibraryManga | undefined, mangaId: string): Promise<void> {
+    await deleteOwnVersion(row, mangaId)
     await db.manga.delete(mangaId)
     await db.sourceLinks.delete(mangaId)
     await db.chapters.where("mangaId").equals(mangaId).delete()
@@ -364,14 +403,17 @@ async function rekeyRows(
             db.covers
         ],
         async () => {
+            // The reader picked the site, so the title stays when the import that added it is undone.
+            if (relinked && next.imported) next = { ...next, imported: touchedMark(next.imported) }
             if (next.id === oldId) {
                 // Same ID - plain update, no migration needed
-                await db.manga.put(next)
+                await db.manga.put({ ...next, formerIds: formerIdsUnder(next.id, await db.manga.get(oldId)) })
                 await db.sourceLinks.put(newSourceLink)
                 return
             }
             // Check if canonical new ID already exists (duplicate created by a prior capture)
-            const existing = await db.manga.get(next.id)
+            const [left, existing] = await db.manga.bulkGet([oldId, next.id])
+            const formerIds = formerIdsUnder(next.id, existing, left)
             // Both copies are at the new id now, so they share a source: the moving copy is the primary and
             // the one already there fills and advances it. A title relinked from another site numbers its
             // chapters that site's way, so the copy already there keeps its own positions.
@@ -380,7 +422,7 @@ async function rekeyRows(
                     ? mergeRelinkedTitle(next, existing)
                     : mergeTitleRows(next, existing, { sameSource: true })
             }
-            await db.manga.put(next)
+            await db.manga.put({ ...next, formerIds })
             await db.manga.delete(oldId)
             // Delete old-source chapters - URLs are stale by definition after relink
             await db.chapters.where("mangaId").equals(oldId).delete()
@@ -438,19 +480,29 @@ export async function moveMangaToNewAddress(
 // first list the followed source gives folds those rows into its own (see foldVisitRows). A title the
 // followed source already has is merged into it instead. Returns how many titles moved.
 // How the followed source names a title, read from one of its chapter addresses. Lets the move file a title
-// under the id the followed source's own captures will use, which can differ from the detected slug.
-export type PromotedIdentity = (chapterUrl: string) => { sourceMangaId: string; mangaUrl: string } | undefined
+// under the id the followed source's own captures will use, which can differ from the detected slug. `holds` says which
+// chapters are of the series, for a title that is moved to one with chapters of other series: chapter 4 of one is not
+// chapter 4 of the other.
+export type PromotedIdentity = (
+    chapterUrl: string,
+    title: LibraryManga
+) => { sourceMangaId: string; mangaUrl: string; holds?: (chapterUrl: string) => boolean } | undefined
 
 // A copy pulled from the account keeps the account's clock when it moves, so a newer copy of the same title on
 // the account still wins over it. `removedHere` holds removals made here that have not reached the account yet,
-// by title id: an older pulled copy does not bring such a title back, it goes with the removal.
-export type PromoteOptions = { fromSync?: boolean; removedHere?: Readonly<Record<string, number>> }
+// by title id: an older pulled copy does not bring such a title back, it goes with the removal. `only` leaves the other
+// titles of the source where they are, for a source whose own titles get another id.
+export type PromoteOptions = {
+    fromSync?: boolean
+    removedHere?: Readonly<Record<string, number>>
+    only?: (title: LibraryManga) => boolean
+}
 
 export async function promoteDetectedManga(
     fromSourceId: string,
     toSourceId: string,
     identify?: PromotedIdentity,
-    onMoved?: (fromId: string, toId: string) => void,
+    onMoved?: (fromId: string, toId: string) => unknown,
     options: PromoteOptions = {}
 ): Promise<number> {
     return holdPromotion(fromSourceId, async () => {
@@ -459,7 +511,7 @@ export async function promoteDetectedManga(
         // A second look after the first sweep picks up a title a visit created while it ran.
         for (let pass = 0; pass < 3; pass++) {
             const rows = (await db.manga.where("sourceId").equals(fromSourceId).toArray()).filter(
-                row => row.sourceMangaId && !seen.has(row.id)
+                row => row.sourceMangaId && !seen.has(row.id) && (options.only?.(row) ?? true)
             )
             if (rows.length === 0) break
             for (const row of rows) {
@@ -467,10 +519,10 @@ export async function promoteDetectedManga(
                 const toId = await promoteOne(row.id, toSourceId, identify, options)
                 if (toId === undefined) continue
                 moved += 1
-                onMoved?.(row.id, toId)
+                if (toId !== row.id) await onMoved?.(row.id, toId)
             }
         }
-        await retireEmptiedSource(fromSourceId, toSourceId)
+        if (fromSourceId !== toSourceId) await retireEmptiedSource(fromSourceId, toSourceId)
         return moved
     })
 }
@@ -539,18 +591,15 @@ async function promoteOne(
             // sweep listed it, and moving a stale copy would bring a removed title back.
             const row = await db.manga.get(rowId)
             if (!row?.sourceMangaId) return undefined
-            // The detected copy's ranking row (see versionIdFor); the moved title gets its own from the library.
-            const detectedVersionId = `${row.sourceId}:${row.sourceMangaId}`
-            await trackKeys("versions", [detectedVersionId], () => db.versions.delete(detectedVersionId))
             let sourceMangaId = row.sourceMangaId
             let mangaUrl = row.mangaUrl
+            let holds: ((chapterUrl: string) => boolean) | undefined
             if (identify) {
                 const own = await db.chapters.where("mangaId").equals(row.id).toArray()
-                for (const url of [row.sourceUrl, ...own.map(c => c.url)].slice(0, 5)) {
-                    const identity = url ? identify(url) : undefined
+                for (const url of [row.sourceUrl, ...own.slice(0, 4).map(c => c.url), row.mangaUrl]) {
+                    const identity = url ? identify(url, row) : undefined
                     if (!identity) continue
-                    sourceMangaId = identity.sourceMangaId
-                    mangaUrl = identity.mangaUrl
+                    ;({ sourceMangaId, mangaUrl, holds } = identity)
                     break
                 }
             }
@@ -558,46 +607,132 @@ async function promoteOne(
             // later can briefly mint a second `:chapter:` row under the new slug until the visit/list fold runs.
             // Acceptable and self-healing, so it is not reconciled here.
             const nextId = `${toSourceId}:manga:${sourceMangaId}`
+            if (nextId === row.id && row.sourceId === toSourceId) return undefined
+            // The old copy's ranking row (see versionIdFor); the moved title gets its own from the library.
+            const oldVersionId = `${row.sourceId}:${row.sourceMangaId}`
+            await trackKeys("versions", [oldVersionId], () => db.versions.delete(oldVersionId))
             return trackTitles(
                 [row.id, nextId],
-                () => promoteRow(row, nextId, toSourceId, sourceMangaId, mangaUrl, { fromSync, removedHere }),
+                () => promoteRow(row, nextId, toSourceId, sourceMangaId, mangaUrl, { fromSync, removedHere }, holds),
                 TITLE_STORES
             )
         }
     )
 }
 
+// The rows a list of the source gave a title are named after the series. They take the new name with it, or the next list
+// gives each of them once more. Returns the title as it is stored then.
+async function renameListedChapters(
+    row: LibraryManga,
+    sourceMangaId: string,
+    mangaUrl = row.mangaUrl
+): Promise<LibraryManga> {
+    const old = `${row.id.replace(":manga:", ":chapter:")}:`
+    const renamed = (id: string) =>
+        id.startsWith(old) ? `${row.sourceId}:chapter:${sourceMangaId}:${id.slice(old.length)}` : id
+    const taken = new Set<string>()
+    for (const chapter of await db.chapters.where("mangaId").equals(row.id).toArray()) {
+        const { id } = chapter
+        const chapterId = renamed(id)
+        if (chapterId === id) continue
+        if (await db.chapters.get(chapterId)) {
+            taken.add(id)
+            continue
+        }
+        await db.chapters.delete(id)
+        await db.chapters.put({ ...chapter, id: chapterId })
+        const progress = await db.progress.get(id)
+        await db.progress.delete(id)
+        if (progress) await db.progress.put({ ...progress, chapterId })
+        const download = await db.downloads.get(id)
+        await db.downloads.delete(id)
+        if (download) await db.downloads.put({ ...download, chapterId })
+        await db.historyEvents.where("chapterId").equals(id).modify({ chapterId })
+        for (const mark of await db.pageBookmarks.where("chapterId").equals(id).toArray()) {
+            await db.pageBookmarks.delete(mark.id)
+            await db.pageBookmarks.put({ ...mark, id: `${chapterId}:${mark.pageIndex}`, chapterId })
+        }
+    }
+    const next: LibraryManga = { ...row, sourceMangaId, ...(mangaUrl !== undefined ? { mangaUrl } : {}) }
+    const nameNow = (id: string) => (taken.has(id) ? id : renamed(id))
+    for (const key of ["lastReadChapterId", "latestChapterId"] as const) if (next[key]) next[key] = nameNow(next[key])
+    if (next.latestWas?.id) next.latestWas = { ...next.latestWas, id: nameNow(next.latestWas.id) }
+    await db.manga.put(next)
+    return next
+}
+
+const ofAnySeries = (_chapterUrl: string): boolean => true
+
+// The chapters of a title go under the source it is on now, but one of a site it was moved away from stays of that site.
+const underSource = (title: LibraryManga, mangaId: string, sourceId: string) => (chapter: ChapterRecord) =>
+    void Object.assign(chapter, { mangaId, ...(isOnAnotherSite(title, chapter) ? {} : { sourceId }) })
+
 // The writes of promoteOne once the moved title's new id is known, inside promoteOne's transaction.
 async function promoteRow(
-    row: LibraryManga,
+    copy: LibraryManga,
     nextId: string,
     toSourceId: string,
     sourceMangaId: string,
     mangaUrl: string | undefined,
-    { fromSync = false, removedHere = {} }: PromoteOptions
+    { fromSync = false, removedHere = {} }: PromoteOptions,
+    holds = ofAnySeries
 ): Promise<string> {
+    const isRenamed = copy.sourceId === toSourceId
+    const row = isRenamed ? await renameListedChapters(copy, sourceMangaId, mangaUrl) : copy
+    const now = Date.now()
+    const { addedAt, title } = row
+    const link = (await db.sourceLinks.get(row.id)) ?? { url: row.sourceUrl, addedAt, updatedAt: addedAt }
+    const siteFields = {
+        sourceId: toSourceId,
+        sourceMangaId,
+        ...(mangaUrl !== undefined ? { mangaUrl } : {}),
+        listBaselinePending: true,
+        formerIds: formerIdsUnder(nextId, row)
+    }
+    const address = { mangaId: nextId, sourceId: toSourceId, url: mangaUrl ?? link.url, sourceMangaId, title }
+    const siteLink = atNewAddress({ ...link, ...address }, now)
+    // Another device added the site first, and pages opened here since filed the title under its detected name.
+    if (nextId === row.id) {
+        await db.manga.update(nextId, siteFields)
+        await db.sourceLinks.put(siteLink)
+        await db.chapters
+            .where("mangaId")
+            .equals(nextId)
+            .modify(underSource(row, nextId, toSourceId))
+        return nextId
+    }
     const here = await db.manga.get(nextId)
     if (here) {
-        // A copy pulled from the account keeps a value it changed later than the title here did.
-        const later = fromSync
+        const [held, shown] = await db.syncShadow.bulkGet([row.id, nextId])
+        const isDated = held?.at !== undefined || shown?.at !== undefined
+        // A copy pulled from the account keeps a value it changed later than the title here did. One left here by a pull
+        // that stopped halfway gives only what the account has not seen: the title here is what became of it elsewhere.
+        const values = fromSync
             ? laterCopyValues(
-                  here as unknown as SyncValues,
-                  liveShadow(await db.syncShadow.get(nextId)),
-                  { ...row, clientUpdatedAt: row.updatedAt } as unknown as SyncValues,
+                  { ...here, ...(isDated ? { at: here.actedAt } : {}) } as unknown as SyncValues,
+                  liveShadow(shown),
+                  {
+                      ...row,
+                      clientUpdatedAt: row.updatedAt,
+                      ...(isDated ? { at: row.actedAt ?? {} } : {})
+                  } as unknown as SyncValues,
                   here.updatedAt
               )
-            : {}
+            : liveShadow(shown) && !isRenamed
+              ? foldedValues({ row, held }, { row: here, held: shown })
+              : {}
         // The detected site and the followed one are the same site with the same numbering, so a
         // title the followed source already has takes what the detected copy read further, and the
         // chapters and progress it holds are carried over rather than dropped with the old row.
-        const kept = await db.chapters.where("mangaId").equals(nextId).toArray()
-        await remapExternalChapterProgress(row.id, kept)
-        for (const chapter of await db.chapters.where("mangaId").equals(row.id).toArray()) {
-            if (findCanonicalChapter(chapter, kept)) continue
-            await db.chapters.update(chapter.id, { mangaId: nextId, sourceId: toSourceId })
-        }
-        await mergeMangaRecords(nextId, [row.id], { sameSite: true })
-        await db.manga.update(nextId, { ...(later as Partial<LibraryManga>), listBaselinePending: true })
+        await bringChapters(row, nextId, toSourceId, holds)
+        const merged = await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
+        const times = standingTimes({ ...merged, ...values }, [here, row])
+        await db.manga.update(nextId, {
+            ...(values as Partial<LibraryManga>),
+            ...(times ? { actedAt: times } : {}),
+            listBaselinePending: true
+        })
+        await joinShadows(row.id, nextId)
         return nextId
     }
     const removedAt = removedHere[nextId]
@@ -610,29 +745,14 @@ async function promoteRow(
         await db.manga.delete(row.id)
         return nextId
     }
-    const now = Date.now()
-    const link = await db.sourceLinks.get(row.id)
     await db.manga.delete(row.id)
-    await db.manga.put({
-        ...row,
-        id: nextId,
-        sourceId: toSourceId,
-        sourceMangaId,
-        ...(mangaUrl !== undefined ? { mangaUrl } : {}),
-        listBaselinePending: true,
-        updatedAt: fromSync ? row.updatedAt : now
-    })
+    await db.manga.put({ ...row, id: nextId, ...siteFields, updatedAt: fromSync ? row.updatedAt : now })
     await db.sourceLinks.delete(row.id)
-    await db.sourceLinks.put({
-        mangaId: nextId,
-        sourceId: toSourceId,
-        url: mangaUrl ?? link?.url ?? row.sourceUrl,
-        sourceMangaId,
-        title: row.title,
-        addedAt: link?.addedAt ?? row.addedAt,
-        updatedAt: now
-    })
-    await db.chapters.where("mangaId").equals(row.id).modify({ mangaId: nextId, sourceId: toSourceId })
+    await db.sourceLinks.put(siteLink)
+    await db.chapters
+        .where("mangaId")
+        .equals(row.id)
+        .modify(underSource(row, nextId, toSourceId))
     await db.progress.where("mangaId").equals(row.id).modify({ mangaId: nextId })
     await db.historyEvents.where("mangaId").equals(row.id).modify({ mangaId: nextId })
     await db.downloads.where("mangaId").equals(row.id).modify({ mangaId: nextId })
@@ -643,6 +763,101 @@ async function promoteRow(
         await db.covers.delete(row.id)
     }
     return nextId
+}
+
+// The chapters of a title go to another title of the series. One that is there already takes only the read mark and
+// the history.
+async function bringChapters(from: LibraryManga, toId: string, sourceId: string, holds = ofAnySeries): Promise<void> {
+    const kept = (await db.chapters.where("mangaId").equals(toId).toArray()).filter(({ url }) => holds(url))
+    await remapExternalChapterProgress(from.id, kept)
+    const canonicalOf = canonicalChapterIn(kept)
+    await db.chapters
+        .where("mangaId")
+        .equals(from.id)
+        .filter(chapter => !canonicalOf(chapter))
+        .modify(underSource(from, toId, sourceId))
+}
+
+type FoldedSide = { row: LibraryManga; held: SyncShadow | undefined }
+
+// The values of the reader's that stand when `from`, a copy of the title under an old id, goes into `to`.
+function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }: FoldedSide): Partial<LibraryManga> {
+    const known = held && !held.gone ? { ...held, notes: noteBeforeMove(held, shown?.notes) ?? null } : undefined
+    const isDated = held?.at !== undefined || shown?.at !== undefined
+    const timesOf = ({ actedAt }: LibraryManga) => (isDated ? { at: actedAt ?? {} } : {})
+    const standing = movedCopyValues(
+        {
+            values: { ...from, notes: ownNote(from.notes, held), ...timesOf(from) } as unknown as SyncValues,
+            known,
+            updatedAt: from.updatedAt,
+            fromFile: !!from.notes && from.notes === from.fileNote
+        },
+        {
+            values: { ...to, notes: ownNote(to.notes, shown), ...timesOf(to) } as unknown as SyncValues,
+            shown: liveShadow(shown),
+            updatedAt: to.updatedAt
+        },
+        { nowhere: hasNoSite(from) }
+    )
+    const values = Object.fromEntries(Object.entries(standing).map(([field, value]) => [field, value ?? undefined]))
+    const { fileNote } = values["notes"] === to.notes ? to : from
+    // On no site a title has no manual tracking of its own to keep either.
+    const site = hasNoSite(to) && !hasNoSite(from) ? { manualTracking: from.manualTracking } : {}
+    return { ...values, ...site, fileNote } as Partial<LibraryManga>
+}
+
+// On the account the title `fromId` is `toId` now. The one there keeps its id, its address and what the account showed
+// of it. The other gives it all the reader has on this device. Nothing changes when one of the two is gone. Otherwise it
+// happens at once, so a worker stopped in between leaves both. `isSameSeries` unless the reader of another device merged it
+// into another title or moved it to another site: then the chapters stay apart, and only what was read here since the
+// account last showed it takes the title there further.
+export async function foldMovedTitle(fromId: string, toId: string, isSameSeries = true): Promise<void> {
+    const [fromSourceId = ""] = fromId.split(":manga:")
+    // A visit being recorded on the old id finishes first, or it would write the title there again.
+    await holdPromotion(fromSourceId, () =>
+        trackTitles(
+            [fromId, toId],
+            () =>
+                db.transaction("rw", mangaTables(), async () => {
+                    const [from, to] = await db.manga.bulkGet([fromId, toId])
+                    if (!from || !to) return
+                    const [held, shown] = await db.syncShadow.bulkGet([fromId, toId])
+                    if (isSameSeries && from.sourceId === to.sourceId && to.sourceMangaId)
+                        await renameListedChapters(from, to.sourceMangaId)
+                    const values = foldedValues({ row: from, held }, { row: to, held: shown })
+                    const read = from.lastReadChapterNumber ?? -1
+                    const isFurther = read > Math.max(to.lastReadChapterNumber ?? -1, held?.lastReadChapterNumber ?? -1)
+                    if (isFurther && !isSameSeries && from.sourceId !== to.sourceId) {
+                        const { lastReadChapterNumber, lastReadChapterUrl } = from
+                        const lastReadAt = maxDefined(from.lastReadAt, to.lastReadAt)
+                        const lastReadChapterId = undefined
+                        Object.assign(values, {
+                            lastReadChapterNumber,
+                            lastReadChapterUrl,
+                            lastReadAt,
+                            lastReadChapterId
+                        })
+                    }
+                    // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
+                    const sameSite = isSameSeries && from.sourceId === fromSourceId
+                    if (isSameSeries) await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
+                    const merged = { ...(await mergeMangaRecords(toId, [fromId], { sameSite })), ...values }
+                    const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(
+                        field => !same(merged[field], to[field])
+                    )
+                    const times = standingTimes(merged, [from, to])
+                    await db.manga.update(toId, {
+                        ...values,
+                        ...(times ? { actedAt: times } : {}),
+                        ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
+                    })
+                    await deleteOwnVersion(from, fromId)
+                    await joinShadows(fromId, toId)
+                    await db.syncShadow.delete(fromId)
+                }),
+            TITLE_STORES
+        )
+    )
 }
 
 // Merges one or more "loser" duplicate manga records into a single surviving
@@ -656,20 +871,39 @@ async function promoteRow(
 //
 // `sameSite` says the losers are the same physical site as the primary under another source id (a detected
 // site that has since been followed): their numbering is identical, so positions are maxed as for a
-// same-source duplicate instead of being treated as foreign.
+// same-source duplicate instead of being treated as foreign. `takesAddress` says the loser has the address its site gives
+// the series now. `holds` picks the chapters of the losers' series from a primary that has those of another one too.
+type MergeOptions = {
+    sameSite?: boolean
+    placedAt?: number
+    takesAddress?: boolean
+    holds?: (chapterUrl: string) => boolean
+}
 export async function mergeMangaRecords(
     primaryId: string,
     loserIds: string[],
-    options: { sameSite?: boolean; placedAt?: number } = {}
+    options: MergeOptions = {}
 ): Promise<LibraryManga> {
     return trackTitles([primaryId, ...loserIds], () => mergeRows(primaryId, loserIds, options), TITLE_STORES)
 }
 
-async function mergeRows(
-    primaryId: string,
-    loserIds: string[],
-    options: { sameSite?: boolean; placedAt?: number }
+// A copy with its latest as the chapters of the title it is merged into have it.
+async function withLatestOn(
+    chapters: ChapterRecord[],
+    canonicalOf: ReturnType<typeof canonicalChapterIn>,
+    copy: LibraryManga
 ): Promise<LibraryManga> {
+    const own = await db.chapters.where("mangaId").equals(copy.id).toArray()
+    const moves = new Map(
+        own.flatMap(row => {
+            const next = canonicalOf(row)
+            return next ? [[row.id, next]] : []
+        })
+    )
+    return { ...copy, ...followLatest(copy, moves, [...own, ...chapters]) }
+}
+
+async function mergeRows(primaryId: string, loserIds: string[], options: MergeOptions): Promise<LibraryManga> {
     return db.transaction(
         "rw",
         [
@@ -687,6 +921,7 @@ async function mergeRows(
             if (!primary) throw new Error(`Cannot merge duplicates: primary manga "${primaryId}" does not exist`)
 
             let merged: LibraryManga = primary
+            const { holds = ofAnySeries } = options
 
             // A stale/already-removed id (e.g. two merge calls racing on the same group)
             // shouldn't abort the whole merge - just skip it via the filter below.
@@ -698,11 +933,13 @@ async function mergeRows(
             // enough - if a cross-source loser fills an empty slot first, a later same-source
             // loser's legitimate max could carry that cross-source loser's inflated number
             // alongside a live id, since the id-carry fill condition would already be cleared.
-            // Sorting relative to the PRIMARY's sourceId (which never changes) avoids that.
+            // Sorting relative to the site the merge ends on avoids that: the PRIMARY's, or the first copy's
+            // that has one when the primary is on none.
+            const { sourceId: site } = [primary, ...loserRecords].find(copy => !hasNoSite(copy)) ?? primary
             loserRecords.sort(
                 (a, b) =>
-                    Number(options.sameSite === true || b.sourceId === primary.sourceId) -
-                    Number(options.sameSite === true || a.sourceId === primary.sourceId)
+                    Number(options.sameSite === true || b.sourceId === site) -
+                    Number(options.sameSite === true || a.sourceId === site)
             )
 
             for (const loser of loserRecords) {
@@ -710,17 +947,24 @@ async function mergeRows(
                 // Chapter numbers are only comparable within a single source (see chapterNumberingUnreliable):
                 // within one, the further position wins; across sources the primary's stays and a loser's only
                 // fills a title with none (mergeTitleRows).
-                const sameSource = options.sameSite === true || loser.sourceId === merged.sourceId
-                merged = mergeTitleRows(merged, loser, { sameSource })
+                const { sourceId } = merged
+                const sameSource =
+                    options.sameSite === true || loser.sourceId === sourceId || hasNoSite(loser) || hasNoSite(merged)
+                const held = await db.chapters.where("mangaId").equals(primaryId).toArray()
+                const primaryChapters = held.filter(({ url }) => holds(url))
+                const canonicalOf = canonicalChapterIn(primaryChapters)
+                const copy = sameSource ? await withLatestOn(primaryChapters, canonicalOf, loser) : loser
+                merged = mergeTitleRows(merged, copy, { sameSource })
+                const link = merged.sourceId === sourceId ? undefined : await db.sourceLinks.get(loserId)
+                if (link) await db.sourceLinks.put({ ...link, mangaId: primaryId })
 
                 // A same-source copy numbers its chapters like the primary: carry each chapter's read mark and
                 // history onto the primary's matching chapter, and keep the copy's chapters the primary does not
                 // list (often the newest ones, read at the series' new address) instead of deleting them.
-                const primaryChapters = await db.chapters.where("mangaId").equals(primaryId).toArray()
                 if (sameSource) {
                     await remapExternalChapterProgress(loserId, primaryChapters)
                     for (const chapter of await db.chapters.where("mangaId").equals(loserId).toArray()) {
-                        if (!findCanonicalChapter(chapter, primaryChapters)) {
+                        if (!canonicalOf(chapter)) {
                             await db.chapters.update(chapter.id, { mangaId: primaryId })
                         }
                     }
@@ -734,7 +978,7 @@ async function mergeRows(
                         (primary.lastReadAt === undefined || loser.lastReadAt > primary.lastReadAt)
                     const listedThere = primaryChapters.some(chapter => sameHostSlug(chapter.url, loser.mangaUrl!))
                     const addedLater = loser.addedAt > primary.addedAt && primary.lastReadAt === undefined
-                    if (readLater || listedThere || addedLater) {
+                    if (options.takesAddress || readLater || listedThere || addedLater) {
                         merged = {
                             ...merged,
                             mangaUrl: loser.mangaUrl,
@@ -743,12 +987,10 @@ async function mergeRows(
                         }
                         const link = await db.sourceLinks.get(primaryId)
                         if (link) {
-                            await db.sourceLinks.put({
-                                ...link,
-                                url: loser.mangaUrl,
-                                ...(loser.sourceMangaId ? { sourceMangaId: loser.sourceMangaId } : {}),
-                                updatedAt: Date.now()
-                            })
+                            const { mangaUrl: url, sourceMangaId } = loser
+                            await db.sourceLinks.put(
+                                atNewAddress({ ...link, url, ...(sourceMangaId ? { sourceMangaId } : {}) })
+                            )
                         }
                     }
                 }
@@ -794,8 +1036,8 @@ async function mergeRows(
                     >((max, c) => (!max || c.sortKey > max.sortKey ? c : max), undefined)
                 const repoint = (id: string, number: number | undefined): string => {
                     if (survivingIds.has(id)) return id
-                    const byNumber =
-                        number !== undefined ? survivingChapters.find(c => c.sortKey === number) : undefined
+                    const numbered = number !== undefined ? survivingChapters.filter(c => c.sortKey === number) : []
+                    const byNumber = numbered.find(c => holds(c.url)) ?? numbered[0]
                     return (byNumber ?? highestNumbered)?.id ?? id
                 }
                 merged = {
@@ -809,6 +1051,12 @@ async function mergeRows(
                 }
             }
 
+            // Undoing the import that added this title brings back the ones merged into it, so it can go then.
+            if (loserRecords.length > 0 && isAsImported(primary)) {
+                const from = [...(primary.imported!.from ?? []), ...loserRecords.map(loser => loser.id)]
+                merged = { ...merged, imported: { ...primary.imported!, as: readerValues(merged), from } }
+            }
+
             // A merge the user made is an edit of the whole row, as a relink is: its clock moves with the placement,
             // so a re-add of it after another device's removal is newer than that removal on the account too.
             if (options.placedAt !== undefined) {
@@ -818,6 +1066,13 @@ async function mergeRows(
                     updatedAt: Math.max(merged.updatedAt, options.placedAt)
                 }
             }
+            const times = standingTimes(merged, [primary, ...loserRecords], options.placedAt)
+            // Later than the last one it is known to have had, also when that was on a device with a faster clock.
+            const joined =
+                options.placedAt === undefined
+                    ? times
+                    : { ...times, joined: Math.max(options.placedAt, (times?.joined ?? 0) + 1) }
+            merged = withTimes(merged, joined)
             await db.manga.put(merged)
             return merged
         }
@@ -875,7 +1130,9 @@ export async function applyCleanupGroup(
 // Reports the change once it commits; a title that is gone writes and reports nothing.
 export async function setMangaNote(mangaId: string, note: string | undefined): Promise<void> {
     await afterCommit(async record => {
-        const updated = await db.manga.update(mangaId, { notes: note, updatedAt: Date.now() } as Partial<LibraryManga>)
+        const now = Date.now()
+        const values = { notes: note, ...actedAt(["notes"], now), updatedAt: now }
+        const updated = await db.manga.update(mangaId, values as Partial<LibraryManga>)
         if (updated > 0) record({ table: "manga", ids: [mangaId], fields: ["notes", "updatedAt"] })
     })
 }
@@ -913,26 +1170,38 @@ export type ImportMergeOptions = {
     mergeMatches?: boolean
     // A match also takes the file's read progress when the file is ahead. Never lowers.
     raiseProgress?: boolean
+    // The restore point made before this import.
+    point?: number | undefined
 }
 
 const finitePositive = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0
 
-// Rows of one file that land on the same id collapse into one, keeping the furthest progress, so a
-// title listed twice never imports as two rows or loses the further read.
+// Two copies of one title in the same file as one row, under the id the first one has. The copy read further leads,
+// and what only the other one holds (its note, status, categories, cover) is kept too.
+function joinCopies(first: LibraryManga, second: LibraryManga): LibraryManga {
+    const readTo = (copy: LibraryManga) => copy.lastReadChapterNumber ?? -1
+    const [lead, other] = readTo(second) > readTo(first) ? [second, first] : [first, second]
+    const { readingStatus, ...joined } = mergeTitleRows(lead, other, { sameSource: true })
+    const coverUrl = lead.coverUrl ?? other.coverUrl
+    const isOver = isDefaultStatus({ ...joined, readingStatus }) && finitePositive(joined.lastReadChapterNumber)
+    return {
+        ...joined,
+        id: first.id,
+        sourceId: first.sourceId,
+        sourceUrl: first.sourceUrl,
+        status: lead.status === "unknown" ? other.status : lead.status,
+        ...(coverUrl !== undefined ? { coverUrl } : {}),
+        // A plan to read that one copy never left is over once the other was read.
+        ...(readingStatus !== undefined && !isOver ? { readingStatus } : {})
+    }
+}
+
+// Rows of one file that land on the same id are one title, so a title listed twice never imports as two rows.
 function collapseImportBatch(candidates: LibraryManga[]): LibraryManga[] {
     const byId = new Map<string, LibraryManga>()
     for (const c of candidates) {
         const prev = byId.get(c.id)
-        if (!prev) {
-            byId.set(c.id, c)
-            continue
-        }
-        const further = (c.lastReadChapterNumber ?? -1) > (prev.lastReadChapterNumber ?? -1) ? c : prev
-        const categories = [...new Set([...(prev.categories ?? []), ...(c.categories ?? [])])]
-        byId.set(c.id, {
-            ...further,
-            ...(categories.length > 0 ? { categories } : {})
-        })
+        byId.set(c.id, prev ? joinCopies(prev, c) : c)
     }
     return [...byId.values()]
 }
@@ -984,18 +1253,6 @@ function importPatch(
     return { patch }
 }
 
-// Merge a later copy of a title from the same file into the row about to be written.
-function foldIntoPending(pending: LibraryManga, copy: LibraryManga): void {
-    const read = copy.lastReadChapterNumber
-    if (finitePositive(read) && (pending.lastReadChapterNumber === undefined || read > pending.lastReadChapterNumber)) {
-        foldFurtherRead(pending, copy)
-    }
-    const categories = [...new Set([...(pending.categories ?? []), ...(copy.categories ?? [])])]
-    if (categories.length > 0) pending.categories = categories
-    if (pending.anilistId === undefined && copy.anilistId !== undefined) pending.anilistId = copy.anilistId
-    if (pending.coverUrl === undefined && copy.coverUrl !== undefined) pending.coverUrl = copy.coverUrl
-}
-
 // Plan an import against the live library and, unless dryRun, write it. The preview and the real
 // import run this same code, so what the preview shows is what the import does. Matching: row id,
 // anilistId or workId first, then a distinctive normalized title. A short shared name ("86") is too
@@ -1004,8 +1261,10 @@ export async function mergeImportedManga(
     candidates: LibraryManga[],
     options: ImportMergeOptions = {}
 ): Promise<ImportPlan> {
-    const { dryRun = false, mergeMatches = false, raiseProgress = false } = options
-    return db.transaction("rw", [db.manga, db.chapters], async () => {
+    const { dryRun = false, mergeMatches = false, raiseProgress = false, point } = options
+    const stores = [db.manga, db.chapters, db.progress, db.historyEvents, db.pageBookmarks, db.workOverrides]
+    const removed = await removedPlaces()
+    const plan = await db.transaction("rw", stores, async () => {
         const all = await db.manga.toArray()
         const byId = new Map(all.map(m => [m.id, m]))
         // A lab sample is not the user's title: it never stands in for one they import, so the import gets its
@@ -1020,10 +1279,20 @@ export async function mergeImportedManga(
             const key = normalizeTitle(m.title)
             if (!byTitle.has(key)) byTitle.set(key, m)
         }
-        const batchAnilistIds = new Set<number>()
-        const batchWorkIds = new Set<string>()
-        const batchByTitle = new Map<string, LibraryManga>()
-        const toWrite: LibraryManga[] = []
+        const toWrite = new Map<string, LibraryManga>()
+        // The id of the row about to be written, by the ids and the name other copies of the title share with it.
+        const pendingByAnilist = new Map<number, string>()
+        const pendingByWork = new Map<string, string>()
+        const pendingByTitle = new Map<string, string>()
+        const write = (row: LibraryManga) => {
+            toWrite.set(row.id, row)
+            if (row.anilistId !== undefined) pendingByAnilist.set(row.anilistId, row.id)
+            if (row.workId !== undefined) pendingByWork.set(row.workId, row.id)
+        }
+        const joinPending = (pending: LibraryManga, candidate: LibraryManga) => {
+            write(joinCopies(pending, candidate))
+            rows.push({ title: candidate.title, group: "unchanged", mangaId: pending.id })
+        }
         const patches = new Map<string, Partial<LibraryManga>>()
         const rows: ImportPlanRow[] = []
         const now = Date.now()
@@ -1058,11 +1327,11 @@ export async function mergeImportedManga(
                 rows.push({ title: String(raw.title ?? ""), group: "invalid" })
                 continue
             }
-            if (
-                (candidate.anilistId !== undefined && batchAnilistIds.has(candidate.anilistId)) ||
-                (candidate.workId !== undefined && batchWorkIds.has(candidate.workId))
-            ) {
-                rows.push({ title: candidate.title, group: "unchanged" })
+            const sameIdHere =
+                (candidate.anilistId !== undefined ? pendingByAnilist.get(candidate.anilistId) : undefined) ??
+                (candidate.workId !== undefined ? pendingByWork.get(candidate.workId) : undefined)
+            if (sameIdHere !== undefined) {
+                joinPending(toWrite.get(sameIdHere)!, candidate)
                 continue
             }
             const strong =
@@ -1094,19 +1363,15 @@ export async function mergeImportedManga(
             }
             // The same title twice in one file under different ids (one copy tracked, one not) is one
             // title: fold the later copy into the pending row instead of writing two.
-            const pending = batchByTitle.get(titleKey)
+            const pending = toWrite.get(pendingByTitle.get(titleKey) ?? "")
             // Two different works that share a name in one file (a manga and its novel) both import.
             if (pending && isDistinctiveName(candidate.title) && !isDifferentWork(pending, candidate)) {
-                foldIntoPending(pending, candidate)
-                if (pending.anilistId !== undefined) batchAnilistIds.add(pending.anilistId)
-                rows.push({ title: candidate.title, group: "unchanged", mangaId: pending.id })
+                joinPending(pending, candidate)
                 continue
             }
-            toWrite.push(candidate)
-            if (!batchByTitle.has(titleKey)) batchByTitle.set(titleKey, candidate)
+            write(candidate)
+            if (!pendingByTitle.has(titleKey)) pendingByTitle.set(titleKey, candidate.id)
             rows.push({ title: candidate.title, group: "new", mangaId: candidate.id })
-            if (candidate.anilistId !== undefined) batchAnilistIds.add(candidate.anilistId)
-            if (candidate.workId !== undefined) batchWorkIds.add(candidate.workId)
         }
 
         const counts: Record<ImportGroup, number> = {
@@ -1120,7 +1385,9 @@ export async function mergeImportedManga(
         for (const row of rows) counts[row.group]++
         if (dryRun) return { rows, counts }
 
-        return trackTitles([...patches.keys(), ...toWrite.map(row => row.id)], async () => {
+        return trackTitles([...patches.keys(), ...toWrite.keys()], async () => {
+            const changed = point === undefined ? [] : all.filter(row => patches.has(row.id) && isAsImported(row))
+            const untouched = changed.length > 0 ? untouchedImports(changed, await storedUses()) : undefined
             for (const [id, patch] of patches) {
                 const update: Partial<LibraryManga> = { ...patch }
                 // The read number and its chapter id move together: point the id at the furthest cached
@@ -1131,15 +1398,8 @@ export async function mergeImportedManga(
                         chapters,
                         patch.lastReadChapterNumber
                     )
-                    // A raised latest takes the id of its own chapter, or none.
-                    const latestNumber = patch.latestChapterNumber
-                    if (latestNumber !== undefined) {
-                        const chapterId = chapters.find(c => c.sortKey === latestNumber)?.id
-                        Object.assign(
-                            update,
-                            applyLatest(undefined, { chapterId, number: latestNumber }, now, { isNew: false })
-                        )
-                    }
+                    const title = patch.latestChapterNumber !== undefined && (await db.manga.get(id))
+                    if (title) Object.assign(update, applyNumber(title, patch.latestChapterNumber, chapters, now))
                 }
                 if (
                     patch.lastReadChapterNumber !== undefined ||
@@ -1148,13 +1408,19 @@ export async function mergeImportedManga(
                     patch.readingStatus
                 ) {
                     update.updatedAt = now
+                    Object.assign(update, actedAt(actsIn(patch), now))
                 }
+                const mark = untouched?.get(id)
+                if (mark) update.imported = renewedMark(mark, { ...byId.get(id)!, ...update })
                 await db.manga.update(id, update)
             }
-            if (toWrite.length > 0) await db.manga.bulkPut(toWrite)
+            if (toWrite.size > 0) await db.manga.bulkPut([...toWrite.values()].map(row => markImported(row, point)))
+            await removed.giveTo([...toWrite.keys()])
             return { rows, counts }
         })
     })
+    await removed.settled()
+    return plan
 }
 
 // Additive import used by single-title adds and the AniList list import: new rows only, an existing
@@ -1185,8 +1451,8 @@ async function seriesHasTitle({ mangaId, sourceId, sourceMangaId, url }: SourceL
     )
 }
 
-// library:switch - swap a title's source: drop the old mirror's now-stale chapter
-// rows, write the new mirror's, and update the manga's source/latest fields plus
+// library:switch - swap a title's source: put the new mirror's chapter rows in the
+// place of the old one's (see replaceList), and update the manga's source/latest fields plus
 // its source link, all in one transaction. Returns whether it was written: not when the title is gone, or, given
 // `onlyIf`, when that refuses the title as it is now or another title is already on the series it would move to.
 export async function switchMangaSource(input: {
@@ -1197,37 +1463,59 @@ export async function switchMangaSource(input: {
     numberingUnreliable: boolean
     sourceLink: SourceLinkRecord
     onlyIf?: (manga: LibraryManga) => boolean
+    // The site was found, not picked, so undoing the import that added the title still takes it out.
+    found?: boolean
 }): Promise<boolean> {
     let written = false
     await trackTitles(
         [input.mangaId],
         () =>
-            db.transaction("rw", db.manga, db.sourceLinks, db.chapters, async () => {
+            db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
                 // library:switch fetches the new mirror's list over the network before this write, so
                 // re-check: a concurrent library:remove would otherwise leave orphan chapters AND an
                 // orphan source link (the latter silently drops the title from update checks).
                 const current = await db.manga.get(input.mangaId)
                 if (current === undefined) return
                 if (input.onlyIf && (!input.onlyIf(current) || (await seriesHasTitle(input.sourceLink)))) return
-                await db.chapters
-                    .where("mangaId")
-                    .equals(input.mangaId)
-                    .and(c => c.sourceId !== input.sourceId)
-                    .delete()
-                await db.chapters.bulkPut(input.chapters)
-                await db.manga.update(input.mangaId, input.mangaPatch)
+                const old = (await rowsOfTitle(current)).filter(c => c.sourceId !== input.sourceId)
+                await replaceList(current, old, input.chapters)
+                const formerIds = formerIdsAfterChange(current, input.mangaPatch)
+                await db.manga.update(input.mangaId, { ...input.mangaPatch, formerIds })
                 await db.manga.update(input.mangaId, {
-                    manualTracking: undefined
+                    manualTracking: undefined,
+                    latestWas: undefined
                 } as unknown as Partial<LibraryManga>)
                 await db.manga.update(input.mangaId, {
                     chapterNumberingUnreliable: input.numberingUnreliable ? true : undefined
                 } as Partial<LibraryManga>)
+                const pickedAt = input.found ? undefined : input.sourceLink.updatedAt
+                await db.manga.update(input.mangaId, {
+                    ...actedAt(["source", "manualTracking"], pickedAt)
+                } as Partial<LibraryManga>)
                 await db.sourceLinks.put(input.sourceLink)
+                if (current.imported && (!input.found || isAsImported(current))) {
+                    const as = readerValues((await db.manga.get(input.mangaId))!)
+                    await db.manga.update(input.mangaId, {
+                        imported: input.found ? { ...current.imported, as } : touchedMark(current.imported)
+                    })
+                }
                 written = true
             }),
-        ["chapters", "sourceLinks"]
+        [...CHAPTER_STORES, "sourceLinks"]
     )
     return written
+}
+
+// Whether a list that ends lower than the title's latest still goes on past what was held of it: that latest was a wrong
+// chapter, now gone from the list.
+function goesOn(
+    listed: readonly ChapterRecord[],
+    end: ChapterRecord,
+    held: readonly ChapterRecord[],
+    latestIds: readonly (string | undefined)[]
+): boolean {
+    const top = held.reduce((top, { sortKey }) => (sortKey > top && sortKey <= end.sortKey ? sortKey : top), -1)
+    return top < end.sortKey && listed.some(c => c.sortKey === top) && held.some(row => latestIds.includes(row.id))
 }
 
 // updates:check per-title write - store the freshly-listed chapters (optionally
@@ -1244,23 +1532,32 @@ export async function switchMangaSource(input: {
 //   * visit rows fold into the list row of the same number, so a chapter stays one row
 //   * the first list a title ever gets is its baseline, not new chapters (see listBaselinePending)
 //   * a list that stops below the known latest never lowers it. Lowering would let the next visit's own
-//     list "advance" it again and announce chapters that are not new, over and over. The caller reports it, unless
-//     the known latest is a number this list's latest was once misread as: that list is complete.
+//     list "advance" it again and announce chapters that are not new, over and over. The caller reports it, and a list
+//     that stops below the chapter the title was read to, unless that number is one this list's latest was once misread
+//     as: that list is complete.
 //   * a row filed under a misread number folds into the list row with its address (see foldMisreadRows)
 //
 // listedFrom: the source link the chapters were read from. A source change (Change source, fix-it "Find
 // again") can land while that read is in flight; it keeps the title id but points the title at another
 // site and drops the old site's rows. Writing the old list after that would bring those rows back and
 // re-point the title at the old site, so nothing is written and the result says superseded.
+//
+// linksEndAt: the list goes on past this chapter for the first time, where the links of the title's page end. The chapters
+// above it have been out for an unknown time, so they are stored without being reported as new, unless the title already
+// has a listed chapter up there that was never opened.
+//
+// matchers: how the source that was read tells a series by an address.
 export async function applyUpdateCheckResult(input: {
     mangaId: string
     listedFrom?: ListedFrom
+    matchers?: SeriesMatchers
     chapters: ChapterRecord[]
     latest: ChapterRecord | undefined
     previousLatestChapterId: string | undefined
     previousLatestChapterNumber: number | undefined
     purgeStaleMangahub?: (freshChapterIds: Set<string>) => Promise<void>
     profileListed?: boolean
+    linksEndAt?: number | undefined
 }): Promise<{ advanced: boolean; stoppedShort: boolean; superseded: boolean }> {
     let advanced = false
     let stoppedShort = false
@@ -1268,7 +1565,7 @@ export async function applyUpdateCheckResult(input: {
     await trackTitles(
         [input.mangaId],
         () =>
-            db.transaction("rw", [db.chapters, db.manga, db.sourceLinks, db.progress, db.historyEvents], async () => {
+            db.transaction("rw", [...CHAPTER_TABLES, db.sourceLinks], async () => {
                 // If the user removed (or merged away) this title during the multi-hundred-ms
                 // chapter-list fetch, its chapter rows were deleted with it - writing the freshly
                 // fetched chapters back would leave orphan rows with no parent manga. Gate on the
@@ -1282,50 +1579,133 @@ export async function applyUpdateCheckResult(input: {
                 const stored = input.profileListed
                     ? await db.chapters.where("mangaId").equals(input.mangaId).toArray()
                     : []
-                const chapters = underTheirHalves(input.chapters, stored)
+                const chapters = underTheirHalves(await filedUnder(input.mangaId, input.chapters), stored)
+                if (input.profileListed) await putIdsRight(current, stored, chapters)
+                else await foldIdRows(current, chapters)
                 const parts = partsFiledWhole(stored, chapters)
                 if (parts.length > 0) await dropRenumberedRows(current, stored, parts)
                 if (input.profileListed) await foldMisreadList(current, stored, chapters)
+                const held = await db.chapters.where("mangaId").equals(input.mangaId).toArray()
+                await followRenumbered(input.mangaId, held, chapters)
                 await db.chapters.bulkPut(chapters)
                 if (input.purgeStaleMangahub) {
                     await input.purgeStaleMangahub(new Set(chapters.map(c => c.id)))
                 }
                 if (input.profileListed) await foldVisitRows(current, stored, chapters)
                 const latest = input.latest && underTheirHalves([input.latest], stored, input.chapters)[0]
-                const previousNumber = input.profileListed
-                    ? current.latestChapterNumber
-                    : input.previousLatestChapterNumber
-                const previousId = input.profileListed ? current.latestChapterId : input.previousLatestChapterId
-                const isLower =
+                const title = (await db.manga.get(input.mangaId)) ?? current
+                const { latestChapterNumber: shown, latestChapterId: shownId } = title
+                const { under, still, from } = compareListEnd(title, latest, held)
+                const readRow = title.lastReadChapterId && (await db.chapters.get(title.lastReadChapterId))
+                // An id in the place of its number says nothing of where in the list the title stands.
+                const isReadHere = readRow && isReadOnSeries(title, readRow, input.matchers)
+                const read = isReadHere && !isIdBeside(readRow, chapters) ? readRow.sortKey : undefined
+                const isBelow = (known: number | undefined): known is number =>
                     input.profileListed === true &&
                     latest !== undefined &&
-                    previousNumber !== undefined &&
-                    latest.sortKey < previousNumber
-                stoppedShort = isLower && misreadFrom(latest.url, previousNumber, latest.sortKey) === undefined
-                if (latest && latest.id !== previousId && !isLower) {
-                    const baseline =
-                        input.profileListed === true &&
-                        (current.listBaselinePending === true ||
-                            (previousNumber === undefined && previousId === undefined))
-                    const knownTo = Math.max(previousNumber ?? -1, ...parts.map(part => part.sortKey))
-                    advanced = !baseline && (!Number.isFinite(latest.sortKey) || latest.sortKey > knownTo)
+                    known !== undefined &&
+                    latest.sortKey < known
+                const isShortOf = (known: number | undefined): known is number =>
+                    isBelow(known) && misreadFrom(latest!.url, known, latest!.sortKey) === undefined
+                stoppedShort = isShortOf(shown) || isShortOf(read)
+                // The site once listed this chapter far above the others and does not any more: it was taken down, and
+                // what comes out below it is news. A list cut short lacks the chapters right behind its end.
+                const isTakenDown = (number: number | undefined) =>
+                    latest !== undefined &&
+                    number !== undefined &&
+                    number - latest.sortKey > 1 &&
+                    held.some(row => row.sortKey === number && !isVisitRow(row.id)) &&
+                    !held.some(row => row.sortKey > latest.sortKey && row.sortKey < number) &&
+                    !chapters.some(row => row.sortKey >= number)
+                // The latest went below the chapter that was read after that reading.
+                const isLowered = (title.latestResetAt ?? 0) > (title.lastReadAt ?? 0) && isTakenDown(read)
+                // Gone and followed by a new chapter in one list: the latest that was none held that one back. On an
+                // added site the reader takes such a number back himself (see useListedLatest), unless it was read.
+                const isReplaced =
+                    latest !== undefined &&
+                    isTakenDown(shown) &&
+                    (!input.profileListed || read === shown) &&
+                    goesOn(chapters, latest, held, [shownId, title.latestWas?.id])
+                const isReadGone =
+                    isLowered ||
+                    (isReplaced && read === shown) ||
+                    (still === undefined && (under?.number ?? Infinity) < (read ?? -1) && isTakenDown(read))
+                // The check began before the account gave the number shown: the chapter is news here all the same.
+                const isGivenSince =
+                    !input.profileListed &&
+                    under?.given === true &&
+                    latest?.id !== under.id &&
+                    shown !== input.previousLatestChapterNumber
+                const isKnownEnd = (still && !isGivenSince) || (!under && latest?.id === shownId)
+                // The latest moved while this list was read. One that ends where the title was before, or below the
+                // chapter a page or a visit took it to, is older than that: the next check settles it.
+                const { previousLatestChapterId: idBefore } = input
+                const isOlder =
+                    !input.profileListed &&
+                    shownId !== idBefore &&
+                    latest !== undefined &&
+                    (latest.id === idBefore || (shownId !== undefined && latest.sortKey < shown!))
+                if (
+                    !isLowered &&
+                    isShortOf(read) &&
+                    (shown === undefined || (read > shown && read - shown <= MAX_GAP))
+                ) {
+                    // The latest starts at, or goes back up to, the chapter that was opened: by the step a visit may
+                    // raise it (see trackExternalChapter).
+                    const now = Date.now()
+                    const opened = { id: title.lastReadChapterId!, sortKey: read }
+                    await db.manga.update(input.mangaId, {
+                        ...moveLatest(title, opened, held, now, false),
+                        updatedAt: now
+                    })
+                } else if (isKnownEnd || isOlder) {
+                    const kept = still ?? (latest && isTakenAway(title, latest) && { latestWas: undefined })
+                    if (kept) await db.manga.update(input.mangaId, kept)
+                } else if (latest && (isReplaced || !isBelow(from))) {
+                    // What the first list of a title holds was there before it was added.
+                    const { latestChapterId: opened } = current
+                    const isFirst =
+                        lastListEnd(current, stored) === undefined && (!opened || stored.some(row => row.id === opened))
+                    const isPastLinks = async (linksEndAt: number) =>
+                        latest.sortKey > linksEndAt && !(await hasListedPast(stored, linksEndAt))
+                    const isBaseline =
+                        current.listBaselinePending === true ||
+                        (input.profileListed === true &&
+                            (isFirst || (input.linksEndAt !== undefined && (await isPastLinks(input.linksEndAt)))))
+                    // Below a chapter that was read and is gone, one that was read itself is still no news.
+                    const isReadToo = isReadGone && (await db.progress.get(latest.id))?.completed
+                    const knownTo = Math.max(
+                        isReadGone && !isReadToo ? -1 : (read ?? -1),
+                        ...parts.map(part => part.sortKey)
+                    )
+                    const isPast =
+                        latest.sortKey > from ||
+                        isReplaced ||
+                        (!input.profileListed && goesOn(chapters, latest, held, [shownId, title.latestWas?.id]))
                     // The source itself may now list a lower latest (a re-slug or a removed chapter), which sync may
                     // then lower too. The new-chapter time is stamped only on a genuine advance, not on a re-slug, so
                     // "recently updated" reflects real releases.
-                    const now = Date.now()
-                    await db.manga.update(input.mangaId, {
-                        ...applyLatest(
-                            previousNumber,
-                            {
-                                chapterId: latest.id,
-                                number: Number.isFinite(latest.sortKey) ? latest.sortKey : undefined
-                            },
-                            now,
-                            { isNew: advanced }
-                        ),
-                        sourceUrl: latest.url,
-                        updatedAt: now
+                    const { isNew, patch } = takeListEnd(title, latest, held, {
+                        mayBeNew:
+                            !isBaseline && (!Number.isFinite(latest.sortKey) || (isPast && latest.sortKey > knownTo)),
+                        part: input.profileListed ? chapters : undefined
                     })
+                    advanced = isNew
+                    await db.manga.update(input.mangaId, patch)
+                } else if (
+                    latest &&
+                    !under &&
+                    isShortOf(shown) &&
+                    (isTakenDown(shown) || !held.some(row => row.id === shownId || row.sortKey === shown))
+                ) {
+                    // The number is the account's or one that 0.35.3 left, and no chapter seen here, or its chapter was
+                    // taken down: from now on it is known where the list ends.
+                    const latestWas = {
+                        ...endAt(latest.id, latest.sortKey, chapters),
+                        left: shown,
+                        given: true as const
+                    }
+                    await db.manga.update(input.mangaId, { latestWas })
                 }
                 if (current.listBaselinePending && input.chapters.length > 0) {
                     await db.manga.update(input.mangaId, {
@@ -1336,6 +1716,53 @@ export async function applyUpdateCheckResult(input: {
         ["chapters"]
     )
     return { advanced, stoppedShort, superseded }
+}
+
+// Whether a list has shown a title's chapters past this one before. Rows of chapters that were opened, or shown on a
+// chapter page, do not say so.
+async function hasListedPast(rows: ChapterRecord[], number: number): Promise<boolean> {
+    const listed = rows.filter(
+        row => isNumberedChapter(row.sortKey) && row.sortKey > number && "sourceChapterId" in row
+    )
+    const opened = await db.progress.bulkGet(listed.map(row => row.id))
+    return opened.some(row => row === undefined)
+}
+
+// The reader says the latest chapter saved for a title is not real: the title goes back to `number`, the last one its
+// site listed, and the chapters above it go, except any that was read or bookmarked. A title read past that number
+// stays as it is. Tells whether anything changed.
+export async function useListedLatest(mangaId: string, number: number): Promise<boolean> {
+    return trackTitles(
+        [mangaId],
+        () =>
+            db.transaction("rw", [db.chapters, db.manga, db.progress, db.historyEvents, db.pageBookmarks], async () => {
+                const title = await db.manga.get(mangaId)
+                if (!title || !(title.latestChapterNumber! > number) || title.lastReadChapterNumber! > number)
+                    return false
+                const rows = await db.chapters.where("mangaId").equals(mangaId).toArray()
+                const marks = [db.progress, db.historyEvents, db.pageBookmarks].map(async table => {
+                    const marked = await (table as typeof db.progress).where("mangaId").equals(mangaId).toArray()
+                    return marked.map(mark => mark.chapterId)
+                })
+                const kept = new Set((await Promise.all(marks)).flat())
+                const isUnreal = (row: ChapterRecord) =>
+                    isNumberedChapter(row.sortKey) && row.sortKey > number && !kept.has(row.id)
+                await db.chapters.bulkDelete(rows.filter(isUnreal).map(row => row.id))
+                const latest = rows.find(row => row.sortKey === number)
+                const now = Date.now()
+                await db.manga.update(mangaId, {
+                    ...applyLatest(title.latestChapterNumber, { chapterId: latest?.id, number }, now, {
+                        isNew: false,
+                        resetAt: title.latestResetAt
+                    }),
+                    ...(latest ? { sourceUrl: latest.url } : {}),
+                    latestWas: undefined,
+                    updatedAt: now
+                } as Partial<LibraryManga>)
+                return true
+            }),
+        ["chapters"]
+    )
 }
 
 export type SampleEntry = {

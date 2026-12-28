@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto"
 import type { MangaRecord } from "@amr/contracts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeBrowser } from "wxt/testing"
 import { db, type LibraryManga } from "../../core/db/database"
 
 const {
@@ -9,6 +10,7 @@ const {
     getViewerProgressMock,
     saveViewerProgressMock,
     getMediaListEntryIdMock,
+    getLeavingEntryMock,
     getViewerListEntryMock,
     saveMediaStatusMock,
     deleteMediaListEntryMock,
@@ -25,6 +27,7 @@ const {
     getViewerProgressMock: vi.fn(),
     saveViewerProgressMock: vi.fn(),
     getMediaListEntryIdMock: vi.fn(),
+    getLeavingEntryMock: vi.fn(),
     getViewerListEntryMock: vi.fn(),
     saveMediaStatusMock: vi.fn(),
     deleteMediaListEntryMock: vi.fn(),
@@ -51,6 +54,7 @@ vi.mock("./anilist", async () => {
         getViewerMangaList: getViewerMangaListMock,
         getViewerListEntry: getViewerListEntryMock,
         getMediaListEntryId: getMediaListEntryIdMock,
+        getLeavingEntry: getLeavingEntryMock,
         saveMediaStatus: saveMediaStatusMock,
         deleteMediaListEntry: deleteMediaListEntryMock,
         getKnownMembership: getKnownMembershipMock,
@@ -78,6 +82,7 @@ function makeManga(o: Partial<LibraryManga> = {}): LibraryManga {
 }
 
 beforeEach(async () => {
+    vi.stubGlobal("browser", fakeBrowser)
     await Promise.all([db.manga.clear(), db.chapters.clear()])
     getAniListConfigMock.mockReset()
     getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
@@ -86,11 +91,13 @@ beforeEach(async () => {
     getViewerProgressMock.mockReset()
     saveViewerProgressMock.mockReset()
     getMediaListEntryIdMock.mockReset()
+    getLeavingEntryMock.mockReset()
     getViewerListEntryMock.mockReset()
     saveMediaStatusMock.mockReset()
     deleteMediaListEntryMock.mockReset()
     getViewerNameMock.mockReset()
     getViewerMangaListMock.mockReset()
+    getViewerMangaListMock.mockResolvedValue([])
     getKnownMembershipMock.mockReset()
     getKnownMembershipMock.mockResolvedValue([])
     setKnownMembershipMock.mockReset()
@@ -217,10 +224,15 @@ describe("runAniListSync", () => {
 describe("removeFromAniList", () => {
     it("deletes the list entry when membership sync is on", async () => {
         const { removeFromAniList } = await import("./handlers")
-        getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: true })
-        getMediaListEntryIdMock.mockResolvedValue(4242)
+        // The removal is stored first, and goes to AniList from there.
+        let held: object = { token: "t", autoSync: false, syncMembership: true }
+        getAniListConfigMock.mockImplementation(async () => held)
+        setAniListConfigMock.mockImplementation(
+            async (patch: (from: object) => object) => (held = { ...held, ...patch(held) })
+        )
+        getLeavingEntryMock.mockResolvedValue({ id: 4242, isNamed: () => false })
 
-        await removeFromAniList(55)
+        await removeFromAniList(55, "m1")
 
         expect(deleteMediaListEntryMock).toHaveBeenCalledWith("t", 4242)
     })
@@ -228,9 +240,9 @@ describe("removeFromAniList", () => {
     it("is a no-op when membership sync is off or the id is unknown", async () => {
         const { removeFromAniList } = await import("./handlers")
         getAniListConfigMock.mockResolvedValue({ token: "t", autoSync: false, syncMembership: false })
-        await removeFromAniList(55)
-        await removeFromAniList(undefined)
-        expect(getMediaListEntryIdMock).not.toHaveBeenCalled()
+        await removeFromAniList(55, "m1")
+        await removeFromAniList(undefined, "m1")
+        expect(getLeavingEntryMock).not.toHaveBeenCalled()
         expect(deleteMediaListEntryMock).not.toHaveBeenCalled()
     })
 })
@@ -713,9 +725,8 @@ describe("runAniListSync bidirectional status sync", () => {
         })
     })
 
-    // The pass reads the library first, then pushes progress title by title (about 1.3 s each) before it reconciles
-    // statuses. A status the reader sets in between is newer than every decision the pass made from what it read.
-    const pullWithStatusSetDuringProgressPass = async (
+    // A status the reader sets while AniList is asked about the title is newer than what the sync knew before it asked.
+    const pullWithStatusSetDuringRequest = async (
         row: Partial<LibraryManga> & { id: string },
         entry: Record<string, unknown>,
         status: "paused" | "dropped"
@@ -733,13 +744,12 @@ describe("runAniListSync bidirectional status sync", () => {
         vi.setSystemTime(1_700_000_000_000)
         try {
             await db.manga.add(makeManga(row))
-            getViewerProgressMock.mockImplementation(async () => {
+            getViewerListEntryMock.mockImplementationOnce(async () => {
                 vi.setSystemTime(Date.now() + 1000)
                 await setReadingStatus(row.id, status)
                 vi.setSystemTime(Date.now() + 1000)
-                return row.lastReadChapterNumber
+                return entry
             })
-            getViewerListEntryMock.mockResolvedValue(entry)
             await runAniListSync()
             return (await db.manga.get(row.id))!
         } finally {
@@ -747,8 +757,8 @@ describe("runAniListSync bidirectional status sync", () => {
         }
     }
 
-    it("pull-COMPLETED keeps a pause set during the progress pass, and still completes the title", async () => {
-        const after = await pullWithStatusSetDuringProgressPass(
+    it("pull-COMPLETED keeps a pause set while AniList is asked, and still completes the title", async () => {
+        const after = await pullWithStatusSetDuringRequest(
             { id: "mcp", anilistId: 94, lastReadChapterNumber: 40, lastReadAt: 1 },
             { progress: 40, status: "COMPLETED", updatedAt: 5, totalChapters: 50, seriesFinished: true },
             "paused"
@@ -762,8 +772,8 @@ describe("runAniListSync bidirectional status sync", () => {
         })
     })
 
-    it("a pulled status keeps a status set during the progress pass", async () => {
-        const after = await pullWithStatusSetDuringProgressPass(
+    it("a pulled status keeps a status set while AniList is asked", async () => {
+        const after = await pullWithStatusSetDuringRequest(
             { id: "mpp", anilistId: 95, lastReadChapterNumber: 5, readingStatusUpdatedAt: 1 },
             { progress: 5, status: "PAUSED", updatedAt: 9999 },
             "dropped"
@@ -775,11 +785,9 @@ describe("runAniListSync bidirectional status sync", () => {
         })
     })
 
-    // WEEB-78: a reset made during a pass is kept by that pass (its stamp is after the pass's time), but the next
-    // pass reads the title as a derived "reading", pulls AniList's COMPLETED again and compares the reset with its own,
-    // later start, so the read is raised back to the total. Suggested fix: compare progressResetAt with the AniList
-    // entry's updatedAt instead of the pass's time.
-    it.fails("WEEB-78 a reset made during a pass survives that pass, and the next one", async () => {
+    // WEEB-78: every later pass reads the title as a derived "reading" and pulls AniList's COMPLETED again, so the
+    // reset is compared with the time of the entry on AniList, never with a pass's own time.
+    it("WEEB-78 a reset made during a pass survives that pass, and the next one", async () => {
         const { runAniListSync } = await import("./handlers")
         const { setChapterNumbers } = await import("../../core/repositories/titles")
         getAniListConfigMock.mockResolvedValue({
@@ -802,21 +810,21 @@ describe("runAniListSync bidirectional status sync", () => {
                     latestChapterNumber: 50
                 })
             )
-            getViewerListEntryMock.mockResolvedValue({
+            const entry = {
                 progress: 50,
                 status: "COMPLETED",
                 updatedAt: 1_800_000_000 - 10,
                 totalChapters: 50,
                 seriesFinished: true
-            })
-            getViewerProgressMock
+            }
+            getViewerListEntryMock
                 .mockImplementationOnce(async () => {
                     vi.setSystemTime(Date.now() + 1000)
                     await setChapterNumbers("rp", { lastReadChapterNumber: 10 })
                     vi.setSystemTime(Date.now() + 1000)
-                    return 50
+                    return entry
                 })
-                .mockResolvedValue(50)
+                .mockResolvedValue(entry)
             await runAniListSync()
             expect((await db.manga.get("rp"))?.lastReadChapterNumber, "after the pass the reset was made in").toBe(10)
             vi.setSystemTime(Date.now() + 1000)
@@ -1062,6 +1070,19 @@ describe("bughunt regressions", () => {
             ([arg]) => arg && Object.prototype.hasOwnProperty.call(arg, "lastSyncAt")
         )
         expect(stampedLastSyncAt).toBe(false)
+    })
+
+    it("says that a stopped run still runs until it has ended", async () => {
+        const { runAniListSync, abortAniListSync } = await import("./handlers")
+        await db.manga.put(makeManga({ id: "a", anilistId: 1, lastReadChapterNumber: 5 }))
+        let running: boolean | undefined
+        getViewerProgressMock.mockImplementation(async () => {
+            running = abortAniListSync()
+            return 1
+        })
+        await runAniListSync()
+        expect(running).toBe(true)
+        expect(abortAniListSync()).toBe(false)
     })
 
     it("caches only anilistId (not metadataUpdatedAt) when resolving an id during sync", async () => {

@@ -1,4 +1,10 @@
-export { addSourceFromTab, deriveSeedListOnVisit, knownSourceFor } from "./add-source-handlers"
+export {
+    addSourceFromTab,
+    deriveSeedListOnVisit,
+    joinOlderNames,
+    knownSourceFor,
+    moveTitlesUnder
+} from "./add-source-handlers"
 export {
     captureTabSignals,
     chapterListForUrl,
@@ -14,11 +20,24 @@ export {
     resyncStoredArchProfiles,
     rollBackHealedRecipe,
     rowOrigin,
+    seriesAddressFor,
     sourceAddressFor
 } from "./arch-sources"
 export { forgetOpened } from "./every-chapter-form"
-export { DETECTED_SOURCE_PREFIX, detectedPageFor, isDetectedSourceId } from "./detected-site"
-export { isHostnameTitle } from "./fix-it-groups"
+export {
+    chapterShownAt,
+    DETECTED_SOURCE_PREFIX,
+    detectedNamesOf,
+    detectedPageFor,
+    detectedPageIn,
+    isDetectedSourceId,
+    isJoinedOnAccount,
+    canHaveOlderName,
+    isNamedAnew,
+    MAX_PATH_LENGTH,
+    olderIdsOf
+} from "./detected-site"
+export { isHostnameTitle, type ListRow } from "./fix-it-groups"
 export { adoptFormerSeriesEntries, followMovedSeries, isSeriesGone } from "./moved-series"
 export {
     OFFICIAL_SITES_DEFAULT,
@@ -32,8 +51,9 @@ export { inSlowLane, readProfileHealth, recordProfileRuns, type ProfileRunObserv
 export { runSourceMigrationSeed } from "./seed-register"
 export { onSiteApprovalsChanged } from "./site-approvals"
 export { recordChallengedSites } from "./site-session"
-export { isPostOutsideSeries, isReadSource, visitTo } from "./site-visit"
-export { detectedTitleLinks, titleAt } from "./title-on-site"
+export { chapterBesideSeries, isPostOutsideSeries, isReadSource, linksToItsSeries, visitTo } from "./site-visit"
+export { chaptersFromPage, chaptersOfOwnSite, detectedTitleLinks, titleAt } from "./title-on-site"
+export { isNamedByFolder } from "./series-folder"
 export { getRankedSourceOrder, labelForSource, listSourceLabels, listSourcePingTargets } from "./source-prefs"
 export { isAddableUrl, onSourceDomain, registrableDomain } from "./source-scope"
 export {
@@ -45,7 +65,6 @@ export {
     getMangaChapters,
     getPagesCapableSourceIds,
     getSourceById,
-    identifyUnder,
     listChaptersBySource,
     listChaptersForSource,
     listChaptersFromSourceHtml,
@@ -56,9 +75,10 @@ export {
     resolveGenresFor,
     resolveMangaMetadata,
     resolveMangaUrl,
+    resolveSeriesPage,
     searchManga,
     tabOriginsForSource,
     type MangaSearchResult
 } from "./sources"
 export { listPageOf } from "./list-page"
-export { fetchChapterHtmlViaTab, isInternalTab, isInternalUrl } from "./tab-fetch"
+export { fetchChapterHtmlViaTab, hiddenTabOpen, isInternalTab, isInternalUrl } from "./tab-fetch"

@@ -1,2 +1,3 @@
 export { getAniListConfig } from "./anilist"
-export { removeFromAniList } from "./handlers"
+export { abortAniListSync, removeFromAniList, sendRemovals } from "./handlers"
+export { answerStatus } from "./round"

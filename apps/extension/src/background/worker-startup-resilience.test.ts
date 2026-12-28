@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import { fakeBrowser } from "wxt/testing"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { skipPauses } from "../test-support/skip-pauses"
 
 // The 5 s the worker waits for the added sources to register.
@@ -62,7 +62,7 @@ async function ask(listeners: Map<string, Listener[]>, message: unknown) {
 function loggedFailure(step: string): boolean {
     return vi
         .mocked(console.error)
-        .mock.calls.some(([line]) => typeof line === "string" && line.includes(`[AMR:startup] ${step} failed`))
+        .mock.calls.some(([line]) => typeof line === "string" && line.includes(`[StoryHoard:startup] ${step} failed`))
 }
 
 let mocked: string[] = []
@@ -73,6 +73,12 @@ function breakExport(path: string, name: string, replacement: unknown = broke) {
         [name]: replacement
     }))
 }
+
+// The first load compiles the whole background, which is no part of what a test measures.
+beforeAll(async () => {
+    installBrowser()
+    await import("../../entrypoints/background")
+}, 180_000)
 
 beforeEach(() => {
     vi.resetModules()
@@ -103,7 +109,8 @@ const MODULE_STEPS: [string, string, string][] = [
     ["leftover fetch tabs", "../features/sources/tab-fetch", "closeLeftoverInternalTabs"],
     ["analytics prune", "../features/stats/analytics-flush", "pruneAnalyticsIfOverdue"],
     ["site-wide placeholder repair", "../features/on-page/capture", "repairSiteWideStubs"],
-    ["tab update listener", "../features/on-page/tab-updated", "listenForTabUpdates"]
+    ["tab update listener", "../features/on-page/tab-updated", "listenForTabUpdates"],
+    ["open chapter pages", "../features/on-page/unrecorded-visits", "startVisits"]
 ]
 
 // [step name as logged, browser API whose addListener throws, event that step registers]
@@ -116,11 +123,12 @@ const LISTENER_STEPS: [string, string][] = [
     ["alarm listener", "alarms.onAlarm"],
     ["notification click listener", "notifications.onClicked"],
     ["tab update listener", "tabs.onUpdated"],
-    ["tab close listener", "tabs.onRemoved"]
+    ["tab close listener", "tabs.onRemoved"],
+    ["tab replace listener", "tabs.onReplaced"]
 ]
 
 // Events added by steps late in startup: still registered after an earlier step failed.
-const LATE_EVENTS = ["alarms.onAlarm", "tabs.onRemoved", "runtime.onStartup"]
+const LATE_EVENTS = ["alarms.onAlarm", "tabs.onRemoved", "tabs.onReplaced", "runtime.onStartup"]
 
 describe("worker startup survives a failing step", { timeout: 60_000 }, () => {
     it.each(MODULE_STEPS)("%s throwing still answers pages", async (step, path, name) => {
@@ -157,6 +165,16 @@ describe("worker startup survives a failing step", { timeout: 60_000 }, () => {
         expect(loggedFailure("notification click listener")).toBe(true)
         expect(loggedFailure("update-available listener")).toBe(true)
         expect(loggedFailure("tab update listener")).toBe(true)
+    })
+
+    it("a Firefox that refuses the suspend listener still answers pages", async () => {
+        vi.stubEnv("BROWSER", "firefox")
+        const listeners = await startWorker({ "runtime.onSuspend.addListener": broke })
+        vi.unstubAllEnvs()
+
+        expect(await ask(listeners, { type: "settings:get" })).toMatchObject({ ok: true })
+        for (const event of LATE_EVENTS) expect(listeners.get(event), event).toBeDefined()
+        expect(loggedFailure("suspend listener")).toBe(true)
     })
 
     it("answers when source registration rejects", async () => {
