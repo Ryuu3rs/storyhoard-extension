@@ -4,6 +4,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { By, until } from "selenium-webdriver"
 import firefox from "selenium-webdriver/firefox.js"
+import { Pointer } from "selenium-webdriver/lib/input.js"
 import { driverExtensionDb } from "./extension-db.js"
 import { scriptedSeriesPage, seriesPage } from "./fixtures/detected-list.js"
 import { extensionId, extensionUuid, withFirefox } from "./firefox-session.js"
@@ -207,10 +208,41 @@ async function addFromPopup(driver) {
     await driver.switchTo().window(reader)
 }
 
+async function pressSmallButton(driver, panel) {
+    const shadow = await panel.getShadowRoot()
+    const [handle, opened, minimize] = await Promise.all(
+        [".handle", ".panel", ".mini"].map(part => shadow.findElement(By.css(part)))
+    )
+    for (const kind of ["mouse", "touch"]) {
+        const pointer = new Pointer(`small-button-${kind}`, kind)
+        const press = async moves => {
+            await driver
+                .actions({ async: true })
+                .insert(
+                    pointer,
+                    pointer.move({ origin: handle, x: 0, y: 0, duration: 0 }),
+                    pointer.press(),
+                    ...moves,
+                    pointer.release()
+                )
+                .perform()
+        }
+        await press([pointer.move({ origin: handle, x: -40, y: -40, duration: 100 })])
+        assert.equal(await opened.isDisplayed(), false, `${kind}: moving the small button does not open the panel`)
+        await press([])
+        await driver.wait(until.elementIsVisible(opened), 5_000, `${kind}: the small button opens the panel`)
+        assert.equal(await handle.isDisplayed(), false, `${kind}: the small button makes room for the panel`)
+        await minimize.click()
+        await driver.wait(until.elementIsVisible(handle), 5_000)
+    }
+    console.log("PASS the small button opens the panel by mouse and by touch, and moving it does not")
+}
+
 async function trackFromPopup(driver) {
     await driver.get(CHAPTER_URL)
     const panel = await driver.wait(until.elementLocated(By.css(`${PANEL}[data-amr-mode="detected"]`)), 15_000)
     console.log("PASS detected panel on the granted page")
+    await pressSmallButton(driver, panel)
     await driver.switchTo().newWindow("tab")
     await driver.get(APP_URL)
     await waitFor(async () => (await readLibrary(driver)).manga.some(m => m.id === DETECTED_ID), "the detected row")
