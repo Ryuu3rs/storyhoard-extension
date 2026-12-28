@@ -44,7 +44,7 @@ export type FurtherLook = {
     // The furthest chapter the title has here, listed or read.
     known: number | undefined
     further: FurtherLists
-    // Its last page brought nothing, so it waits longer than for its turn.
+    // Its last page brought nothing, so it waits longer than for its turn. One that was cut off says nothing of the title.
     hasMissed: boolean
     seen: boolean
     // What came of the address its page names the last time, when that was nothing.
@@ -120,7 +120,7 @@ export async function lookFurther(
                 if (read.address === "more") site.isUp = true
             }
         },
-        hasMissed: (page?.misses ?? 0) > 0,
+        hasMissed: (page?.misses ?? 0) > 0 && !page?.isOpen,
         seen,
         address,
         silence: isResting ? (address.failed ? "old" : undefined) : isSilent ? "new" : undefined,
