@@ -113,7 +113,9 @@ it.each(Object.entries(OTHER_WAYS))(
     }
 )
 
-it("leaves a part of a chapter that was opened at its page beside it", async () => {
+// The visits of a followed site go onto its list after this.
+it("leaves a part of a chapter that was opened at its page beside it on a site that is not followed", async () => {
+    await db.archProfiles.clear()
     const [whole, part] = [listed(5, "read/9470050"), opened("ch-5.5", 5.5, at("read/9470050#part-2"))]
     await hold([whole])
     await importFile([whole, part], part)
