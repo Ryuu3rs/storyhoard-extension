@@ -52,6 +52,7 @@ import { onAndroid } from "../../core/platform"
 import { getSettings } from "../../settings"
 import { updateCheckCause, type RelinkReason } from "./update-check-cause"
 import {
+    capErrorRows,
     capRelinkRows,
     dropSettledTitles,
     keepUnreadLists,
@@ -1366,7 +1367,7 @@ async function runUpdateCheck(
             failed,
             checkedAt: Date.now(),
             ...(scheduled ? { scheduled: true, eligible: eligibleCount } : {}),
-            errors: errors.slice(0, ERROR_ROWS_CAP),
+            errors: capErrorRows(errors, ERROR_ROWS_CAP),
             // Bot-block skips are NOT failures (failed stays 0) - a whole source refusing
             // automated checks while its chapters still load in the reader. Kept in their
             // own field, sorted worst-first, so the UI can render them as an expected
@@ -1446,7 +1447,7 @@ async function runUpdateCheck(
                 const merged = dropSettledTitles(next, library)
                 finalWrite["updateStatus"] = {
                     ...merged,
-                    errors: merged.errors?.slice(0, ERROR_ROWS_CAP),
+                    errors: capErrorRows(merged.errors ?? [], ERROR_ROWS_CAP),
                     relinkTitles: capRelinkRows(merged.relinkTitles ?? [], RELINK_TITLES_CAP),
                     listTitles: merged.listTitles && capListRows(merged.listTitles),
                     pausedUntil: await pauseEnds(merged, schedule.backoff, detected)

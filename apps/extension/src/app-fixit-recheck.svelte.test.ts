@@ -293,7 +293,7 @@ it("retries one title by itself, and says on its row how that ended", async () =
     const [, other] = status.errors
     await page.store(
         { running: false, done: 1, total: 1, startedAt: 3_000, checked: 1 },
-        { ...status, errors: [other!] }
+        { ...status, errors: [other!], failedTitleIds: { [SITE]: ["f2"] } }
     )
     expect(page.text()).not.toContain("not fixed yet")
     await page.close()
