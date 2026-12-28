@@ -2130,8 +2130,7 @@ export async function trackExternalChapter(input: {
         const unnumbered = stored.filter(row => row.url === url && row.id !== chapterId && isUnnumberedVisit(row))
         if (number !== undefined && unnumbered.length > 0) {
             const visited = { id: chapterId, url, sortKey: number }
-            const moves = new Map(unnumbered.map(row => [row.id, visited]))
-            await trackTitles([manga.id], () => moveChapterRows(answer.mangaId, moves), CHAPTER_STORES)
+            await moveReadRows(manga, new Map(unnumbered.map(row => [row, { ...row, ...visited }])))
         }
         if (number !== undefined && Number.isInteger(number)) {
             const visited = { id: chapterId, url, sortKey: number }
