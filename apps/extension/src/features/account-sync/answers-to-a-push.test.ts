@@ -5,8 +5,7 @@ import type { LibraryManga } from "../../core/db/database"
 import { FakeAccount, accountAnswer } from "../../test-support/fake-account"
 import { storageReturnsCopies } from "../../test-support/fake-storage"
 
-// The account keeps the time of every value. Another device removes a title after this one pulled and before it pushes,
-// so the removal and its reason come only with the answer to the push.
+// One device and an account. What the other devices do reaches the account directly.
 
 vi.stubGlobal("browser", fakeBrowser)
 storageReturnsCopies()
@@ -51,8 +50,6 @@ beforeEach(async () => {
     vi.spyOn(fakeBrowser.tabs, "query").mockResolvedValue([])
     const times = { lastPushAt: 0, lastSyncAt: 0 }
     await setProtected("account", { token: "weeb_test_token", userId: "u1", invalid: false, autoSync: true, ...times })
-    account = new FakeAccount()
-    account.rules = 2
     fetchMock.mockImplementation(async (input, init) => {
         if (init?.method === "POST") {
             const during = account.duringNextPush
@@ -62,14 +59,19 @@ beforeEach(async () => {
         const answer = accountAnswer(account, new URL(String(input)), init)
         return new Response(JSON.stringify(answer ?? {}), { status: answer ? 200 : 404 })
     })
+})
+async function synced(rules: 1 | 2) {
+    account = new FakeAccount()
+    account.rules = rules
     await db.manga.put(harbor)
     await runAccountSync()
     expect(account.live().has("t")).toBe(true)
-})
+}
 afterEach(() => {
     vi.useRealTimers()
 })
 
+// The removal and its reason come only with the answer to the push: this device pulled before it.
 const removedDuringThePush = (at: number, why: "reader" | "clear") => {
     account.duringNextPush = async () => {
         const names = { clientId: "t", title: "Harbor", normalizedTitle: "harbor" }
@@ -79,6 +81,8 @@ const removedDuringThePush = (at: number, why: "reader" | "clear") => {
 }
 
 describe("a title another device removes while this one sends a change of it", () => {
+    beforeEach(() => synced(2))
+
     it.each(["reader", "clear"] as const)("goes here too when the change was before that (%s)", async why => {
         vi.setSystemTime(NOW + HOUR)
         await setRating("t", 4)
@@ -131,5 +135,80 @@ describe("a title another device removes while this one sends a change of it", (
         await runAccountSync()
         expect(await db.manga.get("t")).toBeUndefined()
         expect(account.rows.get("t")).toMatchObject({ deleted: true, lastReadChapterNumber: 15 })
+    })
+
+    it("comes back when it is added again here, also by a clock that is behind", async () => {
+        const behind = 5 * HOUR
+        account.now = () => Date.now() + behind
+        vi.setSystemTime(NOW + HOUR)
+        await setRating("t", 4)
+        vi.setSystemTime(NOW + 3 * HOUR)
+        removedDuringThePush(account.now() - HOUR, "reader")
+        await runAccountSync()
+        expect(await db.manga.get("t")).toBeUndefined()
+
+        vi.setSystemTime(NOW + 4 * HOUR)
+        await db.manga.put({ ...harbor, lastReadChapterNumber: 1, addedAt: Date.now(), updatedAt: Date.now() })
+        await runAccountSync()
+        await runAccountSync()
+        expect(await db.manga.get("t")).toBeDefined()
+        expect(account.live().has("t")).toBe(true)
+    })
+})
+
+describe("a value the account shows already", () => {
+    beforeEach(() => synced(2))
+
+    it("given here once more stands over an earlier change of another device", async () => {
+        vi.setSystemTime(NOW + HOUR)
+        await setRating("t", 4)
+        await runAccountSync()
+        vi.setSystemTime(NOW + 3 * HOUR)
+        await setRating("t", 4)
+        await runAccountSync()
+
+        const changedAt = NOW + 2 * HOUR
+        account.apply(
+            [{ clientId: "t", patch: true, rating: 2, clientUpdatedAt: changedAt, at: { rating: changedAt } }],
+            "ext/2"
+        )
+        vi.setSystemTime(NOW + 4 * HOUR)
+        await runAccountSync()
+        expect(account.live().get("t")).toMatchObject({ rating: 4 })
+        expect(await db.manga.get("t")).toMatchObject({ rating: 4 })
+    })
+})
+
+// The removal is dated right after what the account showed last, so that a change of any other device comes after it.
+describe("an import another device takes back while this one sends a change of a title it brought", () => {
+    beforeEach(() => synced(1))
+    const takenBackDuringThePush = () => {
+        const { clientUpdatedAt } = account.rows.get("t")!
+        account.duringNextPush = async () => {
+            const names = { clientId: "t", title: "Harbor", normalizedTitle: "harbor" }
+            const removal = { ...names, deleted: true, clientUpdatedAt: clientUpdatedAt + 1 }
+            expect(account.apply([removal], "ext/1").accepted).toEqual(["t"])
+        }
+    }
+
+    it("leaves the title the reader changed here", async () => {
+        vi.setSystemTime(NOW + HOUR)
+        await setRating("t", 4)
+        takenBackDuringThePush()
+        await runAccountSync()
+        await runAccountSync()
+        const kept = { rating: 4, lastReadChapterNumber: 12 }
+        expect(await db.manga.get("t")).toMatchObject(kept)
+        expect(account.live().get("t")).toMatchObject(kept)
+    })
+
+    it("takes one with it in which only a check found something", async () => {
+        vi.setSystemTime(NOW + HOUR)
+        await db.manga.update("t", { latestChapterNumber: 30, coverUrl: "https://demo.example/cover.webp" })
+        takenBackDuringThePush()
+        await runAccountSync()
+        await runAccountSync()
+        expect(await db.manga.get("t")).toBeUndefined()
+        expect(account.live().has("t")).toBe(false)
     })
 })
