@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { chromiumExtension } from "../../src/paths.js"
 
 // The rule that makes the extension's own background requests name themselves. It must exist after a

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { expect } from "@playwright/test"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 import { copyChromiumBuild } from "./copy-build.js"
 import { extensionDb } from "./extension-db.js"
 

@@ -16,7 +16,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { chromium } from "playwright"
+import { chromium } from "./chromium.js"
 
 const EXT = process.env.SH_SYNC_EXT
 const TOKENS = process.env.SH_SYNC_TOKENS
