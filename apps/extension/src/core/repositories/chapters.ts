@@ -785,11 +785,18 @@ export async function foldVisitRows(
     const spelled = new Map(listed.map(chapter => [oneSpelling(chapter), chapter]))
     const byNumber = new Map<number, ChapterRecord[]>()
     for (const chapter of listed) byNumber.set(chapter.sortKey, [...(byNumber.get(chapter.sortKey) ?? []), chapter])
+    const listedAt = listedAtPage(listed)
     const moves = new Map<ChapterRecord, ChapterRecord>()
     for (const row of stored) {
         const twin = ids.has(row.id) ? undefined : spelled.get(oneSpelling(row))
         const isVisited = isVisitRow(row.id) || row.id.startsWith(DETECTED_SOURCE_PREFIX)
-        if (!twin && !(isVisited && isNumberedChapter(row.sortKey))) continue
+        // Its address says no number, and the list does.
+        if (isVisited && !isNumberedChapter(row.sortKey)) {
+            const chapter = listedAt(row)
+            if (chapter && isNumberedChapter(chapter.sortKey)) moves.set(row, chapter)
+            continue
+        }
+        if (!twin && !isVisited) continue
         const same = (byNumber.get(row.sortKey) ?? []).filter(chapter => !isOtherPart(chapter, row.url))
         const target = partOf(row) ?? twin ?? same.find(chapter => chapter.url === row.url) ?? same.at(-1)
         if (target && target.id !== row.id) moves.set(row, target)
