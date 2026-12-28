@@ -959,8 +959,8 @@ function ofTitles(data: FileTables, ids: ReadonlySet<string>): FileTables {
 }
 
 // The titles of a file that were merged here into another one of it which is where they were by now. As titles of their
-// own they would be a second one at that address.
-async function mergedInto(value: unknown, resolutions: Record<string, ImportResolution>): Promise<Set<string>> {
+// own they would be a second one at that address. In turns, as two of a turn that went into one title are not told apart.
+async function mergedInto(value: unknown, resolutions: Record<string, ImportResolution>): Promise<Set<string>[]> {
     const held = byId(await db.manga.toArray())
     const { manga } = parseImportData(value)
     const inFile = byId(manga)
@@ -975,8 +975,16 @@ async function mergedInto(value: unknown, resolutions: Record<string, ImportReso
             isSameWork(title, copy)
         )
     }
-    return new Set([...titlesByFormerId([...held.values()])].filter(isMerged).map(([place]) => place))
+    const turns: Set<string>[] = []
+    for (const [place, [title]] of [...titlesByFormerId([...held.values()])].filter(isMerged)) {
+        const free = turns.find(turn => title!.formerIds!.every(other => !turn.has(other)))
+        if (free) free.add(place)
+        else turns.push(new Set([place]))
+    }
+    return turns
 }
+
+const NO_SITES = { archProfiles: [], versions: [], workOverrides: [], sourcePrefs: [] }
 
 type ImportOptions = { before?: LibraryBefore; account?: AccountSide; point?: number }
 
@@ -988,8 +996,9 @@ export async function importDatabase(
     resolutions: Record<string, ImportResolution> = {},
     options: ImportOptions = {}
 ): Promise<ImportResult> {
-    const merged = options.before ? new Set<string>() : await mergedInto(value, resolutions)
-    if (merged.size === 0) return importTables(value, resolutions, options)
+    const turns = options.before ? [] : await mergedInto(value, resolutions)
+    if (turns.length === 0) return importTables(value, resolutions, options)
+    const merged = new Set(turns.flatMap(turn => [...turn]))
     // Alone in a file, such a title is taken for the one it went into.
     const envelope = value as LibraryExportEnvelope
     const { data } = envelope
@@ -1002,17 +1011,22 @@ export async function importDatabase(
         historyEvents: others(data.historyEvents),
         pageBookmarks: others(data.pageBookmarks)
     }
-    const first = await importTables({ ...envelope, data: rest }, resolutions, options)
-    const then = await importTables({ ...envelope, data: ofTitles(data, merged) }, resolutions, options)
-    return {
-        manga: first.manga,
-        chapters: first.chapters + then.chapters,
-        skipped: [...first.skipped, ...then.skipped],
-        leftOut: first.leftOut + then.leftOut,
-        strays: first.strays + then.strays,
-        undone: [...new Set([...first.undone, ...then.undone])],
-        placed: [...first.placed, ...then.placed]
+    const result = await importTables({ ...envelope, data: rest }, resolutions, options)
+    // The chapters of the merged ones are read again with their titles.
+    const isReadAgain = ({ table, index }: ImportSkip) =>
+        table === "chapters" && merged.has((data.chapters[index] as Partial<ChapterRecord> | null)?.mangaId ?? "")
+    result.skipped = result.skipped.filter(skip => !isReadAgain(skip))
+    for (const turn of turns) {
+        const own = { ...data, ...NO_SITES, ...ofTitles(data, turn) }
+        const then = await importTables({ ...envelope, data: own }, resolutions, options)
+        result.chapters += then.chapters
+        result.skipped.push(...then.skipped)
+        result.leftOut += then.leftOut
+        result.strays += then.strays
+        result.undone = [...new Set([...result.undone, ...then.undone])]
+        result.placed.push(...then.placed)
     }
+    return result
 }
 
 async function importTables(

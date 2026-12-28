@@ -224,6 +224,33 @@ describe("a file with a title the library has under another id by now", () => {
             expect(await reading()).toEqual({ [A]: 9 })
         })
 
+        it("tells of a broken row of it once", async () => {
+            const { data, ...file } = await merged()
+            const chapters = [...data.chapters, { ...data.chapters.find(row => row.mangaId === B)!, url: 7 }]
+            const { skipped } = (await imported({ ...file, data: { ...data, chapters } })) as { skipped: unknown[] }
+            expect(skipped).toMatchObject([{ table: "chapters" }])
+        })
+
+        it("adds no reading of the old app that the library has", async () => {
+            const file = await merged()
+            const { data } = file
+            const historyEvents = data.historyEvents.map(event => ({ ...event, occurredAt: event.occurredAt - 1e9 }))
+            const old = { ...file, data: { ...data, fromOldApp: true, progress: [], historyEvents } }
+            const events = await db.historyEvents.count()
+            await imported(old)
+            expect(await db.historyEvents.count()).toBe(events)
+        })
+
+        it("goes into it with the copy of it from before its site was added", async () => {
+            const file = await merged()
+            const detected = `detected:${B}`
+            const copy = file.data.manga.find(title => title.id === B)!
+            file.data.manga.push({ ...copy, id: detected, sourceId: `detected:${TWO}` })
+            await db.manga.update(A, { formerIds: [detected, ...(await db.manga.get(A))!.formerIds!] })
+            await imported(file)
+            expect(await reading()).toEqual({ [A]: 9 })
+        })
+
         it("is skipped with that title, and is there again when that one goes back to where it was", async () => {
             const file = await merged()
             await imported(file, { [A]: "skip" })
