@@ -88,13 +88,17 @@ type Title = {
     onHold: boolean
     // The last chapter there is, as the reader typed it.
     typed?: number
+    // When it was read on or given a number, and when it was last set back.
+    readAt?: number | undefined
+    setBackAt?: number | undefined
 }
 // What only one device knows. `news` are chapters that came out and that it must still tell of, `maybe` those it may.
-type Local = { read: Set<number>; news: Set<Chapter>; maybe: Set<Chapter>; isListed: boolean; isBack?: boolean }
+type Local = { read: Set<number>; news: Set<Chapter>; maybe: Set<Chapter>; isListed: boolean }
 type Device = {
     saved: SavedDevice | undefined
     held: Set<string>
     added: Set<Site>
+    chosen: Set<Site>
     local: Map<Series, Local>
     file?: { envelope: unknown; titles: Series[] }
 }
@@ -207,6 +211,7 @@ export async function live(
             saved: at === 0 ? life.released : undefined,
             held: new Set(life.allSites || life.released ? [ALL_SITES] : []),
             added: new Set(),
+            chosen: new Set(),
             local: new Map()
         })
     )
@@ -290,6 +295,10 @@ export async function live(
     const apis = {
         "permissions.contains": async ({ origins = [] }: { origins?: string[] }) => origins.every(covered),
         "permissions.request": async () => false,
+        "permissions.remove": async ({ origins = [] }: { origins?: string[] }) => {
+            for (const origin of origins) device().held.delete(origin)
+            return true
+        },
         "permissions.getAll": async () => ({ origins: [...device().held], permissions: [] })
     }
 
@@ -437,7 +446,6 @@ export async function live(
                 )
             mayTell(series)
             local.isListed = true
-            delete local.isBack
         }
     }
 
@@ -592,6 +600,7 @@ export async function live(
                     for (const chapter of outOf(series)) localOf(series, of).maybe.add(chapter)
             }
         }
+        if ([...title.at].some(at => at === undefined || at <= chapter.number)) title.readAt = Date.now()
         const raised = new Set([...title.at].map(at => (at === undefined || at < chapter.number ? chapter.number : at)))
         title.at = cutOff ? new Set([...title.at, ...raised]) : raised
         if (cutOff) return void mayTell(series)
@@ -606,7 +615,7 @@ export async function live(
         await worker.visit(address(series, chapter))
         hasRead(series, chapter)
         told(`reading ${series.title} ${chapter.number}`)
-        return `${series.title} ${chapter.number}`
+        return `${series.title} on ${series.site.host} ${chapter.number}`
     }
     const nextOf = (title: Title) => {
         const at = Math.max(...[...title.at].map(at => at ?? 0))
@@ -618,9 +627,12 @@ export async function live(
             const title = pick(titles(), a)
             const id = title && (await idOf(title.series))
             if (!title || !id) return undefined
-            return `${title.series.title} ${(await act(title, id, b)) ?? ""}`
+            return `${title.series.title} on ${title.series.site.host} ${(await act(title, id, b)) ?? ""}`
         }
     const setTo = (title: Title, number: number | undefined) => {
+        const isBack = [...title.at].some(at => at !== undefined && (number === undefined || number < at))
+        if (isBack) title.setBackAt = Date.now()
+        title.readAt = number === undefined ? undefined : Date.now()
         title.at = new Set([number])
         if (number !== undefined && (title.status === "paused" || title.status === "dropped")) delete title.status
         for (const of of devices) mayTell(title.series, of)
@@ -818,8 +830,16 @@ export async function live(
             const [primary, loser] = [await idOf(title.series), await idOf(other.series)]
             if (!primary || !loser) return undefined
             await worker.ask({ type: "library:merge", primaryId: primary, loserIds: [loser] })
-            // Two sites can number a series each in their own way: the one kept decides.
-            if (title.at.has(undefined)) title.at = new Set(other.at)
+            // Two sites can number a series each in their own way: the one kept decides, and the other only fills a
+            // title without a position. What was read before the reader set the other copy back stays out.
+            const isUndone = !isUndoneBy(other, title) && isUndoneBy(title, other)
+            if (!isUndoneBy(other, title)) {
+                const laterRead = (title.readAt ?? 0) >= (other.readAt ?? 0) ? title.readAt : other.readAt
+                const readAt = isUndone ? other.readAt : laterRead
+                if (isUndone || title.at.has(undefined))
+                    Object.assign(title, { at: new Set(other.at), setBackAt: other.setBackAt })
+                title.readAt = readAt
+            }
             library.delete(other.series)
             mergedAway.add(other.series)
             for (const of of devices) {
@@ -858,11 +878,14 @@ export async function live(
             }
             const url = address(series, chapter)
             await worker.visit(url)
-            const answer = await worker.add(url)
+            // A site that came back with a file or a restore point is there and off: the popup then turns it on.
+            const isOff = rowsOf<Row>(await save(), "archProfiles").some(row => row["id"] === site.host)
+            const answer = isOff ? await worker.turnOn(url) : await worker.add(url)
             if (answer["ok"] !== true) throw new Wrong(`${url} was not added: ${JSON.stringify(answer)}`)
             // As the popup does after an add.
             if (!answer["carriedOver"]) await worker.ask({ type: "page:capture", url })
             device().added.add(site)
+            device().chosen.add(site)
             hasRead(series, chapter)
             told(`adding ${site.host}`)
             return `${site.host} at ${series.title} ${chapter.number}`
@@ -924,8 +947,13 @@ export async function live(
             })
             if (lost.length > 0) throw new Wrong(`a restore point lost ${lost.map(({ title }) => title).join()}`)
             adopt(after, "after a restore")
+            // A site the reader removed since comes back as good as new: off, until it is turned on again. Only one
+            // chosen on this device, or allowed by itself, is read.
+            const isOn = (site: Site) => device().chosen.has(site) || device().held.has(`https://${site.host}/*`)
             device().added = new Set(
-                sites.filter(site => rowsOf<Row>(after, "archProfiles").some(row => row["id"] === site.host))
+                sites.filter(
+                    site => isOn(site) && rowsOf<Row>(after, "archProfiles").some(row => row["id"] === site.host)
+                )
             )
             return `${point["reason"]}, ${point["envelope"].data.manga.length} titles`
         },
@@ -960,6 +988,7 @@ export async function live(
             if (!id) return undefined
             await worker.ask({ type: "source:remove", id })
             device().added.delete(site)
+            device().chosen.delete(site)
             for (const series of site.series) mayTell(series)
             return site.host
         }
@@ -967,6 +996,10 @@ export async function live(
     const wasRefused = (site: Site) =>
         requests.some(r => r.host === site.host && r.device === on && r.status !== 200 && Date.now() - r.at < 7 * HOUR)
 
+    const isUndoneBy = (title: Title, other: Title) =>
+        other.setBackAt !== undefined &&
+        other.setBackAt > (title.setBackAt ?? 0) &&
+        (title.readAt ?? 0) <= other.setBackAt
     function mergedNotes(title: Title, other: Title) {
         const notes = [title.note, other.note].filter(note => note !== undefined)
         if (notes.length > 0) title.note = notes.join("\n\n")
@@ -1002,6 +1035,8 @@ export async function live(
                 series,
                 ...(typed === undefined ? {} : { typed }),
                 at: new Set([row["lastReadChapterNumber"]]),
+                readAt: row["lastReadAt"],
+                setBackAt: row["progressResetAt"],
                 tags: new Set(row["categories"] ?? []),
                 onHold: row["onHold"] === true,
                 ...(row["rating"] ? { rating: row["rating"] } : {}),
@@ -1016,8 +1051,6 @@ export async function live(
                 mayTell(series, of)
                 // The first list after it is what was there before.
                 localOf(series, of).isListed = false
-                // A file from before the site was added has the pages read then once more, until the next list.
-                localOf(series, of).isBack = true
             }
         }
         settledFrom = day + 3
@@ -1160,7 +1193,7 @@ export async function live(
             }
             const urls = own.map(chapter => chapter["url"].replace(/\/$/, ""))
             const twice = urls.filter((url, i) => urls.indexOf(url) !== i)
-            if (twice.length > 0 && !localOf(series).isBack) wrong.push(`${name}: two rows for ${twice.join()}`)
+            if (twice.length > 0) wrong.push(`${name}: two rows for ${twice.join()}`)
         }
         const strays = rows.filter(row => !titles().some(({ series }) => rowsOfTitle(saved, series).includes(row)))
         for (const row of strays)

@@ -94,18 +94,14 @@ describe.each(Object.entries(FIRST))("a file of 0.35.3 imported after the update
     })
 })
 
-// Wrong today, for a half chapter in a page file since 0.35.4: the file puts the half's address back on the row of the
-// whole chapter, and the next visit there takes the reading of the whole one along to the half.
-it.fails(
-    "known to be wrong: a reading of a whole chapter stays on it when a file from before it is imported",
-    async () => {
-        const { site, at } = LIBRARY.find(({ site }) => site.name === "file-seen")!
-        const worker = await startWorker(ENTRY, { page: page(site => site.before) }, released)
-        await worker.visit(at("11"))
-        const before = readings(await worker.save())
-        await worker.ask({ type: "data:import", envelope: fixture("backup.json") })
-        await worker.visit(at("11"))
-        expect(keptOf(await worker.save(), site).chapters).toContainEqual(["11-5", 11.5, true, true])
-        expect(readings(await worker.save())).toEqual(before)
-    }
-)
+// In the file the half chapter's address is on the id that the whole chapter has here.
+it("a reading of a whole chapter stays on it when a file from before it is imported", async () => {
+    const { site, at } = LIBRARY.find(({ site }) => site.name === "file-seen")!
+    const worker = await startWorker(ENTRY, { page: page(site => site.before) }, released)
+    await worker.visit(at("11"))
+    const before = readings(await worker.save())
+    await worker.ask({ type: "data:import", envelope: fixture("backup.json") })
+    await worker.visit(at("11"))
+    expect(keptOf(await worker.save(), site).chapters).toContainEqual(["11-5", 11.5, true, true])
+    expect(readings(await worker.save())).toEqual(before)
+})
