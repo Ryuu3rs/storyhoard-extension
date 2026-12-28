@@ -8,7 +8,9 @@ import {
     chapterOfPage,
     deriveChapterShape,
     isLanguageFolder,
+    isNamedLikeAFolder,
     isNonReaderHost,
+    isPieceOfSeries,
     isSeasonOfSeries,
     pieceNameOf,
     readChapterAddress,
@@ -290,11 +292,13 @@ export async function detectedPageIn({ url: rawUrl, firstPage }: ShownChapter): 
         /^(?:v|vol|volume)?[-_.]?\d+$/i.exec(withoutIssue(segmentsOf(address)).at(-1) ?? "")?.[0].toLowerCase()
     const volume = volumeOf(page.mangaUrl)
     // Of a series in several languages ("/en/the-tower", "/de/the-tower") the first title takes them all.
-    const inAnyLanguage = (address: string) =>
-        seriesOf(address)
-            ?.split("/")
-            .filter((folder, at, { length }) => at === length - 1 || !isLanguageFolder(folder))
-            .join("/")
+    const inAnyLanguage = (address: string) => {
+        const folders = seriesOf(address)?.split("/") ?? []
+        const names = folders.filter((folder, at) => at === folders.length - 1 || !isLanguageFolder(folder))
+        // The series of "/manga/it/season-2" is named by that folder alone.
+        const isUnnamed = isPieceOfSeries(names.at(-1) ?? "") && names.slice(0, -1).every(isNamedLikeAFolder)
+        return (isUnnamed ? folders : names).join("/")
+    }
     const anyLanguage = inAnyLanguage(page.mangaUrl)
     const same = titles
         .filter(
