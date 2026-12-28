@@ -341,6 +341,11 @@ async function isSitePaused(title: AskedTitle): Promise<boolean> {
     return isBackedOff(backoff, host, Date.now()) || isBackedOff(backoff, sourceKey(sourceId), Date.now())
 }
 
+async function isRateLimitedNow(title: AskedTitle): Promise<boolean> {
+    const [host, sourceId] = siteOf(title)
+    return pauseEnd(await backoffNow(), [host, sourceKey(sourceId)], Date.now()) !== undefined
+}
+
 let pausing: Promise<void> = Promise.resolve()
 
 // One at a time, or two sites that ask for a pause together would save over each other. A check that begins meanwhile
@@ -400,15 +405,13 @@ export async function askSite<T>(
         const left = () => {
             const isListNext = hasMoreToCheck(host) && !listTurns.isLaterThan(asideTurns, host)
             return Math.max(
-                listTurns.left(source, HOST_MIN_GAP_MS),
+                listTurns.left(source, TITLE_PAUSE_MS),
                 listTurns.left(host, HOST_MIN_GAP_MS + (isListNext ? LET_GO_FIRST_MS : 0))
             )
         }
         for (let ms = left(); ms > 0; ms = left()) await delay(ms)
         const giveBack = take()
-        const isPaused =
-            Math.abs(Date.now() - installAskedAt) < INSTALL_WAIT_MS ||
-            pauseEnd(await backoffNow(), [host, source], Date.now()) !== undefined
+        const isPaused = Math.abs(Date.now() - installAskedAt) < INSTALL_WAIT_MS || (await isRateLimitedNow(title))
         if (!isPaused) return askNow(giveBack)
         giveBack()
         return "paused"
@@ -1914,9 +1917,10 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
             // update flipped mid-genre-fetch must not still cost this title a full cover
             // fetch + 350ms delay before the loop-top break yields.
             if (genreBackfillAborted) break
-            if (!manga.coverUrl && !(await isSitePaused(source))) {
+            let waitsForSite = false
+            if (!manga.coverUrl && (!(await isSitePaused(source)) || (await isRateLimitedNow(source)))) {
                 try {
-                    await findMissingCover(manga.id, source)
+                    waitsForSite = await findMissingCover(manga.id, source)
                 } catch {
                     // Skip - the cover pass tries again
                 }
@@ -1981,7 +1985,7 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
                         if (meta.anilistId && titleMatchesMeta && fresh.anilistId === undefined) {
                             found.anilistId = meta.anilistId
                         }
-                        if (meta.coverUrl && (await mayFillCover(manga.id, meta.coverUrl))) {
+                        if (meta.coverUrl && !waitsForSite && (await mayFillCover(manga.id, meta.coverUrl))) {
                             found.coverUrl = meta.coverUrl
                         }
                     }

@@ -206,6 +206,7 @@ export class HostQueue<T> {
             // A stamp ahead of the clock means the clock moved back, and costs one full gap at most.
             const last = Math.min(this.lastAt.get(host) ?? -Infinity, now)
             this.lastAt.set(host, last)
+            if (best && best.order < head.order && last + this.minGapMs <= now) continue
             const readyAt = Math.max(last + this.minGapMs, now + this.leftFor(host))
             if (readyAt <= now) {
                 if (!best || head.order < best.order) best = { host, order: head.order }

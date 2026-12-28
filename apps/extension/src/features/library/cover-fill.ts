@@ -101,12 +101,15 @@ async function isAnotherWorksImage(mangaId: string, blob: Blob): Promise<boolean
     return title !== undefined && includesAnotherWork(title, holders)
 }
 
-// Looks up and fills the cover of a title that has none, asking its site no more often than siteCoverOf allows.
-export async function findMissingCover(mangaId: string, title: SiteTitle): Promise<void> {
+// Looks up and fills the cover of a title that has none, asking its site no more often than siteCoverOf allows. The
+// answer is whether the title still waits for its site.
+export async function findMissingCover(mangaId: string, title: SiteTitle): Promise<boolean> {
     const row = await db.manga.get(mangaId)
-    if (!row || row.coverUrl) return
+    if (!row || row.coverUrl) return false
     const found = await siteCoverOf(title)
-    if (found !== "paused" && found?.url && !found.refused) await fillMissingCover(mangaId, title, found.url)
+    if (found === "paused") return true
+    if (found?.url && !found.refused) await fillMissingCover(mangaId, title, found.url)
+    return false
 }
 
 // For a series page read for another reason: what it said about the cover counts as the site's answer.

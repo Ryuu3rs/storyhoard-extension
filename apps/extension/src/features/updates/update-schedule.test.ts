@@ -158,6 +158,24 @@ describe("HostQueue", () => {
         expect(pull(queue, 0).item.id).toBe("b-old")
     })
 
+    it("leaves a host to others for as long as they keep it, and goes on with the rest", () => {
+        const kept = new Map([["a.test", 1500]])
+        const queue = new HostQueue(
+            items,
+            item => item.host,
+            2000,
+            undefined,
+            undefined,
+            host => kept.get(host) ?? 0
+        )
+        const first = pull(queue, 0)
+        expect(first.item.id).toBe("b1")
+        queue.markRequested(first.host, 0)
+        expect(queue.next(100)).toEqual({ waitMs: 1500 })
+        kept.clear()
+        expect(pull(queue, 1600).item.id).toBe("a1")
+    })
+
     it("keeps the order of a site that refused a title before across its hosts", () => {
         const queue = new HostQueue(
             [

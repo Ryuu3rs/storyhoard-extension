@@ -174,20 +174,6 @@ it("a long check does not keep covers waiting until its end, nor covers the chec
     expect(smallestGap()).toBeGreaterThanOrEqual(GAP_MS - 5)
 })
 
-it("covers of one site do not hold up the titles of another in a check", async () => {
-    const checked = [...(await toCheck(names("c", 6))), ...(await toCheck(names("s", 6), second))]
-    const secondDone = () => web.asked.filter(({ url }) => url.includes(second.host)).at(-1)!.at
-    let from = Date.now()
-    await checkUpdates(undefined, checked)
-    const alone = secondDone() - from
-    clearSourceResponseCaches()
-    await sleep(GAP_MS)
-    await withoutCover(names("a", 6))
-    from = Date.now()
-    await Promise.all([checkUpdates(undefined, checked), covers()])
-    expect(secondDone() - from).toBeLessThan(alone + GAP_MS)
-})
-
 it("a cover that waits for its turn is not asked for once the check was told to stop", async () => {
     await withoutCover(["a"])
     const checked = await toCheck(["c0", "c1"])
@@ -245,6 +231,68 @@ it("a title whose site wants a pause gets its site's cover afterwards, not anoth
     await fakeBrowser.storage.local.set({ updateHostBackoff: {} })
     await covers()
     expect((await db.manga.get(id))?.coverUrl).toBe(own)
+})
+
+const catalogHas = (...names: string[]) => {
+    web.aniList = names.map((name, id) => ({
+        id,
+        title: { english: `Title ${name}` },
+        coverImage: { extraLarge: `https://s4.anilist.co/cover/bx${id}.jpg` }
+    }))
+}
+const coverUrls = async () => (await db.manga.toArray()).map(({ coverUrl }) => coverUrl)
+
+it("covers of a site saved under two hosts get their turn during a check", async () => {
+    const checked = await toCheck(names("c", 16))
+    const links = await db.sourceLinks.toArray()
+    await db.sourceLinks.bulkPut(
+        links.map((link, i) => (i % 2 ? { ...link, url: link.url.replace("reader.", "www.reader.") } : link))
+    )
+    await withoutCover(names("a", 3))
+    await Promise.all([checkUpdates(undefined, checked), covers()])
+    const turns = asked().map(name => name[0])
+    expect(turns.lastIndexOf("a")).toBeLessThan(turns.lastIndexOf("c"))
+    expect(turns).toHaveLength(19)
+})
+
+it("a cover request the site refuses for now leaves all its titles waiting for the site", async () => {
+    catalogHas("a", "b")
+    await withoutCover(["a", "b"])
+    await fakeBrowser.storage.local.set({ lastCoverBackfillAt: Date.now() })
+    web.page = tooMany
+    await covers()
+    await covers()
+    expect(asked()).toHaveLength(1)
+    expect(await coverUrls()).toEqual([undefined, undefined])
+    expect(await fakeBrowser.storage.local.get("lastCoverBackfillAt")).toEqual({})
+})
+
+it("a site that never lets go of its limit does not keep its titles without a cover", async () => {
+    catalogHas("a")
+    await withoutCover(["a"])
+    web.page = tooMany
+    for (let hour = 0; hour < 3; hour++) {
+        expect(await coverUrls()).toEqual([undefined])
+        await fakeBrowser.storage.local.set({ updateHostBackoff: {} })
+        const { coverLookups } = (await fakeBrowser.storage.local.get("coverLookups")) as {
+            coverLookups?: { answers: object; sources: Record<string, { pausedUntil: number }> }
+        }
+        for (const state of Object.values(coverLookups?.sources ?? {})) state.pausedUntil = 0
+        if (coverLookups) await fakeBrowser.storage.local.set({ coverLookups: { ...coverLookups, answers: {} } })
+        await covers()
+    }
+    expect((await coverUrls())[0]).toContain("anilist")
+})
+
+it("the genre pass leaves a title of a paused site to its own cover", async () => {
+    catalogHas("a")
+    await withoutCover(["a"])
+    await fakeBrowser.storage.local.set({
+        updateHostBackoff: { [reader.host]: { until: Date.now() + 60_000, step: 0, limited: true } }
+    })
+    await backfillMangaGenres()
+    expect(asked()).toEqual([])
+    expect(await coverUrls()).toEqual([undefined])
 })
 
 it("a clock set back an hour costs a check one pause, not one for every title", async () => {

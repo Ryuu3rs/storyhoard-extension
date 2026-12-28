@@ -528,8 +528,12 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             // Catalog covers come from one place, and it being down is not news about this one.
                             if (storedRemoteCover && isCatalogCoverUrl(storedRemoteCover) && !gone) continue
                             const answer = await siteCoverOf(m, { ask, gone: gone ? storedRemoteCover : undefined })
-                            // A catalog's cover would stay for good. The next pass asks the site.
-                            if (answer === "paused") continue
+                            // A catalog's cover would stay for good. The app starts the next pass when it is opened
+                            // again, instead of hours later.
+                            if (answer === "paused") {
+                                await browser.storage.local.remove("lastCoverBackfillAt")
+                                continue
+                            }
                             if (!answer || answer.noPage) unanswered = true
                             const named = answer?.refused ? undefined : answer?.url
                             // This address was given to the title before and is not what it has now: another device,

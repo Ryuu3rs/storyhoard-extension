@@ -40,11 +40,14 @@ const canAsk = (title: SiteTitle) => sourceRegistry.get(title.sourceId)?.resolve
 export type CoverAsk = "cooldown" | "refresh" | "insist"
 export type SiteCover = Pick<CoverAnswer, "url" | "refused" | "times" | "noPage" | "took">
 
+const laterOrNever = (limits = 0) => (limits > 0 && limits < COVER_MAX_FAILURES ? "paused" : undefined)
+
 // The cover a title's series page names, or undefined when it gave no answer. The page is asked at most once a day
 // per title, and once an hour after a failure; in between, its last answer stands. A source that asks to slow down
 // (429) or fails several times in a row is left alone for an hour. `gone` is the title's cover address when its host
 // says it no longer exists, so an answer naming it is asked anew, once. A page that is gone itself names no cover.
-// "paused": nothing was asked, because the site is to be left alone for now.
+// "paused": the site asked to slow down, so this says nothing about the cover and the title waits for a later look. A
+// site that says so every time does not keep its titles waiting for good.
 export async function siteCoverOf(
     title: SiteTitle,
     { ask = "cooldown", gone }: { ask?: CoverAsk; gone?: string | undefined } = {}
@@ -54,9 +57,11 @@ export async function siteCoverOf(
         const lookups = await readCoverLookups()
         const last = lastSiteCover(lookups, title)
         const stands = last && isRecent(last, now) && (last.url === undefined || last.url !== gone || last.gone)
-        if (ask === "cooldown" && stands) return last.failed ? undefined : last
-        const pausedUntil = lookups.sources[title.sourceId]?.pausedUntil ?? 0
-        if (pausedUntil > now && pausedUntil <= now + COVER_RETRY_MS) return undefined
+        const { pausedUntil = 0, limits } = lookups.sources[title.sourceId] ?? {}
+        const isPaused = pausedUntil > now && pausedUntil <= now + COVER_RETRY_MS
+        if (ask === "cooldown" && stands && !last.failed) return last
+        if (isPaused) return laterOrNever(limits)
+        if (ask === "cooldown" && stands) return undefined
     }
     try {
         let noPage = false
@@ -67,10 +72,11 @@ export async function siteCoverOf(
                 throw error
             })
         const url = await (canAsk(title) ? askSite(title, read, ask === "insist") : read({}))
-        if (url === "paused") return url
+        if (url === "paused") return laterOrNever((await readCoverLookups()).sources[title.sourceId]?.limits ?? 1)
         return await noteSiteCover(title, url, { gone: url !== undefined && url === gone, noPage })
     } catch (error) {
         if (!canAsk(title)) return undefined
+        let limits: number | undefined
         await updateCoverLookups(({ answers, sources }) => {
             const now = Date.now()
             const key = answerKey(title)
@@ -80,9 +86,13 @@ export async function siteCoverOf(
             const failures = (sources[title.sourceId]?.failures ?? 0) + 1
             const slowDown = error instanceof SourceRequestError && error.status === 429
             const pause = slowDown || failures >= COVER_MAX_FAILURES
-            sources[title.sourceId] = pause ? { failures: 0, pausedUntil: now + COVER_RETRY_MS } : { failures }
+            if (slowDown) limits = (sources[title.sourceId]?.limits ?? 0) + 1
+            sources[title.sourceId] = {
+                ...(pause ? { failures: 0, pausedUntil: now + COVER_RETRY_MS } : { failures }),
+                ...(limits ? { limits } : {})
+            }
         })
-        return undefined
+        return ask === "insist" ? undefined : laterOrNever(limits)
     }
 }
 
