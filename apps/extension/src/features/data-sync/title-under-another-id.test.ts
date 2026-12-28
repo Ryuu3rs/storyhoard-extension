@@ -18,6 +18,7 @@ vi.mock("../sources/tab-fetch", () => ({ fetchChapterHtmlViaTab: vi.fn() }))
 const sites = await movedSites()
 const { addSite, capture, changeSource, chapterOf, db, linkTo, putTitle, reading, reset } = sites
 const { dataSyncSettingsHandlers } = await import("./data-sync-settings-handlers")
+const { libraryHandlers } = await import("../library/handlers")
 const { titleSourcesHandlers } = await import("../titles/handlers")
 const { createBackup, exportDatabase } = await import("../../core/repositories/backups")
 const { migrateLegacyImport } = await import("../imports/legacy-import")
@@ -148,6 +149,61 @@ describe("a file with a title the library has under another id by now", () => {
         await putTitle(`${THREE}:manga:g`, THREE, "g", 2, { ...NAME, formerIds: [A] })
         await imported(before)
         expect(Object.keys(await reading()).sort()).toEqual([A, `${THREE}:manga:g`, B])
+    })
+
+    describe("which was merged into another title of the file that is where it was by now", () => {
+        const merge = (primaryId: string, ...loserIds: string[]) =>
+            libraryHandlers["library:merge"]!({ type: "library:merge", primaryId, loserIds } as never, ctx)
+        const merged = async () => {
+            await putTitle(B, TWO, "garden", 2, { ...NAME, rating: 4, addedAt: 20, updatedAt: 20 })
+            await capture(chapterOf(TWO, "garden", 3))
+            const file = await exported()
+            await merge(A, B)
+            await changeSource(A, TWO, "garden")
+            await capture(chapterOf(TWO, "garden", 9))
+            return file
+        }
+
+        it("is not there twice at one address, and nothing of either is lost", async () => {
+            const file = await merged()
+            const events = await db.historyEvents.count()
+            for (const _ of ["first", "again"]) {
+                await imported(file)
+                expect(await reading()).toEqual({ [A]: 9 })
+                expect(await db.manga.get(A)).toMatchObject({ sourceId: TWO, notes: "from the start", rating: 4 })
+                expect(await owners()).toEqual(new Set([A]))
+                expect(await db.historyEvents.count()).toBe(events)
+            }
+        })
+
+        it("takes along what the file has of it and the library lost", async () => {
+            const file = await merged()
+            await Promise.all([db.historyEvents.clear(), db.progress.clear()])
+            await imported(file)
+            expect(await reading()).toEqual({ [A]: 9 })
+            const readings = (rows: { chapterId: string; type: string }[]) =>
+                rows.map(({ chapterId, type }) => `${type} ${chapterId}`).sort()
+            const read = readings(await db.historyEvents.toArray())
+            expect(read).toEqual(readings(file.data.historyEvents))
+            expect(new Set(read).size).toBe(read.length)
+        })
+
+        it("is read out of a file with broken rows too", async () => {
+            const { data, ...file } = await merged()
+            const broken = Object.fromEntries(
+                Object.entries(data).map(([name, rows]) => [name, Array.isArray(rows) ? [null, ...rows, 7, {}] : rows])
+            )
+            await imported({ ...file, data: { ...broken, sourceLinks: undefined } })
+            expect(await reading()).toEqual({ [A]: 9 })
+        })
+
+        it("is skipped with that title, and is there again when that one goes back to where it was", async () => {
+            const file = await merged()
+            await imported(file, { [A]: "skip" })
+            expect(await reading()).toEqual({ [A]: 9 })
+            await imported(file, { [A]: "overwrite" })
+            expect(await reading()).toEqual({ [A]: 6, [B]: 3 })
+        })
     })
 
     // Two devices without an account, which pass a library file on to each other.
