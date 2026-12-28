@@ -76,9 +76,50 @@ const allOn = (ids: string[]) => ({ read: ids, history: ids, marks: ids.map(id =
 it("keeps the number of a chapter that was opened here without one", async () => {
     await hold([opened("3f2a", Infinity, "read/3f2a")])
     const chapter = opened("ch-10", 10, "read/3f2a")
-    expect(await importRead([chapter], [chapter])).toMatchObject({
+    expect(await importRead([chapter], [chapter])).toEqual({
         position: [10, chapter.id],
+        rows: [chapter.id],
         ...allOn([chapter.id])
+    })
+})
+
+it("moves what was read here without a number onto the number the file has for its page", async () => {
+    const [bare, ninth, tenth] = [opened("3f2a", Infinity, "read/3f2a"), opened("ch-9", 9, "read/9b1c")].concat(
+        opened("ch-10", 10, "read/3f2a")
+    )
+    await hold([bare!], { lastReadChapterId: bare!.id })
+    const mark = { mangaId: ID, chapterId: bare!.id }
+    await db.progress.put({ ...mark, pageIndex: 4, pageCount: 9, completed: true, updatedAt: 500 })
+    await db.historyEvents.put({ ...mark, type: "completed", occurredAt: 500 })
+    const names = { mangaTitle: "Tower", chapterTitle: "", chapterUrl: "" }
+    await db.pageBookmarks.put({ ...mark, ...names, id: `${bare!.id}:3`, pageIndex: 3, addedAt: 1 })
+    expect(await importRead([ninth!, tenth!], [ninth!])).toEqual({
+        position: [10, tenth!.id],
+        rows: [tenth!.id, ninth!.id],
+        ...allOn([tenth!.id, ninth!.id])
+    })
+    expect(await db.progress.get(tenth!.id)).toMatchObject({ pageIndex: 4, pageCount: 9, updatedAt: 500 })
+})
+
+it("gives no number to a page that has several chapters in the file", async () => {
+    const [bare, first, second] = [opened("read", Infinity, "read"), opened("ch-1", 1, "read")].concat(
+        opened("ch-2", 2, "read")
+    )
+    await hold([bare!])
+    expect(await importRead([first!, second!], [first!, second!])).toMatchObject({
+        position: [2, second!.id],
+        rows: [first!.id, second!.id, bare!.id]
+    })
+})
+
+it("leaves a title that is read further where it is", async () => {
+    const [bare, later] = [opened("3f2a", Infinity, "read/3f2a"), opened("ch-12", 12, "read/12")]
+    await hold([bare, later], { lastReadChapterId: later.id, lastReadChapterNumber: 12 })
+    const tenth = opened("ch-10", 10, "read/3f2a")
+    expect(await importRead([tenth], [tenth])).toEqual({
+        position: [12, later.id],
+        rows: [tenth.id, later.id],
+        ...allOn([tenth.id])
     })
 })
 

@@ -1222,7 +1222,8 @@ export async function importDatabase(
                     const isFollowed = ({ sourceId }: LibraryManga) =>
                         followed.has(sourceId) || sourceId.startsWith(DETECTED_SOURCE_PREFIX)
                     const withRows = new Set(chaptersToWrite.map(row => row.mangaId))
-                    for (const title of mangaToWrite)
+                    // A restore point brings back the very rows it held.
+                    for (const title of before ? [] : mangaToWrite)
                         if (withRows.has(title.id) && isFollowed(title)) await foldVisitsOntoList(title.id)
                     // ARCH TRACK A: version pool merges by the fresher lastSeenAt (the pool is a cache,
                     // so a newer observation always wins); overrides merge by the fresher updatedAt

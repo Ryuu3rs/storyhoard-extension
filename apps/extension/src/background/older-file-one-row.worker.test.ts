@@ -103,7 +103,7 @@ it.each(Object.entries(FIRST))("a file of 0.35.3 changes no chapter after the up
 })
 
 // A point can be made while a chapter is there twice, as an import left it until the next check up to this version.
-it("brings a chapter back once from a restore point that has it twice", async () => {
+it("brings a chapter back twice from a restore point that has it twice, and once after a check", async () => {
     const reader = readerOf("plain")
     const worker = await reader.opens()
     await reader.reads(worker)
@@ -124,6 +124,9 @@ it("brings a chapter back once from a restore point that has it twice", async ()
     )
     const next = await reader.opens(saved)
     await next.ask({ type: "data:backup:restore", id: point!.id })
+    const rows = rowsOf<Row>(await next.save(), "chapters").map(({ id }) => id)
+    expect(rows.sort()).toEqual(chapters!.map(({ id }) => id).sort())
+    await next.check()
     expect(await reader.kept(next)).toEqual(before)
 })
 
