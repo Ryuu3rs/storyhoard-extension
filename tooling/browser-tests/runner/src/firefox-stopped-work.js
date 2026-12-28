@@ -129,13 +129,19 @@ const serveSite = driver =>
 
 const backgroundState = driver => inBrowser(driver, "return extension.backgroundState")
 
-const notices = driver =>
+// Every notice is written down as it is sent: a system without a place to show them closes each one at once.
+const writeDownNotices = driver =>
     inBrowser(
         driver,
         `const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs")
-        const api = ExtensionParent.apiManager.getAPI("notifications", extension, "addon_parent")
-        return [...(api?.notificationsMap ?? new Map()).values()].map(({ options }) => options.title + " " + options.message)`
+        const { notificationsMap } = await ExtensionParent.apiManager.asyncGetAPI("notifications", extension, "addon_parent")
+        const sent = (extension.noticesSent = [])
+        notificationsMap.set = function (id, notice) {
+            sent.push(notice.options.title + " " + notice.options.message)
+            return Map.prototype.set.call(this, id, notice)
+        }`
     )
+const noticesSent = driver => inBrowser(driver, "return extension.noticesSent")
 
 async function inPage(driver, body, ...args) {
     const { value, error } = await driver.executeAsyncScript(
@@ -153,14 +159,11 @@ const ring = (driver, name) =>
 const latest = async driver =>
     (await driverExtensionDb(driver, { read: ["manga"] })).manga.map(title => title.latestChapterNumber)
 
-// Each notice takes the place of the one before it.
-const noticeOf = (driver, slugs) =>
-    driver.wait(
-        async () =>
-            (await notices(driver)).join() === `4 titles updated ${slugs.map(slug => `Demo ${slug}`).join(", ")}`,
-        15_000,
-        `no notice of ${slugs}`
-    )
+const noticeOf = slugs => `4 titles updated ${slugs.map(slug => `Demo ${slug}`).join(", ")}`
+async function sendsNotices(driver, ...wanted) {
+    await driver.wait(async () => (await noticesSent(driver)).length >= wanted.length, 15_000).catch(() => {})
+    assert.deepEqual(await noticesSent(driver), wanted)
+}
 
 await withFirefox({ systemAccess: true, failureShot: "firefox-stopped-work-failure.png" }, async driver => {
     await serveSite(driver)
@@ -179,6 +182,7 @@ await withFirefox({ systemAccess: true, failureShot: "firefox-stopped-work-failu
         15_000
     )
     await inPage(driver, "await browser.alarms.clear(args[0])", CONTINUE)
+    await writeDownNotices(driver)
 
     await ring(driver, CHECK)
     const read = async () => (await latest(driver)).filter(number => number === 2).length
@@ -191,13 +195,13 @@ await withFirefox({ systemAccess: true, failureShot: "firefox-stopped-work-failu
         "the rest of the check was not put back on"
     )
     assert.equal(await read(), BEFORE_STOP.length)
-    await noticeOf(driver, BEFORE_STOP)
+    await sendsNotices(driver, noticeOf(BEFORE_STOP))
     console.log(
         "PASS a check on the schedule that Firefox stopped halfway is told of and put back on by the next start"
     )
 
     await ring(driver, CONTINUE)
     await driver.wait(async () => (await latest(driver)).every(number => number === 2), 30_000)
-    await noticeOf(driver, AFTER_STOP)
+    await sendsNotices(driver, noticeOf(BEFORE_STOP), noticeOf(AFTER_STOP))
     console.log("PASS the rest is read and the new chapters of those titles alone are told")
 })
