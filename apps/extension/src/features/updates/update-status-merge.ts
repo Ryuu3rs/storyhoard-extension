@@ -1,4 +1,4 @@
-import { isRetryCause } from "../sources"
+import { isRetryCause, relinkRows, type RelinkRow } from "../sources"
 
 // A check of some sites, or a scheduled run of the titles that were due, replaces only its own part of the
 // stored library-wide status. The fix-it page then sees problems clear (or stay) for what was re-checked,
@@ -268,16 +268,16 @@ const dropChecked = <T extends Row>(rows: T[] | undefined, checked: ReadonlySet<
 
 // Which titles wait for their site is known locally, before any check has run (right after the update that
 // stopped bundling the user's sites, say). The titles found are the status's site-off titles from now on, and a
-// title listed as site-off before that is not any more is taken out. Everything else is left as it was. With no
+// title listed as site-off before, with a row or past them, that is not any more is taken out. Everything else is left as it was. With no
 // status yet, one is started that no check has filled in (checkedAt 0).
 export function mergeSiteOffTitles(previous: MergeableStatus | undefined, run: Row[]): MergeableStatus {
     const base = previous ?? { checked: 0, updated: 0, failed: 0, checkedAt: 0 }
-    const touched = new Set(
-        [...run, ...(base.relinkTitles ?? []).filter(row => row.reason === "site-off")].flatMap(row =>
-            row.mangaId ? [row.mangaId] : []
-        )
-    )
     const previousRelink = titleIds(base.relinkTitleIds, base.relinkTitles)
+    const listed = relinkRows({
+        relinkTitles: (base.relinkTitles ?? []) as RelinkRow[],
+        relinkTitleIds: previousRelink
+    }).filter(row => row.reason === "site-off")
+    const touched = new Set([...run, ...listed].flatMap(row => (row.mangaId ? [row.mangaId] : [])))
     const relinkTitleIds = mergeTitleIds(previousRelink, touched, titleIds(undefined, run))
     const relinkUnlisted = remainingUnlisted(
         unlistedCounts(base.relinkTitleIds, base.relinkTitles, base.needsRelink, base.relinkUnlisted),
