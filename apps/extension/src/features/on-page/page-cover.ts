@@ -55,16 +55,30 @@ function pageCoverInspector({ names, isSeriesPage }: { names: string[]; isSeries
         [img.currentSrc, img.getAttribute("src"), img.getAttribute("data-src"), img.getAttribute("data-url")].flatMap(
             address => resolve(address) ?? []
         )
+    // What tells a picture from another one of the site: not its host, spelling, format or size parameters. An address
+    // that is no file ("/image?file=a.jpg") says it in its query.
+    const FORMAT = /(?:\.(?:jpe?g|png|webp|avif|gif))+$/i
+    const pictureAt = (address: string) => {
+        try {
+            const { pathname, search } = new URL(address, url)
+            const path = decodeURIComponent(pathname)
+            return FORMAT.test(path) ? path.replace(FORMAT, "") : path + search
+        } catch {
+            return address
+        }
+    }
     // A site that loads its pictures late shows a stand-in, under the same name, until then.
     const isStandIn = (img: HTMLImageElement) => {
-        const inData = (name: string) => img.getAttribute(`data-${name}`) ?? ""
-        const lists = [inData("srcset"), inData("lazy-srcset")].flatMap(list => list.trim().split(/,\s+/))
+        const inData = (name: string) => img.getAttribute(`data-${name}`)?.trim() ?? ""
+        const lists = [inData("srcset"), inData("lazy-srcset")]
+        const pageUrl = inData("url")
         const waiting = [
-            ...["src", "url", "lazy-src", "original"].map(inData),
-            ...lists.map(entry => entry.split(/\s/)[0]!)
-        ].filter(Boolean)
-        const shown = resolve(img.currentSrc)
-        return waiting.length > 0 && !waiting.some(address => resolve(address.replace(/^http:/, "https:")) === shown)
+            ...["src", "lazy-src", "original"].map(inData),
+            ...(FORMAT.test(pageUrl.split(/[?#]/)[0]!) ? [pageUrl] : []),
+            ...lists.flatMap(list => list.split(/\s+[\d.]+[wx]\s*(?:,|$)|,\s+/))
+        ].flatMap(address => address.trim() || [])
+        const shown = pictureAt(img.currentSrc)
+        return waiting.length > 0 && !waiting.some(address => pictureAt(address) === shown)
     }
     const isShownAsCover = (img: HTMLImageElement) => {
         if (isStandIn(img)) return false
