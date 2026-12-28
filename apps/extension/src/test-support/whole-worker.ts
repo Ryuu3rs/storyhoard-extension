@@ -133,6 +133,15 @@ function installBrowser(answers: Record<string, unknown>): Map<string, Listener[
     return listeners
 }
 
+// Not made for each worker: vitest keeps every one of them, and with it the whole background it was made beside.
+const ignore = () => {}
+// The notice names five titles at most; the log of the check that sends it names them all.
+let announced: string[] = []
+const noteAnnounced = (line: string, detail: unknown) => {
+    if (line.startsWith("[StoryHoard:update-check] run "))
+        announced = (detail as { updatedTitles: string[] }).updatedTitles
+}
+
 // The browser stops the background: its timers end, and what is still under way gets no answer to the next thing it asks
 // for, so it goes no further.
 async function stopWorker(): Promise<void> {
@@ -165,13 +174,9 @@ export async function startWorker(
     storageReturnsCopies()
     vi.stubEnv("VITE_ANALYTICS_API_URL", "")
     vi.stubGlobal("defineBackground", (main: () => void) => main)
-    for (const level of ["info", "warn"] as const) vi.spyOn(console, level).mockImplementation(() => {})
-    // The notice names five titles at most; the log of the check that sends it names them all.
-    let announced: string[] = []
-    vi.spyOn(console, "debug").mockImplementation((line: string, detail: unknown) => {
-        if (line.startsWith("[StoryHoard:update-check] run "))
-            announced = (detail as { updatedTitles: string[] }).updatedTitles
-    })
+    vi.spyOn(console, "info").mockImplementation(ignore)
+    vi.spyOn(console, "warn").mockImplementation(ignore)
+    vi.spyOn(console, "debug").mockImplementation(noteAnnounced)
 
     // The next worker gets a copy of what was stored.
     const factory = new IDBFactory()
