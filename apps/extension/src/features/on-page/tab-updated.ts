@@ -33,10 +33,12 @@ import {
     onVisit,
     tabChange,
     takeVisit,
+    visitLost,
     whileRecording,
     type TabChange,
     type Visit
 } from "./unrecorded-visits"
+import { isStorageFailure, visitNotStored, visitStored } from "./unstored-visit"
 import { userSourcesReady } from "../../background/user-sources-ready"
 
 // A single-page reader changes its address without a page load: tabs.onUpdated reports the new url
@@ -187,8 +189,12 @@ async function offerAfterSettle(tabId: number, rawUrl: string): Promise<void> {
 }
 
 async function captureVisit(url: string, visit: Visit): Promise<void> {
-    await whileRecording(visit, mayAdd => captureChapter(url, mayAdd)).catch(error => {
+    await whileRecording(visit, mayAdd => captureChapter(url, mayAdd)).catch(async error => {
         console.warn("[StoryHoard] Automatic chapter capture failed", error)
+        if (!isStorageFailure(error)) return
+        // Loading the page again records it once storage works.
+        await visitLost(visit)
+        await visitNotStored(error)
     })
 }
 
@@ -230,7 +236,8 @@ async function recordBesideSeries(tabId: number, rawUrl: string, delays: readonl
         const chapter = await chapterBesideSeries(new URL(rawUrl), tabId)
         if (!chapter) continue
         const { markReadOnVisit } = await getSettings()
-        await trackExternalChapter({ ...chapter, completed: markReadOnVisit, createIfMissing: false })
+        const visit = { ...chapter, completed: markReadOnVisit, createIfMissing: false }
+        if ((await trackExternalChapter(visit)).tracked) await visitStored()
         return
     }
 }
@@ -359,7 +366,7 @@ async function followTab(
                 console.warn("[StoryHoard] Working out a site's chapter list failed", error)
             })
         } else {
-            void recordBesideSeries(tabId, tab.url, [0, ...RECHECK_DELAYS_MS]).catch(() => {})
+            void recordBesideSeries(tabId, tab.url, [0, ...RECHECK_DELAYS_MS]).catch(visitNotStored)
             await offerAddIfReader(tabId, tab.url)
         }
         return
@@ -372,7 +379,7 @@ async function followTab(
             void nameTitleFromTab(tabId, changeInfo.url, SPA_SETTLE_MS).catch(() => {})
             void recordOnceLinked(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
         } else {
-            void recordBesideSeries(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(() => {})
+            void recordBesideSeries(tabId, changeInfo.url, [SPA_SETTLE_MS, ...RECHECK_DELAYS_MS]).catch(visitNotStored)
         }
         await offerAfterSettle(tabId, changeInfo.url)
     }

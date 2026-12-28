@@ -5,7 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { siteOf, webOf } from "../test-support/chapter-sites"
 import { whileStorageFails } from "../test-support/failing-storage"
 import { accountAnswer, FakeAccount } from "../test-support/fake-account"
-import { quiet, startWorker, type SavedDevice, type WholeWorker } from "../test-support/whole-worker"
+import { quiet, startWorker, TAB, type SavedDevice, type Web, type WholeWorker } from "../test-support/whole-worker"
 
 // Every write of what the reader does fails once, one after another, and then all of them from one on. What the reader
 // has must be as it was, and doing it again when storage works must give what it gives when nothing fails.
@@ -63,19 +63,20 @@ const changeSource = () =>
         sourceMangaId: "plain-two",
         mangaUrl: two.seriesUrl
     })
+const WEB: Web = {
+    page: webOf(
+        [one, two, siteOf("plain", "three")],
+        site => site.before,
+        () => true
+    ),
+    api: (url, init) => accountAnswer(account, url, init)
+}
 const link = () => worker.ask({ type: "account:link", token: "made-up-token" })
 
 beforeAll(async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     vi.spyOn(console, "warn").mockImplementation(() => {})
-    worker = await startWorker(() => import("../../entrypoints/background"), {
-        page: webOf(
-            [one, two],
-            site => site.before,
-            () => true
-        ),
-        api: (url, init) => accountAnswer(account, url, init)
-    })
+    worker = await startWorker(() => import("../../entrypoints/background"), WEB)
     for (const site of [one, two]) {
         const at = site.at(site.before[0]![0])
         await worker.visit(at)
@@ -140,11 +141,64 @@ describe("when storage fails", { timeout: 60_000 }, () => {
         expect(title).toMatchObject({ lastReadChapterNumber: 11 })
     })
 
-    // The words, and whether a badge or a notice says them, are the owner's to choose.
-    it.fails("tells the reader that a chapter opened could not be stored", async () => {
+    // A notice for a visit that could not be stored, from a reader whose last visit was stored.
+    const toldBy = async (act: () => Promise<unknown>) => {
         const before = worker.notices.length
+        await act()
+        return worker.notices.slice(before)
+    }
+    const NOT_SAVED = [
+        "StoryHoard could not save the chapter you opened: your storage is full, or the browser cannot write to it. Free some space, then open the chapter again."
+    ]
+
+    it("tells the reader once that a chapter opened could not be stored, until one is stored again", async () => {
+        await worker.visit(one.at("11"))
+        expect(await toldBy(() => visitUnstored(one.at("12")))).toEqual(NOT_SAVED)
+        expect(await toldBy(() => visitUnstored(two.at("11")))).toEqual([])
+        expect(await toldBy(() => worker.visit(one.at("12")))).toEqual([])
+        expect(await toldBy(() => visitUnstored(two.at("11")))).toEqual(NOT_SAVED)
+    })
+
+    it("tells it when chapters are not added by themselves, and of a site that was only detected", async () => {
+        await worker.visit(one.at("11"))
+        const detected = siteOf("plain", "three")
+        expect(await toldBy(() => visitUnstored(detected.at("11")))).toEqual(NOT_SAVED)
+
+        await worker.ask({ type: "settings:update", settings: { autoAdd: false } })
+        await worker.visit(one.at("12"))
+        expect(await toldBy(() => visitUnstored(two.at("11")))).toEqual(NOT_SAVED)
+    })
+
+    it("says nothing of a page that is no chapter", async () => {
+        await worker.visit(one.at("11"))
+        expect(await toldBy(() => visitUnstored(one.seriesUrl))).toEqual([])
+        expect(await toldBy(() => visitUnstored(new URL("/about", one.seriesUrl).href))).toEqual([])
+    })
+
+    it("stores the chapter when its page is loaded again once storage works", async () => {
         await visitUnstored(one.at("11"))
-        expect(worker.notices.length).toBeGreaterThan(before)
+        const tab = { id: TAB, url: one.at("11") }
+        await worker.tell("tabs.onUpdated", TAB, { status: "loading" }, { ...tab, status: "loading" })
+        await worker.tell("tabs.onUpdated", TAB, { status: "complete" }, { ...tab, status: "complete" })
+        const [title] = rowsIn(await worker.save(), "manga").filter(({ id }) => id === idOne)
+        expect(title).toMatchObject({ lastReadChapterNumber: 11 })
+    })
+
+    it("does not tell it again after the background was stopped", async () => {
+        await worker.visit(one.at("11"))
+        expect(await toldBy(() => visitUnstored(one.at("12")))).toEqual(NOT_SAVED)
+        const session = await fakeBrowser.storage.session.get()
+        worker = await startWorker(
+            async () => {
+                await fakeBrowser.storage.session.set(session)
+                return import("../../entrypoints/background")
+            },
+            WEB,
+            await worker.save()
+        )
+        expect(await toldBy(() => visitUnstored(two.at("11")))).toEqual([])
+        await worker.visit(one.at("12"))
+        expect(await toldBy(() => visitUnstored(two.at("11")))).toEqual(NOT_SAVED)
     })
 
     it("keeps a title and its copy on the account when its removal fails", async () => {
