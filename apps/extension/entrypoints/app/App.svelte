@@ -1104,16 +1104,14 @@
         const nextRating = next === 0 ? undefined : next
         libraryStore.rows = libraryStore.rows.map(m => (m.id === manga.id ? { ...m, rating: nextRating } : m))
         if (detailManga && detailManga.id === manga.id) detailManga = { ...detailManga, rating: nextRating }
-        if (next > 0) {
-            void sendRuntimeMessage({ type: "community:rate", mangaTitle: manga.title, rating: next }).catch(() => {})
-        } else {
-            // The community server changes a rating but cannot take one back yet, so nothing is sent there.
-            const community =
-                communityProfile ??
-                (await sendRuntimeMessage<CommunityProfile>({ type: "community:status" }).catch(() => null))
-            if (community?.userId)
-                suggestionsStore.showToast("Cleared here. The community score may still count your earlier rating.")
-        }
+        const answer = await sendRuntimeMessage<{ mayStillCount: boolean } | null>({
+            type: "community:rate",
+            mangaTitle: manga.title,
+            rating: next
+        }).catch(() => ({ mayStillCount: next === 0 }))
+        const isCleared = !libraryStore.rows.find(m => m.id === manga.id)?.rating
+        if (answer?.mayStillCount && isCleared)
+            suggestionsStore.showToast("Cleared here. The community score may still count your earlier rating.")
     }
 
     // On Firefox the browser's data permission decides too, and asking for it has to happen in the click.
