@@ -400,12 +400,13 @@ const STAMPS = {
 // What else tells where the values here come from. `fromFile`: a library file or restore point gave the note, so it may be
 // an earlier version of the account's. `before`: the account's note under the id this title moved from here. `apart`: the
 // two are copies of one title that had different ids, and `known` is what the account last showed of the one that moved.
-// Where both changed after that, the later value stands. `isOlder`: a file or restore point brought the title, or it came
-// here from another id, so its tags may be earlier ones of the account's too.
+// Where both changed after that, the later value stands. `isBack`: a file or restore point brought the title. `isOlder`: it
+// came here from another id, so its tags may be earlier ones of the account's too.
 export type ValueHistory = {
     fromFile?: boolean
     before?: string | null | undefined
     apart?: boolean
+    isBack?: boolean
     isOlder?: boolean
 }
 
@@ -415,7 +416,7 @@ export function mergePulled(
     shown: KnownAccount | undefined,
     pulled: SyncValues,
     localUpdatedAt: number,
-    { fromFile = false, before, apart = false, isOlder = false }: ValueHistory = {}
+    { fromFile = false, before, apart = false, isBack = false, isOlder = false }: ValueHistory = {}
 ): PullMerge {
     const known = apart && shown ? { ...shown, outdated: shown.outdated ?? ("relinked" as const) } : shown
     // A stamp that has not come yet would beat every edit made here until it has. For a value the account showed
@@ -453,9 +454,19 @@ export function mergePulled(
           : notesWrittenApart(local, known, remote, noteLimit(remote))
     if (notes === local.notes && notes !== undefined) keep(changes, kept, "notes")
     else if (notes !== undefined) take(changes, kept, "notes", notes)
-    // Tags put on before either device saw the other's are no change of them, as with notes.
-    const isUntagged = blank(known?.categories) === null && !known?.sent?.categories && known?.outdated !== "rewritten"
-    if (apart || (isUntagged && !fromFile && !isOlder)) applyTagRule(local, known, remote, changes, kept)
+    // Tags put on before either device saw the other's are no change of them, as with notes. Those put back here, or sent
+    // without an answer, can be earlier ones of the account's: where it has only some of them, the others were taken off.
+    // Where it has others, a tag taken off cannot be told from one it never had, so it comes back beside them.
+    const isUntagged = blank(known?.categories) === null
+    const sent = known?.sent?.categories
+    const isPutBack = fromFile || isBack || known?.outdated === "rewritten" || !!sent
+    const hasOthers =
+        !!local.categories?.length &&
+        !!remote.categories?.some(tag => !local.categories!.includes(tag) && !sent?.includes(tag)) &&
+        !isOnlyHere("categories", local.categories, known)
+    if (apart || (isUntagged && !isOlder && (!isPutBack || hasOthers))) {
+        applyTagRule(local, known, remote, changes, kept)
+    }
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)
@@ -485,9 +496,11 @@ function applyTagRule(
 ): void {
     const field = "categories"
     if (same(local[field], remote[field])) return
-    const isTold = known?.[field] === undefined || known.outdated !== "rewritten" || known.intact?.includes(field)
+    const isTold = !known?.[field]?.length || known.outdated !== "rewritten" || known.intact?.includes(field)
     if (!isTold && !kept.includes(field)) return
-    const tags = joinTags(local, remote, (isTold && known?.[field]) || [])
+    // One sent without an answer that the account has now did arrive, so where it is missing here it was taken off since.
+    const arrived = known?.sent?.[field]?.filter(tag => remote[field]?.includes(tag)) ?? []
+    const tags = joinTags(local, remote, [...((isTold && known?.[field]) || []), ...arrived])
     if (same(tags, local[field])) keep(changes, kept, field)
     else take(changes, kept, field, tags.length > 0 ? tags : null)
 }

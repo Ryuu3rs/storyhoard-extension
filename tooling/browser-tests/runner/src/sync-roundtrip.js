@@ -562,7 +562,9 @@ async function playScenario(lab, name) {
             const isRight = ([place, titles]) =>
                 Object.keys(titles).sort().join() === ids &&
                 Object.entries(wanted).every(([id, { on, ...values }]) =>
-                    Object.entries({ ...values, ...on?.[place] }).every(([field, value]) => titles[id][field] === value)
+                    Object.entries({ ...values, ...on?.[place] }).every(
+                        ([field, value]) => JSON.stringify(titles[id][field]) === JSON.stringify(value)
+                    )
                 )
             const allRight = ended.every(isRight)
             const shown = allRight ? wanted : { wanted, ended: Object.fromEntries(ended) }

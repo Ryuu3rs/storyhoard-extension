@@ -13,6 +13,7 @@ const syncs = orders => orders.map(order => ({ syncs: order }))
 const numbers = (mangaId, lastReadChapterNumber) => ({ type: "library:numbers", mangaId, lastReadChapterNumber })
 const rate = (mangaId, rating) => ({ type: "library:rate", mangaId, rating })
 const note = (mangaId, text) => ({ type: "library:note", mangaId, note: text })
+const tags = (mangaId, ...categories) => ({ type: "library:categories", mangaId, categories })
 const remove = mangaId => ({ type: "library:remove", mangaId })
 const merge = (primaryId, ...loserIds) => ({ type: "library:merge", primaryId, loserIds })
 const relink = (mangaId, site, slug) => ({ type: "library:relink", mangaId, url: chapterUrl(site, slug, 1) })
@@ -378,6 +379,30 @@ export const scenarios = {
             for (const act of first === "A edits" ? [edits[edit], links] : [links, edits[edit]]) await act()
             const kept = { notes: "mine", rating: edit === "rating" ? 5 : 2, lastRead: edit === "chapter read" ? 9 : 3 }
             return { [N]: { ...kept, sourceId: ANCHOR } }
+        }
+    },
+
+    // --- WEEB-294 -------------------------------------------------------------------------------
+    "WEEB-294": {
+        says: "A has a tag it never sent, from a file or before a restore, and B puts on another: both stay",
+        orders: across(syncs(A_OR_B), [{ how: "from a file" }, { how: "before a restore" }]),
+        async play({ A, B, C, slug, sync }, { how }) {
+            const x = slug("tide")
+            const X = idOn(HARBOR, x)
+            await add(B, x)
+            if (how === "from a file") {
+                await B.act(tags(X, "new"))
+                await sync(B)
+                await importFile(A, await fileWith(A, titleRow(HARBOR, x, { categories: ["own"] })))
+            } else {
+                await sync(B, A, C)
+                await A.act(tags(X, "own"))
+                await importFile(A, await fileWith(A, titleRow(HARBOR, slug("lantern"))))
+                await undoImport(A)
+                await B.act(tags(X, "new"))
+                await sync(B)
+            }
+            return { [X]: { categories: ["new", "own"] } }
         }
     }
 }
