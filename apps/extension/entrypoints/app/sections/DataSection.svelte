@@ -329,7 +329,12 @@
             return
         }
         account.syncDataGranted = true
-        account.syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:config", config: { token } })
+        try {
+            account.syncStatus = await sendRuntimeMessage<SyncStatus>({ type: "sync:config", config: { token } })
+        } catch (cause) {
+            account.gistMessage = readableError(cause, "The token could not be saved.")
+            return
+        }
         syncToken = ""
         account.gistMessage = "Token saved."
     }
