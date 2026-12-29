@@ -8,7 +8,7 @@ import {
 } from "../../core/repositories/act-times"
 import type { LibraryManga } from "../../core/db/database"
 import type { Removed, SentTimes, SyncItem } from "./account"
-import type { KnownAccount, LocalValues, SyncValues } from "./sync-merge"
+import type { KnownAccount, SyncValues } from "./sync-merge"
 
 // With an account that keeps a time for every value: which of two values stands, and whether a title outlives its
 // removal. The last thing the reader did decides, not the device that was synced last. Pure, as sync-merge is.
@@ -43,20 +43,16 @@ function isNews(key: ValueAct, row: object, at: number | undefined, known: Known
 
 // Which side's value of an act stands where the two differ, or undefined when no time tells. A side that still has what
 // the account last showed changed nothing. A value without a time gives way to one with. Whether a clear takes one away
-// is told by what the account showed before, as for two values without a time, but it always takes one that a file
-// put back here from before it.
+// is told by what the account showed before, as for two values without a time.
 export function laterSide(
     key: ValueAct,
-    mine: LocalValues,
+    mine: SyncValues,
     known: KnownAccount | undefined,
     theirs: SyncValues
 ): "mine" | "theirs" | undefined {
     const [at, other] = [mine.at?.[key], theirs.at?.[key]]
     if (!isNews(key, mine, at, known)) return "theirs"
-    if (at === undefined) {
-        if (other === undefined) return undefined
-        return !isEmptyAct(key, theirs) || other > (mine.putBack?.[key] ?? Infinity) ? "theirs" : undefined
-    }
+    if (at === undefined) return other === undefined || isEmptyAct(key, theirs) ? undefined : "theirs"
     if (other === undefined || (known && !known.outdated && !isNews(key, theirs, other, known))) return "mine"
     return isLaterAct(key, mine, at, theirs, other) ? "mine" : "theirs"
 }

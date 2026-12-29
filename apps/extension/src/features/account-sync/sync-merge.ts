@@ -1,5 +1,5 @@
 import { isDefaultStatus } from "../../core/repositories/title-fields"
-import { ACT_FIELDS, latestPlaced, VALUE_ACTS, type PutBack, type ValueAct } from "../../core/repositories/act-times"
+import { ACT_FIELDS, latestPlaced, VALUE_ACTS, type ValueAct } from "../../core/repositories/act-times"
 import type { AccountClocks, SentTimes, SyncItem } from "./account"
 import { actOf, laterSide, timesToSend } from "./act-rules"
 
@@ -8,8 +8,6 @@ import { actOf, laterSide, timesToSend } from "./act-rules"
 // that matches the shadow can safely be cleared by a pull. Pure, so the rules can be tested alone.
 
 export type SyncValues = Partial<SyncItem>
-// Those of a title here. `putBack`: the ones a library file gave it.
-export type LocalValues = SyncValues & { putBack?: PutBack | undefined }
 
 // Fields a member or this device can change. Series facts the server may override stay in here as
 // hints; display values are separate and read-only.
@@ -413,7 +411,7 @@ export type ValueHistory = {
 
 // Merges a pulled row into the local one.
 export function mergePulled(
-    local: LocalValues,
+    local: SyncValues,
     shown: KnownAccount | undefined,
     pulled: SyncValues,
     localUpdatedAt: number,
@@ -457,12 +455,7 @@ export function mergePulled(
     else if (notes !== undefined) take(changes, kept, "notes", notes)
     // Tags put on before either device saw the other's are no change of them, as with notes.
     const isUntagged = blank(known?.categories) === null && !known?.sent?.categories && known?.outdated !== "rewritten"
-    // Those a file put back are older than all of the account's being taken off.
-    const isOff =
-        blank(remote.categories) === null &&
-        !local.at?.categories &&
-        (remote.at?.categories ?? 0) > (local.putBack?.categories ?? Infinity)
-    if (apart || (isUntagged && !fromFile && !isOlder && !isOff)) applyTagRule(local, known, remote, changes, kept)
+    if (apart || (isUntagged && !fromFile && !isOlder)) applyTagRule(local, known, remote, changes, kept)
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)

@@ -83,7 +83,6 @@ export const libraryMangaSchema = mangaRecordSchema
             .object({ point: z.number(), at: z.number(), as: z.string(), from: z.array(z.string()).optional() })
             .optional(),
         fileNote: z.string().optional(),
-        putBack: z.record(z.string(), z.number()).optional(),
         workId: z.string().trim().min(1).optional(),
         altTitles: z.array(z.string().trim().min(1)).optional(),
         mediaType: z.enum(["manga", "manhwa", "manhua", "webtoon", "novel", "book"]).optional()

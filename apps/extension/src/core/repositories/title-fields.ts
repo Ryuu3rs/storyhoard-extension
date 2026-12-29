@@ -123,7 +123,6 @@ export const TITLE_FIELD_KIND = {
     restoredAt: "row-state",
     imported: "row-state",
     fileNote: "row-state",
-    putBack: "row-state",
     pageName: "row-state",
     latestWas: "row-state",
     chapterNumberingUnreliable: "row-state"

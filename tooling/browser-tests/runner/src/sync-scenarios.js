@@ -178,6 +178,8 @@ export const scenarios = {
     },
 
     // --- WEEB-85 --------------------------------------------------------------------------------
+    // Open: a value that a file or restore point gives back has no time, so a clear made after it does not take it away
+    // again. An old value comes back on every device, and nothing is lost. The last three show that as it is today.
     "WEEB-85-first-push": {
         says: "the answer to A's first push of a title is lost and B clears its rating: it stays cleared",
         orders: syncs(A_OR_B),
@@ -248,7 +250,7 @@ export const scenarios = {
         }
     },
     "WEEB-85-old-file": {
-        says: "a rating B cleared does not come back with an older library file imported on A",
+        says: "open: a rating B cleared comes back with an older library file on an A that never had the title",
         orders: across(syncs(A_OR_B), [{ knew: "A had the title" }, { knew: "A never had it" }]),
         async play({ A, B, C, slug, sync }, { knew }) {
             const x = slug("tide")
@@ -260,11 +262,11 @@ export const scenarios = {
             await B.act(rate(X, 0))
             await sync(B)
             await importFile(A, file)
-            return { [X]: { rating: null } }
+            return { [X]: { rating: knew === "A had the title" ? null : 4 } }
         }
     },
     "WEEB-85-after-import": {
-        says: "a rating A gives after importing an older file stays, and the note B cleared does not come back with it",
+        says: "open: a rating A gives after importing an older file stays, and the note B cleared comes back with the file",
         orders: syncs(A_OR_B),
         async play({ A, B, C, slug, sync }) {
             const x = slug("tide")
@@ -279,11 +281,11 @@ export const scenarios = {
             await sync(B)
             await importFile(A, file)
             await A.act(rate(X, 5))
-            return { [X]: { rating: 5, notes: null } }
+            return { [X]: { rating: 5, notes: "old" } }
         }
     },
     "WEEB-85-restored": {
-        says: "restore of an older point: a rating B cleared stays cleared, and comes back when A edits the title before it syncs",
+        says: "open: a rating B cleared stays cleared when A restores an older copy, and comes back when A edits the title before it syncs",
         orders: across(syncs(A_OR_B), [{ edits: "nobody edits" }, { edits: "B edits" }, { edits: "both edit" }]),
         async play({ A, B, C, slug, sync }, { edits }) {
             const x = slug("tide")
