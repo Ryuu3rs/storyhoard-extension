@@ -139,8 +139,7 @@ export type LibraryManga = MangaRecord & {
     // The note a library file or restore point gave this title. While it is still the note, it may be an older one than
     // the account's, so account sync never joins the two. Local to this device.
     fileNote?: string
-    // The values that file or restore point gave it, so that a later clear on another device stands (see PutBack). Local
-    // to this device.
+    // The values a file gave it, so that a later clear on another device stands (see PutBack). Local to this device.
     putBack?: PutBack | undefined
     // The name given on this device: by the title's own page where version 0.35.3 would have cut "Read" or "Online" from
     // it, or by taking a site's words off the saved one. While it is still the title, no visit replaces it, account sync
@@ -245,8 +244,6 @@ export type LibraryBackup = {
     marksAdded?: true
     // The import marks of its titles, by id. They are no part of the envelope, which has the shape of a library file.
     imported?: Record<string, NonNullable<LibraryManga["imported"]>>
-    // When the reader gave its titles their values, by id, or at the latest (see PutBack). A library file has no times.
-    acts?: Record<string, ActTimes>
     envelope: Awaited<ReturnType<typeof exportDatabase>>
 }
 

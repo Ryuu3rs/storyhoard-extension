@@ -295,9 +295,7 @@ describe("backup then restore", () => {
         await db.archProfiles.clear()
         await restoreBackup(id)
 
-        const { manga = [], ...rest } = await snapshot()
-        // Nothing says when the values were given, so account sync is not told that they are old.
-        expect({ manga, ...rest }).toEqual(before)
+        expect(await snapshot()).toEqual(before)
         expect(before.manga).toHaveLength(2)
         expect(before.historyEvents).toHaveLength(2)
         expect(before.archProfiles).toHaveLength(1)

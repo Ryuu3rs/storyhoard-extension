@@ -39,9 +39,9 @@ export const latestPlaced = (known: { placed?: number; at?: { placed?: number } 
 // "tag:" and its name. A file from before still has it (see givenByFile).
 export type TakenOff = { [name: string]: number }
 
-// The values a library file or a restore point gave a title, by their act: the latest the reader can have given each. Such
-// a value is no act of theirs, so a clear dated after that stands. Losing a value is worse than a cleared one coming
-// back: where nothing tells how old one is, it is not among them.
+// The values that came whole from a library file onto a title that had none, by their act, and when that file was made:
+// the reader cannot have given one later, so a clear dated after that stands. Losing a value is worse than a cleared one
+// coming back, so no other value is among them, a joined one neither.
 export type PutBack = { [key in ValueAct]?: number }
 
 export const VALUE_ACTS = Object.keys(ACT_FIELDS) as ValueAct[]
@@ -95,35 +95,28 @@ export function standingTimes(row: object, copies: readonly LibraryManga[], at?:
     return known.length > 0 ? (Object.fromEntries(known) as ActTimes) : undefined
 }
 
-const unlessEmpty = <T extends object>(held: T): T | undefined => (Object.keys(held).length > 0 ? held : undefined)
-
-// The values of a title in a file or restore point as ones put back, each with the time the reader had given it by. One
-// that `givenBy` knows no time of is not among them.
-export function allPutBack(row: object, givenBy: (key: ValueAct) => number | undefined): PutBack | undefined {
-    const back: PutBack = {}
-    for (const key of VALUE_ACTS) {
-        const at = key === "source" || isEmptyAct(key, row) ? undefined : givenBy(key)
-        if (at !== undefined) back[key] = at
-    }
-    return unlessEmpty(back)
+const marksOf = (madeAt: (key: ValueAct) => number | undefined): PutBack | undefined => {
+    const known = VALUE_ACTS.flatMap(key => (madeAt(key) === undefined ? [] : [[key, madeAt(key)]]))
+    return known.length > 0 ? Object.fromEntries(known) : undefined
 }
 
-// `putBack` of a title made of `copies`, as `standingTimes` gives its times: by those that have the value, or by all a
-// joined one is made of. None when one of them does not say how old its value is. A joined one says so then, because the
-// time it gets is that of the reader's own part, which a restore point must not take for that of the whole.
-export function standingPutBack(row: object, copies: readonly LibraryManga[]): PutBack | undefined {
-    const back: PutBack = {}
-    for (const key of VALUE_ACTS) {
-        const given = copies.filter(copy => !isEmptyAct(key, copy))
-        const holders = given.filter(copy => isSame(key, copy, row))
-        const from = holders.length > 0 || copies.length === 1 ? holders : given
-        const isJoined = holders.length === 0
-        const times = from.map(({ putBack, actedAt }) => putBack?.[key] ?? (isJoined ? actedAt?.[key] : undefined))
-        const isNoted = isJoined ? times.length > 0 : times.includes(Infinity) || !times.includes(undefined)
-        if (isNoted) back[key] = Math.max(...times.map(time => time ?? Infinity))
-    }
-    return unlessEmpty(back)
+// `putBack` of a title that was `was` until the `copy` in a file made at `madeAt` was put in and it became `row`.
+export function putBackByFile(
+    row: object,
+    was: LibraryManga | undefined,
+    copy: object,
+    madeAt: number
+): PutBack | undefined {
+    return marksOf(key => {
+        if (key === "source" || isEmptyAct(key, copy) || !isSame(key, copy, row)) return undefined
+        const earlier = was?.putBack?.[key]
+        return !was || isEmptyAct(key, was) || earlier !== undefined ? Math.max(madeAt, earlier ?? 0) : undefined
+    })
 }
+
+// The same after any other change of the title.
+export const stillPutBack = (row: object, was: LibraryManga): PutBack | undefined =>
+    marksOf(key => (isSame(key, row, was) ? was.putBack?.[key] : undefined))
 
 // `takenOff` of a title whose values go from those of `was` to those of `row`. `timeOf` answers when an act was done.
 export function takenOffAfter(
@@ -135,15 +128,15 @@ export function takenOffAfter(
     for (const key of TAKEN_OFF) if (!isEmptyAct(key, was) && isEmptyAct(key, row)) off[key] = timeOf(key)
     const tags = new Set(row.categories)
     for (const tag of was.categories ?? []) if (!tags.has(tag)) off[tagName(tag)] = timeOf("categories")
-    return unlessEmpty(off)
+    return Object.keys(off).length > 0 ? off : undefined
 }
 
-// The later time of each, as of two copies of a title that become one.
-export function laterOfEach<T extends { [name: string]: number }>(a: T | undefined, b: T | undefined): T | undefined {
+// Of two copies of a title that become one: the later time of each.
+export function takenOffOf(a: TakenOff | undefined, b: TakenOff | undefined): TakenOff | undefined {
     if (!a || !b) return a ?? b
-    const both: { [name: string]: number } = { ...a }
-    for (const [name, at] of Object.entries(b)) both[name] = Math.max(at, both[name] ?? 0)
-    return both as T
+    const off = { ...a }
+    for (const [name, at] of Object.entries(b)) off[name] = Math.max(at, off[name] ?? 0)
+    return off
 }
 
 // The same with the values the title does not have now and the reader took off here, or on a device that was synced.
@@ -153,7 +146,7 @@ export function timesTakenOff(row: LibraryManga): TakenOff | undefined {
         const at = row.actedAt?.[key]
         if (at !== undefined && isEmptyAct(key, row)) off[key] = Math.max(at, off[key] ?? 0)
     }
-    return unlessEmpty(off)
+    return Object.keys(off).length > 0 ? off : undefined
 }
 
 // The times of a title that a restore point made at `since` puts back over `was`. A value that is another one now, but was
@@ -172,7 +165,7 @@ export function timesPutBack(
         if (shown?.at?.[key] === last && isSame(key, shown, was)) continue
         times[key] = isEmptyAct(key, row) ? (was.takenOff?.[key] ?? last) : last
     }
-    return unlessEmpty(times)
+    return Object.keys(times).length > 0 ? times : undefined
 }
 
 // What the copy of a title in a file gives the one that is `here`. A value taken off here since the file was made stays

@@ -43,8 +43,8 @@ function isNews(key: ValueAct, row: object, at: number | undefined, known: Known
 
 // Which side's value of an act stands where the two differ, or undefined when no time tells. A side that still has what
 // the account last showed changed nothing. A value without a time gives way to one with. Whether a clear takes one away
-// is told by what the account showed before, as for two values without a time, but it always takes one that a file or
-// restore point put back here from before it.
+// is told by what the account showed before, as for two values without a time, but it always takes one that a file
+// put back here from before it.
 export function laterSide(
     key: ValueAct,
     mine: LocalValues,
