@@ -35,6 +35,7 @@ import {
 import { placeAt } from "../../core/repositories/former-ids"
 import { forgetRemovedPlaces, givePlacesToLaterTitle, noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { isDefaultStatus, RESET_STAMPS, touchedMark } from "../../core/repositories/title-fields"
+import { changedLink } from "../../core/repositories/titles"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { libraryMangaSchema } from "../../core/validate"
 import { isPublicCoverUrl } from "../../core/cover-url"
@@ -334,8 +335,8 @@ export function normalizeRemote(item: SyncItem): SyncValues {
 
 // Sync values as stored on a library row: null clears the field. A name from the account is no longer the page's.
 const NOT_LOCAL: ReadonlySet<string> = new Set(["clientId", "clientUpdatedAt", "accountClocks", "at"])
-function toLocalPatch(changes: SyncValues): Record<string, unknown> {
-    const patch: Record<string, unknown> = {}
+function toLocalPatch(changes: SyncValues, local?: LibraryManga): Record<string, unknown> {
+    const patch: Record<string, unknown> = local ? { ...changedLink(local, changes.anilistId) } : {}
     for (const [field, value] of Object.entries(changes)) {
         if (NOT_LOCAL.has(field)) continue
         patch[field] = value ?? undefined
@@ -768,7 +769,7 @@ async function takeForMoved(item: SyncItem): Promise<boolean> {
                 : "readingStatus" in taken
                   ? { readingStatusUpdatedAt: values.readingStatusUpdatedAt ?? undefined }
                   : {}
-            const patch = { ...toLocalPatch(taken), ...stamps, ...timesWith(local, values, taken) }
+            const patch = { ...toLocalPatch(taken, local), ...stamps, ...timesWith(local, values, taken) }
             // With the time of a note alone, an older value here would count as the later one.
             const isLater = Object.keys(taken).some(field => field !== "notes")
             if (isLater) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
@@ -1122,7 +1123,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
                     number === mine.lastReadChapterNumber ? (mine.lastReadChapterUrl ?? null) : null
             }
             const patch: Record<string, unknown> = {
-                ...toLocalPatch(changes),
+                ...toLocalPatch(changes, local),
                 ...serverValues(local, item, known),
                 ...timesWith(local, values, changes, known)
             }
@@ -1195,7 +1196,7 @@ async function applyServerFields(raw: SyncItem, fields: readonly string[], sentF
                 field === "lastReadChapterNumber" || field === "lastReadChapterUrl" ? !readEdited : !editedSince(field)
             )
         )
-        const patch = { ...toLocalPatch(followed as SyncValues), ...serverValues(local, server) }
+        const patch = { ...toLocalPatch(followed as SyncValues, local), ...serverValues(local, server) }
         const times = timesWith(local, values, followed as SyncValues, previous)
         if (fields.includes("at")) {
             for (const [key, time] of Object.entries(believableTimes(values.at))) {

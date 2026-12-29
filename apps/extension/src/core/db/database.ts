@@ -79,6 +79,10 @@ export type LibraryManga = MangaRecord & {
     // status/cover/genre enrichment and personal-list sync. Not indexed - read off a
     // manga already fetched by id.
     anilistId?: number
+    // The AniList entries this title was linked to before, and when its link was last changed, here or by account sync
+    // (see changedLink). A library file has both, the account neither.
+    anilistWas?: number[]
+    anilistSetAt?: number
     // When the metadata-enrichment pass last resolved this title, so it can skip
     // recently-checked titles and re-try stale/no-match ones.
     metadataUpdatedAt?: number

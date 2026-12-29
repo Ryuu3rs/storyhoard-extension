@@ -124,7 +124,7 @@ describe("assertSenderMayRequest", () => {
                 }
             })
 
-        expect(types.length).toBe(143)
+        expect(types.length).toBe(145)
         expect(allowedFrom(readerTab).sort()).toEqual([
             "analytics:record",
             "chapter:siblings",

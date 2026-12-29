@@ -254,26 +254,36 @@ function isAnotherSeries(series: AniListMedia, { title, displayTitle, altTitles 
     return !theirs.some(other => names.some(name => isNearName(nameKey(other), nameKey(name))))
 }
 
-// The series that has the title's name when `heldId` is surely another one, or undefined when it may be the title's. A
-// comic is often listed under its original name alone, and then only its novel has the name the title goes by. Throws
-// when AniList gave no answer.
-export async function findInPlaceOf(heldId: number, title: TitleNames): Promise<MetadataResult | undefined> {
+export type SeriesInPlace = { better: MetadataResult; others: { id: number; title: string }[] }
+
+// The series that has the title's name, and those of `heldIds` that are surely another one. Undefined when each of them
+// may be the title's. A comic is often listed under its original name alone, and then only its novel has the name the
+// title goes by. Throws when AniList gave no answer.
+export async function findInPlaceOf(heldIds: readonly number[], title: TitleNames): Promise<SeriesInPlace | undefined> {
     const data = await query<Record<"Page" | "held", { media: AniListMedia[] } | null>>(
-        `query ($search: String, $id: Int) {
+        `query ($search: String, $ids: [Int]) {
             Page(perPage: 10) { media(search: $search, type: MANGA) { ${MEDIA_FIELDS} popularity } }
-            held: Page(perPage: 1) {
-                media(id_in: [$id], type: MANGA) { id title { romaji english native } synonyms format }
+            held: Page(perPage: 2) {
+                media(id_in: $ids, type: MANGA) { id title { romaji english native } synonyms format }
             }
         }`,
-        { search: title.title, id: heldId }
+        { search: title.title, ids: heldIds }
     )
     if (!data?.Page || !data.held) throw new Error("AniList: empty response")
     const named = namedMatch(data.Page.media, title.title)
-    const held = data.held.media.find(media => media.id === heldId)
-    if (!named || !held || !isAnotherSeries(held, title)) return undefined
-    if (namesOf(named).some(namedLike(held))) return undefined
-    if (named.format === "NOVEL" && held.format !== "NOVEL") return undefined
-    return mapAniListMedia(named)
+    if (!named) return undefined
+    const others = data.held.media.filter(
+        held =>
+            heldIds.includes(held.id) &&
+            isAnotherSeries(held, title) &&
+            !namesOf(named).some(namedLike(held)) &&
+            (named.format !== "NOVEL" || held.format === "NOVEL")
+    )
+    if (others.length === 0) return undefined
+    return {
+        better: mapAniListMedia(named),
+        others: others.map(held => ({ id: held.id, title: mapAniListMedia(held).title ?? "" }))
+    }
 }
 
 // AniList metadata provider - queries the public GraphQL API directly. Used as the

@@ -125,6 +125,7 @@ async function openLibrary(
         if (request.type === "updates:get" && updateStatus) return { ok: true, data: updateStatus }
         if (request.type === "settings:get") return { ok: true, data: defaultSettings }
         if (request.type === "title:sources") return { ok: true, data: { rows: [], needsRelink: false } }
+        if (request.type === "anilist:link") return { ok: true, data: null }
         if (request.type === "health:ping") return { ok: true, data: true }
         if (request.type === "source:permission:check") return { ok: true, data: false }
         return { ok: true, data: [] }

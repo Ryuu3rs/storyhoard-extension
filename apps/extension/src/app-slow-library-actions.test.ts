@@ -102,6 +102,7 @@ async function answer(request: Request): Promise<unknown> {
     if (request.type === "library:rows") return { ok: true, data: rows.filter(r => request.ids!.includes(r.id)) }
     if (request.type === "settings:get") return { ok: true, data: defaultSettings }
     if (request.type === "title:sources") return { ok: true, data: { rows: [], needsRelink: false } }
+    if (request.type === "anilist:link") return { ok: true, data: null }
     if (request.type === "title:source-preview") return { ok: true, data: preview }
     if (request.type === "health:ping") return { ok: true, data: true }
     if (request.type === "source:permission:check") return { ok: true, data: false }

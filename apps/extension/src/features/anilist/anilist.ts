@@ -50,10 +50,19 @@ export type AniListConfig = {
     leaving?: Record<number, RemovedTitle> | undefined
     // Which status each title had on AniList when a sync with statuses last looked, and since when.
     statuses?: Record<number, StatusThere> | undefined
+    // For an entry a title was newly linked to: the time of that change (see LibraryManga.anilistSetAt), and the status
+    // the entry had when this device first looked at it after that. Null when it had none, or got another one since.
+    relinked?: Record<number, { at: number; status?: string | null | undefined }> | undefined
 }
 
-// The id a title had here, the address of its series, which it keeps when it is filed under another id, and its name.
-export type RemovedTitle = { id: string; mangaUrl?: string | undefined; normalizedTitle?: string | undefined }
+// The id a title had here, the address of its series, which it keeps when it is filed under another id, its name, and when
+// it was removed.
+export type RemovedTitle = {
+    id: string
+    mangaUrl?: string | undefined
+    normalizedTitle?: string | undefined
+    at?: number
+}
 
 // `sent`: this device put it there, when, and over which other one, if that was older. `look`: the entry it was in, and
 // `seen` when this device last looked at that or changed it.

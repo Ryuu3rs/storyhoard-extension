@@ -32,6 +32,8 @@ export const libraryMangaSchema = mangaRecordSchema
         notes: z.string().optional(),
         genres: z.array(z.string().trim().min(1)).optional(),
         anilistId: z.number().int().positive().optional(),
+        anilistWas: z.array(z.number().int().positive()).max(20).optional(),
+        anilistSetAt: z.number().int().nonnegative().optional(),
         metadataUpdatedAt: z.number().int().nonnegative().optional(),
         noGapContinuous: z.boolean().optional(),
         onHold: z.boolean().optional(),

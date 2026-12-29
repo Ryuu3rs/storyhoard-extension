@@ -1,5 +1,5 @@
 import { isPlaceholderCoverUrl, isPublicCoverUrl } from "../../core/cover-url"
-import { anilistProvider, findInPlaceOf, type TitleNames } from "./anilist"
+import { anilistProvider, findInPlaceOf, type SeriesInPlace, type TitleNames } from "./anilist"
 import { vpsProvider } from "./vps"
 import type { MangaStatus, MetadataProvider, MetadataQuery, MetadataResult } from "./provider"
 
@@ -62,11 +62,14 @@ export async function resolveMetadata(
     return null
 }
 
-// The AniList series that has the title's name when the one of the cover it has is surely another (see findInPlaceOf).
-// AniList alone is asked: the id is one of its own. Throws when it gave no answer.
-export async function seriesInPlaceOf(heldId: number, title: TitleNames): Promise<MetadataResult | undefined> {
-    const found = await findInPlaceOf(heldId, title)
-    return found && sanitizeMetadataResult(found)
+// The AniList series that has the title's name, and those of `heldIds` that are surely another (see findInPlaceOf).
+// AniList alone is asked: the ids are its own. Throws when it gave no answer.
+export async function seriesInPlaceOf(
+    heldIds: readonly number[],
+    title: TitleNames
+): Promise<SeriesInPlace | undefined> {
+    const found = await findInPlaceOf(heldIds, title)
+    return found && { ...found, better: sanitizeMetadataResult(found.better) }
 }
 
 // Chain-level title-variant lookup for the source resolver: iterates the SAME
