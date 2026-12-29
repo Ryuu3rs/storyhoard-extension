@@ -143,7 +143,9 @@ await withFirefox({ systemAccess: true, failureShot: "firefox-anilist-link-failu
     console.log("PASS Change links the other series and leaves the first one's entry as it was")
 
     await press("Undo")
-    await says(`Linked to ${OLD.title} again. ${TITLE} stays on your AniList list, where Change put it`)
+    await says(
+        `Linked to ${OLD.title} again. If ${TITLE} is still on your AniList list, where Change put it, you can remove it there`
+    )
     await says("Which one is it?")
     assert.equal(await linked(driver), OLD.id)
     assert.equal((await listThere(driver)).length, 2)
