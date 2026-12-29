@@ -46,7 +46,6 @@ import { FIELD_GROUPS, RESET_STAMPS, hasReaderValues, isAsImported, markImported
 import {
     type ValueAct,
     givenByFile,
-    putBackByFile,
     resetAfter,
     standingTimes,
     timesPutBack,
@@ -238,7 +237,6 @@ const LOCAL_ONLY_FIELDS = [
     "takenOff",
     "imported",
     "fileNote",
-    "putBack",
     "pageName"
 ] as const
 
@@ -598,7 +596,7 @@ function mergeManga(
     const sameSource = existing.sourceId === imported.sourceId || site?.of === imported
     const filled: Record<string, unknown> = { ...imported, ...existing }
     for (const group of FIELD_GROUPS) for (const field of group.fields) delete filled[field]
-    for (const field of [...RESET_STAMPS, "latestWas", "manualTracking", "putBack"]) delete filled[field]
+    for (const field of [...RESET_STAMPS, "latestWas", "manualTracking"]) delete filled[field]
     const merged = {
         ...(filled as LibraryManga),
         ...mergeTitleRows(existing, imported, { sameSource }),
@@ -1082,11 +1080,6 @@ async function importTables(
         // When the file was made, unless its date cannot be true.
         const { exportedAt = Infinity } = data
         const madeAt = data.fromOldApp || exportedAt > now ? undefined : exportedAt
-        // Not of a title that was changed after that, which shows the date to be wrong.
-        const withPutBack = (row: LibraryManga, copy: LibraryManga): LibraryManga =>
-            before || madeAt === undefined || copy.updatedAt > madeAt
-                ? row
-                : { ...row, putBack: putBackByFile(row, held.get(row.id), copy, madeAt) }
         // The values that are `back` count as given when the file was made. One joined with that of the `copy` in the file
         // is still what the reader gave last.
         const againImported = (
@@ -1106,12 +1099,12 @@ async function importTables(
                 ...withTimes(marked, times),
                 ...(takenOff ? { takenOff } : {})
             }
-            if (back.length === 0 || madeAt === undefined) return timed
-            const givenBack = Object.fromEntries(back.map(key => [key, madeAt]))
+            if (back.length === 0) return timed
+            const givenBack = Object.fromEntries(back.map(key => [key, madeAt!]))
             return {
                 ...timed,
                 actedAt: { ...timed.actedAt, ...givenBack },
-                updatedAt: Math.max(timed.updatedAt, madeAt)
+                updatedAt: Math.max(timed.updatedAt, madeAt!)
             }
         }
         // An older add time from the file must not hide when the title was last put here. One added again by hand that
@@ -1144,9 +1137,7 @@ async function importTables(
             } else if (resolution === "merge" && ex) {
                 const rows = listsInFile.get(im.id) ?? []
                 const settled = settledCopy(im, linksInFile.get(im.id), rows)
-                // Members import the file of the old app again while they move over: what they took off here stays off.
-                const givenAt = data.fromOldApp ? 0 : (madeAt ?? Math.min(im.updatedAt, now))
-                const { copy, back } = givenByFile(ex, settled?.title ?? im, givenAt)
+                const { copy, back } = givenByFile(ex, settled?.title ?? im, madeAt)
                 const link = settled?.link ?? linksInFile.get(im.id) ?? impliedSourceLink(copy)
                 if (link) linksInFile.set(im.id, link)
                 const [listed, others] = splitBy(rows, row => !settled || !isOnAnotherSite(copy, row))
@@ -1166,8 +1157,7 @@ async function importTables(
                     unlisted.set(im.id, [...rows, ...read])
                     site = { of: ex, list: await rowsOfTitle(ex) }
                 }
-                const merged = withPutBack(mergeManga(ex, copy, site), copy)
-                mangaToWrite.push(againImported(keepPlacement(merged, ex), back, copy))
+                mangaToWrite.push(againImported(keepPlacement(mergeManga(ex, copy, site), ex), back, copy))
             } else {
                 if (ex && isOnOtherPage(ex, im)) movedByFile.add(im.id)
                 unlisted.set(
@@ -1177,9 +1167,9 @@ async function importTables(
                 const was = held.get(im.id)
                 const mark = before?.imported?.[im.id]
                 if (mark) im.imported = mark
-                if (was) mangaToWrite.push(againImported(keepPlacement(withPutBack(im, im), was)))
+                if (was) mangaToWrite.push(againImported(keepPlacement(im, was)))
                 else {
-                    const row = markImported(withPutBack(im, im), point, importedAt(im.id))
+                    const row = markImported(im, point, importedAt(im.id))
                     if (isFollowedElsewhere(im)) mangaToWrite.push(row)
                     else {
                         placed.push(im.id)

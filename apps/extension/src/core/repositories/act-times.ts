@@ -39,11 +39,6 @@ export const latestPlaced = (known: { placed?: number; at?: { placed?: number } 
 // "tag:" and its name. A file from before still has it (see givenByFile).
 export type TakenOff = { [name: string]: number }
 
-// The values that came whole from a library file onto a title that had none, by their act, and when that file was made:
-// the reader cannot have given one later, so a clear dated after that stands. Losing a value is worse than a cleared one
-// coming back, so no other value is among them, a joined one neither.
-export type PutBack = { [key in ValueAct]?: number }
-
 export const VALUE_ACTS = Object.keys(ACT_FIELDS) as ValueAct[]
 // The site of a title and its checks are not taken off but changed.
 const TAKEN_OFF = VALUE_ACTS.filter(key => key !== "source" && key !== "manualTracking")
@@ -94,29 +89,6 @@ export function standingTimes(row: object, copies: readonly LibraryManga[], at?:
     const known = Object.entries(times).filter(([, time]) => time !== undefined)
     return known.length > 0 ? (Object.fromEntries(known) as ActTimes) : undefined
 }
-
-const marksOf = (madeAt: (key: ValueAct) => number | undefined): PutBack | undefined => {
-    const known = VALUE_ACTS.flatMap(key => (madeAt(key) === undefined ? [] : [[key, madeAt(key)]]))
-    return known.length > 0 ? Object.fromEntries(known) : undefined
-}
-
-// `putBack` of a title that was `was` until the `copy` in a file made at `madeAt` was put in and it became `row`.
-export function putBackByFile(
-    row: object,
-    was: LibraryManga | undefined,
-    copy: object,
-    madeAt: number
-): PutBack | undefined {
-    return marksOf(key => {
-        if (key === "source" || isEmptyAct(key, copy) || !isSame(key, copy, row)) return undefined
-        const earlier = was?.putBack?.[key]
-        return !was || isEmptyAct(key, was) || earlier !== undefined ? Math.max(madeAt, earlier ?? 0) : undefined
-    })
-}
-
-// The same after any other change of the title.
-export const stillPutBack = (row: object, was: LibraryManga): PutBack | undefined =>
-    marksOf(key => (isSame(key, row, was) ? was.putBack?.[key] : undefined))
 
 // `takenOff` of a title whose values go from those of `was` to those of `row`. `timeOf` answers when an act was done.
 export function takenOffAfter(
@@ -169,12 +141,11 @@ export function timesPutBack(
 }
 
 // What the copy of a title in a file gives the one that is `here`. A value taken off here since the file was made stays
-// off. `givenAt` is the latest the values in the file can have been given. The acts whose values were taken off before
-// that are `back`.
+// off, also when nothing tells when that was (`madeAt`). The acts whose values were taken off before that are `back`.
 export function givenByFile(
     here: LibraryManga,
     copy: LibraryManga,
-    givenAt: number
+    madeAt: number | undefined
 ): { copy: LibraryManga; back: ValueAct[] } {
     const off = timesTakenOff(here)
     if (!off) return { copy, back: [] }
@@ -183,7 +154,7 @@ export function givenByFile(
     const isGiven = (name: string, key: ValueAct): boolean => {
         const at = off[name]
         if (at === undefined) return true
-        if (givenAt <= at) return false
+        if (madeAt === undefined || madeAt <= at) return false
         back.add(key)
         return true
     }
