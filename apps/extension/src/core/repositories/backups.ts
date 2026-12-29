@@ -47,7 +47,9 @@ import {
     type ValueAct,
     allPutBack,
     givenByFile,
+    laterOfEach,
     resetAfter,
+    standingPutBack,
     standingTimes,
     timesPutBack,
     timesTakenOff,
@@ -1061,13 +1063,14 @@ async function importTables(
     const undone = undoneRemovals(account, held, after, written, before?.since, before?.since ?? data.exportedAt)
 
     const now = Date.now()
-    // When the file was made, unless its date cannot be true. A restore point says of each title when it was changed last.
+    // When the file was made, unless its date cannot be true. The old app gives none, only when a site changed last.
     const { exportedAt = Infinity } = data
-    const madeAt = before || data.fromOldApp || exportedAt > now ? undefined : exportedAt
-    // The latest the values of a title in it can have been given.
-    const givenAt = ({ updatedAt }: LibraryManga) => madeAt ?? Math.min(updatedAt, now)
+    const madeAt = data.fromOldApp || exportedAt > now ? undefined : exportedAt
+    // Only two dates are never earlier than what the reader did: the times a restore point has for the values, and when a
+    // file was made, for a title that was not changed after it. Any other value has no time here.
     for (const row of data.manga) {
-        const putBack = allPutBack(row, key => before?.acts?.[row.id]?.[key] ?? givenAt(row))
+        const fileAt = madeAt !== undefined && row.updatedAt <= madeAt ? madeAt : undefined
+        const putBack = allPutBack(row, key => (before ? before.acts?.[row.id]?.[key] : fileAt))
         if (putBack) row.putBack = putBack
     }
 
@@ -1148,7 +1151,8 @@ async function importTables(
                 const rows = listsInFile.get(im.id) ?? []
                 const settled = settledCopy(im, linksInFile.get(im.id), rows)
                 // Members import the file of the old app again while they move over: what they took off here stays off.
-                const { copy, back } = givenByFile(ex, settled?.title ?? im, data.fromOldApp ? 0 : givenAt(im))
+                const givenAt = data.fromOldApp ? 0 : (madeAt ?? Math.min(im.updatedAt, now))
+                const { copy, back } = givenByFile(ex, settled?.title ?? im, givenAt)
                 const link = settled?.link ?? linksInFile.get(im.id) ?? impliedSourceLink(copy)
                 if (link) linksInFile.set(im.id, link)
                 const [listed, others] = splitBy(rows, row => !settled || !isOnAnotherSite(copy, row))
@@ -1178,8 +1182,11 @@ async function importTables(
                 const was = held.get(im.id)
                 const mark = before?.imported?.[im.id]
                 if (mark) im.imported = mark
-                if (was) mangaToWrite.push(againImported(keepPlacement(im, was)))
-                else {
+                if (was) {
+                    // The same value of the reader's own can be a later one.
+                    const putBack = standingPutBack(im, [im, was])
+                    mangaToWrite.push(againImported(keepPlacement({ ...im, putBack }, was)))
+                } else {
                     const row = markImported(im, point, importedAt(im.id))
                     if (isFollowedElsewhere(im)) mangaToWrite.push(row)
                     else {
@@ -1398,7 +1405,8 @@ export async function createBackup(reason: LibraryBackup["reason"], marksAdded =
     const acts: LibraryBackup["acts"] = {}
     for (const row of await db.manga.toArray()) {
         if (row.imported) imported[row.id] = row.imported
-        if (row.actedAt || row.putBack) acts[row.id] = { ...row.putBack, ...row.actedAt }
+        const times = laterOfEach(row.putBack, row.actedAt)
+        if (times) acts[row.id] = times
     }
     const id = await db.backups.add({
         createdAt: Date.now(),

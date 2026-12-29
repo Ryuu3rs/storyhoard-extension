@@ -457,8 +457,12 @@ export function mergePulled(
     else if (notes !== undefined) take(changes, kept, "notes", notes)
     // Tags put on before either device saw the other's are no change of them, as with notes.
     const isUntagged = blank(known?.categories) === null && !known?.sent?.categories && known?.outdated !== "rewritten"
-    const isPutBack = !local.at?.categories && (remote.at?.categories ?? 0) > (local.putBack?.categories ?? Infinity)
-    if (apart || (isUntagged && !fromFile && !isOlder && !isPutBack)) applyTagRule(local, known, remote, changes, kept)
+    // Those a file put back are older than all of the account's being taken off.
+    const isOff =
+        blank(remote.categories) === null &&
+        !local.at?.categories &&
+        (remote.at?.categories ?? 0) > (local.putBack?.categories ?? Infinity)
+    if (apart || (isUntagged && !fromFile && !isOlder && !isOff)) applyTagRule(local, known, remote, changes, kept)
     applyProgressRule(local, remote, changes, kept)
     applyChapterLinkRule(local, remote, changes, kept)
     applyLatestRule(local, remote, changes, kept)
