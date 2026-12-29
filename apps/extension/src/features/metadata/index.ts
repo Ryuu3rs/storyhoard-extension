@@ -90,5 +90,5 @@ export async function resolveSearchTitles(anilistId: number): Promise<string[]> 
     return []
 }
 
-export { aniListQuery, aniListRefusal, anilistProvider, findOtherNames, namedLike } from "./anilist"
+export { aniListQuery, aniListRefusal, anilistProvider, findOtherNames, isSameName, namedLike } from "./anilist"
 export type { RecCandidate } from "./recommendations"

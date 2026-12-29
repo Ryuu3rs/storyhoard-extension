@@ -2,10 +2,10 @@ import "fake-indexeddb/auto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { LibraryManga } from "../../core/db/database"
-import { FakeAniList } from "../../test-support/fake-anilist"
+import { FakeAniList, refused } from "../../test-support/fake-anilist"
 
 const { db } = await import("../../core/db/database")
-const { readLinkDoubts, updateLinkDoubts } = await import("../../core/repositories/link-doubts")
+const { noteLinkDoubt, readLinkDoubts, updateLinkDoubts } = await import("../../core/repositories/link-doubts")
 const { changedLink, mergeTitleRows } = await import("../../core/repositories/titles")
 const { getAniListConfig, setAniListConfig } = await import("./anilist")
 const { linkHandlers } = await import("./link-question")
@@ -15,6 +15,8 @@ const FROM = { id: 7, title: "Quiet Bakers" }
 const TO = { id: 8, title: "Quiet Baker" }
 const ASKED = { from: FROM, to: TO, isChanged: false }
 const CHANGED = { ...ASKED, isChanged: true }
+// Change put the new series on the reader's list, as it was not there.
+const added = () => ({ ...CHANGED, isAdded: true, undoUntil: Date.now() + 30 * DAY })
 const ctx = { sender: {} as never }
 let aniList: FakeAniList
 
@@ -96,12 +98,13 @@ describe("the question about an AniList link", () => {
         expect((await readLinkDoubts()).kept).toEqual([])
     })
 
-    it("changes the link once, and offers to take that back for a week", async () => {
+    it("changes the link once, and offers to take that back for 30 days", async () => {
         const [first, second] = await Promise.all([say("change"), say("change")])
-        expect([first, second]).toEqual([CHANGED, CHANGED])
+        const shown = added()
+        expect([first, second]).toEqual([shown, shown])
         expect(await db.manga.get("t")).toMatchObject({ anilistId: 8, anilistWas: [7], anilistSetAt: Date.now() })
-        vi.setSystemTime(Date.now() + 6 * DAY)
-        expect(await ask()).toEqual(CHANGED)
+        vi.setSystemTime(Date.now() + 29 * DAY)
+        expect(await ask()).toEqual(shown)
         vi.setSystemTime(Date.now() + 2 * DAY)
         expect(await ask()).toBeNull()
         await say("undo")
@@ -110,9 +113,79 @@ describe("the question about an AniList link", () => {
 
     it("takes it back to the same question", async () => {
         await say("change")
+        expect(await say("undo")).toEqual({ ...ASKED, isAdded: true })
+        const back = await db.manga.get("t")
+        expect(back).toMatchObject({ anilistId: 7, anilistSetAt: Date.now() })
+        expect(back).not.toHaveProperty("anilistWas")
+        expect(await say("change")).toEqual(added())
+    })
+
+    it("does not say that Change put a series on the list that was there before", async () => {
+        aniList.change(aniList.account("A"), TO.id, { progress: 2 })
+        const { isAdded: _none, ...shown } = added()
+        expect(await say("change")).toEqual(shown)
         expect(await say("undo")).toEqual(ASKED)
-        expect(await db.manga.get("t")).toMatchObject({ anilistId: 7, anilistWas: [8] })
-        expect(await say("change")).toEqual(CHANGED)
+    })
+
+    it("offers the way back also when the title is named otherwise since, or was looked at again", async () => {
+        await say("change")
+        await db.manga.update("t", { title: "Quiet Baker (Official)" })
+        await noteLinkDoubt("t", { name: TO.title, from: FROM, to: TO })
+        await noteLinkDoubt("t", { name: "Quiet Baker (Official)", from: TO, to: { id: 9, title: "Other" } })
+        expect(await ask()).toEqual(added())
+        expect(await say("undo")).toBeNull()
+        expect(await linkOf()).toBe(FROM.id)
+    })
+
+    it("tells a series that only has the title's name as another one", async () => {
+        const known = { id: 8, title: "Shizuka na Panya" }
+        await updateLinkDoubts(({ titles }) => void (titles["t"] = { name: TO.title, from: FROM, to: known }))
+        expect(await ask()).toEqual({ ...ASKED, to: known, alsoKnownAs: TO.title })
+        await updateLinkDoubts(({ titles }) => {
+            titles["t"] = { name: TO.title, from: FROM, to: { id: 8, title: "QUIET  BAKER!" } }
+        })
+        expect(await ask()).not.toHaveProperty("alsoKnownAs")
+    })
+
+    it.each<[string, () => Response, "entry" | "save", RegExp]>([
+        ["does not answer the first question", () => refused(504, "Down"), "entry", /so nothing was changed/],
+        ["refuses the change", () => refused(400, "Validation"), "save", /so nothing was changed/],
+        ["is asked too often", () => refused(429, "Too Many Requests."), "save", /so nothing was changed/],
+        ["fails while it is changed", () => refused(504, "Down"), "save", /link was not changed.*may be on your/],
+        [
+            "is not reached while it is changed",
+            () => {
+                throw new TypeError("Failed to fetch")
+            },
+            "save",
+            /link was not changed.*may be on your/
+        ]
+    ])("leaves the link and says what may have happened when AniList %s", async (_when, answer, kind, text) => {
+        aniList.before = request => (request.kind === kind ? answer() : undefined)
+        await expect(say("change")).rejects.toThrow(text)
+        aniList.before = undefined
+        expect(await linkOf()).toBe(FROM.id)
+        expect(await ask()).toMatchObject(ASKED)
+    })
+
+    it("knows that Change put the series on the list also when AniList only said so later", async () => {
+        aniList.before = request => {
+            if (request.kind !== "save") return
+            aniList.change(aniList.account("A"), TO.id, { progress: 9 })
+            return refused(504, "Down")
+        }
+        await say("change").catch(() => undefined)
+        aniList.before = undefined
+        await say("change")
+        expect(await say("undo")).toEqual({ ...ASKED, isAdded: true })
+    })
+
+    it("takes answers one at a time", async () => {
+        const [changed, back, again] = await Promise.all([say("change"), say("undo"), say("change")])
+        expect([changed, back, again]).toEqual([added(), { ...ASKED, isAdded: true }, added()])
+        expect(await linkOf()).toBe(TO.id)
+        await Promise.all([say("undo"), say("undo")])
+        expect(await linkOf()).toBe(FROM.id)
     })
 
     it("sends nothing of a title that was never read", async () => {
@@ -127,7 +200,7 @@ describe("the question about an AniList link", () => {
         await db.manga.update("t", { readingStatus: "paused" })
         await say("change")
         expect(aniList.account("A").get(8)).toMatchObject({ progress: 9, status: "CURRENT" })
-        expect((await getAniListConfig()).relinked).toEqual({ 8: { at: Date.now(), status: undefined } })
+        expect((await getAniListConfig()).relinked).toEqual({ 8: { at: Date.now(), status: undefined, was: [7] } })
     })
 })
 
@@ -163,5 +236,27 @@ describe("the links a title had", () => {
             expect([...joined.anilistWas!].sort()).toEqual([3, 7].filter(id => id !== joined.anilistId))
             expect(joined.anilistSetAt).toBe(joined.anilistId === 8 ? 50 : undefined)
         }
+    })
+
+    it("keep the latest time when both have the same link, in either order", () => {
+        const plain = row("a", { anilistId: 8 })
+        const early = row("b", { anilistId: 8, anilistWas: [7], anilistSetAt: 50 })
+        const late = row("c", { anilistId: 8, anilistWas: [5], anilistSetAt: 90 })
+        for (const [into, from, at, was] of [
+            [plain, early, 50, [7]],
+            [early, plain, 50, [7]],
+            [early, late, 90, [5, 7]],
+            [late, early, 90, [5, 7]]
+        ] as const) {
+            const joined = mergeTitleRows(into, from, { sameSource: false })
+            expect(joined.anilistSetAt).toBe(at)
+            expect([...joined.anilistWas!].sort()).toEqual(was)
+        }
+    })
+
+    it("stay no more than a library file may have", () => {
+        const was = (from: number) => Array.from({ length: 20 }, (_, i) => from + i)
+        const [a, b] = [100, 200].map(from => row(`r${from}`, { anilistId: 8, anilistWas: was(from) }))
+        expect(mergeTitleRows(a!, b!, { sameSource: true }).anilistWas).toHaveLength(20)
     })
 })

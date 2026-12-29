@@ -206,6 +206,8 @@ export async function findOtherNames(term: string): Promise<string[]> {
 const nameKey = (name: string): string =>
     normalizeTitle(name.normalize("NFKD").replace(/\p{M}/gu, "")).replace(/[^\p{L}\p{N}]+/gu, "")
 
+export const isSameName = (a: string, b: string): boolean => nameKey(a) === nameKey(b)
+
 // Tells whether a title is one of the names of the series.
 export function namedLike(media: Pick<AniListMedia, "title" | "synonyms">): (title: string) => boolean {
     const names = new Set(namesOf(media).map(nameKey).filter(Boolean))
@@ -245,13 +247,13 @@ function isNearName(a: string, b: string): boolean {
 
 export type TitleNames = Pick<LibraryManga, "title" | "displayTitle" | "altTitles">
 
-// Whether a series is surely not the title's: it has none of the title's names, nor one written nearly like them, nor
-// one they are a part of.
+// Whether a series is surely not the title's: it has names, but none of the title's, nor one written nearly like them,
+// nor one they are a part of.
 function isAnotherSeries(series: AniListMedia, { title, displayTitle, altTitles = [] }: TitleNames): boolean {
     const names = [title, displayTitle].filter(name => name !== undefined)
     if ([...names, ...altTitles].some(namedLike(series))) return false
     const theirs = namesOf(series).flatMap(name => [name, ...partsOf(name)])
-    return !theirs.some(other => names.some(name => isNearName(nameKey(other), nameKey(name))))
+    return theirs.length > 0 && !theirs.some(other => names.some(name => isNearName(nameKey(other), nameKey(name))))
 }
 
 export type SeriesInPlace = { better: MetadataResult; others: { id: number; title: string }[] }

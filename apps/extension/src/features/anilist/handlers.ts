@@ -108,7 +108,7 @@ export async function runAniListImport(): Promise<AniListImportResult> {
     if (!config.token) throw new Error("Connect your AniList account first")
     const entries = await getViewerMangaList(config.token)
     const settings = await getSettings()
-    const replaced = new Set((await db.manga.toArray()).flatMap(m => m.anilistWas ?? []))
+    const replaced = new Set((await db.manga.toArray()).flatMap(m => asLinked(m, config).anilistWas ?? []))
     const now = Date.now()
     const candidates: LibraryManga[] = []
     for (const entry of entries) {
@@ -322,8 +322,9 @@ type SyncRun = {
     listed: Set<number>
     // When the last sync that ended had gone through every title.
     lastEnd: number
-    // When the account was last asked why an entry is gone.
+    // When the account was last asked why an entry is gone, and whether it answered.
     heardAt: number
+    isHeard: boolean
     // The account keeps the time of every value and goes by the last thing the reader did. A status that is only found on
     // AniList is none, and must not bring back a title they removed on another device before.
     isDated: boolean
@@ -331,10 +332,12 @@ type SyncRun = {
 
 const HEAR_MS = 20_000
 
-// Hears what was changed on the reader's other devices, and goes on without that when no answer comes.
-async function hearOrGoOn(oldMs = 0): Promise<void> {
-    const tooLong = new Promise(resolve => AbortSignal.timeout(HEAR_MS).addEventListener("abort", resolve))
-    await Promise.race([hearOtherDevices(oldMs), tooLong]).catch(() => undefined)
+// Hears what was changed on the reader's other devices, and goes on without that when no answer comes. False then.
+async function hearOrGoOn(oldMs = 0): Promise<boolean> {
+    const tooLong = new Promise<boolean>(resolve =>
+        AbortSignal.timeout(HEAR_MS).addEventListener("abort", () => resolve(false))
+    )
+    return await Promise.race([hearOtherDevices(oldMs), tooLong]).catch(() => false)
 }
 
 const wantsStatus = (config: AniListConfig): boolean => Boolean(config.statusPush || config.statusPull)
@@ -358,7 +361,9 @@ const changedHere = (m: LibraryManga | undefined, config: AniListConfig): number
 async function asItIs(mangaId: string, token: string) {
     const config = await getAniListConfig()
     const manga = await db.manga.get(mangaId)
-    return manga && config.token === token && inSync(manga, config) ? { manga, config } : undefined
+    return manga && config.token === token && inSync(manga, config)
+        ? { manga: asLinked(manga, config), config }
+        : undefined
 }
 
 // The title's AniList id, looked up once and kept. Throws when AniList could not be asked, as every other question
@@ -443,6 +448,14 @@ function statusHere(manga: LibraryManga) {
     const readAt = Math.min(manga.lastReadAt ?? 0, Date.now())
     const explicit = kind === "paused" || kind === "dropped" || (kind === "planning" && !isDefaultStatus(manga))
     return { kind, setAt, explicit, at: explicit ? setAt || readAt : Math.max(setAt, readAt) }
+}
+
+// The title with when it was newly linked to its entry, and what it was linked to before. An account that keeps one time
+// for a whole title does not say that one moved: it comes as a new title then, and only this device still knows.
+function asLinked(manga: LibraryManga, { relinked }: AniListConfig): LibraryManga {
+    const known = manga.anilistSetAt === undefined ? relinked?.[manga.anilistId ?? 0] : undefined
+    if (!known) return manga
+    return { ...manga, anilistSetAt: known.at, ...(known.was ? { anilistWas: known.was } : {}) }
 }
 
 // Whether this device has not looked at the title's entry since the title was linked to it in place of another one.
@@ -541,7 +554,7 @@ async function asSeries(
 ): Promise<LibraryManga> {
     const counts = (m: LibraryManga) =>
         m.anilistId === anilistId && inSync(m, config) && !isFromBeforeLink(m, entry?.status)
-    const copies = await db.manga.filter(counts).toArray()
+    const copies = (await db.manga.toArray()).map(m => asLinked(m, config)).filter(counts)
     const isRead = copies.some(m => !neverRead(m))
     const all = copies.map(statusHere)
     const statuses = all
@@ -585,8 +598,8 @@ async function pullStatus(
 }
 
 // What becomes of a series that was on the reader's AniList list and has no entry there now. "off": the reader took it
-// off, and every copy of it that was read here is dropped. "later": a copy was given a status after the round began,
-// so the next round decides. "wanted": the reader added it again or took its status back after it was last known to be
+// off, and every copy of it that was read here is dropped. "later": a copy was given a status after the round began, or
+// the account did not say what another device did to the title, so the next round decides. "wanted": the reader added it again or took its status back after it was last known to be
 // there, on this device or another one, or linked a title to it since. A title that came from an AniList import was not added again.
 async function missingEntry(
     anilistId: number,
@@ -599,6 +612,7 @@ async function missingEntry(
     const isBack = (m: LibraryManga) => !m.readingStatus && (m.readingStatusUpdatedAt ?? 0) > knownAt
     const isLinked = (m: LibraryManga) => isNewLink(m, config)
     if (copies.length > 0 && (copies.every(isNew) || copies.some(isBack) || copies.some(isLinked))) return "wanted"
+    if (!run.isHeard) return "later"
     let dropped = true
     for (const copy of copies) {
         if (neverRead(copy) || copy.readingStatus === "dropped" || !inSync(copy, config)) continue
@@ -661,7 +675,7 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
     // Its entry can also be gone because the title was removed on another device, and the account knows that by then.
     if (!onList && wasListed(before.config) && Date.now() - run.heardAt >= HEARD_JUST_NOW_MS) {
         run.heardAt = Date.now()
-        await hearOrGoOn()
+        run.isHeard = await hearOrGoOn()
     }
 
     const now = await asItIs(mangaId, token)
@@ -672,7 +686,9 @@ async function syncTitle(mangaId: string, run: SyncRun, result: AniListSyncResul
     result.checked++
     const { manga, config } = now
     const linkedWith = (status: string | null | undefined): Pick<TitleDone, "linked"> =>
-        manga.anilistSetAt === undefined ? {} : { linked: { [anilistId]: { at: manga.anilistSetAt, status } } }
+        manga.anilistSetAt === undefined
+            ? {}
+            : { linked: { [anilistId]: { at: manga.anilistSetAt, status, was: manga.anilistWas } } }
     const done: TitleDone = { asked: true, changedAt: changedHere(manga, config), ...linkedWith(null) }
 
     // Off the list although it was on it: the reader took it off there. Pushing would put back the very entry they
@@ -855,6 +871,7 @@ async function syncPart(result: AniListSyncResult, goesOn: () => void): Promise<
         listed: new Set(titles.onList ? [...(await getKnownMembership()), ...onList] : []),
         lastEnd: config.lastSyncAt ?? config.syncedFrom ?? Infinity,
         heardAt: 0,
+        isHeard: false,
         isDated: (await getAccountProfile()).rules === 2
     }
 

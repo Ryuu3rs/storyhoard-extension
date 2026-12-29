@@ -397,6 +397,44 @@ describe("an AniList link that may be to another series", () => {
         expect(await doubt(id)).toBeDefined()
     })
 
+    it("is told with the name AniList gives the series, also when the title has another of its names", async () => {
+        const id = await hold(`${SITE}/covers/own.jpg`, { anilistId: 2 })
+        net.entries = [butcher, entry(1, "Shizuka na Panya", { synonyms: [NAME] })]
+        await pass()
+        expect(await doubt(id)).toMatchObject({ name: NAME, to: { id: 1, title: "Shizuka na Panya" } })
+    })
+
+    it("is not doubted when AniList has no name for the linked series, nor is its cover replaced", async () => {
+        const id = await hold(coverOfEntry(3), { anilistId: 2 })
+        net.entries = [entry(2, " "), entry(3, ""), entry(1, NAME)]
+        await pass()
+        expect(await doubt(id)).toBeUndefined()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(3)))
+    })
+
+    it("does not end the wait of a cover whose better image did not come", async () => {
+        await connect("")
+        const id = await hold(coverOfEntry(2))
+        net.imageStatus = 503
+        await pass()
+        await connect()
+        await db.manga.update(id, { anilistId: 3 })
+        net.entries.push(entry(3, "Stone Garden"))
+        later(HOUR)
+        await pass()
+        expect(await doubt(id)).toBeDefined()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
+        net.imageStatus = 200
+        // A day after the image did not come, not after the link was looked at.
+        later(23.5 * HOUR)
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+        const asked = net.aniListAsks.length
+        later(72 * HOUR)
+        await pass()
+        expect(net.aniListAsks).toHaveLength(asked)
+    })
+
     it("waits its turn: 40 titles a pass, those with a cover to look at first", async () => {
         await db.manga.bulkPut(
             Array.from({ length: 60 }, (_, i) =>

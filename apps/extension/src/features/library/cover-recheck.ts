@@ -1,7 +1,7 @@
 import { db, type LibraryManga } from "../../core/db/database"
 import { diag } from "../../core/log"
 import { readCoverRechecks, updateCoverRechecks, type CoverRecheck } from "../../core/repositories/covers"
-import { updateLinkDoubts } from "../../core/repositories/link-doubts"
+import { noteLinkDoubt, updateLinkDoubts } from "../../core/repositories/link-doubts"
 import { isStillSample } from "../../core/sample-rows"
 import { hasNoSite, workIdOfRowId } from "../../core/work-identity"
 import { getAniListConfig } from "../anilist"
@@ -117,16 +117,20 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
         if (ids.length === 0) continue
         const { coverUrl, sourceId } = title
         const seen = { coverUrl, sourceId, title: title.title, cachedAt: (await db.covers.get(id))?.cachedAt }
-        const looked: CoverRecheck = { ...checked, link: checked.link ?? known[id]?.link }
+        // A cover that waits for its better image goes on waiting when only the link is looked at.
+        const isWaiting = entry === undefined && checked.entry !== undefined && known[id]?.failedAt !== undefined
+        const looked: CoverRecheck = {
+            ...checked,
+            link: checked.link ?? known[id]?.link,
+            ...(isWaiting ? { failedAt: known[id]!.failedAt } : {})
+        }
         try {
             const found = await seriesInPlaceOf(ids, title)
             failures = 0
             const linked = found?.others.find(other => other.id === link)
             const { anilistId: to, title: name = title.title } = found?.better ?? {}
             if (linked && to !== undefined) {
-                await updateLinkDoubts(({ titles }) => {
-                    titles[id] = { name: title.title, from: linked, to: { id: to, title: name } }
-                })
+                await noteLinkDoubt(id, { name: title.title, from: linked, to: { id: to, title: name } })
             }
             const isOther = found?.others.some(other => other.id === entry)
             const better = await betterCover(isOther ? found?.better.coverUrl : undefined)

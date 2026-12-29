@@ -2,8 +2,15 @@
 // only: the account has no place for them.
 export type LinkedSeries = { id: number; title: string }
 
-// `name`: the title's name then, which is that of the series `to`. `changedAt`: when the reader took that one.
-export type LinkDoubt = { name: string; from: LinkedSeries; to: LinkedSeries; changedAt?: number | undefined }
+// `name`: the title's name then, which is one of the names of the series `to`. `changedAt`: when the reader took that
+// one. `isAdded`: that put it on their AniList list.
+export type LinkDoubt = {
+    name: string
+    from: LinkedSeries
+    to: LinkedSeries
+    changedAt?: number | undefined
+    isAdded?: boolean | undefined
+}
 
 // `titles` by title id. `kept`: the pairs the reader wants left as they are, also for another copy of the title.
 type LinkDoubts = { titles: Record<string, LinkDoubt>; kept: string[] }
@@ -28,3 +35,11 @@ export function updateLinkDoubts(change: (doubts: LinkDoubts) => void): Promise<
     writes = write.catch(() => undefined)
     return write
 }
+
+// Notes what a lookup found. The reader can take their last change back, so what they changed stays noted as it is.
+export const noteLinkDoubt = (mangaId: string, doubt: LinkDoubt): Promise<void> =>
+    updateLinkDoubts(({ titles }) => {
+        const { from, to, changedAt } = titles[mangaId] ?? {}
+        const isChanged = changedAt !== undefined && [from?.id, to?.id].includes(doubt.from.id)
+        if (!isChanged) titles[mangaId] = doubt
+    })

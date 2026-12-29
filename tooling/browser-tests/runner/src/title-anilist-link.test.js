@@ -2,67 +2,15 @@ import { expect, test } from "@playwright/test"
 import { chromiumExtension } from "../../src/paths.js"
 import { chromium } from "./chromium.js"
 import { extensionDb } from "./extension-db.js"
-import { HOST, libraryEnvelope } from "./fixtures/gated-site.js"
+import { ID, OLD, RIGHT, TITLE, doubtfulLibrary, fakeAniList } from "./fixtures/anilist-link.js"
 
 // An old lookup linked a title to an AniList series that is only named alike. The background notes that by itself, and
 // the title's page asks the reader. AniList is answered here, with a list the test looks at.
 
 test.setTimeout(60_000)
 
-const TITLE = "Quiet Baker"
-const OLD = { id: 7, title: "Loud Butcher" }
-const RIGHT = { id: 8, title: TITLE }
-const ID = `${HOST}:manga:quiet-baker`
-
-const media = ({ id, title }) => ({
-    id,
-    title: { romaji: title, english: title, native: null, userPreferred: title },
-    synonyms: [],
-    format: "MANGA",
-    status: "RELEASING",
-    popularity: 10,
-    countryOfOrigin: "JP",
-    genres: [],
-    tags: [],
-    staff: { edges: [] },
-    siteUrl: `https://anilist.co/manga/${id}`,
-    coverImage: {}
-})
-
-// The reader's list, and what it was asked about links.
-function fakeAniList() {
-    const list = new Map([[OLD.id, { id: 70, progress: 9, status: "CURRENT", updatedAt: 1 }]])
-    const looks = []
-    const answer = ({ query, variables = {} }) => {
-        if (query.includes("$search")) {
-            // The title has no cover either, and that is searched for apart.
-            if (variables.ids) looks.push([variables.search, variables.ids])
-            return { Page: { media: [OLD, RIGHT].map(media) }, held: { media: [media(OLD)] } }
-        }
-        if (query.includes("MediaListCollection")) {
-            const entries = [...list].map(([mediaId, entry]) => ({
-                mediaId,
-                ...entry,
-                media: media({ id: mediaId, title: "" })
-            }))
-            return { MediaListCollection: { lists: [{ entries }] } }
-        }
-        if (query.includes("SaveMediaListEntry")) {
-            const held = list.get(variables.mediaId) ?? { id: variables.mediaId * 10, progress: 0, status: "CURRENT" }
-            const { progress = held.progress, status = held.status } = variables
-            const entry = { ...held, progress, status, updatedAt: 2 }
-            list.set(variables.mediaId, entry)
-            return { SaveMediaListEntry: entry }
-        }
-        if (query.includes("Viewer")) return { Viewer: { id: 1, name: "reader" } }
-        const id = variables.mediaId ?? variables.id
-        return { Media: { id, chapters: null, mediaListEntry: list.get(id) ?? null } }
-    }
-    return { list, looks, answer }
-}
-
 async function withDoubtfulTitle(body) {
-    const aniList = fakeAniList()
+    const aniList = fakeAniList(OLD, RIGHT)
     const context = await chromium.launchPersistentContext("", {
         channel: "chromium",
         headless: true,
@@ -85,9 +33,7 @@ async function withDoubtfulTitle(body) {
             const answer = await app.evaluate(m => chrome.runtime.sendMessage(m), message)
             expect(answer.ok, JSON.stringify(answer)).toBe(true)
         }
-        const envelope = libraryEnvelope([{ slug: "quiet-baker", title: TITLE }])
-        Object.assign(envelope.data.manga[0], { anilistId: OLD.id, lastReadChapterNumber: 9, lastReadAt: 1000 })
-        await send({ type: "data:import", envelope })
+        await send({ type: "data:import", envelope: doubtfulLibrary() })
         await send({ type: "anilist:config", config: { token: "made-up" } })
         await send({ type: "library:covers:backfill", automatic: true })
         await expect
@@ -114,14 +60,21 @@ test("the reader changes a doubtful AniList link on the title's page, and takes 
         await expect(section).toContainText(`This title is linked to ${OLD.title} on AniList.`)
         expect(aniList.looks).toEqual([[TITLE, [OLD.id]]])
 
-        await section.getByRole("button", { name: "Change" }).click()
-        await expect(section).toContainText(`Now linked to ${TITLE}.`)
+        await section.getByRole("button", { name: "Change" }).press("Enter")
+        await expect(section.getByRole("status")).toContainText(`Now linked to ${TITLE}.`)
+        await expect(section).toContainText("You can undo this here until ")
+        await expect(section).toBeFocused()
         expect(await linked()).toBe(RIGHT.id)
         expect(aniList.list.get(RIGHT.id)).toMatchObject({ progress: 9, status: "CURRENT" })
         expect(aniList.list.get(OLD.id)).toMatchObject({ progress: 9, status: "CURRENT", updatedAt: 1 })
 
-        await section.getByRole("button", { name: "Undo" }).click()
+        await app.keyboard.press("Tab")
+        await section.getByRole("button", { name: "Undo" }).press("Enter")
         await expect(section).toContainText("Which one is it?")
+        await expect(section.getByRole("status")).toContainText(
+            `Linked to ${OLD.title} again. ${TITLE} stays on your AniList list, where Change put it`
+        )
+        await expect(section).toBeFocused()
         expect(await linked()).toBe(OLD.id)
         await app.screenshot({ path: test.info().outputPath("question.png") })
     })

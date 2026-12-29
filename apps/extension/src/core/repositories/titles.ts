@@ -301,10 +301,9 @@ export function mergeTitleRows(
     if (!primary.notes) setValue(row, "fileNote", other.fileNote)
     row["addedAt"] = firstAdded([primary, other])
     setValue(row, "formerIds", joinedFormerIds(primary, other))
-    const was = new Set([...(primary.anilistWas ?? []), ...(other.anilistWas ?? [])])
-    was.delete(row["anilistId"] as number)
-    setValue(row, "anilistWas", was.size > 0 ? [...was] : undefined)
-    setValue(row, "anilistSetAt", (primary.anilistId === undefined ? other : primary).anilistSetAt)
+    const { anilistWas, anilistSetAt } = linkHistory(row["anilistId"] as number | undefined, [primary, other])
+    setValue(row, "anilistWas", anilistWas)
+    setValue(row, "anilistSetAt", anilistSetAt)
     // What the reader did to an imported copy stays with the title, also when that import is undone.
     const marks = [primary, other].flatMap(copy => (copy.imported && !isAsImported(copy) ? copy.imported : []))
     const mark = marks.sort((a, b) => b.point - a.point)[0]
@@ -984,13 +983,47 @@ export function changedLink(title: LibraryManga, to: number | null | undefined):
     }
 }
 
+type LinkHistory = { anilistWas: number[] | undefined; anilistSetAt: number | undefined }
+
+// The same of copies of a title that become one, which is linked to `link` then: every former link, and the latest time
+// one of them was newly linked to that.
+function linkHistory(link: number | undefined, copies: readonly LibraryManga[]): LinkHistory {
+    const was = new Set(copies.flatMap(copy => copy.anilistWas ?? []))
+    if (link !== undefined) was.delete(link)
+    const times = copies.map(copy => (copy.anilistId === link ? copy.anilistSetAt : undefined))
+    return { anilistWas: was.size > 0 ? [...was].slice(-FORMER_LINKS) : undefined, anilistSetAt: times.reduce(laterOf) }
+}
+
+// And of a title that goes under another id, where it has `link`. When it had another one here until now, the reader
+// changed that on another device before the title moved.
+export function linkAfterMove(
+    from: LibraryManga,
+    to: LibraryManga,
+    link: number | undefined
+): Pick<LibraryManga, "anilistWas" | "anilistSetAt"> {
+    const history = linkHistory(link, [from, to])
+    const { anilistSetAt, anilistWas = [] } = history
+    const change = anilistSetAt === undefined ? changedLink({ ...from, anilistWas }, link) : {}
+    return { ...history, ...change } as Pick<LibraryManga, "anilistWas" | "anilistSetAt">
+}
+
 // The reader links the title to another AniList entry. Nothing when it has another link than `from` by now. Tells when.
-export async function changeAnilistLink(mangaId: string, from: number, to: number): Promise<number | undefined> {
+// `isTakenBack` when they undo that: then the entry it leaves is one like any other on their list.
+export async function changeAnilistLink(
+    mangaId: string,
+    from: number,
+    to: number,
+    isTakenBack = false
+): Promise<number | undefined> {
     return await trackTitles([mangaId], () =>
         db.transaction("rw", db.manga, async () => {
             const current = await db.manga.get(mangaId)
             if (current?.anilistId !== from) return undefined
-            const change = changedLink(current, to)
+            const change: Partial<LinkHistory> = changedLink(current, to)
+            if (isTakenBack) {
+                const was = current.anilistWas?.filter(id => id !== from && id !== to) ?? []
+                change.anilistWas = was.length > 0 ? was : undefined
+            }
             await db.manga.update(mangaId, edited({ anilistId: to, ...change }) as Partial<LibraryManga>)
             return change.anilistSetAt
         })

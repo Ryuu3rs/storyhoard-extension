@@ -13,12 +13,15 @@ const A = titleRow("a").id
 const QUESTION =
     "This title is linked to Loud Butcher on AniList. AniList also has Title a, which has exactly this title's name. Which one is it?"
 const HINT =
-    "Change sends your progress to Title a from now on. If Loud Butcher is on your AniList list, it stays there as it is, and you can remove it on AniList."
-const CHANGED =
-    "Now linked to Title a. If Loud Butcher is on your AniList list, it is still there, and you can remove it on AniList."
+    "Change sends your progress to Title a from now on, and you can undo it here for 30 days. If Loud Butcher is on your AniList list, it stays there as it is, and you can remove it on AniList."
+const dayOf = (at: number) => new Date(at).toLocaleDateString([], { day: "numeric", month: "long" })
+const changed = () =>
+    `Now linked to Title a. If Loud Butcher is on your AniList list, it is still there, and you can remove it on AniList. You can undo this here until ${dayOf(Date.now() + 30 * 86_400_000)}.`
+const UNDONE = "Linked to Loud Butcher again."
+const STAYS = "Title a stays on your AniList list, where Change put it, and you can remove it on AniList."
 const KEPT = "The link to Loud Butcher stays. You will not be asked about it again on this device."
 
-async function open(isDoubtful = true) {
+async function open(isDoubtful = true, to = "Title a") {
     const page = await openApp({ rows: [titleRow("a", { anilistId: 7, lastReadChapterNumber: 9, lastReadAt: 5 })] })
     const aniList = new FakeAniList()
     const list = aniList.account("A", "reader")
@@ -27,17 +30,18 @@ async function open(isDoubtful = true) {
     const { updateLinkDoubts } = await import("./core/repositories/link-doubts")
     await setAniListConfig({ token: "A" })
     if (isDoubtful) {
-        const doubt = { name: "Title a", from: { id: 7, title: "Loud Butcher" }, to: { id: 8, title: "Title a" } }
+        const doubt = { name: "Title a", from: { id: 7, title: "Loud Butcher" }, to: { id: 8, title: to } }
         await updateLinkDoubts(({ titles }) => void (titles[A] = doubt))
     }
     await page.openTitle(A)
     const section = () => page.target.querySelector("#detail-anilist")
+    const status = () => section()?.querySelector('[role="status"]')
     const text = () => section()?.textContent?.replace(/\s+/g, " ").trim()
     const click = async (name: string) => {
         await page.click(name, "#detail-anilist")
         await wait(500)
     }
-    return { ...page, aniList, list, text, click }
+    return { ...page, aniList, list, status, text, click }
 }
 
 describe("the AniList link on a title's page", () => {
@@ -58,12 +62,44 @@ describe("the AniList link on a title's page", () => {
     it("changes it, and takes that back", async () => {
         const page = await open()
         await page.click("Change")
-        expect(page.text()).toBe(`AniList link ${CHANGED} Undo`)
+        expect(page.text()).toBe(`AniList link ${changed()} Undo`)
         expect((await page.stored(A))?.anilistId).toBe(8)
         expect(page.list.get(8)?.progress).toBe(9)
         await page.click("Undo")
-        expect(page.text()).toContain(QUESTION)
+        expect(page.text()).toBe(`AniList link ${UNDONE} ${STAYS} ${QUESTION} Change Keep ${HINT}`)
         expect((await page.stored(A))?.anilistId).toBe(7)
+    })
+
+    it("does not say that Change put a series on the list that was there before", async () => {
+        const page = await open()
+        page.aniList.change(page.list, 8, { progress: 2 })
+        await page.click("Change")
+        await page.click("Undo")
+        expect(page.text()).toBe(`AniList link ${UNDONE} ${QUESTION} Change Keep ${HINT}`)
+    })
+
+    it("names a series that only has the title's name as another one by its first name", async () => {
+        const page = await open(true, "Shizuka na Panya")
+        expect(page.text()).toContain(
+            "AniList also has Shizuka na Panya, also known as Title a. Which one is it? Change Keep"
+        )
+        expect(page.text()).not.toContain("exactly")
+    })
+
+    it("has what an answer did read out", async () => {
+        const page = await open()
+        const status = page.status()
+        expect(status?.textContent?.trim()).toBe("")
+        for (const [name, says] of [
+            ["Change", "Now linked to Title a."],
+            ["Undo", UNDONE],
+            ["Keep", KEPT]
+        ] as const) {
+            await page.click(name)
+            // The same element as before: one that comes with its text is not read out.
+            expect(page.status()).toBe(status)
+            expect(status!.textContent!.replace(/\s+/g, " ").trim()).toContain(says)
+        }
     })
 
     it("keeps it, does not ask again, and takes that back while the page is open", async () => {
@@ -89,5 +125,15 @@ describe("the AniList link on a title's page", () => {
         expect(page.text()).toContain(QUESTION)
         expect((await page.stored(A))?.anilistId).toBe(7)
         expect(page.button("Change", "#detail-anilist")).toHaveProperty("disabled", false)
+    })
+
+    it("says what may have happened when AniList does not answer clearly", async () => {
+        const page = await open()
+        page.aniList.before = ({ kind }) => (kind === "save" ? new Response("", { status: 504 }) : undefined)
+        await page.click("Change")
+        expect(page.text()).toContain(
+            "AniList did not answer clearly, so the link was not changed. Title a may be on your AniList list now all the same. Try again in a few minutes."
+        )
+        expect((await page.stored(A))?.anilistId).toBe(7)
     })
 })

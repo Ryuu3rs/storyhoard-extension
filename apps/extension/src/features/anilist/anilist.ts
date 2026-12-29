@@ -51,8 +51,11 @@ export type AniListConfig = {
     // Which status each title had on AniList when a sync with statuses last looked, and since when.
     statuses?: Record<number, StatusThere> | undefined
     // For an entry a title was newly linked to: the time of that change (see LibraryManga.anilistSetAt), and the status
-    // the entry had when this device first looked at it after that. Null when it had none, or got another one since.
-    relinked?: Record<number, { at: number; status?: string | null | undefined }> | undefined
+    // the entry had when this device first looked at it after that. Null when it had none, or got another one since. `was`:
+    // the entries the title had before (see LibraryManga.anilistWas).
+    relinked?:
+        | Record<number, { at: number; status?: string | null | undefined; was?: number[] | undefined }>
+        | undefined
 }
 
 // The id a title had here, the address of its series, which it keeps when it is filed under another id, its name, and when

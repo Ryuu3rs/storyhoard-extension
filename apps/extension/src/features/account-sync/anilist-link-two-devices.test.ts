@@ -1,9 +1,13 @@
 import {
+    account,
     db,
+    fetchMock,
+    newDevice,
     SEEDS,
     converge,
     on,
     readHere,
+    relinkHere,
     removeHere,
     rng,
     runAniListImport,
@@ -33,7 +37,7 @@ import {
 } from "../../test-support/two-anilist-devices"
 import { describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
-import { updateLinkDoubts } from "../../core/repositories/link-doubts"
+import { noteLinkDoubt, updateLinkDoubts } from "../../core/repositories/link-doubts"
 import { sendRemovals } from "../anilist"
 import { linkHandlers } from "../anilist/link-question"
 import { refused } from "../../test-support/fake-anilist"
@@ -69,7 +73,19 @@ const asked = (device: Device) =>
 
 const ALL = { syncMembership: true, ...BOTH }
 
-describe("a title the reader links to another AniList series", () => {
+// While the account cannot be reached; AniList still answers.
+async function withoutAccount(act: () => Promise<unknown>) {
+    const usual = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input, init) => {
+        if (!String(input).startsWith("https://graphql.anilist.co")) throw new TypeError("Failed to fetch")
+        return usual(input, init)
+    })
+    await act()
+    fetchMock.mockImplementation(usual)
+}
+
+// The account keeps one time for a whole title (1), or one for every value (2).
+describe.each([1, 2] as const)("a title the reader links to another AniList series (rules %i)", rules => {
     onOneAniListAccount()
 
     async function start(
@@ -79,8 +95,9 @@ describe("a title the reader links to another AniList series", () => {
             switches = ALL
         }: { there?: { status?: string; progress?: number } | null; switches?: object } = {}
     ) {
+        account.rules = rules
         const list = server.account("A", "reader")
-        server.account("B", "reader")
+        for (const name of ["B", "C"]) server.account(name, "reader")
         server.change(list, OLD, { progress: 9, status: "CURRENT" })
         if (there) server.change(list, NEW, { progress: 5, status: "CURRENT", ...there })
         for (const entry of list.values()) entry.updatedAt -= 100_000
@@ -102,6 +119,13 @@ describe("a title the reader links to another AniList series", () => {
             await converge(a, b)
         }
         return { a, b, list, here, entry, settle }
+    }
+    // Another device that is set up now.
+    const third = async (switches: object = ALL) => {
+        const c = newDevice("C")
+        link(c, switches)
+        await sync(c)
+        return c
     }
     const PAUSED = () => ({ readingStatus: "paused" as const, readingStatusUpdatedAt: Date.now() - 1000 })
 
@@ -319,6 +343,10 @@ describe("a title the reader links to another AniList series", () => {
         ])
         await withConfig(a, runAniListImport)
         expect(a.manga).toHaveLength(1)
+        // The new one is a series of its own again, which the reader has on their list too.
+        await on(a, async () => void (await db.manga.update("t", { title: "Old", normalizedTitle: "old" })))
+        await withConfig(a, runAniListImport)
+        expect(a.manga.map(m => m.anilistId).sort()).toEqual([OLD, NEW])
     })
 
     it("stays as it is when AniList does not answer", async () => {
@@ -397,6 +425,239 @@ describe("a title the reader links to another AniList series", () => {
         expect(list.get(OLD)!.status).toBe(status ? "PAUSED" : "CURRENT")
         const saved = server.saved.length
         await settle()
+        expect(server.saved).toHaveLength(saved)
+    })
+
+    describe("and then moves to another site", () => {
+        it.each(["PAUSED", "DROPPED"])("does not take over that the new entry is %s on any device", async status => {
+            const { a, b, here, entry, settle } = await start({}, { there: { status } })
+            await settle()
+            await say(a, "change")
+            await settle()
+            await on(a, () => relinkHere("t"))
+            await settle()
+            expect([a, b].map(d => d.manga.map(m => [m.anilistId, m.readingStatus]))).toEqual([
+                [[NEW, undefined]],
+                [[NEW, undefined]]
+            ])
+            expect(here()).toEqual([undefined, undefined])
+            expect(entry()).toEqual([9, status])
+        })
+
+        it("does not send the pause from before", async () => {
+            const { a, entry, settle } = await start(PAUSED())
+            await settle()
+            await say(a, "change")
+            await settle()
+            await on(a, () => relinkHere("t"))
+            await settle()
+            expect(entry()).toEqual([9, "CURRENT"])
+        })
+
+        it.each(rules === 1 ? ["one after the other"] : ["one after the other", "at once"])(
+            "does not bring the old entry back through the import, nor a drop, when both are heard %s",
+            async how => {
+                const { a, b, settle } = await start({}, { there: { status: "DROPPED" } })
+                await settle()
+                await say(a, "change")
+                if (how !== "at once") await settle()
+                await on(a, () => relinkHere("t"))
+                await converge(a, b)
+                for (const device of [a, b]) await withConfig(device, runAniListImport)
+                await settle()
+                expect([a, b].map(d => d.manga.map(m => [m.anilistId, m.readingStatus]))).toEqual([
+                    [[NEW, undefined]],
+                    [[NEW, undefined]]
+                ])
+            }
+        )
+    })
+
+    describe("while the account does not answer another device", () => {
+        async function takenOff(switches: object = ALL) {
+            const all = await start({}, { switches })
+            await all.settle()
+            await say(all.a, "change")
+            await sync(all.a)
+            all.list.delete(OLD)
+            return all
+        }
+
+        it("is not dropped there for the old entry, which the reader took off", async () => {
+            const { a, b, settle } = await takenOff()
+            await withoutAccount(() => finish(b))
+            expect(b.manga[0]!.readingStatus).toBeUndefined()
+            later(60)
+            await settle()
+            expect([a, b].map(d => [d.manga[0]!.anilistId, d.manga[0]!.readingStatus])).toEqual([
+                [NEW, undefined],
+                [NEW, undefined]
+            ])
+        })
+
+        it("any title taken off AniList is dropped once it does", async () => {
+            const { a, b, list, settle, here } = await start()
+            await settle()
+            list.delete(OLD)
+            await withoutAccount(async () => {
+                await finish(b)
+                later(60)
+                await finish(b)
+            })
+            expect(b.manga[0]!.readingStatus).toBeUndefined()
+            await finish(b)
+            expect(b.manga[0]!.readingStatus).toBe("dropped")
+            await converge(a, b)
+            expect(here()).toEqual(["dropped", "dropped"])
+        })
+
+        it.each([
+            ["there is none", { token: undefined }],
+            ["it is only asked by hand", { autoSync: false }]
+        ])("any title taken off AniList is dropped as before when %s", async (_when, profile) => {
+            const { b, list, settle } = await start()
+            await settle()
+            b.profile = { ...(b.profile as object), ...profile }
+            list.delete(OLD)
+            await withoutAccount(() => finish(b))
+            expect(b.manga[0]!.readingStatus).toBe("dropped")
+        })
+    })
+
+    describe("and a device that is set up later", () => {
+        it("takes over what the reader paused on AniList, as for any title", async () => {
+            const { list } = await start()
+            later(24 * 60)
+            server.change(list, OLD, { status: "PAUSED" })
+            later(24 * 60)
+            const c = await third()
+            await finish(c)
+            expect(c.manga[0]!.readingStatus).toBe("paused")
+        })
+
+        it("sends AniList what the reader paused here, as for any title", async () => {
+            const { entry } = await start(PAUSED())
+            const c = await third()
+            await finish(c)
+            expect(entry(OLD)).toEqual([9, "PAUSED"])
+        })
+
+        // To that device the change looks like the two above: the account does not say when a title got its link.
+        it.fails("does not take over that the new entry was paused before the change", async () => {
+            const { a, settle } = await start({}, { there: { status: "PAUSED" } })
+            await settle()
+            await say(a, "change")
+            await settle()
+            const c = await third()
+            await finish(c)
+            expect(c.manga[0]!.readingStatus).toBeUndefined()
+        })
+
+        it.fails("does not send the new entry the pause from before the change", async () => {
+            const { a, entry, settle } = await start(PAUSED())
+            await settle()
+            await say(a, "change")
+            await settle()
+            await finish(await third())
+            expect(entry()).toEqual([9, "CURRENT"])
+        })
+    })
+
+    it("can be taken back for 30 days, whatever the title is named by then", async () => {
+        const { a, settle } = await start()
+        await settle()
+        await say(a, "change")
+        await settle()
+        await on(a, async () => void (await db.manga.update("t", { title: "Title 8 (Official)" })))
+        later(29 * 24 * 60)
+        expect(await asked(a)).toMatchObject({ isChanged: true })
+        later(2 * 24 * 60)
+        expect(await asked(a)).toBeNull()
+    })
+
+    it("can still be taken back once the cover pass has looked at it again", async () => {
+        const { a } = await start()
+        await say(a, "change")
+        const [old, now] = [
+            { id: OLD, title: "Old" },
+            { id: NEW, title: NAME }
+        ]
+        await withConfig(a, () => noteLinkDoubt("t", { name: NAME, from: old, to: now }))
+        expect(await asked(a)).toMatchObject({ isChanged: true })
+        await withConfig(a, () => noteLinkDoubt("t", { name: "Title 9", from: now, to: { id: 9, title: "Title 9" } }))
+        expect(await asked(a)).toMatchObject({ isChanged: true, to: { id: NEW } })
+    })
+
+    it("takes the answers of two tabs one after the other", async () => {
+        const { a, settle } = await start()
+        await settle()
+        await say(a, "change")
+        await say(a, "undo")
+        await withConfig(a, async () => {
+            const send = (answer: Answer) => {
+                const request = { type: "anilist:link-answer", mangaId: "t", from: OLD, to: NEW, answer }
+                return linkHandlers["anilist:link-answer"]!(request as never, ctx)
+            }
+            expect(await Promise.all([send("change"), send("undo")])).toMatchObject([
+                { isChanged: true },
+                { isChanged: false }
+            ])
+        })
+        expect(a.manga[0]!.anilistId).toBe(OLD)
+    })
+
+    it.each(SEEDS)("comes to rest on three devices, moved, and with an account that is away (seed %i)", async seed => {
+        const random = rng(seed + 100)
+        const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!
+        const there = pick(["CURRENT", "PAUSED", "DROPPED"])
+        const extra: Partial<LibraryManga> = pick([{}, PAUSED()])
+        const { a, b, list, entry } = await start(extra, { there: { status: there } })
+        server.change(list, OLD, { status: extra.readingStatus ? "PAUSED" : "CURRENT" })
+        const c = await third()
+        const everyone = async () => {
+            for (let i = 0; i < 3; i++) {
+                for (const device of [a, b, c]) {
+                    await finish(device)
+                    await sync(device)
+                    later(60)
+                }
+            }
+        }
+        await everyone()
+        await say(a, "change")
+        const steps = [
+            // An account with one time for a whole title does not say that this is a move, so to a device that did not
+            // hear of the change the title is a new one.
+            async () => {
+                if (rules === 1) await everyone()
+                await on(a, () => relinkHere("t"))
+            },
+            // The account knows of the change by then. Until it does, another device only sees that the entry is gone.
+            async () => {
+                await sync(a)
+                list.delete(OLD)
+            },
+            () => sync(b),
+            () => sync(c),
+            () => part(a),
+            () => part(b),
+            () => finish(c),
+            () => withoutAccount(() => finish(b)),
+            () => withoutAccount(() => finish(c)),
+            () => withConfig(b, runAniListImport),
+            () => withConfig(c, runAniListImport)
+        ]
+        for (const step of shuffle(steps, random)) {
+            later(1 + Math.floor(random() * 90))
+            await step()
+        }
+        await everyone()
+        const held = [["other:manga:n", NEW, extra.readingStatus]]
+        expect([a, b, c].map(d => d.manga.map(m => [m.id, m.anilistId, m.readingStatus]))).toEqual([held, held, held])
+        expect(entry()).toEqual([9, there])
+        expect(list.has(OLD)).toBe(false)
+        const saved = server.saved.length
+        await everyone()
         expect(server.saved).toHaveLength(saved)
     })
 })

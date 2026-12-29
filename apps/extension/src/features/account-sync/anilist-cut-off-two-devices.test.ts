@@ -820,8 +820,8 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
 
         it.each([
             ["asks the account, and does not drop it", false, []],
-            ["cannot ask the account, and drops it only until it hears of that", true, [["t", "dropped"]]]
-        ])("removed on A while a sync of B is halfway: B %s", async (_, down, dropped) => {
+            ["cannot ask the account, and leaves it as it is until it hears of that", true, [["t", undefined]]]
+        ])("removed on A while a sync of B is halfway: B %s", async (_, down, there) => {
             const { a, b, list } = await known()
             const answers = fetchMock.getMockImplementation()!
             await part(b, { requests: 99, how: "silent" }, async () => {
@@ -835,7 +835,7 @@ describe("AniList syncs that are cut off, on two devices of one AniList account"
                 }
             })
             fetchMock.mockImplementation(answers)
-            expect(statuses(b)).toEqual([[["one", undefined], ...dropped]])
+            expect(statuses(b)).toEqual([[["one", undefined], ...there]])
             await converge(b, a)
             for (const device of [a, b]) await finish(device)
             await converge(a, b)
