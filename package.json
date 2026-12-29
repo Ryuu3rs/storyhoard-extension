@@ -35,6 +35,7 @@
         "check:bundle-budget": "npm run check:bundle-budget --workspace @amr/browser-tests",
         "check": "node scripts/check.mjs",
         "check:short": "node scripts/check.mjs --short",
+        "check:quick": "node scripts/check.mjs --quick",
         "sweep:tracking": "node scripts/tracking-sweep/run.mjs",
         "prepare": "husky"
     },
