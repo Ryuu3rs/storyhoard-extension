@@ -22,7 +22,7 @@ import {
     moveLatest,
     takeListEnd
 } from "./titles"
-import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
+import { actedAt, actsIn, standingPutBack, standingTimes, withTimes } from "./act-times"
 import { joinShadows, liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
 import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
@@ -727,10 +727,12 @@ async function promoteRow(
         // chapters and progress it holds are carried over rather than dropped with the old row.
         await bringChapters(row, nextId, toSourceId, holds)
         const merged = await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
-        const times = standingTimes({ ...merged, ...values }, [here, row])
+        const joined = { ...merged, ...values }
+        const times = standingTimes(joined, [here, row])
         await db.manga.update(nextId, {
             ...(values as Partial<LibraryManga>),
             ...(times ? { actedAt: times } : {}),
+            putBack: standingPutBack(joined, [here, row]),
             listBaselinePending: true
         })
         await joinShadows(row.id, nextId)
@@ -850,6 +852,7 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                     await db.manga.update(toId, {
                         ...values,
                         ...(times ? { actedAt: times } : {}),
+                        putBack: standingPutBack(merged, [from, to]),
                         ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
                     })
                     await deleteOwnVersion(from, fromId)

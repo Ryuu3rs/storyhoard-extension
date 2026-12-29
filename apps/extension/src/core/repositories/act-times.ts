@@ -39,8 +39,9 @@ export const latestPlaced = (known: { placed?: number; at?: { placed?: number } 
 // "tag:" and its name. A file from before still has it (see givenByFile).
 export type TakenOff = { [name: string]: number }
 
-// The values a library file or a restore point gave a title, by their act: the latest the reader can have given each, 0
-// when nothing tells. Such a value is no act of theirs, so a clear dated after that stands.
+// The values a library file or a restore point gave a title, by their act: the latest the reader can have given each. Such
+// a value is no act of theirs, so a clear dated after that stands. Losing a value is worse than a cleared one coming
+// back: where nothing tells how old one is, it is not among them.
 export type PutBack = { [key in ValueAct]?: number }
 
 export const VALUE_ACTS = Object.keys(ACT_FIELDS) as ValueAct[]
@@ -94,6 +95,28 @@ export function standingTimes(row: object, copies: readonly LibraryManga[], at?:
     return known.length > 0 ? (Object.fromEntries(known) as ActTimes) : undefined
 }
 
+const unlessEmpty = <T extends object>(held: T): T | undefined => (Object.keys(held).length > 0 ? held : undefined)
+
+// Every value of a title in a file or restore point as one put back, which the reader gave by the time `givenBy` answers.
+export function allPutBack(row: object, givenBy: (key: ValueAct) => number): PutBack | undefined {
+    const given = VALUE_ACTS.filter(key => key !== "source" && !isEmptyAct(key, row))
+    return unlessEmpty(Object.fromEntries(given.map(key => [key, givenBy(key)])))
+}
+
+// `putBack` of a title made of `copies`, as `standingTimes` gives its times: by those that have the value, or by all a
+// joined one is made of. None when one of them does not say how old its value is.
+export function standingPutBack(row: object, copies: readonly LibraryManga[]): PutBack | undefined {
+    const back: PutBack = {}
+    for (const key of VALUE_ACTS) {
+        const given = copies.filter(copy => !isEmptyAct(key, copy))
+        const holders = given.filter(copy => isSame(key, copy, row))
+        const from = holders.length > 0 || copies.length === 1 ? holders : given
+        const at = Math.max(...from.map(copy => copy.putBack?.[key] ?? Infinity))
+        if (Number.isFinite(at)) back[key] = at
+    }
+    return unlessEmpty(back)
+}
+
 // `takenOff` of a title whose values go from those of `was` to those of `row`. `timeOf` answers when an act was done.
 export function takenOffAfter(
     was: LibraryManga,
@@ -104,15 +127,15 @@ export function takenOffAfter(
     for (const key of TAKEN_OFF) if (!isEmptyAct(key, was) && isEmptyAct(key, row)) off[key] = timeOf(key)
     const tags = new Set(row.categories)
     for (const tag of was.categories ?? []) if (!tags.has(tag)) off[tagName(tag)] = timeOf("categories")
-    return Object.keys(off).length > 0 ? off : undefined
+    return unlessEmpty(off)
 }
 
 // Of two copies of a title that become one: the later time of each.
-export function laterOfEach<T extends { [name: string]: number }>(a: T | undefined, b: T | undefined): T | undefined {
+export function takenOffOf(a: TakenOff | undefined, b: TakenOff | undefined): TakenOff | undefined {
     if (!a || !b) return a ?? b
-    const both: { [name: string]: number } = { ...a }
-    for (const [name, at] of Object.entries(b)) both[name] = Math.max(at, both[name] ?? 0)
-    return both as T
+    const off = { ...a }
+    for (const [name, at] of Object.entries(b)) off[name] = Math.max(at, off[name] ?? 0)
+    return off
 }
 
 // The same with the values the title does not have now and the reader took off here, or on a device that was synced.
@@ -122,7 +145,7 @@ export function timesTakenOff(row: LibraryManga): TakenOff | undefined {
         const at = row.actedAt?.[key]
         if (at !== undefined && isEmptyAct(key, row)) off[key] = Math.max(at, off[key] ?? 0)
     }
-    return Object.keys(off).length > 0 ? off : undefined
+    return unlessEmpty(off)
 }
 
 // The times of a title that a restore point made at `since` puts back over `was`. A value that is another one now, but was
@@ -141,31 +164,16 @@ export function timesPutBack(
         if (shown?.at?.[key] === last && isSame(key, shown, was)) continue
         times[key] = isEmptyAct(key, row) ? (was.takenOff?.[key] ?? last) : last
     }
-    return Object.keys(times).length > 0 ? times : undefined
-}
-
-// `putBack` of a title whose row is written from a file or restore point over `was`. A value the reader gave, which has
-// a time, is not among them, and one that was here already stays what it was.
-export function putBackOn(
-    row: LibraryManga,
-    was: LibraryManga | undefined,
-    givenBy: (key: ValueAct) => number
-): PutBack | undefined {
-    const back: PutBack = {}
-    for (const key of VALUE_ACTS) {
-        if (key === "source" || isEmptyAct(key, row) || row.actedAt?.[key] !== undefined) continue
-        const at = was && isSame(key, row, was) ? was.putBack?.[key] : givenBy(key)
-        if (at !== undefined) back[key] = at
-    }
-    return Object.keys(back).length > 0 ? back : undefined
+    return unlessEmpty(times)
 }
 
 // What the copy of a title in a file gives the one that is `here`. A value taken off here since the file was made stays
-// off, also when nothing tells when that was (`madeAt`). The acts whose values were taken off before that are `back`.
+// off. `givenAt` is the latest the values in the file can have been given. The acts whose values were taken off before
+// that are `back`.
 export function givenByFile(
     here: LibraryManga,
     copy: LibraryManga,
-    madeAt: number | undefined
+    givenAt: number
 ): { copy: LibraryManga; back: ValueAct[] } {
     const off = timesTakenOff(here)
     if (!off) return { copy, back: [] }
@@ -174,7 +182,7 @@ export function givenByFile(
     const isGiven = (name: string, key: ValueAct): boolean => {
         const at = off[name]
         if (at === undefined) return true
-        if (madeAt === undefined || madeAt <= at) return false
+        if (givenAt <= at) return false
         back.add(key)
         return true
     }

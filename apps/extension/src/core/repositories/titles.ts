@@ -1,7 +1,7 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
 import { db, trackKeys, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
-import { actedAt, actsIn, laterOfEach, resetAfter, standingTimes, takenOffAfter } from "./act-times"
+import { actedAt, actsIn, resetAfter, standingPutBack, standingTimes, takenOffAfter, takenOffOf } from "./act-times"
 import { isNewerStamp, joinNotes, latestRuleSide } from "../../features/account-sync/sync-merge"
 import {
     CAPTURE_KEEPS,
@@ -122,6 +122,7 @@ export function captureTitle(
     // rating is part of what a site may give; the stored one stays when the site gives none.
     if (manga.rating) row["rating"] = manga.rating
     setValue(row, "actedAt", standingTimes(row, [existing]))
+    setValue(row, "putBack", standingPutBack(row, [existing]))
     row["addedAt"] = firstAdded([existing], manga.addedAt)
 
     const stored = existing.latestChapterNumber
@@ -306,8 +307,8 @@ export function mergeTitleRows(
     const mark = marks.sort((a, b) => b.point - a.point)[0]
     setValue(row, "imported", mark && touchedMark(mark))
     setValue(row, "actedAt", standingTimes(row, [primary, other]))
-    setValue(row, "takenOff", laterOfEach(primary.takenOff, other.takenOff))
-    setValue(row, "putBack", laterOfEach(primary.putBack, other.putBack))
+    setValue(row, "takenOff", takenOffOf(primary.takenOff, other.takenOff))
+    setValue(row, "putBack", standingPutBack(row, [primary, other]))
     return row as LibraryManga
 }
 

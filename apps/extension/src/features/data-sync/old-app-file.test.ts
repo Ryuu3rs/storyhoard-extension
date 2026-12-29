@@ -94,12 +94,13 @@ describe("a file of the old app", () => {
         expect(await db.historyEvents.toArray()).toMatchObject([{ chapterId: "own:3", occurredAt: 9000 }])
     })
 
-    it("leaves a tag off that was taken off here", async () => {
+    // It does not say when it was made, so the tag in it may be the later one.
+    it("brings a tag back that was taken off here", async () => {
         await bring([entry(3, { c: ["Weekly", "Kites"] })])
         const [row] = await db.manga.toArray()
         await changeCategories(row!.id, { remove: ["Weekly"] })
         await bring([entry(3, { c: ["Weekly", "Kites"] })])
-        expect((await db.manga.get(row!.id))!.categories).toEqual(["Kites"])
+        expect((await db.manga.get(row!.id))!.categories?.toSorted()).toEqual(["Kites", "Weekly"])
     })
 
     describe("with titles whose addresses differ only in a part the import does not go by", () => {

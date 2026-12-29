@@ -4,6 +4,7 @@ import {
     type Device,
     type Ending,
     CATALOG,
+    DAY,
     DETECTED,
     HARBOR,
     account,
@@ -15,6 +16,7 @@ import {
     harbor,
     hold,
     importFile,
+    merge,
     newDevice,
     note,
     on,
@@ -426,5 +428,144 @@ describe("nothing else is lost", { timeout: 600_000 }, () => {
         await act(b, () => send(libraryHandlers, { type: "library:numbers", mangaId: "t", lastReadChapterNumber: 2 }))
         await steps(random, () => importFile(a, file), ...syncs(b, a, b))
         return endsWith("t", { lastReadChapterNumber: 2 }, a, b)
+    })
+})
+
+// Losing a value the reader gave is worse than a cleared one coming back: a clear wins only over one that is known to be
+// older. Here B cleared the title long ago, and A has values from before their times were kept, given a day later.
+describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => {
+    const own = () => title("t", { rating: 5, notes: "mine", categories: ["own"], updatedAt: Date.now() })
+    const OWN = { rating: 5, notes: "mine", categories: ["own"] }
+    async function clearedLongAgo() {
+        const b = newDevice("B", title("t"))
+        await clearedOnB([], b)
+        await sync(b)
+        tick(DAY)
+        return b
+    }
+    const lost = async (a: Device) => {
+        a.stores["manga"] = []
+        await goBack(a, "auto")
+    }
+
+    const restored: Record<string, (a: Device) => Promise<unknown>> = {
+        "after the library was lost": async a => {
+            a.stores["manga"] = [own()]
+            await pointOf(a)
+            await lost(a)
+        },
+        "from a point that says no times": async a => {
+            await sync(a)
+            await rate(a, "t", 5)
+            await note(a, "t", "mine")
+            await tag(a, "t", "own")
+            await pointOf(a)
+            for (const point of a.stores["backups"] as { acts?: unknown }[]) delete point.acts
+            await lost(a)
+        },
+        "when an import is undone": async a => {
+            a.stores["manga"] = [own()]
+            await importFile(a, await fileOf(newDevice("made", title("t", { notes: "other", categories: ["else"] }))))
+            await goBack(a, "pre-import")
+        },
+        "from a point made after an import": async a => {
+            await importFile(a, await fileOf(newDevice("made", own())))
+            await pointOf(a)
+            await lost(a)
+        },
+        "after the library was cleared before the first link": async a => {
+            a.stores["manga"] = [own()]
+            await pointOf(a)
+            await clearLibrary(a)
+            await goBack(a, "auto")
+        }
+    }
+    for (const [when, run] of Object.entries(restored)) {
+        dated(`restored ${when}`, async random => {
+            const b = await clearedLongAgo()
+            const a = newDevice("A")
+            await run(a)
+            await steps(random, ...syncs(a, b))
+            return endsWith("t", OWN, a, b)
+        })
+    }
+
+    dated("but it takes what a point made before the clear has", async random => {
+        const [a, b] = (await sharing(["A", "B"], title("t"))) as [Device, Device]
+        await rate(a, "t", 5)
+        await syncTimes(1, a, b)
+        await pointOf(a)
+        await rate(a, "t", 0)
+        await steps(random, ...syncs(a, b))
+        await goBack(a, "auto")
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", { rating: null }, a, b)
+    })
+
+    const mine = (field: string, value: string | null, devices: Device[]) => {
+        const held = everywhere("t", field, ...devices)
+        const has = (one: unknown) => (Array.isArray(one) ? one : String(one).split("\n")).includes(value)
+        return { right: held.every(has), ended: held }
+    }
+    const both = (devices: Device[]): Ending => {
+        const [notes, tags, rating] = [
+            mine("notes", "mine", devices),
+            mine("categories", "own", devices),
+            everywhere("t", "rating", ...devices)
+        ]
+        return {
+            right: notes.right && tags.right && rating.every(value => value === 5),
+            ended: [notes.ended, tags.ended, rating]
+        }
+    }
+    dated("an older file was joined to values of A's own", async random => {
+        const b = newDevice("B", title("t"))
+        const file = await clearedOnB([], b)
+        await sync(b)
+        tick(DAY)
+        const a = newDevice("A", own())
+        await importFile(a, file)
+        await steps(random, ...syncs(a, b))
+        await syncTimes(3, a, b)
+        return both([a, b])
+    })
+    dated("a title of a file was merged into one with values of A's own", async random => {
+        const file = await fileOf(newDevice("made", title("u", { rating: 3, notes: "file", categories: ["file"] })))
+        const b = await clearedLongAgo()
+        const a = newDevice("A", own())
+        await importFile(a, file)
+        await merge(a, "t", "u")
+        await steps(random, ...syncs(a, b))
+        await syncTimes(3, a, b)
+        return both([a, b])
+    })
+
+    const files: Record<string, (file: Awaited<ReturnType<typeof fileOf>>) => unknown> = {
+        "by a clock ten minutes ahead": file => ({ ...file, exportedAt: file.exportedAt + 600_000 }),
+        "with a date that cannot be true": file => ({ ...file, exportedAt: file.exportedAt + 400 * DAY }),
+        "without a date": ({ exportedAt: _date, ...file }) => file,
+        "of the old app": file => ({ ...file, data: { ...file.data, fromOldApp: true } })
+    }
+    for (const [how, dates] of Object.entries(files)) {
+        dated(`a newer file made ${how}, whichever A hears of first`, async random => {
+            const b = await clearedLongAgo()
+            const file = dates(await fileOf(newDevice("made", own())))
+            const a = newDevice("A")
+            await steps(random, () => importFile(a, file), ...syncs(a, b))
+            return endsWith("t", OWN, a, b)
+        })
+    }
+    dated("an older and then a newer file with the same values", async random => {
+        const a = newDevice("A")
+        const old = await fileOf(newDevice("made", own()))
+        const b = await clearedLongAgo()
+        const newer = await fileOf(newDevice("made", own()))
+        await steps(
+            random,
+            () => importFile(a, old),
+            () => importFile(a, newer)
+        )
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", OWN, a, b)
     })
 })

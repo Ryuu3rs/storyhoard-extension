@@ -74,7 +74,15 @@ if (!TOKENS || !existsSync(TOKENS)) refuse("SH_SYNC_TOKENS file missing")
 if (!readFileSync(join(EXT, "manifest.json"), "utf8").includes(`localhost:${PROXY_PORT}`)) {
     refuse(`the build at SH_SYNC_EXT does not point at localhost:${PROXY_PORT}`)
 }
-const stack = JSON.parse(readFileSync(TOKENS, "utf8"))
+// The error of a file that cannot be read quotes what is in it.
+function readTokens() {
+    try {
+        return JSON.parse(readFileSync(TOKENS, "utf8")) ?? {}
+    } catch {
+        return refuse("SH_SYNC_TOKENS is not a file with JSON in it")
+    }
+}
+const stack = readTokens()
 const [a, b, c] = Array.isArray(stack.tokens) ? stack.tokens.map(({ token }) => token) : [stack.a, stack.b, stack.c]
 const tokens = { name: stack.handle ?? stack.name, A: a, B: b, C: c }
 if (new Set([a, b, c].filter(Boolean)).size !== 3) refuse("SH_SYNC_TOKENS needs three device tokens")

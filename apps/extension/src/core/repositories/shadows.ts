@@ -2,7 +2,7 @@ import { type LibraryManga, CLOCK_SKEW_MS, trackKeys, trackTitles, db } from "..
 import { DETECTED_SOURCE_PREFIX } from "../config"
 import { hasNoSite } from "../work-identity"
 import type { KnownAccount } from "../../features/account-sync/sync-merge"
-import { actedAt, actsIn, isEmptyAct, latestPlaced, takenOffAfter, VALUE_ACTS } from "./act-times"
+import { actedAt, actsIn, isEmptyAct, latestPlaced, standingPutBack, takenOffAfter, VALUE_ACTS } from "./act-times"
 import { CHAPTER_TABLES } from "./chapters"
 import { formerIdsFromAccount, placeAt, type AccountPlaces } from "./former-ids"
 import { removedPlaces } from "./removed-places"
@@ -310,7 +310,12 @@ async function writeSyncedValues(
     // An account without a time for each value says when the title was changed last.
     const now = Date.now()
     const takenOff = takenOffAfter(local, row, key => Math.min(at?.[key] ?? clientUpdatedAt ?? now, now))
-    const changes = { ...actedAt(replaced, undefined), ...patch, ...(takenOff ? { takenOff } : {}) }
+    const changes = {
+        ...actedAt(replaced, undefined),
+        ...patch,
+        ...(takenOff ? { takenOff } : {}),
+        putBack: standingPutBack(row, [local])
+    }
     await db.table("manga").update(local.id, changes)
     const link = hasNoSite(local) && !hasNoSite(row) ? impliedSourceLink(row) : undefined
     if (link) await trackKeys("sourceLinks", [local.id], () => db.sourceLinks.put(link))

@@ -45,8 +45,8 @@ import {
 import { FIELD_GROUPS, RESET_STAMPS, hasReaderValues, isAsImported, markImported, touchedMark } from "./title-fields"
 import {
     type ValueAct,
+    allPutBack,
     givenByFile,
-    putBackOn,
     resetAfter,
     standingTimes,
     timesPutBack,
@@ -598,7 +598,7 @@ function mergeManga(
     const sameSource = existing.sourceId === imported.sourceId || site?.of === imported
     const filled: Record<string, unknown> = { ...imported, ...existing }
     for (const group of FIELD_GROUPS) for (const field of group.fields) delete filled[field]
-    for (const field of [...RESET_STAMPS, "latestWas", "manualTracking"]) delete filled[field]
+    for (const field of [...RESET_STAMPS, "latestWas", "manualTracking", "putBack"]) delete filled[field]
     const merged = {
         ...(filled as LibraryManga),
         ...mergeTitleRows(existing, imported, { sameSource }),
@@ -1061,9 +1061,15 @@ async function importTables(
     const undone = undoneRemovals(account, held, after, written, before?.since, before?.since ?? data.exportedAt)
 
     const now = Date.now()
-    // When the file was made, unless its date cannot be true.
+    // When the file was made, unless its date cannot be true. A restore point says of each title when it was changed last.
     const { exportedAt = Infinity } = data
-    const madeAt = data.fromOldApp || exportedAt > now ? undefined : exportedAt
+    const madeAt = before || data.fromOldApp || exportedAt > now ? undefined : exportedAt
+    // The latest the values of a title in it can have been given.
+    const givenAt = ({ updatedAt }: LibraryManga) => madeAt ?? Math.min(updatedAt, now)
+    for (const row of data.manga) {
+        const putBack = allPutBack(row, key => before?.acts?.[row.id]?.[key] ?? givenAt(row))
+        if (putBack) row.putBack = putBack
+    }
 
     if (data.manga.length > 0) {
         for (const link of await db.sourceLinks.bulkGet(ids)) {
@@ -1103,12 +1109,12 @@ async function importTables(
                 ...withTimes(marked, times),
                 ...(takenOff ? { takenOff } : {})
             }
-            if (back.length === 0) return timed
-            const givenBack = Object.fromEntries(back.map(key => [key, madeAt!]))
+            if (back.length === 0 || madeAt === undefined) return timed
+            const givenBack = Object.fromEntries(back.map(key => [key, madeAt]))
             return {
                 ...timed,
                 actedAt: { ...timed.actedAt, ...givenBack },
-                updatedAt: Math.max(timed.updatedAt, madeAt!)
+                updatedAt: Math.max(timed.updatedAt, madeAt)
             }
         }
         // An older add time from the file must not hide when the title was last put here. One added again by hand that
@@ -1141,7 +1147,7 @@ async function importTables(
             } else if (resolution === "merge" && ex) {
                 const rows = listsInFile.get(im.id) ?? []
                 const settled = settledCopy(im, linksInFile.get(im.id), rows)
-                const { copy, back } = givenByFile(ex, settled?.title ?? im, madeAt)
+                const { copy, back } = givenByFile(ex, settled?.title ?? im, givenAt(im))
                 const link = settled?.link ?? linksInFile.get(im.id) ?? impliedSourceLink(copy)
                 if (link) linksInFile.set(im.id, link)
                 const [listed, others] = splitBy(rows, row => !settled || !isOnAnotherSite(copy, row))
@@ -1186,10 +1192,6 @@ async function importTables(
 
     for (const row of mangaToWrite) {
         const was = held.get(row.id)
-        const acts = before && (before.acts?.[row.id] ?? {})
-        const putBack = putBackOn(row, was, key => (acts ? acts[key] : madeAt) ?? 0)
-        if (putBack) row.putBack = putBack
-        else delete row.putBack
         if (!row.notes || row.notes !== written.get(row.id)?.notes) continue
         const isNew = before ? !was : row.notes !== was?.notes
         if (isNew || row.notes === was?.fileNote) row.fileNote = row.notes
@@ -1395,7 +1397,7 @@ export async function createBackup(reason: LibraryBackup["reason"], marksAdded =
     const acts: LibraryBackup["acts"] = {}
     for (const row of await db.manga.toArray()) {
         if (row.imported) imported[row.id] = row.imported
-        if (row.actedAt) acts[row.id] = row.actedAt
+        if (row.actedAt || row.putBack) acts[row.id] = { ...row.putBack, ...row.actedAt }
     }
     const id = await db.backups.add({
         createdAt: Date.now(),

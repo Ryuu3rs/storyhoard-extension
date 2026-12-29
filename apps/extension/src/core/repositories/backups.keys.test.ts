@@ -297,7 +297,10 @@ describe("backup then restore", () => {
 
         const { manga = [], ...rest } = await snapshot()
         // Noted for account sync, which has to tell the values put back from the reader's own acts.
-        expect(manga.map(row => row.putBack)).toEqual([{ rating: 0, notes: 0 }, undefined])
+        // A value the point has no time for is as old as the last change of its title there.
+        expect(manga.map(row => row.putBack)).toEqual(
+            manga.map(({ updatedAt: at }) => ({ rating: at, notes: at, categories: at }))
+        )
         expect({ manga: manga.map(({ putBack: _putBack, ...row }) => row), ...rest }).toEqual(before)
         expect(before.manga).toHaveLength(2)
         expect(before.historyEvents).toHaveLength(2)

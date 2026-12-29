@@ -12,7 +12,7 @@ const { linkMangaToUrl } = await import("./chapters")
 const { saveProgress } = await import("./progress")
 const { mergeSyncedManga, setTimesBack } = await import("./shadows")
 const { createBackup, exportDatabase, importDatabase, restoreTitleFromBackup } = await import("./backups")
-const { latestPlaced, putBackOn, standingTimes } = await import("./act-times")
+const { allPutBack, latestPlaced, standingPutBack, standingTimes } = await import("./act-times")
 
 const HOST = "https://reader.example.invalid"
 const T0 = 1_800_000_000_000
@@ -190,14 +190,44 @@ describe("two copies of a title that become one", () => {
     })
 })
 
-it("a file or restore point gives the values that are new here and have no time", () => {
-    const of = (row: Partial<LibraryManga>, was?: Partial<LibraryManga>) =>
-        putBackOn(title("t", row), was && title("t", was), () => 50)
-    expect(of({ rating: 4, categories: ["shelf"], onHold: true })).toEqual({ rating: 50, categories: 50, onHold: 50 })
-    expect(of({ rating: 4, notes: "" }, { rating: 4 })).toBeUndefined()
-    expect(of({ rating: 4 }, { rating: 4, putBack: { rating: 7 } })).toEqual({ rating: 7 })
-    expect(of({ rating: 4 }, { rating: 3, putBack: { rating: 7 } })).toEqual({ rating: 50 })
-    expect(of({ rating: 4, notes: "a", actedAt: { rating: 60 } })).toEqual({ notes: 50 })
+it("a file or restore point gives every value it has, by the latest the reader can have given it", () => {
+    const row = title("t", { rating: 4, categories: ["shelf"], notes: "", onHold: true })
+    expect(allPutBack(row, key => (key === "rating" ? 50 : 60))).toEqual({ rating: 50, categories: 60, onHold: 60 })
+    expect(allPutBack(title("t"), () => 50)).toBeUndefined()
+})
+
+describe("how old a value of a title made of two copies is at the least", () => {
+    const of = (row: Partial<LibraryManga>, ...copies: Partial<LibraryManga>[]) =>
+        standingPutBack(
+            title("t", row),
+            copies.map(copy => title("t", copy))
+        )
+    const own = { rating: 4 }
+    const old = { rating: 4, putBack: { rating: 7 } }
+    const newer = { rating: 4, putBack: { rating: 9 } }
+    it("goes with the value that stands, not with the one it stands over", () => {
+        expect(of({ rating: 4 }, old, { rating: 3 })).toEqual({ rating: 7 })
+        expect(of({ rating: 3 }, old, { rating: 3 })).toBeUndefined()
+        expect(of({ rating: 4 }, {}, old)).toEqual({ rating: 7 })
+    })
+    it("is the later of two files, in either order", () => {
+        expect(of(own, old, newer)).toEqual({ rating: 9 })
+        expect(of(own, newer, old)).toEqual({ rating: 9 })
+    })
+    it("is not known when one copy does not say it", () => {
+        expect(of(own, own, old)).toBeUndefined()
+        expect(of(own, old, own)).toBeUndefined()
+        const joined = { notes: "a and b" }
+        expect(of(joined, { notes: "a" }, { notes: "b", putBack: { notes: 7 } })).toBeUndefined()
+        expect(of(joined, { notes: "a", putBack: { notes: 8 } }, { notes: "b", putBack: { notes: 7 } })).toEqual({
+            notes: 8
+        })
+    })
+    it("goes when the value of one title is another one now", () => {
+        expect(of(old, old)).toEqual({ rating: 7 })
+        expect(of({ ...old, rating: 5 }, old)).toBeUndefined()
+        expect(of({ putBack: { rating: 7 } }, old)).toBeUndefined()
+    })
 })
 
 it("a title was placed last at the later time the account was told, in whichever of the two ways", () => {
