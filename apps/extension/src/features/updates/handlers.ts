@@ -44,7 +44,7 @@ import {
     type ProfileRunObservation,
     type UpdateCheckRequest
 } from "../sources"
-import { findMissingCover, mayFillCover, saveCoverImage } from "../library"
+import { abortCoverRecheck, findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { abortAniListSync, answerStatus } from "../anilist"
 import { resolveMetadata } from "../metadata"
 import { beginTrace, endTrace, endTraceRun, saveTraces, traceGaveUp, traceList } from "../../core/check-trace"
@@ -2202,7 +2202,7 @@ export const updatesSourcesHandlers: HandlerMap = {
     },
     "extension-update:install": async () =>
         await installNow(
-            () => [abortLongRunningTasks(), abortAniListSync(), hiddenTabOpen()].some(Boolean),
+            () => [abortLongRunningTasks(), abortAniListSync(), abortCoverRecheck(), hiddenTabOpen()].some(Boolean),
             keepNotice
         ),
     "extension-update:download": async () => {

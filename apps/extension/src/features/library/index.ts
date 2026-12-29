@@ -1,5 +1,16 @@
 export { proxiedCoverUrl } from "./cover-crossorigin"
-export { findMissingCover, mayFillCover, saveCoverImage, takeSiteCover } from "./cover-fill"
+export {
+    findMissingCover,
+    isOnTitleSite,
+    mayBePageCover,
+    mayFillCover,
+    saveCoverImage,
+    takePageCover,
+    takeSiteCover,
+    wantsPageCover
+} from "./cover-fill"
+export { isSharedByChapters } from "./cover-lookup"
+export { abortCoverRecheck } from "./cover-recheck"
 export { fetchCoverBlob } from "./covers"
 export { switchSource } from "./handlers"
 export { effectiveReadingStatus, hasKnownLatest, hasNewerChapters, neverRead, seriesFinished } from "./reading-status"

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     captureChapter: vi.fn(),
     clearAddAvailableBadge: vi.fn(),
     nameTitleFromTab: vi.fn(),
+    coverTitleFromTab: vi.fn(),
     setAddAvailableBadge: vi.fn(),
     injectPanelForTab: vi.fn(),
     isInternalTab: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("./capture", () => ({
     nameTitleFromTab: mocks.nameTitleFromTab,
     setAddAvailableBadge: mocks.setAddAvailableBadge
 }))
+vi.mock("./page-cover", () => ({ coverTitleFromTab: mocks.coverTitleFromTab }))
 vi.mock("./panel-injection", () => ({ injectPanelForTab: mocks.injectPanelForTab }))
 vi.mock("../sources/tab-fetch", () => ({
     isInternalTab: mocks.isInternalTab,
@@ -71,6 +73,7 @@ beforeEach(() => {
     mocks.clearAddAvailableBadge.mockResolvedValue(undefined)
     mocks.setAddAvailableBadge.mockResolvedValue(undefined)
     mocks.nameTitleFromTab.mockResolvedValue(undefined)
+    mocks.coverTitleFromTab.mockResolvedValue(undefined)
     mocks.injectPanelForTab.mockResolvedValue(true)
     mocks.addSourceFromTab.mockResolvedValue({ ok: true })
     mocks.deriveSeedListOnVisit.mockResolvedValue(undefined)
@@ -558,7 +561,7 @@ describe("naming a title from the reader's own page", () => {
 
         await handleTabUpdated(1, { status: "complete" }, { url: READER_URL })
 
-        expect(mocks.nameTitleFromTab).toHaveBeenCalledWith(1, READER_URL)
+        expect(mocks.nameTitleFromTab).toHaveBeenCalledWith(1, READER_URL, 0)
     })
 
     it("waits for a single-page reader to draw the new chapter before reading its name", async () => {

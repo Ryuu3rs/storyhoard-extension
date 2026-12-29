@@ -31,7 +31,7 @@ import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
-import { cacheCover, dropCachedCover, dropPlaceholderCover, readCoverLookups } from "../../core/repositories/covers"
+import { cacheCover, readCoverLookups } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
@@ -72,7 +72,9 @@ import {
     isOnTitleSite,
     isRoutedCover,
     isSiteMirror,
-    suspectCoverIds
+    suspectCoverIds,
+    writeCoverIfUnchanged,
+    type CoverWrite
 } from "./cover-fill"
 import {
     COVER_SETTLED_TIMES,
@@ -83,6 +85,7 @@ import {
     tookSiteCover,
     type CoverAsk
 } from "./cover-lookup"
+import { startCoverRecheck } from "./cover-recheck"
 import {
     holdersOfImage,
     includesAnotherWork,
@@ -101,7 +104,6 @@ import {
     relinkTitle,
     setCategories,
     setChapterNumbers,
-    setCover,
     setManualTracking,
     setNsfw,
     setOnHold,
@@ -356,38 +358,6 @@ async function resolveGroupFor(
 type CoverBackfillResult = { updated: number; remaining: number; total: number }
 
 let fullCoverBackfill: Promise<CoverBackfillResult> | undefined
-
-type CoverSnapshot = { coverUrl: string | undefined; sourceId: string; cachedAt: number | undefined }
-
-// "drop" clears both the address and the image. Otherwise an absent key leaves that part alone and a
-// null image deletes the cached one.
-type CoverWrite = "drop" | { coverUrl?: string; image?: { blob: Blob; fetchedFrom: string } | null }
-
-// The backfill spends seconds per title on the network. Capture or a source change can save a real
-// cover meanwhile, so a write only lands while the row still holds what the backfill started from.
-// The database helpers below join this transaction, so the check and the write cannot interleave.
-async function writeCoverIfUnchanged(mangaId: string, seen: CoverSnapshot, write: CoverWrite): Promise<boolean> {
-    return db.transaction("rw", [db.manga, db.covers], async () => {
-        const row = await db.manga.get(mangaId)
-        const cover = await db.covers.get(mangaId)
-        if (
-            !row ||
-            row.coverUrl !== seen.coverUrl ||
-            row.sourceId !== seen.sourceId ||
-            cover?.cachedAt !== seen.cachedAt
-        ) {
-            return false
-        }
-        if (write === "drop") {
-            await dropPlaceholderCover(mangaId)
-            return true
-        }
-        if (write.coverUrl !== undefined) await setCover(mangaId, write.coverUrl)
-        if (write.image === null) await dropCachedCover(mangaId)
-        else if (write.image) await cacheCover(mangaId, write.image.blob, write.image.fetchedFrom)
-        return true
-    })
-}
 
 async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverBackfillResult> {
     const targeted = mangaId !== undefined
@@ -1593,7 +1563,10 @@ export const libraryHandlers: HandlerMap = {
         fullCoverBackfill ??= runCoverBackfill(request.automatic ? "cooldown" : "refresh").finally(() => {
             fullCoverBackfill = undefined
         })
-        return fullCoverBackfill
+        const result = await fullCoverBackfill
+        // Goes on by itself for minutes, so a pass asked for meanwhile is one of its own.
+        if (result.remaining === 0) startCoverRecheck()
+        return result
     },
 
     "stats:get": async () => {
