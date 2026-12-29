@@ -497,7 +497,9 @@ function applyTagRule(
     if (same(local[field], remote[field])) return
     const isTold = !known?.[field]?.length || known.outdated !== "rewritten" || known.intact?.includes(field)
     if (!isTold && !kept.includes(field)) return
-    const tags = joinTags(local, remote, (isTold && known?.[field]) || [])
+    // One sent without an answer that the account has now did arrive, so where it is missing here it was taken off since.
+    const arrived = known?.sent?.[field]?.filter(tag => remote[field]?.includes(tag)) ?? []
+    const tags = joinTags(local, remote, [...((isTold && known?.[field]) || []), ...arrived])
     if (same(tags, local[field])) keep(changes, kept, field)
     else take(changes, kept, field, tags.length > 0 ? tags : null)
 }

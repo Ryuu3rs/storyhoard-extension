@@ -38,6 +38,11 @@ const loseLibrary = async (device: Device) => {
 const inAnyOrder = async (random: () => number, ...devices: Device[]) => {
     for (const device of shuffled([...devices, ...devices], random)) await sync(device)
 }
+async function syncWithoutAnswer(device: Device) {
+    loseNextPush(true)
+    await on(device, () => (tick(), runAccountSync()))
+    loseNextPush(false)
+}
 async function endsWith(tags: readonly string[], ...devices: Device[]): Promise<Ending> {
     await syncTimes(3, ...devices)
     const { seq } = account
@@ -194,14 +199,28 @@ describe("a tag that was taken off, or looks like it", { timeout: 600_000 }, () 
             const [a, b, more] = [newDevice("A", title("t")), newDevice("B", title("t")), third(seed)] as const
             await sync(b)
             await tag(a, "t", "sent")
-            loseNextPush(true)
-            await on(a, () => (tick(), runAccountSync()))
-            loseNextPush(false)
+            await syncWithoutAnswer(a)
             await tag(a, "t", ...left)
             await inAnyOrder(random, a, b, ...more)
             return endsWith(left, a, b, ...more)
         })
     }
+    both(
+        "A replaced the tag it had sent without an answer, and B put another one beside that",
+        async (random, seed) => {
+            const [a, b, more] = [newDevice("A", title("t")), newDevice("B"), third(seed)] as const
+            await syncTimes(1, a, b, ...more)
+            await tag(a, "t", "sent")
+            await syncWithoutAnswer(a)
+            await sync(b)
+            tick(HOUR)
+            await tag(b, "t", "sent", "new")
+            await sync(b)
+            await tag(a, "t", "now")
+            await inAnyOrder(random, a, b, ...more)
+            return endsWith(["new", "now"], a, b, ...more)
+        }
+    )
     both("A replaced its tag, sent that, and restores the point from before", async (random, seed) => {
         const [a, b, more] = [newDevice("A", title("t")), newDevice("B"), third(seed)] as const
         await tag(a, "t", "old")
