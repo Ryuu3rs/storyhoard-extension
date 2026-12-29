@@ -1147,7 +1147,8 @@ async function importTables(
             } else if (resolution === "merge" && ex) {
                 const rows = listsInFile.get(im.id) ?? []
                 const settled = settledCopy(im, linksInFile.get(im.id), rows)
-                const { copy, back } = givenByFile(ex, settled?.title ?? im, givenAt(im))
+                // Members import the file of the old app again while they move over: what they took off here stays off.
+                const { copy, back } = givenByFile(ex, settled?.title ?? im, data.fromOldApp ? 0 : givenAt(im))
                 const link = settled?.link ?? linksInFile.get(im.id) ?? impliedSourceLink(copy)
                 if (link) linksInFile.set(im.id, link)
                 const [listed, others] = splitBy(rows, row => !settled || !isOnAnotherSite(copy, row))

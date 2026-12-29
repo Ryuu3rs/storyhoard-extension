@@ -94,13 +94,31 @@ describe("a file of the old app", () => {
         expect(await db.historyEvents.toArray()).toMatchObject([{ chapterId: "own:3", occurredAt: 9000 }])
     })
 
-    // It does not say when it was made, so the tag in it may be the later one.
-    it("brings a tag back that was taken off here", async () => {
+    it("leaves a tag off that was taken off here", async () => {
         await bring([entry(3, { c: ["Weekly", "Kites"] })])
         const [row] = await db.manga.toArray()
         await changeCategories(row!.id, { remove: ["Weekly"] })
         await bring([entry(3, { c: ["Weekly", "Kites"] })])
-        expect((await db.manga.get(row!.id))!.categories?.toSorted()).toEqual(["Kites", "Weekly"])
+        expect((await db.manga.get(row!.id))!.categories).toEqual(["Kites"])
+    })
+
+    it("leaves every tag off that was taken off here, however often the file comes again", async () => {
+        const tags = () => db.manga.toArray().then(([row]) => row!.categories ?? [])
+        const file = () => [entry(3, { c: ["Weekly", "Kites"] })]
+        await bring(file())
+        await bring(file())
+        expect(await tags()).toEqual(["Weekly", "Kites"])
+        const [row] = await db.manga.toArray()
+        await changeCategories(row!.id, { remove: ["Weekly"] })
+        for (let i = 0; i < 2; i++) {
+            await bring(file())
+            expect(await tags()).toEqual(["Kites"])
+        }
+        await changeCategories(row!.id, { remove: ["Kites"] })
+        for (let i = 0; i < 2; i++) {
+            await bring(file())
+            expect(await tags()).toEqual([])
+        }
     })
 
     describe("with titles whose addresses differ only in a part the import does not go by", () => {

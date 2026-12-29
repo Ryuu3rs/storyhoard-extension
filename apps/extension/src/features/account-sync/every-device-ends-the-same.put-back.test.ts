@@ -244,7 +244,7 @@ describe("a library file brings back values B cleared", { timeout: 600_000 }, ()
     }
     dated("a tag B took off stays off, the others stay", oneTagOff(false))
     // The account shows A the tags that are left, not that one was taken off: to A the file has one the title never had.
-    play("a tag taken off before A got the title stays off", oneTagOff(true), 2, { ...ORDERS, open: "no ticket yet" })
+    play("a tag taken off before A got the title stays off", oneTagOff(true), 2, { ...ORDERS, open: "WEEB-292" })
 
     dated("a file made after the clear brings its value back, whichever A hears of first", async random => {
         const [a, b] = [newDevice("A"), newDevice("B", title("t", { rating: 4 }))] as const
@@ -543,8 +543,7 @@ describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => 
     const files: Record<string, (file: Awaited<ReturnType<typeof fileOf>>) => unknown> = {
         "by a clock ten minutes ahead": file => ({ ...file, exportedAt: file.exportedAt + 600_000 }),
         "with a date that cannot be true": file => ({ ...file, exportedAt: file.exportedAt + 400 * DAY }),
-        "without a date": ({ exportedAt: _date, ...file }) => file,
-        "of the old app": file => ({ ...file, data: { ...file.data, fromOldApp: true } })
+        "without a date": ({ exportedAt: _date, ...file }) => file
     }
     for (const [how, dates] of Object.entries(files)) {
         dated(`a newer file made ${how}, whichever A hears of first`, async random => {
@@ -553,6 +552,23 @@ describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => 
             const a = newDevice("A")
             await steps(random, () => importFile(a, file), ...syncs(a, b))
             return endsWith("t", OWN, a, b)
+        })
+    }
+    // Members import that file again while they move over, so it gives nothing that A knows was cleared.
+    const NONE = { rating: null, notes: null, categories: null }
+    for (const [when, heard, wanted] of [
+        ["leaves off what A heard was cleared", true, NONE],
+        ["keeps what it gave A before A heard of the clear", false, OWN]
+    ] as const) {
+        dated(`a file of the old app ${when}, however often it comes`, async random => {
+            const b = await clearedLongAgo()
+            const { data, ...file } = await fileOf(newDevice("made", own()))
+            const old = { ...file, data: { ...data, fromOldApp: true } }
+            const a = newDevice("A")
+            if (heard) await sync(a)
+            await importFile(a, old)
+            await steps(random, () => importFile(a, old), ...syncs(a, b))
+            return endsWith("t", wanted, a, b)
         })
     }
     dated("an older and then a newer file with the same values", async random => {
