@@ -50,13 +50,13 @@ vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input)
     const answer = async (): Promise<Response> => {
         if (url.startsWith("https://graphql.anilist.co")) {
-            const { search = "", id } = (
-                JSON.parse(String(init?.body)) as { variables: { search?: string; id?: number } }
+            const { search = "", ids = [] } = (
+                JSON.parse(String(init?.body)) as { variables: { search?: string; ids?: number[] } }
             ).variables
             net.aniListAsks.push(search)
             await net.onAniList()
             if (net.aniListStatus !== 200) return new Response("{}", { status: net.aniListStatus })
-            const held = net.entries.filter(media => media.id === id)
+            const held = net.entries.filter(media => ids.includes(media.id))
             return Response.json({ data: { Page: { media: net.entries }, held: { media: held } } })
         }
         if (url.includes("/api/cover/find")) return Response.json({ coverUrl: null })
@@ -83,6 +83,8 @@ const { draftProfileFromChapterPage, parseProfile } = await import("@amr/source-
 const { registerProfile } = await import("../sources/arch-sources")
 const { clearSourceResponseCaches } = await import("../sources/sources")
 const { coverRecheckSettled } = await import("./cover-recheck")
+const { readLinkDoubts } = await import("../../core/repositories/link-doubts")
+const { setAniListConfig } = await import("../anilist/anilist")
 const { libraryHandlers } = await import("./handlers")
 const { noteWaitingUpdate } = await import("../self-update")
 const { updatesSourcesHandlers } = await import("../updates/handlers")
@@ -307,6 +309,166 @@ describe("a cover that may be right", () => {
         net.onAniList = async () => void (await db.manga.update(id, { coverUrl: synced }))
         await pass()
         expect((await db.manga.get(id))?.coverUrl).toBe(synced)
+    })
+})
+
+// The same lookup linked titles to that series. Only the reader can tell whether a link is theirs, so nothing is changed.
+describe("an AniList link that may be to another series", () => {
+    const connect = (token = "reader") => setAniListConfig({ token })
+    const doubt = async (id: string) => (await readLinkDoubts()).titles[id]
+    const butcher = entry(2, "Loud Butcher")
+    beforeEach(async () => {
+        net.entries = [butcher, entry(1, NAME)]
+        await connect()
+    })
+
+    it("is noted, with the same request that looks at the cover", async () => {
+        const id = await hold(coverOfEntry(3), { anilistId: 2 })
+        net.entries.push(entry(3, "Stone Garden"))
+        await pass()
+        expect(await doubt(id)).toEqual({
+            name: NAME,
+            from: { id: 2, title: "Loud Butcher" },
+            to: { id: 1, title: NAME }
+        })
+        expect(await db.manga.get(id)).toMatchObject({ anilistId: 2, coverUrl: coverOfEntry(1), updatedAt: 1 })
+        expect(net.aniListAsks).toHaveLength(1)
+    })
+
+    it("is looked at once, whatever comes out, and anew when the title has another one", async () => {
+        const id = await hold(`${SITE}/covers/own.jpg`, { anilistId: 2 })
+        await pass()
+        await pass()
+        expect(net.aniListAsks).toHaveLength(1)
+        await db.manga.update(id, { anilistId: 1 })
+        await pass()
+        await pass()
+        expect(net.aniListAsks).toHaveLength(2)
+    })
+
+    it("leaves the cover of the linked series as it is until the reader has answered", async () => {
+        const id = await hold(coverOfEntry(2), { anilistId: 2 })
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
+        expect(await doubt(id)).toBeDefined()
+        await db.manga.update(id, { anilistId: 1 })
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+    })
+
+    it("is not asked for without an AniList account, and is once there is one", async () => {
+        await connect("")
+        const id = await hold(`${SITE}/covers/own.jpg`, { anilistId: 2 })
+        await pass()
+        expect(net.aniListAsks).toEqual([])
+        await connect()
+        await pass()
+        expect(await doubt(id)).toBeDefined()
+    })
+
+    it.each<[string, Entry[], Partial<LibraryManga>]>([
+        ["has the title's name too", [entry(2, NAME), entry(1, NAME)], {}],
+        [
+            "shares a name with the other",
+            [entry(2, "Loud Butcher", { synonyms: ["Pan"] }), entry(1, NAME, { synonyms: ["Pan"] })],
+            {}
+        ],
+        ["is nearly named like the title", [entry(2, "The Quiet Baker Returns"), entry(1, NAME)], {}],
+        ["is a comic, and only a novel has the name", [butcher, entry(1, NAME, { format: "NOVEL" })], {}],
+        ["is the only one AniList has", [butcher], {}],
+        ["is gone from AniList", [entry(1, NAME)], {}],
+        ["was picked by the reader", [butcher, entry(1, NAME)], { formerIds: ["anilist:manga:2"] }]
+    ])("is not doubted when its series %s", async (_why, entries, extra) => {
+        net.entries = entries
+        const id = await hold(`${SITE}/covers/own.jpg`, { anilistId: 2, ...extra })
+        await pass()
+        expect(await doubt(id)).toBeUndefined()
+    })
+
+    it("is looked at again a day later when AniList did not answer", async () => {
+        const id = await hold(`${SITE}/covers/own.jpg`, { anilistId: 2 })
+        net.aniListStatus = 500
+        await pass()
+        net.aniListStatus = 200
+        await pass()
+        expect(await doubt(id)).toBeUndefined()
+        later(25 * HOUR)
+        await pass()
+        expect(await doubt(id)).toBeDefined()
+    })
+
+    it("is told with the name AniList gives the series, also when the title has another of its names", async () => {
+        const id = await hold(`${SITE}/covers/own.jpg`, { anilistId: 2 })
+        net.entries = [butcher, entry(1, "Shizuka na Panya", { synonyms: [NAME] })]
+        await pass()
+        expect(await doubt(id)).toMatchObject({ name: NAME, to: { id: 1, title: "Shizuka na Panya" } })
+    })
+
+    it("is not doubted when AniList has no name for the linked series, nor is its cover replaced", async () => {
+        const id = await hold(coverOfEntry(3), { anilistId: 2 })
+        net.entries = [entry(2, " "), entry(3, ""), entry(1, NAME)]
+        await pass()
+        expect(await doubt(id)).toBeUndefined()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(3)))
+    })
+
+    it("does not end the wait of a cover whose better image did not come", async () => {
+        await connect("")
+        const id = await hold(coverOfEntry(2))
+        net.imageStatus = 503
+        await pass()
+        await connect()
+        await db.manga.update(id, { anilistId: 3 })
+        net.entries.push(entry(3, "Stone Garden"))
+        later(HOUR)
+        await pass()
+        expect(await doubt(id)).toBeDefined()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
+        net.imageStatus = 200
+        // A day after the image did not come, not after the link was looked at.
+        later(23.5 * HOUR)
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+        const asked = net.aniListAsks.length
+        later(72 * HOUR)
+        await pass()
+        expect(net.aniListAsks).toHaveLength(asked)
+    })
+
+    it("waits its turn: 40 titles a pass, those with a cover to look at first", async () => {
+        await db.manga.bulkPut(
+            Array.from({ length: 60 }, (_, i) =>
+                title(`t${i}`, {
+                    title: `Tale Number ${i}`,
+                    anilistId: 500 + i,
+                    coverUrl: i < 50 ? `${SITE}/covers/${i}.jpg` : coverOfEntry(900 + i)
+                })
+            )
+        )
+        await db.covers.bulkPut(
+            (await db.manga.toArray()).map(row => ({
+                mangaId: row.id,
+                blob: new Blob([row.id]),
+                cachedAt: 1,
+                fetchedFrom: row.coverUrl!
+            }))
+        )
+        await pass()
+        expect(net.aniListAsks).toHaveLength(40)
+        expect(net.aniListAsks.slice(0, 10).map(name => Number(name.split(" ")[2]))).toEqual(
+            Array.from({ length: 10 }, (_, i) => 50 + i)
+        )
+        await pass()
+        expect(new Set(net.aniListAsks).size).toBe(60)
+    })
+
+    it("is forgotten with the title", async () => {
+        const id = await hold(`${SITE}/covers/own.jpg`, { anilistId: 2 })
+        await pass()
+        await db.manga.delete(id)
+        await db.manga.put(title("another", { title: "Another", anilistId: 9 }))
+        await pass()
+        expect(await doubt(id)).toBeUndefined()
     })
 })
 

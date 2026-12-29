@@ -186,6 +186,15 @@ const shippedSchemas = {
         }),
     "anilist:sync": () => z.object({ type: z.literal("anilist:sync") }),
     "anilist:import": () => z.object({ type: z.literal("anilist:import") }),
+    "anilist:link": () => z.object({ type: z.literal("anilist:link"), mangaId: z.string().min(1) }),
+    "anilist:link-answer": () =>
+        z.object({
+            type: z.literal("anilist:link-answer"),
+            mangaId: z.string().min(1),
+            from: z.number().int().positive(),
+            to: z.number().int().positive(),
+            answer: z.enum(["change", "keep", "undo"])
+        }),
     "log:export": () => z.object({ type: z.literal("log:export") }),
     "support:rows": () => z.object({ type: z.literal("support:rows"), mangaId: z.string().min(1).optional() }),
     "manga:search": () => z.object({ type: z.literal("manga:search"), query: z.string().min(1) }),

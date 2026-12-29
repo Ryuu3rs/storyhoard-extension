@@ -85,6 +85,9 @@ test("a chapter page of a switched-off library site offers Turn on, and the pane
 
         const popup = await context.newPage()
         await popup.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: "domcontentloaded" })
+        // The background reads the stored sites as it starts, and answers this once it has. A site written before that
+        // would count as switched on.
+        await popup.evaluate(() => chrome.runtime.sendMessage({ type: "source:list" }))
         await writeStoredSite(popup)
 
         const page = await context.newPage()

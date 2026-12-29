@@ -11,6 +11,7 @@ import {
     isRefusedPageCover,
     isRefusedSiteCover,
     lastSiteCover,
+    loadedAgain,
     noteSiteCover,
     refusePageCover,
     refuseSiteCover,
@@ -209,6 +210,7 @@ export async function takePageCover(mangaId: string, coverUrl: string): Promise<
         const image = await downloadCover(held)
         if (image) {
             await cacheIfCurrent(mangaId, held, image)
+            await loadedAgain(title)
             return false
         }
         if (image === undefined || isRoutedCover(held) || !(await wasGoneBefore(title, held))) {

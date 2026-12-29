@@ -211,6 +211,8 @@ function background(next: () => number, failRate: number) {
                 }
             case "title:sources":
                 return { ok: true, data: { rows: [], needsRelink: false } }
+            case "anilist:link":
+                return { ok: true, data: null }
             case "sources:list":
                 return {
                     ok: true,

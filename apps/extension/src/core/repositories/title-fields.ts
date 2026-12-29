@@ -117,6 +117,8 @@ export const TITLE_FIELD_KIND = {
     sourceRestoredAt: "row-state",
     autoAddedAt: "row-state",
     formerIds: "row-state",
+    anilistWas: "row-state",
+    anilistSetAt: "row-state",
     placedAt: "row-state",
     actedAt: "row-state",
     takenOff: "row-state",

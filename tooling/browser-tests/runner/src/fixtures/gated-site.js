@@ -67,6 +67,30 @@ export function selfSignedCertificate(host = HOST) {
     }
 }
 
+// Lets `proxy` open tunnels to `port` for these hosts only. A server no longer counts a tunnel among its connections, yet
+// its close waits for it, so what comes back closes the tunnels still open, at both ends.
+export function tunnelTo(proxy, port, hosts) {
+    const tunnels = new Set()
+    proxy.on("connect", (request, client, head) => {
+        tunnels.add(client)
+        client.on("close", () => tunnels.delete(client))
+        if (!hosts.some(host => request.url === `${host}:443`)) {
+            client.end("HTTP/1.1 403 Forbidden\r\n\r\n")
+            return
+        }
+        const upstream = connect(port, "127.0.0.1", () => {
+            client.write("HTTP/1.1 200 Connection Established\r\n\r\n")
+            upstream.write(head)
+            upstream.pipe(client)
+            client.pipe(upstream)
+        })
+        upstream.on("error", () => client.destroy())
+        client.on("error", () => upstream.destroy())
+        client.on("close", () => upstream.destroy())
+    })
+    return () => tunnels.forEach(client => client.destroy())
+}
+
 // Answers like a site behind a bot check: a page without the clearance cookie gets the challenge, and
 // loading a page in a real tab is what passes it. `proxyPort` is for a browser that can only reach this
 // host through a proxy; it refuses to connect anywhere else, so nothing leaves the machine. `respond` serves a
@@ -96,20 +120,7 @@ export async function startGatedSite(respond) {
         response.writeHead(403)
         response.end()
     })
-    proxy.on("connect", (request, client, head) => {
-        if (request.url !== `${HOST}:443`) {
-            client.end("HTTP/1.1 403 Forbidden\r\n\r\n")
-            return
-        }
-        const upstream = connect(sitePort, "127.0.0.1", () => {
-            client.write("HTTP/1.1 200 Connection Established\r\n\r\n")
-            upstream.write(head)
-            upstream.pipe(client)
-            client.pipe(upstream)
-        })
-        upstream.on("error", () => client.destroy())
-        client.on("error", () => upstream.destroy())
-    })
+    const closeTunnels = tunnelTo(proxy, sitePort, [HOST])
     await new Promise(resolve => proxy.listen(0, "127.0.0.1", resolve))
 
     return {
@@ -119,6 +130,7 @@ export async function startGatedSite(respond) {
         close: async () => {
             site.closeAllConnections()
             proxy.closeAllConnections()
+            closeTunnels()
             await Promise.all([
                 new Promise(resolve => site.close(resolve)),
                 new Promise(resolve => proxy.close(resolve))

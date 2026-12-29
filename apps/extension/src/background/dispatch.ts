@@ -2,6 +2,7 @@ import { libraryHandlers } from "../features/library/handlers"
 import { updatesSourcesHandlers } from "../features/updates/handlers"
 import { communityHandlers } from "../features/community/handlers"
 import { anilistHandlers } from "../features/anilist/handlers"
+import { linkHandlers } from "../features/anilist/link-question"
 import { dataSyncSettingsHandlers } from "../features/data-sync/data-sync-settings-handlers"
 import { readerHandlers } from "../features/on-page/handlers"
 import { readerPageHandlers } from "../features/on-page/reader-page-handlers"
@@ -39,6 +40,7 @@ export const handlers: HandlerMap = {
     ...updatesSourcesHandlers,
     ...communityHandlers,
     ...anilistHandlers,
+    ...linkHandlers,
     ...dataSyncSettingsHandlers,
     ...readerHandlers,
     ...readerPage,
@@ -92,6 +94,7 @@ export const handlerGroups = {
     updatesSourcesHandlers,
     communityHandlers,
     anilistHandlers,
+    linkHandlers,
     dataSyncSettingsHandlers,
     readerHandlers,
     readerPage,

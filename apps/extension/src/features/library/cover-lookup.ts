@@ -175,6 +175,12 @@ export async function wasGoneBefore(title: SiteTitle, url: string): Promise<bool
     return wasGone
 }
 
+// The cover a title has was downloaded, so an earlier 404 was a passing fault.
+export async function loadedAgain(title: SiteTitle): Promise<void> {
+    if (!lastSiteCover(await readCoverLookups(), title)?.goneOnce) return
+    await updateCoverLookups(lookups => void delete lastSiteCover(lookups, title)?.goneOnce)
+}
+
 export async function isRefusedPageCover(title: SiteTitle, url: string): Promise<boolean> {
     const refused = lastSiteCover(await readCoverLookups(), title)?.refusedPage
     return refused?.url === url && isRecent(refused, Date.now())

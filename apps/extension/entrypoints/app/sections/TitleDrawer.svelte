@@ -29,6 +29,7 @@
     import { sources } from "../../../src/ui/stores/sources.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"
     import type { SearchResult } from "./DiscoverSection.svelte"
+    import AniListLink from "../AniListLink.svelte"
     import CoverLoader from "../CoverLoader.svelte"
     import FindSource from "../FindSource.svelte"
     import ShortListNote from "../ShortListNote.svelte"
@@ -849,6 +850,8 @@
                         {/if}
                     </section>
                 {/snippet}
+
+                {#key detailManga.id}<AniListLink mangaId={detailManga.id} linkedTo={detailManga.anilistId} />{/key}
 
                 {#if !noSite}{@render chaptersSection()}{/if}
 
