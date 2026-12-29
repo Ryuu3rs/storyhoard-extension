@@ -9,7 +9,7 @@ import {
 } from "../db/database"
 import type { SourceLinkRecord, ChapterRecord } from "@amr/contracts"
 import {
-    linkAfterMove,
+    linkHistory,
     mergeRelinkedTitle,
     mergeTitleRows,
     applyLatest,
@@ -730,7 +730,7 @@ async function promoteRow(
         const times = standingTimes({ ...merged, ...values }, [here, row])
         await db.manga.update(nextId, {
             ...(values as Partial<LibraryManga>),
-            ...linkAfterMove(row, here, ({ ...merged, ...values } as LibraryManga).anilistId),
+            ...linkHistory(({ ...merged, ...values } as LibraryManga).anilistId, [here, row]),
             ...(times ? { actedAt: times } : {}),
             listBaselinePending: true
         })
@@ -850,7 +850,7 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                     const times = standingTimes(merged, [from, to])
                     await db.manga.update(toId, {
                         ...values,
-                        ...linkAfterMove(from, to, { ...merged, ...values }.anilistId),
+                        ...linkHistory({ ...merged, ...values }.anilistId, [to, from]),
                         ...(times ? { actedAt: times } : {}),
                         ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
                     })

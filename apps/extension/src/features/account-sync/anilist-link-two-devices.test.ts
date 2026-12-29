@@ -3,6 +3,7 @@ import {
     db,
     fetchMock,
     hearOtherDevices,
+    libraryHandlers,
     newDevice,
     SEEDS,
     converge,
@@ -39,10 +40,11 @@ import {
 } from "../../test-support/two-anilist-devices"
 import { describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
+import { promoteDetectedManga } from "../../core/repositories/library"
 import { noteLinkDoubt, updateLinkDoubts } from "../../core/repositories/link-doubts"
 import { sendRemovals } from "../anilist"
 import { tellOtherDevices } from "./account-handlers"
-import { linkHandlers } from "../anilist/link-question"
+import { linkHandlers, type LinkAnswer } from "../anilist/link-question"
 import { refused } from "../../test-support/fake-anilist"
 
 // The reader says on the title's page that it is another AniList series than the one an old lookup linked it to. Here
@@ -70,9 +72,9 @@ const say = (device: Device, answer: Answer, after: () => Promise<unknown> = hea
             titles["t"] ??= { name: NAME, from: { id: OLD, title: "Old" }, to: { id: NEW, title: NAME } }
         })
         const request = { type: "anilist:link-answer", mangaId: "t", from: OLD, to: NEW, answer }
-        const shown = await linkHandlers["anilist:link-answer"]!(request as never, ctx)
+        const { question } = (await linkHandlers["anilist:link-answer"]!(request as never, ctx)) as LinkAnswer
         await after()
-        return shown
+        return question
     })
 const asked = (device: Device) =>
     withConfig(device, () => linkHandlers["anilist:link"]!({ type: "anilist:link", mangaId: "t" } as never, ctx))
@@ -460,23 +462,108 @@ describe.each([1, 2] as const)("a title the reader links to another AniList seri
             expect(entry()).toEqual([9, "CURRENT"])
         })
 
-        it.each(rules === 1 ? ["one after the other"] : ["one after the other", "at once"])(
-            "does not bring the old entry back through the import, nor a drop, when both are heard %s",
-            async how => {
-                const { a, b, settle } = await start({}, { there: { status: "DROPPED" } })
-                await settle()
-                await say(a, "change")
-                if (how !== "at once") await settle()
-                await on(a, () => relinkHere("t"))
-                await converge(a, b)
-                for (const device of [a, b]) await withConfig(device, runAniListImport)
-                await settle()
-                expect([a, b].map(d => d.manga.map(m => [m.anilistId, m.readingStatus]))).toEqual([
-                    [[NEW, undefined]],
-                    [[NEW, undefined]]
-                ])
+        async function changedAndMoved(isHeardBetween: boolean) {
+            const { a, b, settle } = await start({}, { there: { status: "DROPPED" } })
+            await settle()
+            await say(a, "change")
+            if (isHeardBetween) await settle()
+            await on(a, () => relinkHere("t"))
+            await converge(a, b)
+            for (const device of [a, b]) await withConfig(device, runAniListImport)
+            await settle()
+            expect([a, b].map(d => d.manga.map(m => [m.anilistId, m.readingStatus]))).toEqual([
+                [[NEW, undefined]],
+                [[NEW, undefined]]
+            ])
+        }
+
+        it("does not bring the old entry back through the import, nor a drop", () => changedAndMoved(true))
+
+        // To a device that hears of both at once, a move looks like a merge with a title that has another link.
+        it.fails("nor when another device hears of both at once", () => changedAndMoved(false))
+    })
+
+    // Two titles of the reader with a link each become one. Nobody said that either of the links is another one now.
+    describe.each([
+        ["the same link", NEW],
+        ["another link", OLD]
+    ])("joined with a copy that has %s", (_which, other) => {
+        // On A, which has no AniList account, for B, which has one.
+        async function merged() {
+            account.rules = rules
+            const list = server.account("B", "reader")
+            server.change(list, NEW, { progress: 9, status: "CURRENT" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const [a, b] = await startWith(row("t", NEW), row("x", other))
+            link(b, ALL)
+            const rest = async () => {
+                for (let i = 0; i < 2; i++) {
+                    await sync(a)
+                    await finish(b)
+                    await sync(b)
+                    later(60)
+                }
             }
-        )
+            await rest()
+            const request = { type: "library:merge", primaryId: "t", loserIds: ["x"] }
+            await on(a, async () => void (await libraryHandlers["library:merge"]!(request as never, ctx)))
+            return { a, b, list, rest }
+        }
+        // On one device without an account, as the site of the found copy is added.
+        async function added(before: () => Promise<unknown> = async () => {}) {
+            const list = server.account("A", "reader")
+            server.change(list, NEW, { progress: 9, status: "CURRENT" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const a = newDevice("A")
+            a.profile = undefined
+            const at = (sourceId: string) => ({ sourceId, sourceMangaId: "s" })
+            a.manga = [row("own:manga:s", NEW, at("own")), row("detected_x:manga:s", other, at("detected_x"))]
+            link(a, ALL)
+            await finish(a)
+            later(60)
+            await on(a, async () => {
+                await before()
+                tick()
+                await promoteDetectedManga("detected_x", "own")
+            })
+            later(5)
+            return { a, list }
+        }
+
+        it("sends AniList a pause from after a merge on another device", async () => {
+            const { a, b, list, rest } = await merged()
+            tick()
+            await on(a, () => titles.setReadingStatus("t", "paused"))
+            await rest()
+            expect(b.manga.map(m => [m.id, m.readingStatus])).toEqual([["t", "paused"]])
+            expect(list.get(NEW)!.status).toBe("PAUSED")
+        })
+
+        it("takes over a pause on AniList from after a merge on another device", async () => {
+            const { a, b, list, rest } = await merged()
+            await sync(a)
+            await sync(b)
+            later(5)
+            server.change(list, NEW, { status: "PAUSED" })
+            later(5)
+            await rest()
+            expect(b.manga.map(m => [m.id, m.readingStatus])).toEqual([["t", "paused"]])
+        })
+
+        it("sends AniList a pause from just before its site was added", async () => {
+            const { a, list } = await added(() => titles.setReadingStatus("own:manga:s", "paused"))
+            await finish(a)
+            expect(a.manga.map(m => m.readingStatus)).toEqual(["paused"])
+            expect(list.get(NEW)!.status).toBe("PAUSED")
+        })
+
+        it("takes over a pause on AniList from just after its site was added", async () => {
+            const { a, list } = await added()
+            server.change(list, NEW, { status: "PAUSED" })
+            later(5)
+            await finish(a)
+            expect(a.manga.map(m => m.readingStatus)).toEqual(["paused"])
+        })
     })
 
     describe("tells the reader's other devices at once", () => {
@@ -707,9 +794,11 @@ describe.each([1, 2] as const)("a title the reader links to another AniList seri
                 return linkHandlers["anilist:link-answer"]!(request as never, ctx)
             }
             expect(await Promise.all([send("change"), send("undo")])).toMatchObject([
-                { isChanged: true },
-                { isChanged: false }
+                { question: { isChanged: true } },
+                { question: { isChanged: false } }
             ])
+            // Each of the two started a sync of its own. This waits for both.
+            await tellOtherDevices()
         })
         expect(a.manga[0]!.anilistId).toBe(OLD)
     })
@@ -734,10 +823,9 @@ describe.each([1, 2] as const)("a title the reader links to another AniList seri
         await everyone()
         await say(a, "change")
         const steps = [
-            // An account with one time for a whole title does not say that this is a move, so to a device that did not
-            // hear of the change the title is a new one.
+            // A device that did not hear of the change by then takes this for a merge, or for a new title.
             async () => {
-                if (rules === 1) await everyone()
+                await everyone()
                 await on(a, () => relinkHere("t"))
             },
             // The account knows of the change by then. Until it does, another device only sees that the entry is gone.

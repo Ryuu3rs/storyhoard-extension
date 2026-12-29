@@ -37,6 +37,9 @@ export type LinkQuestion = {
     isAdded?: true
 }
 
+// `undone`: Undo changed the link back, and whether that put the series `from` back on their list.
+export type LinkAnswer = { question: LinkQuestion | null; undone?: { isPutBack: boolean } }
+
 async function linkQuestion(mangaId: string): Promise<LinkQuestion | null> {
     const [{ token }, { titles, kept }, manga] = await Promise.all([
         getAniListConfig(),
@@ -83,11 +86,12 @@ async function readyEntry(
     return undefined
 }
 
-async function changeLink(mangaId: string, from: LinkedSeries, to: LinkedSeries, isTakenBack = false): Promise<void> {
+// Tells whether that made an entry for it on the reader's list, or nothing when the link was not changed.
+async function changeLink(mangaId: string, from: LinkedSeries, to: LinkedSeries, isTakenBack = false) {
     const config = await getAniListConfig()
     const manga = await db.manga.get(mangaId)
     const { token } = config
-    if (!token || !manga) return
+    if (!token || !manga) return undefined
     if (!(await syncDataAllowed())) throw new SyncDataPermissionError()
     let status: string | null | undefined
     let isAdding = false
@@ -105,7 +109,7 @@ async function changeLink(mangaId: string, from: LinkedSeries, to: LinkedSeries,
         throw new Error(isUnclear ? noClearAnswer(to.title) : NOT_CHANGED)
     }
     const at = await changeAnilistLink(mangaId, from.id, to.id, isTakenBack)
-    if (at === undefined) return
+    if (at === undefined) return undefined
     const was = (await db.manga.get(mangaId))?.anilistWas
     await setAniListConfig(held => ({ relinked: { ...held.relinked, [to.id]: { at, status, was } } }), token)
     // One that has not heard of this drops the title when the reader takes the entry it had off their list. The page does
@@ -113,9 +117,15 @@ async function changeLink(mangaId: string, from: LinkedSeries, to: LinkedSeries,
     void tellOtherDevices().catch(error =>
         console.warn("[StoryHoard] Other devices not told of an AniList link", error)
     )
+    return { isAdding }
 }
 
-async function answerQuestion(mangaId: string, from: number, to: number, answer: "change" | "keep" | "undo") {
+async function answerQuestion(
+    mangaId: string,
+    from: number,
+    to: number,
+    answer: "change" | "keep" | "undo"
+): Promise<LinkAnswer> {
     const doubt = (await readLinkDoubts()).titles[mangaId]
     const isSame = doubt?.from.id === from && doubt.to.id === to
     const shown = await linkQuestion(mangaId)
@@ -125,13 +135,14 @@ async function answerQuestion(mangaId: string, from: number, to: number, answer:
         await updateLinkDoubts(({ titles }) => void (titles[mangaId]!.changedAt = Date.now()))
         await changeLink(mangaId, doubt.from, doubt.to)
     } else if (isSame && answer === "undo") {
-        if (shown?.isChanged) await changeLink(mangaId, doubt.to, doubt.from, true)
+        const back = shown?.isChanged ? await changeLink(mangaId, doubt.to, doubt.from, true) : undefined
         await updateLinkDoubts(doubts => {
             doubts.kept = doubts.kept.filter(pair => pair !== pairOf(doubt))
-            delete doubts.titles[mangaId]?.changedAt
+            if (back) delete doubts.titles[mangaId]?.changedAt
         })
+        if (back) return { question: await linkQuestion(mangaId), undone: { isPutBack: back.isAdding } }
     }
-    return await linkQuestion(mangaId)
+    return { question: await linkQuestion(mangaId) }
 }
 
 let answers: Promise<unknown> = Promise.resolve()

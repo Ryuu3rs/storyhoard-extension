@@ -1,6 +1,6 @@
 <script lang="ts">
     import { tick } from "svelte"
-    import type { LinkQuestion } from "../../src/features/anilist/link-question"
+    import type { LinkAnswer, LinkQuestion } from "../../src/features/anilist/link-question"
     import { readableError, sendRuntimeMessage } from "../../src/runtime"
     import { openExternal } from "../../src/ui/open-external"
 
@@ -11,8 +11,8 @@
     let question = $state<LinkQuestion | null>(null)
     // What the reader just kept, so that they can take it back while the page is open.
     let kept = $state<LinkQuestion | null>(null)
-    // The change they just took back.
-    let undone = $state<LinkQuestion | null>(null)
+    // The change they just pressed Undo for, and what came of that.
+    let undone = $state<{ about: LinkQuestion; back: LinkAnswer["undone"] } | null>(null)
     let section = $state<HTMLElement>()
     let isBusy = $state(false)
     let error = $state("")
@@ -30,15 +30,16 @@
         isBusy = true
         error = ""
         try {
-            question = await sendRuntimeMessage<LinkQuestion | null>({
+            const answered = await sendRuntimeMessage<LinkAnswer>({
                 type: "anilist:link-answer",
                 mangaId,
                 from: about.from.id,
                 to: about.to.id,
                 answer
             })
+            question = answered.question
             kept = answer === "keep" ? about : null
-            undone = answer === "undo" && about.isChanged ? about : null
+            undone = answer === "undo" && about.isChanged ? { about, back: answered.undone } : null
         } catch (cause) {
             error = readableError(cause, "That didn't work. Try again.")
         }
@@ -80,14 +81,17 @@
                 Now linked to {@render series(question.to)}. If {question.from.title} is on your AniList list, it is still
                 there, and {@render remove(question.from)}. You can undo this here until {dayOf(
                     question.undoUntil ?? 0
-                )}.
+                )}, unless the title moves to another site.
             {:else if kept}
                 The link to {kept.from.title} stays. You will not be asked about it again on this device.
-            {:else if undone}
-                Linked to {undone.from.title} again.
-                {#if undone.isAdded}
-                    {undone.to.title} stays on your AniList list, where Change put it, and {@render remove(undone.to)}.
+            {:else if undone?.back}
+                {@const { from, to, isAdded } = undone.about}
+                Linked to {from.title} again{undone.back.isPutBack ? ", and it is back on your AniList list" : ""}.
+                {#if isAdded}
+                    {to.title} stays on your AniList list, where Change put it, and {@render remove(to)}.
                 {/if}
+            {:else if undone}
+                Nothing was changed. The link could not be changed back.
             {/if}
         </p>
         {#if question?.isChanged}

@@ -983,28 +983,16 @@ export function changedLink(title: LibraryManga, to: number | null | undefined):
     }
 }
 
-type LinkHistory = { anilistWas: number[] | undefined; anilistSetAt: number | undefined }
+type LinkHistory = Pick<LibraryManga, "anilistWas" | "anilistSetAt">
 
 // The same of copies of a title that become one, which is linked to `link` then: every former link, and the latest time
-// one of them was newly linked to that.
-function linkHistory(link: number | undefined, copies: readonly LibraryManga[]): LinkHistory {
+// one of them was newly linked to that. Only what the copies know: that they had different links is no change of one.
+export function linkHistory(link: number | undefined, copies: readonly LibraryManga[]): LinkHistory {
     const was = new Set(copies.flatMap(copy => copy.anilistWas ?? []))
     if (link !== undefined) was.delete(link)
     const times = copies.map(copy => (copy.anilistId === link ? copy.anilistSetAt : undefined))
-    return { anilistWas: was.size > 0 ? [...was].slice(-FORMER_LINKS) : undefined, anilistSetAt: times.reduce(laterOf) }
-}
-
-// And of a title that goes under another id, where it has `link`. When it had another one here until now, the reader
-// changed that on another device before the title moved.
-export function linkAfterMove(
-    from: LibraryManga,
-    to: LibraryManga,
-    link: number | undefined
-): Pick<LibraryManga, "anilistWas" | "anilistSetAt"> {
-    const history = linkHistory(link, [from, to])
-    const { anilistSetAt, anilistWas = [] } = history
-    const change = anilistSetAt === undefined ? changedLink({ ...from, anilistWas }, link) : {}
-    return { ...history, ...change } as Pick<LibraryManga, "anilistWas" | "anilistSetAt">
+    const anilistWas = was.size > 0 ? [...was].slice(-FORMER_LINKS) : undefined
+    return { anilistWas, anilistSetAt: times.reduce(laterOf) } as LinkHistory
 }
 
 // The reader links the title to another AniList entry. Nothing when it has another link than `from` by now. Tells when.
@@ -1019,7 +1007,7 @@ export async function changeAnilistLink(
         db.transaction("rw", db.manga, async () => {
             const current = await db.manga.get(mangaId)
             if (current?.anilistId !== from) return undefined
-            const change: Partial<LinkHistory> = changedLink(current, to)
+            const change: { anilistWas?: number[] | undefined; anilistSetAt?: number } = changedLink(current, to)
             if (isTakenBack) {
                 const was = current.anilistWas?.filter(id => id !== from && id !== to) ?? []
                 change.anilistWas = was.length > 0 ? was : undefined
