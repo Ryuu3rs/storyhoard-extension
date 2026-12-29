@@ -83,6 +83,7 @@ import { getSettings } from "../src/settings"
 import {
     finishUpdate,
     installBeforeSleep,
+    noteFirstVersion,
     noteWaitingUpdate,
     reopenAfterUpdate,
     showChangesAfterUpdate,
@@ -366,6 +367,7 @@ export default defineBackground(() => {
                 // and skips a reinstall over an existing linked profile.
                 void startStep("install event", () => recordAnalyticsEvent({ event: "install", ts: Date.now() }))
                 void startStep("welcome page", openWelcomeOnInstall)
+                void startStep("first version", noteFirstVersion)
                 if (import.meta.env.FIREFOX) void startStep("install data choice", noteInstallDataChoice)
             }
             if (details.reason === "update") {
