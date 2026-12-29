@@ -395,19 +395,31 @@ describe("mergePulled of tags put on two devices", () => {
         expect(pull(["weekly"], []).kept).toEqual(["categories"])
     })
 
-    it("lets a change stand alone once tags were shared, sent or not yet answered", () => {
+    it("lets a change stand alone once tags were shared, but not where they were only sent without an answer", () => {
         expect(pull(["weekly"], ["shelf"], { ...base, categories: ["old"] }).kept).toEqual(["categories"])
         const sent = { ...base, categories: null, sent: { categories: ["sent"] } }
-        expect(pull(["weekly"], ["shelf"], sent).changes.categories).toBeUndefined()
+        expect(pull(["weekly"], ["shelf"], sent).changes.categories).toEqual(["shelf", "weekly"])
+        expect(pull(["shelf", "weekly"], ["shelf"], sent).changes.categories).toBeUndefined()
+        // Changed or taken off here after they were sent, and the account has just those.
+        expect(pull(["weekly"], ["sent"], sent).kept).toEqual(["categories"])
+        expect(pull([], ["sent"], sent).kept).toEqual(["categories"])
     })
 
-    it("does not bring tags back that came with a file, a restore point or a move", () => {
-        for (const history of [{ isOlder: true }, { fromFile: true }]) {
-            const { changes, kept } = pull(["old"], ["shelf"], undefined, history)
-            expect([changes.categories, kept]).toEqual([undefined, ["categories"]])
-        }
+    it("joins those of a file or restore point where the account has another one, but none that came with a move", () => {
         const rewritten = { ...base, categories: null, outdated: "rewritten" as const }
-        expect(pull(["old"], ["shelf"], rewritten).changes.categories).toBeUndefined()
+        for (const [known, history] of [
+            [undefined, { isBack: true }],
+            [undefined, { fromFile: true }],
+            [rewritten]
+        ] as const) {
+            expect(pull(["own"], ["shelf"], known, history).changes.categories).toEqual(["shelf", "own"])
+            // The later side decides, as it can have taken the other tag off.
+            const theirs = { ...base, categories: ["shelf"], clientUpdatedAt: 9000 }
+            const { changes } = mergePulled({ ...base, categories: ["shelf", "own"] }, known, theirs, 6000, history)
+            expect(changes.categories).toEqual(["shelf"])
+        }
+        const { changes, kept } = pull(["old"], ["shelf"], undefined, { isOlder: true })
+        expect([changes.categories, kept]).toEqual([undefined, ["categories"]])
     })
 })
 

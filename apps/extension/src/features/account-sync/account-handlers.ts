@@ -478,8 +478,8 @@ function mergeShown(
     if (values.at) Object.assign(mine, { at: actsOn(local, true) })
     const shown = values.at ? { ...values, at: believableTimes(values.at) } : values
     const fromFile = !!local.notes && local.notes === local.fileNote
-    const isOlder = history.isOlder || local.restoredAt !== undefined || local.imported !== undefined
-    const { changes } = mergePulled(mine, known, shown, local.updatedAt, { ...history, fromFile, isOlder })
+    const isBack = local.restoredAt !== undefined || local.imported !== undefined
+    const { changes } = mergePulled(mine, known, shown, local.updatedAt, { ...history, fromFile, isBack })
     if (!("notes" in changes) && !same(mine.notes, local.notes)) changes.notes = mine.notes
     return { mine, changes }
 }
