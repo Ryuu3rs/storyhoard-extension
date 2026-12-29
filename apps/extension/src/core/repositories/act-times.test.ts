@@ -190,9 +190,11 @@ describe("two copies of a title that become one", () => {
     })
 })
 
-it("a file or restore point gives every value it has, by the latest the reader can have given it", () => {
+it("a file or restore point gives the values it has a time for, by the latest the reader can have given them", () => {
     const row = title("t", { rating: 4, categories: ["shelf"], notes: "", onHold: true })
     expect(allPutBack(row, key => (key === "rating" ? 50 : 60))).toEqual({ rating: 50, categories: 60, onHold: 60 })
+    expect(allPutBack(row, key => (key === "rating" ? 50 : undefined))).toEqual({ rating: 50 })
+    expect(allPutBack(row, () => undefined)).toBeUndefined()
     expect(allPutBack(title("t"), () => 50)).toBeUndefined()
 })
 
@@ -218,10 +220,19 @@ describe("how old a value of a title made of two copies is at the least", () => 
         expect(of(own, own, old)).toBeUndefined()
         expect(of(own, old, own)).toBeUndefined()
         const joined = { notes: "a and b" }
-        expect(of(joined, { notes: "a" }, { notes: "b", putBack: { notes: 7 } })).toBeUndefined()
+        expect(of(joined, { notes: "a" }, { notes: "b", putBack: { notes: 7 } })).toEqual({ notes: Infinity })
+        expect(of(joined, { notes: "a", actedAt: { notes: 5 } }, { notes: "b" })).toEqual({ notes: Infinity })
+        expect(of(joined, { notes: "a", actedAt: { notes: 5 } }, { notes: "b", putBack: { notes: 7 } })).toEqual({
+            notes: 7
+        })
         expect(of(joined, { notes: "a", putBack: { notes: 8 } }, { notes: "b", putBack: { notes: 7 } })).toEqual({
             notes: 8
         })
+    })
+    it("stays unknown for a joined value when that is merged again", () => {
+        const both = { notes: "a and b", putBack: { notes: Infinity } }
+        expect(of(both, both, { notes: "a" })).toEqual({ notes: Infinity })
+        expect(of(both, { notes: "a and b" }, both)).toEqual({ notes: Infinity })
     })
     it("goes when the value of one title is another one now", () => {
         expect(of(old, old)).toEqual({ rating: 7 })

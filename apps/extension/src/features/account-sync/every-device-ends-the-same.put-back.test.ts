@@ -7,6 +7,8 @@ import {
     DAY,
     DETECTED,
     HARBOR,
+    HOUR,
+    SITE,
     account,
     addSite,
     catalogTitle,
@@ -16,6 +18,7 @@ import {
     harbor,
     hold,
     importFile,
+    later,
     merge,
     newDevice,
     note,
@@ -43,6 +46,7 @@ const { setMangaNote } = await import("../../core/repositories/library")
 const { toSyncItem } = await import("./account")
 const { resetSyncBaseline } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
+const { migrateLegacyImport } = await import("../imports/legacy-import")
 
 // A value a library file or a restore point puts back is an old one, no new act of the reader's: a clear the account
 // dates after it stands, on whichever device and in whichever order. What the reader does after that wins as ever, and
@@ -436,11 +440,11 @@ describe("nothing else is lost", { timeout: 600_000 }, () => {
 describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => {
     const own = () => title("t", { rating: 5, notes: "mine", categories: ["own"], updatedAt: Date.now() })
     const OWN = { rating: 5, notes: "mine", categories: ["own"] }
-    async function clearedLongAgo() {
+    async function clearedLongAgo(ago = DAY) {
         const b = newDevice("B", title("t"))
         await clearedOnB([], b)
         await sync(b)
-        tick(DAY)
+        tick(ago)
         return b
     }
     const lost = async (a: Device) => {
@@ -583,5 +587,113 @@ describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => 
         )
         await steps(random, ...syncs(a, b))
         return endsWith("t", OWN, a, b)
+    })
+
+    // What the old app says of a title is when its site had a new chapter last, not when the reader gave it a tag.
+    describe("tags of the old app", () => {
+        const KITES = { categories: ["Kites"] }
+        const oldApp = () => {
+            const [u, l] = [`https://${SITE}/manga/lantern`, `https://${SITE}/manga/lantern/chapter-3`]
+            return migrateLegacyImport({ mangas: [{ n: "Lantern", u, l, c: KITES.categories, ut: Date.now() }] })
+                .envelope
+        }
+        async function start(tagged?: string) {
+            const file = oldApp()
+            const probe = newDevice("probe")
+            await importFile(probe, file)
+            const { id } = titlesOf(probe)[0]!
+            const a = newDevice("A", ...(tagged ? [title(id)] : []))
+            if (tagged) await tag(a, id, tagged)
+            tick(HOUR)
+            const b = newDevice("B", title(id))
+            await sync(b)
+            await tag(b, id, "B")
+            await tag(b, id)
+            await sync(b)
+            tick(DAY)
+            return { file, id, b, a }
+        }
+        const ways: Record<string, (a: Device, file: unknown) => Promise<unknown>> = {
+            imported: async (a, file) => importFile(a, file),
+            "imported and restored from a point": async (a, file) => {
+                await importFile(a, file)
+                await pointOf(a)
+                await lost(a)
+            },
+            "imported and restored from a point of version 0.35.3": async (a, file) => {
+                await importFile(a, file)
+                await pointOf(a)
+                for (const point of a.stores["backups"] as { acts?: unknown }[]) delete point.acts
+                await lost(a)
+            },
+            "imported, and another import after a point was undone": async (a, file) => {
+                a.stores["manga"] = [title("other")]
+                await importFile(a, await fileOf(newDevice("made", title("more"))))
+                await importFile(a, file)
+                await rate(a, titlesOf(a).find(row => row.title === "Lantern")!.id, 3)
+                a.stores["backups"] = (a.stores["backups"] as { reason: string }[]).slice(0, 1)
+                await goBack(a, "pre-import")
+            }
+        }
+        for (const [how, run] of Object.entries(ways)) {
+            dated(`stay when they are ${how}`, async random => {
+                const { file, id, a, b } = await start()
+                await run(a, file)
+                await steps(random, ...syncs(a, b))
+                return endsWith(id, KITES, a, b)
+            })
+        }
+        dated("stay when they are joined with an older one of the reader's own and restored", async random => {
+            const { file, id, a, b } = await start("own")
+            await importFile(a, file)
+            await pointOf(a)
+            await lost(a)
+            await steps(random, ...syncs(a, b))
+            return endsWith(id, { categories: ["own", "Kites"] }, a, b)
+        })
+    })
+
+    for (const [what, back] of [
+        ["a file", importFile],
+        ["a restore point", (a: Device) => goBack(a, "auto")]
+    ] as const) {
+        dated(`${what} is read by a clock three hours behind`, async random => {
+            const b = await clearedLongAgo(HOUR)
+            const a = newDevice("A", own())
+            await pointOf(a)
+            for (const point of a.stores["backups"] as { acts?: unknown }[]) delete point.acts
+            const file = await fileOf(newDevice("made", own()))
+            a.stores["manga"] = []
+            await later(60_000, -3 * HOUR, () => back(a, file))
+            await steps(random, ...syncs(a, b))
+            return endsWith("t", OWN, a, b)
+        })
+    }
+    dated("a file says of a title that it was changed after the file was made", async random => {
+        const b = await clearedLongAgo()
+        const file = await fileOf(newDevice("made", own()))
+        const a = newDevice("A")
+        await importFile(a, { ...file, exportedAt: file.exportedAt - 2 * DAY })
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", OWN, a, b)
+    })
+    dated("the reader took a file's copy over their own, which has the same values", async random => {
+        const file = await fileOf(newDevice("made", own()))
+        const b = await clearedLongAgo()
+        const a = newDevice("A", own())
+        await act(a, () => importDatabase(file, { t: "overwrite" }))
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", OWN, a, b)
+    })
+    dated("tags a file gave a title on no account yet are joined with later ones of another device", async random => {
+        const file = await fileOf(newDevice("made", title("t", { categories: ["own"] })))
+        const [a, b] = [newDevice("A", title("t")), newDevice("B", title("t"))] as const
+        await sync(b)
+        tick(DAY)
+        await tag(b, "t", "new")
+        await sync(b)
+        await importFile(a, file)
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", { categories: ["new", "own"] }, a, b)
     })
 })

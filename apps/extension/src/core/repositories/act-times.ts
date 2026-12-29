@@ -97,22 +97,30 @@ export function standingTimes(row: object, copies: readonly LibraryManga[], at?:
 
 const unlessEmpty = <T extends object>(held: T): T | undefined => (Object.keys(held).length > 0 ? held : undefined)
 
-// Every value of a title in a file or restore point as one put back, which the reader gave by the time `givenBy` answers.
-export function allPutBack(row: object, givenBy: (key: ValueAct) => number): PutBack | undefined {
-    const given = VALUE_ACTS.filter(key => key !== "source" && !isEmptyAct(key, row))
-    return unlessEmpty(Object.fromEntries(given.map(key => [key, givenBy(key)])))
+// The values of a title in a file or restore point as ones put back, each with the time the reader had given it by. One
+// that `givenBy` knows no time of is not among them.
+export function allPutBack(row: object, givenBy: (key: ValueAct) => number | undefined): PutBack | undefined {
+    const back: PutBack = {}
+    for (const key of VALUE_ACTS) {
+        const at = key === "source" || isEmptyAct(key, row) ? undefined : givenBy(key)
+        if (at !== undefined) back[key] = at
+    }
+    return unlessEmpty(back)
 }
 
 // `putBack` of a title made of `copies`, as `standingTimes` gives its times: by those that have the value, or by all a
-// joined one is made of. None when one of them does not say how old its value is.
+// joined one is made of. None when one of them does not say how old its value is. A joined one says so then, because the
+// time it gets is that of the reader's own part, which a restore point must not take for that of the whole.
 export function standingPutBack(row: object, copies: readonly LibraryManga[]): PutBack | undefined {
     const back: PutBack = {}
     for (const key of VALUE_ACTS) {
         const given = copies.filter(copy => !isEmptyAct(key, copy))
         const holders = given.filter(copy => isSame(key, copy, row))
         const from = holders.length > 0 || copies.length === 1 ? holders : given
-        const at = Math.max(...from.map(copy => copy.putBack?.[key] ?? Infinity))
-        if (Number.isFinite(at)) back[key] = at
+        const isJoined = holders.length === 0
+        const times = from.map(({ putBack, actedAt }) => putBack?.[key] ?? (isJoined ? actedAt?.[key] : undefined))
+        const isNoted = isJoined ? times.length > 0 : times.includes(Infinity) || !times.includes(undefined)
+        if (isNoted) back[key] = Math.max(...times.map(time => time ?? Infinity))
     }
     return unlessEmpty(back)
 }
@@ -130,12 +138,12 @@ export function takenOffAfter(
     return unlessEmpty(off)
 }
 
-// Of two copies of a title that become one: the later time of each.
-export function takenOffOf(a: TakenOff | undefined, b: TakenOff | undefined): TakenOff | undefined {
+// The later time of each, as of two copies of a title that become one.
+export function laterOfEach<T extends { [name: string]: number }>(a: T | undefined, b: T | undefined): T | undefined {
     if (!a || !b) return a ?? b
-    const off = { ...a }
-    for (const [name, at] of Object.entries(b)) off[name] = Math.max(at, off[name] ?? 0)
-    return off
+    const both: { [name: string]: number } = { ...a }
+    for (const [name, at] of Object.entries(b)) both[name] = Math.max(at, both[name] ?? 0)
+    return both as T
 }
 
 // The same with the values the title does not have now and the reader took off here, or on a device that was synced.
