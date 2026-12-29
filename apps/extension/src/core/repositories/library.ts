@@ -22,14 +22,13 @@ import {
     moveLatest,
     takeListEnd
 } from "./titles"
-import { actedAt, actsIn, standingPutBack, standingTimes, withTimes } from "./act-times"
+import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
 import { joinShadows, liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
 import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
 import { removedPlaces } from "./removed-places"
 import { holdPromotion } from "../promotion-lock"
 import {
-    type LocalValues,
     laterCopyValues,
     movedCopyValues,
     ownNote,
@@ -710,7 +709,7 @@ async function promoteRow(
         // that stopped halfway gives only what the account has not seen: the title here is what became of it elsewhere.
         const values = fromSync
             ? laterCopyValues(
-                  { ...here, ...(isDated ? { at: here.actedAt } : {}) } as unknown as LocalValues,
+                  { ...here, ...(isDated ? { at: here.actedAt } : {}) } as unknown as SyncValues,
                   liveShadow(shown),
                   {
                       ...row,
@@ -727,12 +726,10 @@ async function promoteRow(
         // chapters and progress it holds are carried over rather than dropped with the old row.
         await bringChapters(row, nextId, toSourceId, holds)
         const merged = await mergeMangaRecords(nextId, [row.id], { sameSite: true, takesAddress: isRenamed, holds })
-        const joined = { ...merged, ...values }
-        const times = standingTimes(joined, [here, row])
+        const times = standingTimes({ ...merged, ...values }, [here, row])
         await db.manga.update(nextId, {
             ...(values as Partial<LibraryManga>),
             ...(times ? { actedAt: times } : {}),
-            putBack: standingPutBack(joined, [here, row]),
             listBaselinePending: true
         })
         await joinShadows(row.id, nextId)
@@ -790,7 +787,7 @@ function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }:
     const timesOf = ({ actedAt }: LibraryManga) => (isDated ? { at: actedAt ?? {} } : {})
     const standing = movedCopyValues(
         {
-            values: { ...from, notes: ownNote(from.notes, held), ...timesOf(from) } as unknown as LocalValues,
+            values: { ...from, notes: ownNote(from.notes, held), ...timesOf(from) } as unknown as SyncValues,
             known,
             updatedAt: from.updatedAt,
             fromFile: !!from.notes && from.notes === from.fileNote
@@ -852,7 +849,6 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                     await db.manga.update(toId, {
                         ...values,
                         ...(times ? { actedAt: times } : {}),
-                        putBack: standingPutBack(merged, [from, to]),
                         ...(gave ? { updatedAt: Math.max(from.updatedAt, to.updatedAt) } : {})
                     })
                     await deleteOwnVersion(from, fromId)

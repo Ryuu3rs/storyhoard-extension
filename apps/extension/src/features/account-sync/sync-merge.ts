@@ -8,7 +8,7 @@ import { actOf, laterSide, timesToSend } from "./act-rules"
 // that matches the shadow can safely be cleared by a pull. Pure, so the rules can be tested alone.
 
 export type SyncValues = Partial<SyncItem>
-// Those of a title here. `putBack`: the ones a library file or restore point gave it.
+// Those of a title here. `putBack`: the ones a library file gave it.
 export type LocalValues = SyncValues & { putBack?: PutBack | undefined }
 
 // Fields a member or this device can change. Series facts the server may override stay in here as
@@ -232,7 +232,7 @@ export const READER_FIELDS = [
 // them, since the copy is removed from the account once it folds in and its text would be lost everywhere.
 // Returns the value each field should end with where it differs from what the merge keeps; undefined clears.
 export function laterCopyValues(
-    here: LocalValues,
+    here: SyncValues,
     shadow: SyncValues | undefined,
     copy: SyncValues,
     hereUpdatedAt: number
@@ -291,7 +291,7 @@ function joinTags(
 // the reader's values that stand. An edit of `moved` the account has not seen counts, a value the account knew already
 // does not, and an unsent edit of `here` stays. On `nowhere` a title has no manual tracking of its own to give.
 export function movedCopyValues(
-    moved: { values: LocalValues; known: KnownAccount | undefined; updatedAt: number; fromFile: boolean },
+    moved: { values: SyncValues; known: KnownAccount | undefined; updatedAt: number; fromFile: boolean },
     here: { values: SyncValues; shown: SyncValues | undefined; updatedAt: number },
     { nowhere }: { nowhere: boolean }
 ): SyncValues {
