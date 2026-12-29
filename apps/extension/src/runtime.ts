@@ -524,6 +524,7 @@ const shippedSchemas = {
                 blurNsfw: z.boolean().optional(),
                 updateIntervalMinutes: z.number().refine(isUpdateIntervalMinutes).optional(),
                 notifyNewChapters: z.boolean().optional(),
+                showChangesAfterUpdate: z.boolean().optional(),
                 autoBackup: z.boolean().optional(),
                 searchDisabledSourceIds: z.array(z.string()).optional(),
                 autoPauseDays: z.number().int().min(0).max(3650).optional(),
