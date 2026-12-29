@@ -227,6 +227,34 @@ describe("a list that could not be read is never shown as an empty one", () => {
     })
 })
 
+describe("a GitHub token", () => {
+    async function save(answers = {}) {
+        const page = await openApp({ section: "Data", answers })
+        access.allow = true
+        await page.click("Set up", '[data-service="gist"]')
+        const field = '[aria-label="GitHub personal access token"]'
+        await page.type(field, "made-up-token")
+        const input = page.target.querySelector<HTMLInputElement>(field)!
+        press(input.parentElement!.querySelector("button")!)
+        await wait(500)
+        return { ...page, input }
+    }
+
+    it("that could not be saved is told, and stays in its field", async () => {
+        const page = await save({ "sync:config": fullDisk })
+        expect(page.sent.filter(({ type }) => type === "sync:config")).toHaveLength(1)
+        expect(page.target.querySelector("p.notice")?.textContent).toMatch(/full|space|could not be saved/i)
+        expect(page.text()).not.toContain("Token saved.")
+        expect(page.input.value).toBe("made-up-token")
+    })
+
+    it("that was saved is told too, and leaves its field", async () => {
+        const page = await save()
+        expect(page.text()).toContain("Token saved.")
+        expect(page.input.value).toBe("")
+    })
+})
+
 describe("following every reader site from the popup", () => {
     const DONE = "Done. Reader sites are now followed"
     const detected = {
