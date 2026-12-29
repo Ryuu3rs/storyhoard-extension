@@ -30,7 +30,10 @@ const sendMessage = vi.fn()
 const event = { addListener: () => undefined, removeListener: () => undefined }
 let hear: Array<(message: unknown, sender: unknown) => void> = []
 let hearStorage: Array<(changes: Record<string, { newValue?: unknown }>, area: string) => void> = []
-let getStored: (key: string) => Promise<Record<string, unknown>> = async () => ({})
+// The usage notice is answered already, so it does not read the settings itself. It is only there in a build with the
+// server settings.
+const noticeAnswered = async () => ({ usageNoticeDone: true })
+let getStored: (key: string) => Promise<Record<string, unknown>> = noticeAnswered
 vi.stubGlobal("browser", {
     runtime: {
         id: "storyhoard",
@@ -155,7 +158,7 @@ beforeEach(() => {
     failing = new Set()
     hear = []
     hearStorage = []
-    getStored = async () => ({})
+    getStored = noticeAnswered
     sendMessage.mockReset()
     sendMessage.mockImplementation(async (request: Request) => answer(request))
     document.body.innerHTML = ""

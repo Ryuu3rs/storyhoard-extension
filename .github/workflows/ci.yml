@@ -70,10 +70,15 @@ jobs:
             - name: Build
               run: npm run build && npm run build:firefox
 
+            # The files of a release are built with server addresses, which turn on parts of the pages. So these tests run
+            # with them too. The hosts are made up: no test may reach a real server.
             - name: Test the extension
               if: matrix.part != 'other packages'
               env:
                   PART: ${{ matrix.part }}
+                  VITE_COMMUNITY_API_ORIGIN: https://community.example/*
+                  VITE_COMMUNITY_API_URL: https://community.example
+                  VITE_ANALYTICS_API_URL: https://usage.example
               run: npm run test --workspace @amr/extension -- --shard="${PART/ of //}"
 
             # Every workspace but the extension, so a new one is never left out.

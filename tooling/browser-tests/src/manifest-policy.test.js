@@ -6,7 +6,7 @@ import { isNeutralBuild, neutralHosts } from "./build-kind.js"
 import { chromiumExtension, firefoxExtension, repositoryRoot } from "./paths.js"
 
 // Reads a build-time origin env var that may be baked in by the release pipeline
-// (no .env file - see .github/workflows/release-please.yml) or set locally via
+// (no .env file - see .github/workflows/release-files.yml) or set locally via
 // apps/extension/.env. Both community and metadata origins are optional and must be
 // excluded from the policy check whichever way the manifest was built.
 async function readEnvOrigin(name) {

@@ -1,0 +1,170 @@
+name: Release Files
+
+# Tests a released version, builds its files, uploads them to its release and starts the AMO
+# submission. Release Please starts it for every new release. When it fails:
+# - the release has no files: nothing was shipped, run it by hand with the same tag.
+# - all files are there, only the AMO submission did not start: run amo-submit.yml with the tag.
+# - some files are missing: take the others off the release, then run it again with the same tag.
+#   Never start amo-submit.yml for such a release.
+
+on:
+    workflow_dispatch:
+        inputs:
+            tag:
+                description: "Release tag to build (e.g. v0.35.4)"
+                required: true
+
+permissions:
+    actions: write
+    contents: write
+
+concurrency:
+    group: release-files
+    cancel-in-progress: false
+
+jobs:
+    # Files that members may already have are never replaced.
+    no-files-yet:
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - name: The release has no files yet
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAG: ${{ inputs.tag }}
+              run: |
+                  files=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
+                  if [ "$files" != "0" ]; then
+                    echo "::error::$TAG already has $files files. They are not built again."
+                    exit 1
+                  fi
+
+    # Without the server addresses, which only the files get. The tests of a pull request run with them.
+    unit-tests:
+        needs: no-files-yet
+        name: unit-tests (${{ matrix.part }})
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        strategy:
+            fail-fast: false
+            matrix:
+                part: [1 of 4, 2 of 4, 3 of 4, 4 of 4, other packages]
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  ref: ${{ inputs.tag }}
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
+
+            - name: Use npm 11
+              run: npm install -g npm@11
+
+            - name: Install
+              run: npm install
+
+            # The manifest and size tests read both builds.
+            - name: Build
+              run: npm run build && npm run build:firefox
+
+            - name: Test the extension
+              if: matrix.part != 'other packages'
+              env:
+                  PART: ${{ matrix.part }}
+              run: npm run test --workspace @amr/extension -- --shard="${PART/ of //}"
+
+            - name: Test the other packages
+              if: matrix.part == 'other packages'
+              run: npm pkg delete scripts.test --workspace @amr/extension && npm run test
+
+    release-files:
+        needs: unit-tests
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        env:
+            TAG: ${{ inputs.tag }}
+            # Baked into the release build so the shipped extension can reach the community
+            # server. _ORIGIN adds the host permission (wxt.config), _URL is the fetch base
+            # (community.ts). Without _URL the build shipped an empty base and every request
+            # became a relative fetch -> "NetworkError when attempting to fetch resource".
+            VITE_COMMUNITY_API_ORIGIN: ${{ vars.VITE_COMMUNITY_API_ORIGIN }}
+            VITE_COMMUNITY_API_URL: ${{ vars.VITE_COMMUNITY_API_URL }}
+            # Usage-analytics ingest base (analytics-usage.ts). Points at weeb.ltd, which is
+            # already a host permission, so no _ORIGIN is needed. Unset -> the client no-ops.
+            VITE_ANALYTICS_API_URL: ${{ vars.VITE_ANALYTICS_API_URL }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  ref: ${{ inputs.tag }}
+
+            - name: Version/tag check
+              shell: bash
+              run: |
+                  PKG_VERSION=$(node -p "require('./apps/extension/package.json').version")
+                  ROOT_VERSION=$(node -p "require('./package.json').version")
+                  STRIPPED="${TAG#v}"
+                  if [ "$PKG_VERSION" != "$STRIPPED" ]; then
+                    echo "::error::Version mismatch: apps/extension/package.json=$PKG_VERSION tag=$TAG"
+                    exit 1
+                  fi
+                  if [ "$ROOT_VERSION" != "$STRIPPED" ]; then
+                    echo "::error::Version mismatch: package.json=$ROOT_VERSION tag=$TAG - bump root package.json too"
+                    exit 1
+                  fi
+                  echo "Version check passed: $PKG_VERSION"
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
+
+            - name: Use npm 11
+              run: npm install -g npm@11
+
+            - name: Install
+              run: npm install
+
+            - name: Formatting, lint and types
+              run: npm run format:check && npm run lint && npm run typecheck
+
+            - name: Builds and their size
+              run: npm run build && npm run build:firefox && npm run check:bundle-budget
+
+            - name: Package Chromium
+              run: npm run zip
+
+            - name: Package Firefox
+              run: npm run zip:firefox
+
+            - name: Manifest smoke gate
+              run: npm run test:manifest --workspace @amr/browser-tests
+
+            # The release is already published here, so this only records the result for the
+            # hand-written notes. The warning that can still change things is on the Release PR's CI.
+            - name: Firefox update permission check
+              run: npm run check:amo-permissions --workspace @amr/browser-tests
+
+            - name: Generate checksums
+              shell: bash
+              run: |
+                  cd apps/extension/.output
+                  sha256sum *.zip > SHA256SUMS.txt
+
+            - name: Upload release assets
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  files=(apps/extension/.output/*.zip apps/extension/.output/SHA256SUMS.txt)
+                  gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY"
+
+            - name: Start the AMO submission
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: gh workflow run amo-submit.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
