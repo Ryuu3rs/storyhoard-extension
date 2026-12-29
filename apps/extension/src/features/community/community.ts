@@ -8,7 +8,7 @@ const INSTALL_KEY = "installId"
 export const CONSENT_VERSION = 1
 
 // Injected at build time from .env locally and from the VITE_COMMUNITY_API_URL repo
-// variable in CI (see .github/workflows/release-please.yml) - never hardcoded in source.
+// variable in CI (see .github/workflows/release-files.yml) - never hardcoded in source.
 const COMMUNITY_API_BASE = (import.meta.env.VITE_COMMUNITY_API_URL as string | undefined) ?? ""
 
 // True only when a base URL was baked into this build. When false, every network call

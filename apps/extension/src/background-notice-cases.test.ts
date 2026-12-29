@@ -36,7 +36,9 @@ vi.stubGlobal("browser", {
         request: async () => false,
         remove: async () => false
     },
-    storage: { local: { get: async () => ({}), set: async () => undefined } },
+    // The usage notice is answered already, so it does not read the settings itself. It is only there in a build with
+    // the server settings.
+    storage: { local: { get: async () => ({ usageNoticeDone: true }), set: async () => undefined } },
     tabs: { query: async () => [], create: async () => undefined },
     action: { getBadgeText: async () => "" }
 })

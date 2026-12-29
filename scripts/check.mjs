@@ -51,4 +51,5 @@ else await Promise.all(Object.entries(steps).map(step))
 if (!quick) await step(tests)
 for (const { name, output } of failed) console.log(`\n===== ${name} =====\n${output.trimEnd()}`)
 if (failed.length > 0) console.log(`\ncheck failed: ${failed.map(step => step.name).join(", ")}`)
-process.exit(failed.length > 0 ? 1 : 0)
+// Not process.exit(): on a CI runner that ends the process before a long log is written out.
+process.exitCode = failed.length > 0 ? 1 : 0
