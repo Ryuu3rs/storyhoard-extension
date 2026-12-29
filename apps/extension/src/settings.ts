@@ -47,6 +47,7 @@ export type AppSettings = {
     // Minutes between scheduled update checks; 0 = manual only.
     updateIntervalMinutes: UpdateIntervalMinutes
     notifyNewChapters: boolean
+    showChangesAfterUpdate: boolean
     autoBackup: boolean
     // Auto-pause a title whose most recent read is older than this many days (0 = off).
     // Consumed by effectiveReadingStatus (reading-status.ts).
@@ -114,6 +115,7 @@ export const defaultSettings: AppSettings = {
     blurNsfw: true,
     updateIntervalMinutes: DEFAULT_UPDATE_INTERVAL_MINUTES,
     notifyNewChapters: true,
+    showChangesAfterUpdate: false,
     autoBackup: true,
     autoPauseDays: 0,
     anilistImportPaused: true,

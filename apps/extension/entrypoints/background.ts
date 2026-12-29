@@ -83,8 +83,10 @@ import { getSettings } from "../src/settings"
 import {
     finishUpdate,
     installBeforeSleep,
+    noteFirstVersion,
     noteWaitingUpdate,
     reopenAfterUpdate,
+    showChangesAfterUpdate,
     stopTakenBack,
     updateLeft,
     whileBusy,
@@ -243,6 +245,7 @@ function afterUpdate(left: RanVersion = { version: browser.runtime.getManifest()
         void startStep("open chapter panels", renewOpenPanels)
         void startStep("app after the update", reopenAfterUpdate)
         void startStep("notice after the update", showKeptNotice)
+        void startStep("changes after the update", showChangesAfterUpdate)
         // Snapshot the library the first time a new version runs, so a bad update (or
         // a migration/sync that goes wrong afterwards) is always recoverable from
         // Data -> Restore. The browser can't run our code BEFORE it swaps in the new
@@ -364,6 +367,7 @@ export default defineBackground(() => {
                 // and skips a reinstall over an existing linked profile.
                 void startStep("install event", () => recordAnalyticsEvent({ event: "install", ts: Date.now() }))
                 void startStep("welcome page", openWelcomeOnInstall)
+                void startStep("first version", noteFirstVersion)
                 if (import.meta.env.FIREFOX) void startStep("install data choice", noteInstallDataChoice)
             }
             if (details.reason === "update") {

@@ -12,6 +12,7 @@
                 "Auto-pause after N days",
                 "New-chapter notifications",
                 "Daily automatic backup",
+                "See what changed after an update",
                 "Extension updates"
             ]
         },
@@ -82,6 +83,7 @@
     import { plural } from "../../../src/features/data-sync/data-safety"
     import { analyticsConfigured } from "../../../src/features/stats/analytics-usage"
     import { communityConfigured } from "../../../src/features/community/community"
+    import { changesUrl } from "../../../src/features/self-update/changes-page"
     import { openExternal } from "../../../src/ui/open-external"
     import { DATA_COLLECTED, POLICY_URL, PRIVACY_POLICY, USAGE_ANALYTICS_LINE } from "../../../src/ui/privacy-policy"
     import { sendRuntimeMessage } from "../../../src/runtime"
@@ -150,6 +152,7 @@
     } = $props()
 
     const settings = $derived(settingsStore.value)
+    const { version } = browser.runtime.getManifest()
 
     function settingMatches(label: string): boolean {
         const q = settingsQuery.trim().toLowerCase()
@@ -462,6 +465,23 @@
                             type="checkbox"
                             checked={settings?.autoBackup !== false}
                             onchange={e => void updateSetting({ autoBackup: e.currentTarget.checked })} />
+                        <span class="track"></span>
+                    </label>
+                </div>
+                <div class="settings-row" hidden={!settingMatches("See what changed after an update")}>
+                    <div>
+                        <p class="row-label">See what changed after an update</p>
+                        <p class="muted">
+                            Open the list of changes on GitHub in a new tab when StoryHoard has updated. You have
+                            <a href={changesUrl(version)} target="_blank" rel="noopener">v{version}</a>.
+                        </p>
+                    </div>
+                    <label class="toggle">
+                        <input
+                            type="checkbox"
+                            aria-label="See what changed after an update"
+                            checked={settings?.showChangesAfterUpdate ?? false}
+                            onchange={e => void updateSetting({ showChangesAfterUpdate: e.currentTarget.checked })} />
                         <span class="track"></span>
                     </label>
                 </div>

@@ -5,6 +5,7 @@
     import { isCoverPassDue, noteCoverPass } from "../../src/core/cover-pass"
     import { isStillSample } from "../../src/core/sample-rows"
     import { withTags, type TagChange } from "../../src/core/tags"
+    import { changesUrl } from "../../src/features/self-update/changes-page"
     import { selfUpdateAllowed } from "../../src/features/self-update/self-update"
     import { firefoxUpdateWaiting } from "../../src/features/self-update/firefox-store-update"
     import { catchUp } from "../../src/features/library/catch-up"
@@ -1731,7 +1732,12 @@
                         {/if}
                     </span>
                 </div>
-                <span class="sidebar-version">v{currentVersion}{buildId ? ` · ${buildId}` : ""}</span>
+                <a
+                    class="sidebar-version"
+                    href={changesUrl(currentVersion)}
+                    target="_blank"
+                    rel="noopener"
+                    title="See what changed in this version">v{currentVersion}{buildId ? ` · ${buildId}` : ""}</a>
                 <button
                     type="button"
                     class="signin-btn signin-footer"

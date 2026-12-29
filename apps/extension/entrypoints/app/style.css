@@ -1771,6 +1771,12 @@ button:disabled {
     margin-bottom: 10px;
     letter-spacing: 0.03em;
     font-weight: 500;
+    text-decoration: none;
+}
+
+.sidebar-version:hover,
+.sidebar-version:focus-visible {
+    text-decoration: underline;
 }
 
 .discord-btn {
