@@ -13,12 +13,13 @@ const A = titleRow("a").id
 const QUESTION =
     "This title is linked to Loud Butcher on AniList. AniList also has Title a, which has exactly this title's name. Which one is it?"
 const HINT =
-    "Change sends your progress to Title a from now on, and you can undo it here for 30 days. If Loud Butcher is on your AniList list, it stays there as it is, and you can remove it on AniList."
+    "Change sends your progress to Title a from now on, and you can undo it here for 30 days. If Loud Butcher is on your AniList list, it stays there as it is, and you can remove it on AniList once your other devices have synced."
 const dayOf = (at: number) => new Date(at).toLocaleDateString([], { day: "numeric", month: "long" })
 const changed = () =>
-    `Now linked to Title a. If Loud Butcher is on your AniList list, it is still there, and you can remove it on AniList. You can undo this here until ${dayOf(Date.now() + 30 * 86_400_000)}.`
+    `Now linked to Title a. If Loud Butcher is on your AniList list, it is still there, and you can remove it on AniList once your other devices have synced. You can undo this here until ${dayOf(Date.now() + 30 * 86_400_000)}.`
 const UNDONE = "Linked to Loud Butcher again."
-const STAYS = "Title a stays on your AniList list, where Change put it, and you can remove it on AniList."
+const STAYS =
+    "Title a stays on your AniList list, where Change put it, and you can remove it on AniList once your other devices have synced."
 const KEPT = "The link to Loud Butcher stays. You will not be asked about it again on this device."
 
 async function open(isDoubtful = true, to = "Title a") {

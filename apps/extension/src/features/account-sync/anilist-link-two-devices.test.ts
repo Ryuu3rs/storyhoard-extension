@@ -2,6 +2,7 @@ import {
     account,
     db,
     fetchMock,
+    hearOtherDevices,
     newDevice,
     SEEDS,
     converge,
@@ -10,6 +11,7 @@ import {
     relinkHere,
     removeHere,
     rng,
+    runAccountSync,
     runAniListImport,
     setProtected,
     getProtected,
@@ -39,6 +41,7 @@ import { describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
 import { noteLinkDoubt, updateLinkDoubts } from "../../core/repositories/link-doubts"
 import { sendRemovals } from "../anilist"
+import { tellOtherDevices } from "./account-handlers"
 import { linkHandlers } from "../anilist/link-question"
 import { refused } from "../../test-support/fake-anilist"
 
@@ -60,13 +63,16 @@ const withConfig = <T>(device: Device, act: () => Promise<T>) =>
             kept.set(device, { ...kept.get(device)!, config: await getProtected("anilistConfig") })
         }
     })
-const say = (device: Device, answer: Answer) =>
+// `after` runs once the page has its answer. The sync that tells the other devices ends before the next step.
+const say = (device: Device, answer: Answer, after: () => Promise<unknown> = hearOtherDevices) =>
     withConfig(device, async () => {
         await updateLinkDoubts(({ titles }) => {
             titles["t"] ??= { name: NAME, from: { id: OLD, title: "Old" }, to: { id: NEW, title: NAME } }
         })
         const request = { type: "anilist:link-answer", mangaId: "t", from: OLD, to: NEW, answer }
-        return await linkHandlers["anilist:link-answer"]!(request as never, ctx)
+        const shown = await linkHandlers["anilist:link-answer"]!(request as never, ctx)
+        await after()
+        return shown
     })
 const asked = (device: Device) =>
     withConfig(device, () => linkHandlers["anilist:link"]!({ type: "anilist:link", mangaId: "t" } as never, ctx))
@@ -471,6 +477,108 @@ describe.each([1, 2] as const)("a title the reader links to another AniList seri
                 ])
             }
         )
+    })
+
+    describe("tells the reader's other devices at once", () => {
+        const linkThere = () => account.rows.get("t")!.anilistId
+        const isTold = (id: number) => () => vi.waitFor(() => expect(linkThere()).toBe(id))
+        const accountRequests = () =>
+            fetchMock.mock.calls.filter(([url]) => !String(url).startsWith("https://graphql.anilist.co")).length
+
+        it("so another one does not drop the title for the entry it had", async () => {
+            const { a, b, list, settle } = await start()
+            await settle()
+            await say(a, "change", isTold(NEW))
+            list.delete(OLD)
+            await finish(b)
+            expect(b.manga[0]).toMatchObject({ anilistId: NEW })
+            expect(b.manga[0]!.readingStatus).toBeUndefined()
+        })
+
+        it("after Undo too", async () => {
+            const { a, b, list, settle } = await start()
+            await settle()
+            await say(a, "change")
+            await settle()
+            await say(a, "undo", isTold(OLD))
+            list.delete(NEW)
+            await finish(b)
+            expect(b.manga[0]).toMatchObject({ anilistId: OLD })
+            expect(b.manga[0]!.readingStatus).toBeUndefined()
+        })
+
+        // Holds the account's answers until `release`, or only those to what is sent there.
+        function slowAccount(method?: string) {
+            const usual = fetchMock.getMockImplementation()!
+            let release = () => {}
+            const held = new Promise<void>(resolve => (release = resolve))
+            let isAsked = false
+            fetchMock.mockImplementation(async (input, init) => {
+                const answer = await usual(input, init)
+                const isHeld = method === undefined || init?.method === method
+                if (isHeld && !String(input).startsWith("https://graphql.anilist.co")) {
+                    isAsked = true
+                    await held
+                }
+                return answer
+            })
+            return { asked: () => vi.waitFor(() => expect(isAsked).toBe(true)), release }
+        }
+
+        it("without holding up the page", async () => {
+            const { a, settle } = await start()
+            await settle()
+            const { asked, release } = slowAccount()
+            const shown = await say(a, "change", async () => {
+                await asked()
+                expect(linkThere()).toBe(OLD)
+                release()
+                await isTold(NEW)()
+            })
+            expect(shown).toMatchObject({ isChanged: true })
+        })
+
+        it("also when a sync that began before is still on its way", async () => {
+            const { a, settle } = await start()
+            await settle()
+            const { asked, release } = slowAccount("POST")
+            await on(a, async () => {
+                await readHere("t", 10)
+                const before = runAccountSync()
+                await asked()
+                await titles.changeAnilistLink("t", OLD, NEW)
+                const telling = tellOtherDevices()
+                release()
+                await before
+                await telling
+            })
+            expect(linkThere()).toBe(NEW)
+        })
+
+        it("and is changed all the same when the account does not answer", async () => {
+            const { a, b, settle } = await start()
+            await settle()
+            await withoutAccount(async () => {
+                expect(await say(a, "change")).toMatchObject({ isChanged: true })
+            })
+            expect([a.manga[0]!.anilistId, linkThere()]).toEqual([NEW, OLD])
+            await converge(a, b)
+            expect(b.manga[0]!.anilistId).toBe(NEW)
+        })
+
+        it.each([
+            ["there is no account", { token: undefined }],
+            ["it is only asked by hand", { autoSync: false }],
+            ["the account no longer knows this device", { invalid: true }]
+        ])("but asks nothing when %s", async (_when, profile) => {
+            const { a, settle } = await start()
+            await settle()
+            a.profile = { ...(a.profile as object), ...profile }
+            const before = accountRequests()
+            await say(a, "change", () => new Promise(resolve => setImmediate(resolve)))
+            expect(a.manga[0]!.anilistId).toBe(NEW)
+            expect(accountRequests()).toBe(before)
+        })
     })
 
     describe("while the account does not answer another device", () => {

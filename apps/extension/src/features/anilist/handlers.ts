@@ -599,8 +599,9 @@ async function pullStatus(
 
 // What becomes of a series that was on the reader's AniList list and has no entry there now. "off": the reader took it
 // off, and every copy of it that was read here is dropped. "later": a copy was given a status after the round began, or
-// the account did not say what another device did to the title, so the next round decides. "wanted": the reader added it again or took its status back after it was last known to be
-// there, on this device or another one, or linked a title to it since. A title that came from an AniList import was not added again.
+// the account did not say what another device did to the title, so the next round decides. "wanted": the reader added it
+// again or took its status back after it was last known to be there, on this device or another one, or linked a title to
+// it since. A title that came from an AniList import was not added again.
 async function missingEntry(
     anilistId: number,
     config: AniListConfig,

@@ -1522,6 +1522,12 @@ export async function runAccountSync(): Promise<AccountProfile> {
     return profile
 }
 
+// A run already on its way may have missed what the reader did last, so that gets a run of its own after it.
+async function syncAfterRunning(): Promise<AccountProfile> {
+    while (running) await running.catch(() => undefined)
+    return runAccountSync()
+}
+
 // What the reader changed on their other devices, for a sync that is about to send out what is set here. Waits for the
 // account sync that runs, or does one when the reader lets it run by itself and the last is `oldMs` ago or more. False
 // when the account should have been heard and gave no answer.
@@ -1533,6 +1539,12 @@ export async function hearOtherDevices(oldMs = 0): Promise<boolean> {
     if (!isOld) return true
     const profile = await (running ??= whileBusy(() => syncUntilCurrent()))
     return !profile.invalid && !profile.syncProblem
+}
+
+// Tells them at once what the reader did here, when they let this sync run by itself.
+export async function tellOtherDevices(): Promise<void> {
+    const { token, autoSync, invalid } = await getAccountProfile()
+    if (token && autoSync && !invalid) await syncAfterRunning()
 }
 
 // The titles removed here of which the account, and so the reader's other devices, still has to hear, and when each was
@@ -2171,11 +2183,7 @@ export const accountHandlers: HandlerMap = {
         return clearAccountProfile()
     },
 
-    // A run already on its way may have missed the reader's last change, so this click gets one of its own after it.
-    "account:sync": async () => {
-        while (running) await running.catch(() => undefined)
-        return runAccountSync()
-    },
+    "account:sync": () => syncAfterRunning(),
 
     // Scales balance for the footer indicator. Not linked -> a zero sentinel, no network call.
     // A failed fetch (offline, revoked token) also reports zero rather than throwing at the panel.

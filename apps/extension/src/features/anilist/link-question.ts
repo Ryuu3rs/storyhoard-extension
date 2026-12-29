@@ -3,7 +3,7 @@ import { pairOf, readLinkDoubts, updateLinkDoubts, type LinkedSeries } from "../
 import { changeAnilistLink } from "../../core/repositories/titles"
 import { hasNoSite } from "../../core/work-identity"
 import type { HandlerMap } from "../../background/handler-types"
-import { SyncDataPermissionError, syncDataAllowed } from "../account-sync"
+import { SyncDataPermissionError, syncDataAllowed, tellOtherDevices } from "../account-sync"
 import { neverRead } from "../library"
 import { isSameName } from "../metadata"
 import {
@@ -108,6 +108,11 @@ async function changeLink(mangaId: string, from: LinkedSeries, to: LinkedSeries,
     if (at === undefined) return
     const was = (await db.manga.get(mangaId))?.anilistWas
     await setAniListConfig(held => ({ relinked: { ...held.relinked, [to.id]: { at, status, was } } }), token)
+    // One that has not heard of this drops the title when the reader takes the entry it had off their list. The page does
+    // not wait, and what goes wrong here is made up for by the next sync.
+    void tellOtherDevices().catch(error =>
+        console.warn("[StoryHoard] Other devices not told of an AniList link", error)
+    )
 }
 
 async function answerQuestion(mangaId: string, from: number, to: number, answer: "change" | "keep" | "undo") {

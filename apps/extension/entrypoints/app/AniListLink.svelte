@@ -64,7 +64,8 @@
         onclick={event => void say(answer, about, event.currentTarget)}>{text}</button
     >{/snippet}
 
-{#snippet remove({ id }: LinkQuestion["from"])}you can {@render series({ id, title: "remove it on AniList" })}{/snippet}
+{#snippet remove({ id }: LinkQuestion["from"])}you can {@render series({ id, title: "remove it on AniList" })} once your other
+    devices have synced{/snippet}
 
 {#if question || kept || undone}
     <section
