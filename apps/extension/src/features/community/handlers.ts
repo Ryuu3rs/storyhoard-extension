@@ -175,6 +175,15 @@ export async function runCommunitySync() {
     }
 }
 
+// Ratings reach the server in the order the reader gave them, so a quick rate and clear does not end on the rating.
+let ratingQueue: Promise<unknown> = Promise.resolve()
+
+function inOrder<T>(send: () => Promise<T>): Promise<T> {
+    const run = ratingQueue.then(send)
+    ratingQueue = run.catch(() => undefined)
+    return run
+}
+
 export const communityHandlers: HandlerMap = {
     // Settings/Achievements load this on every visit - since the alarm-driven sync
     // can't run before a userId exists, this doubles as the main opportunistic
@@ -262,12 +271,16 @@ export const communityHandlers: HandlerMap = {
         })
         return await communityStatusOf(cleared)
     },
-    "community:rate": async request => {
-        const profile = await getCommunityProfile()
-        if (!profile.userId || !(await communityAllowed(profile))) return null
-        await apiRate(profile.userId, request.mangaTitle, request.rating, profile.secret)
-        return null
-    },
+    // The answer to a rating taken back says whether the community score may still count the earlier one: the reader
+    // has left the community since, or the server knows the title by another name.
+    "community:rate": ({ mangaTitle, rating }) =>
+        inOrder(async () => {
+            const profile = await getCommunityProfile()
+            if (!profile.userId) return null
+            if (!(await communityAllowed(profile))) return { mayStillCount: rating === 0 }
+            const { removed } = await apiRate(profile.userId, mangaTitle, rating, profile.secret)
+            return { mayStillCount: rating === 0 && removed !== true }
+        }),
     // Tells the server which title someone is looking at, so it waits for the opt-in like the rest.
     "community:manga-stats": async request => {
         const profile = await getCommunityProfile()

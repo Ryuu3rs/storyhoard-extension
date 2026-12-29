@@ -69,18 +69,21 @@ export function selfSignedCertificate(host = HOST) {
 
 // Answers like a site behind a bot check: a page without the clearance cookie gets the challenge, and
 // loading a page in a real tab is what passes it. `proxyPort` is for a browser that can only reach this
-// host through a proxy; it refuses to connect anywhere else, so nothing leaves the machine.
-export async function startGatedSite() {
+// host through a proxy; it refuses to connect anywhere else, so nothing leaves the machine. `respond` serves a
+// site of a test's own instead: it gets the path, what the browser wants it for, and how to answer.
+export async function startGatedSite(respond) {
     const requests = []
     const site = createHttpsServer(selfSignedCertificate(), (request, response) => {
         const path = request.url ?? "/"
         const hasCookie = (request.headers["cookie"] ?? "").includes(CLEARANCE)
-        const inTab = request.headers["sec-fetch-dest"] === "document"
-        requests.push({ path, method: request.method, hasCookie, inTab })
+        const wantedFor = request.headers["sec-fetch-dest"]
+        const inTab = wantedFor === "document"
+        requests.push({ path, method: request.method, hasCookie, inTab, wantedFor })
         const send = (status, body, headers = {}) => {
             response.writeHead(status, { "content-type": "text/html; charset=utf-8", ...headers })
             response.end(body)
         }
+        if (respond) return respond({ path, wantedFor, send })
         if (path.startsWith("/manga/moved")) return send(302, "", { location: "/manga/gated-demo" })
         if (path.startsWith("/manga/refused")) return send(403, "<html><body>Forbidden</body></html>")
         if (hasCookie) return send(200, SERIES_HTML)

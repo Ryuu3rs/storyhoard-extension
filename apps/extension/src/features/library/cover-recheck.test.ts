@@ -1,0 +1,428 @@
+import "fake-indexeddb/auto"
+import { fakeBrowser } from "wxt/testing"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { LibraryManga } from "../../core/db/database"
+import { moveClockTo, skipPauses } from "../../test-support/skip-pauses"
+
+// Until 0.35.1 a title took the cover of whichever series AniList ranked first for its name. The cover pass looks at
+// such covers again. Only the network is faked.
+skipPauses(4000)
+
+vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
+vi.stubGlobal("browser", {
+    ...fakeBrowser,
+    scripting: { executeScript: async () => [] },
+    permissions: { ...fakeBrowser.permissions, contains: async () => true },
+    action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn() }
+})
+
+type Entry = {
+    id: number
+    title: { english: string | null; romaji?: string }
+    synonyms: string[]
+    format: "MANGA" | "NOVEL" | "ONE_SHOT"
+    popularity: number
+    coverImage: { extraLarge: string }
+}
+const coverOfEntry = (id: number) => `https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx${id}-aB3.jpg`
+const entry = (id: number, name: string, extra: Partial<Entry> = {}): Entry => ({
+    id,
+    title: { english: name },
+    synonyms: [],
+    format: "MANGA",
+    popularity: 4200,
+    coverImage: { extraLarge: coverOfEntry(id) },
+    ...extra
+})
+
+const net = {
+    entries: [] as Entry[],
+    aniListStatus: 200,
+    aniListAsks: [] as string[],
+    siteAsks: 0,
+    siteStatus: 200,
+    siteCover: "",
+    imageStatus: 200,
+    onAniList: async () => {}
+}
+const SITE = "https://reader.example"
+vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input)
+    const answer = async (): Promise<Response> => {
+        if (url.startsWith("https://graphql.anilist.co")) {
+            const { search = "", id } = (
+                JSON.parse(String(init?.body)) as { variables: { search?: string; id?: number } }
+            ).variables
+            net.aniListAsks.push(search)
+            await net.onAniList()
+            if (net.aniListStatus !== 200) return new Response("{}", { status: net.aniListStatus })
+            const held = net.entries.filter(media => media.id === id)
+            return Response.json({ data: { Page: { media: net.entries }, held: { media: held } } })
+        }
+        if (url.includes("/api/cover/find")) return Response.json({ coverUrl: null })
+        if (/\.(jpg|png)$/.test(url)) {
+            if (net.imageStatus !== 200) return new Response("", { status: net.imageStatus })
+            const image = new Blob([`img:${url}`], { type: "image/jpeg" })
+            return new Response(image, { headers: { "content-type": "image/jpeg" } })
+        }
+        if (url.startsWith(`${SITE}/comics/`)) {
+            net.siteAsks++
+            if (net.siteStatus !== 200) return new Response("Just a moment...", { status: net.siteStatus })
+            const image = net.siteCover && `<meta property="og:image" content="${net.siteCover}"/>`
+            return new Response(`<html><head><meta property="og:title" content="A Name"/>${image}</head></html>`, {
+                headers: { "content-type": "text/html" }
+            })
+        }
+        return new Response("", { status: 404 })
+    }
+    return Object.defineProperty(await answer(), "url", { value: url })
+})
+const { db } = await import("../../core/db/database")
+const { formerIdsUnder } = await import("../../core/repositories/former-ids")
+const { draftProfileFromChapterPage, parseProfile } = await import("@amr/source-engine")
+const { registerProfile } = await import("../sources/arch-sources")
+const { clearSourceResponseCaches } = await import("../sources/sources")
+const { coverRecheckSettled } = await import("./cover-recheck")
+const { libraryHandlers } = await import("./handlers")
+const { noteWaitingUpdate } = await import("../self-update")
+const { updatesSourcesHandlers } = await import("../updates/handlers")
+
+const chapterUrl = (slug: string) => `${SITE}/comics/${slug}/chapter-1`
+const parsed = parseProfile(
+    draftProfileFromChapterPage({
+        url: chapterUrl("lantern-keeper"),
+        ogTitle: "The Lantern Keeper's Oath Chapter 1",
+        ogImage: `${SITE}/covers/lantern.jpg`,
+        links: [{ href: chapterUrl("lantern-keeper"), text: "Chapter 1" }]
+    } as never)!.profile
+)
+if (!parsed.ok) throw new Error(`draft rejected ${JSON.stringify(parsed)}`)
+const SOURCE = parsed.profile.id
+
+const NAME = "Quiet Baker"
+const title = (slug: string, extra: Partial<LibraryManga> = {}): LibraryManga => ({
+    id: `${SOURCE}:manga:${slug}`,
+    title: NAME,
+    normalizedTitle: NAME.toLowerCase(),
+    sourceId: SOURCE,
+    sourceMangaId: slug,
+    mangaUrl: `${SITE}/comics/${slug}`,
+    sourceUrl: chapterUrl(slug),
+    authors: [],
+    status: "completed",
+    genres: ["x"],
+    addedAt: 1,
+    updatedAt: 1,
+    ...extra
+})
+// A title with a cover and its saved image, as the old lookup left it.
+async function hold(coverUrl: string, extra: Partial<LibraryManga> = {}): Promise<string> {
+    const row = title("quiet-baker", { coverUrl, ...extra })
+    await db.manga.put(row)
+    await db.covers.put({ mangaId: row.id, blob: new Blob([`img:${coverUrl}`]), cachedAt: 1, fetchedFrom: coverUrl })
+    return row.id
+}
+const coverPass = () =>
+    libraryHandlers["library:covers:backfill"]!(
+        { type: "library:covers:backfill", automatic: true } as never,
+        { sender: {} } as never
+    ) as Promise<{ updated: number }>
+async function pass() {
+    await coverPass()
+    await coverRecheckSettled()
+}
+async function shown(id: string) {
+    const cover = await db.covers.get(id)
+    return { coverUrl: (await db.manga.get(id))?.coverUrl, image: await cover?.blob.text() }
+}
+const showing = (coverUrl: string) => ({ coverUrl, image: `img:${coverUrl}` })
+const HOUR = 3_600_000
+const later = (ms: number) => moveClockTo(Date.now() + ms)
+
+beforeEach(async () => {
+    for (const level of ["warn", "debug", "info"] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    await Promise.all(db.tables.map(table => table.clear()))
+    fakeBrowser.reset()
+    clearSourceResponseCaches()
+    Object.assign(net, {
+        entries: [],
+        aniListStatus: 200,
+        aniListAsks: [],
+        siteAsks: 0,
+        siteStatus: 200,
+        siteCover: "",
+        imageStatus: 200,
+        onAniList: async () => {}
+    })
+    registerProfile(parsed.profile)
+})
+
+describe("an old cover of another series", () => {
+    it("gives way to the cover of the series that has the title's name", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.entries = [entry(2, "Loud Butcher", { popularity: 90_000 }), entry(1, NAME)]
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+        expect((await db.manga.get(id))?.updatedAt).toBe(1)
+    })
+
+    it("also when the title is linked to a third one, and stays so", async () => {
+        const id = await hold(coverOfEntry(2), { anilistId: 3 })
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+        expect((await db.manga.get(id))?.anilistId).toBe(3)
+    })
+
+    it("also when it came by way of weeb.ltd", async () => {
+        const id = await hold(`https://weeb.ltd/api/cover?u=${encodeURIComponent(coverOfEntry(2))}&s=x`)
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+    })
+
+    it("is looked at anew when a restore or an older device brings it back", async () => {
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        for (let i = 0; i < 2; i++) {
+            const id = await hold(coverOfEntry(2))
+            await pass()
+            expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+        }
+        const asks = net.aniListAsks.length
+        await pass()
+        const right = net.aniListAsks.length
+        await pass()
+        expect([right - asks, net.aniListAsks.length - right]).toEqual([0, 0])
+    })
+})
+
+describe("a cover that may be right", () => {
+    // Looked at once, and never again.
+    const stays = async (id: string, looks = 1, coverUrl = coverOfEntry(2)) => {
+        const before = net.aniListAsks.length
+        for (let i = 0; i < 3; i++) {
+            await pass()
+            later(48 * HOUR)
+        }
+        expect(await shown(id)).toEqual(showing(coverUrl))
+        expect(net.aniListAsks.length - before).toBe(looks)
+    }
+
+    it("stays when its series has the title's name too, though another one is read more", async () => {
+        net.entries = [entry(1, NAME, { popularity: 90_000 }), entry(2, "Shizuka na Panya", { synonyms: [NAME] })]
+        await stays(await hold(coverOfEntry(2)))
+    })
+
+    it("stays when its series has the name the account shows for the title, or another name of it", async () => {
+        net.entries = [entry(1, NAME), entry(2, "Shizuka na Panya")]
+        await stays(await hold(coverOfEntry(2), { displayTitle: "Shizuka na Panya" }))
+        await stays(await hold(coverOfEntry(2), { id: `${SOURCE}:manga:b`, altTitles: ["Shizuka na Panya"] }))
+    })
+
+    it("stays when the two series share a name", async () => {
+        net.entries = [
+            entry(1, NAME, { title: { english: NAME, romaji: "Shizuka na Panya" } }),
+            entry(2, "", { title: { english: null, romaji: "Shizuka na Panya" } })
+        ]
+        await stays(await hold(coverOfEntry(2)))
+    })
+
+    it("stays when only the novel of the work has the title's name", async () => {
+        net.entries = [entry(1, NAME, { format: "NOVEL" }), entry(2, "Shizuka na Panya")]
+        await stays(await hold(coverOfEntry(2)))
+    })
+
+    it("stays when the title is a part of its series' name, or written nearly like it", async () => {
+        const names = [`${NAME}: The Lost Recipe`, `The Lost Recipe - ${NAME}`, "The Quiet Bakers", "Quiet Bakery"]
+        for (const [i, name] of names.entries()) {
+            net.entries = [
+                entry(2, name, { popularity: 300_000 }),
+                entry(1, NAME, { popularity: 12, format: "ONE_SHOT" })
+            ]
+            await stays(await hold(coverOfEntry(2), { id: `${SOURCE}:manga:${i}` }))
+        }
+    })
+
+    it("stays when the title is part of a longer name that is as short as one letter", async () => {
+        net.entries = [entry(2, "X: The Lost Recipe"), entry(1, "X")]
+        await stays(await hold(coverOfEntry(2), { title: "X" }))
+    })
+
+    it("stays when its series' name begins with a title of one character", async () => {
+        net.entries = [entry(2, "\u5f71 ~\u65b0\u7ae0~"), entry(1, "\u5f71")]
+        await stays(await hold(coverOfEntry(2), { title: "\u5f71" }))
+    })
+
+    it("stays when no series has the name, whatever the title's site shows", async () => {
+        net.entries = [entry(2, "Demon Tailor Chronicles")]
+        net.siteCover = `${SITE}/covers/quiet-baker.jpg`
+        await stays(await hold(coverOfEntry(2)))
+        expect(net.siteAsks).toBe(0)
+    })
+
+    it("stays when the series that has the name has no picture there", async () => {
+        const standIn = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/default.jpg"
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME, { coverImage: { extraLarge: standIn } })]
+        await stays(await hold(coverOfEntry(2)))
+    })
+
+    it("stays when AniList no longer has its series", async () => {
+        net.entries = [entry(1, NAME)]
+        await stays(await hold(coverOfEntry(2)))
+    })
+
+    it("is not asked about when the title is linked to its series", async () => {
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        await stays(await hold(coverOfEntry(2), { anilistId: 2 }), 0)
+    })
+
+    it("is not asked about when the reader picked the series in Discover, a search or their AniList list", async () => {
+        const id = `anilist:manga:2`
+        const formerIds = formerIdsUnder("x", { id, sourceId: "anilist.co" } as LibraryManga)
+        expect(formerIds).toEqual([id])
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        await stays(await hold(coverOfEntry(2), { id }), 0)
+        await stays(await hold(coverOfEntry(2), { id: `${SOURCE}:manga:other`, formerIds: formerIds! }), 0)
+        await stays(await hold(coverOfEntry(2), { id: "anilist:manga:9", sourceId: "anilist.co" }), 0)
+    })
+
+    it("is not asked about when its address does not say which series it is of", async () => {
+        const cover = "https://cdn.myanimelist.net/images/manga/3/216464.jpg"
+        net.entries = [entry(1, NAME)]
+        await stays(await hold(cover), 0, cover)
+    })
+
+    it("is not written over by a name the title no longer has", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        net.onAniList = async () => void (await db.manga.update(id, { title: "Loud Butcher" }))
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
+    })
+
+    it("is not written over when another one came in meanwhile", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+        const synced = coverOfEntry(7)
+        net.onAniList = async () => void (await db.manga.update(id, { coverUrl: synced }))
+        await pass()
+        expect((await db.manga.get(id))?.coverUrl).toBe(synced)
+    })
+})
+
+describe("a look that gets no answer", () => {
+    const isFixedLater = async (id: string) => {
+        expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
+        const asked = net.aniListAsks.length
+        expect(asked).toBeGreaterThan(0)
+        await pass()
+        expect(net.aniListAsks.length, "asked again at once").toBe(asked)
+        Object.assign(net, { aniListStatus: 200, imageStatus: 200 })
+        later(25 * HOUR)
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+    }
+    beforeEach(() => {
+        net.entries = [entry(2, "Loud Butcher"), entry(1, NAME)]
+    })
+
+    it("from AniList is made again a day later", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.aniListStatus = 500
+        await pass()
+        await isFixedLater(id)
+    })
+
+    it("from the image host is made again a day later", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.imageStatus = 503
+        await pass()
+        await isFixedLater(id)
+    })
+
+    it("does not wait for a time that a corrected clock put in the future", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.aniListStatus = 500
+        await pass()
+        net.aniListStatus = 200
+        later(-365 * 24 * HOUR)
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+    })
+})
+
+describe("a large library", () => {
+    const fill = async (count: number) => {
+        const rows = Array.from({ length: count }, (_, i) =>
+            title(`t${i}`, { title: `Tale Number ${i}`, coverUrl: coverOfEntry(100_000 + i) })
+        )
+        await db.manga.bulkPut(rows)
+        await db.covers.bulkPut(
+            rows.map(row => ({ mangaId: row.id, blob: new Blob([row.id]), cachedAt: 1, fetchedFrom: row.coverUrl! }))
+        )
+    }
+
+    it("is looked at a few titles a pass, no title twice, with time for other requests in between", async () => {
+        await fill(100)
+        const perPass: number[] = []
+        const times: number[] = []
+        net.onAniList = async () => void times.push(Date.now())
+        for (let i = 0; i < 4; i++) {
+            const before = net.aniListAsks.length
+            await pass()
+            perPass.push(net.aniListAsks.length - before)
+        }
+        expect(perPass).toEqual([40, 40, 20, 0])
+        expect(new Set(net.aniListAsks).size).toBe(100)
+        const gaps = times.slice(1, 40).map((time, i) => time - times[i]!)
+        expect(Math.min(...gaps)).toBeGreaterThanOrEqual(3900)
+    })
+
+    it("stops at once while AniList gives no answers, and gets to every title after", async () => {
+        await fill(10)
+        net.aniListStatus = 500
+        await pass()
+        expect(net.aniListAsks.length).toBeLessThanOrEqual(3)
+        net.aniListStatus = 200
+        later(25 * HOUR)
+        await pass()
+        expect(new Set(net.aniListAsks).size).toBe(10)
+    })
+
+    it("lets the reader update now, and goes on with the rest in the next pass", async () => {
+        const reload = vi.fn()
+        Object.assign(browser, { runtime: { ...fakeBrowser.runtime, reload } })
+        await fill(20)
+        await noteWaitingUpdate({ version: "9.9.9" })
+        await coverPass()
+        const from = Date.now()
+        const install = updatesSourcesHandlers["extension-update:install"]!
+        expect(await install({ type: "extension-update:install" } as never, { sender: {} } as never)).toEqual({
+            started: true
+        })
+        expect(reload).toHaveBeenCalled()
+        // Not even the pause between two looks is sat out.
+        expect(Date.now() - from).toBeLessThan(2000)
+        expect(net.aniListAsks.length).toBeLessThan(5)
+        await pass()
+        expect(new Set(net.aniListAsks).size).toBe(20)
+    })
+
+    it("does not hold up the pass that a title added meanwhile needs", async () => {
+        await fill(10)
+        net.siteCover = `${SITE}/covers/new.jpg`
+        let added: Promise<unknown> | undefined
+        const row = title("added", { title: "Added Meanwhile" })
+        net.onAniList = async () => {
+            added ??= (async () => {
+                await db.manga.put(row)
+                await coverPass()
+                expect((await db.manga.get(row.id))?.coverUrl).toBe(net.siteCover)
+                expect(net.aniListAsks.length).toBeLessThan(10)
+            })()
+        }
+        await pass()
+        await added
+        expect.assertions(2)
+    })
+})
