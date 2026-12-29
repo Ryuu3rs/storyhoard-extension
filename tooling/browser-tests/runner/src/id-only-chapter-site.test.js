@@ -121,7 +121,9 @@ async function withSite(run) {
         })
         const popup = await context.newPage()
         await popup.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: "domcontentloaded" })
-        // Written after the worker started, so the site is still switched off when the first page opens.
+        // The background reads the stored sites as it starts, and answers this once it has. A site written before that
+        // would count as switched on.
+        await popup.evaluate(() => chrome.runtime.sendMessage({ type: "source:list" }))
         await writeSeedRow(popup)
         await run({ context, popup, site })
     } finally {
