@@ -86,9 +86,12 @@
                 The link to {kept.from.title} stays. You will not be asked about it again on this device.
             {:else if undone?.back}
                 {@const { from, to, isAdded } = undone.about}
-                Linked to {from.title} again{undone.back.isPutBack ? ", and it is back on your AniList list" : ""}.
+                Linked to {from.title} again.{undone.back.isPutBack ? " It is on your AniList list now." : ""}
                 {#if isAdded}
-                    {to.title} stays on your AniList list, where Change put it, and {@render remove(to)}.
+                    If {to.title} is still on your AniList list, where Change put it, you can {@render series({
+                        id: to.id,
+                        title: "remove it there"
+                    })} once your other devices have synced.
                 {/if}
             {:else if undone}
                 Nothing was changed. The link could not be changed back.

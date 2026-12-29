@@ -20,7 +20,7 @@ const changed = () =>
 const UNDONE = "Linked to Loud Butcher again."
 const NOT_UNDONE = "Nothing was changed. The link could not be changed back."
 const STAYS =
-    "Title a stays on your AniList list, where Change put it, and you can remove it on AniList once your other devices have synced."
+    "If Title a is still on your AniList list, where Change put it, you can remove it there once your other devices have synced."
 const KEPT = "The link to Loud Butcher stays. You will not be asked about it again on this device."
 
 async function open(isDoubtful = true, to = "Title a") {
@@ -87,7 +87,7 @@ describe("the AniList link on a title's page", () => {
         await page.click("Change")
         await page.click("Undo")
         expect(page.list.get(7)?.progress).toBe(9)
-        expect(page.text()).toContain("Linked to Loud Butcher again, and it is back on your AniList list. Title a")
+        expect(page.text()).toContain(`${UNDONE} It is on your AniList list now. ${STAYS}`)
     })
 
     it("says so when Undo changed nothing", async () => {
@@ -114,7 +114,7 @@ describe("the AniList link on a title's page", () => {
         expect(status?.textContent?.trim()).toBe("")
         for (const [name, says] of [
             ["Change", "Now linked to Title a."],
-            ["Undo", "Linked to Loud Butcher again"],
+            ["Undo", UNDONE],
             ["Keep", KEPT]
         ] as const) {
             await page.click(name)

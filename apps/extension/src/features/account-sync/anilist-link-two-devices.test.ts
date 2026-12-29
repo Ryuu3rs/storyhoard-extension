@@ -566,6 +566,63 @@ describe.each([1, 2] as const)("a title the reader links to another AniList seri
         })
     })
 
+    // A, which has no AniList account, moves "x" to another site, where the reader has that series as a title already.
+    describe("moved onto a title the reader has", () => {
+        async function movedOnto(linkThere: number) {
+            account.rules = rules
+            const list = server.account("B", "reader")
+            for (const id of [OLD, NEW]) server.change(list, id, { progress: 9, status: "CURRENT" })
+            for (const entry of list.values()) entry.updatedAt -= 100_000
+            const at = { sourceId: "other", sourceMangaId: "n", mangaUrl: "https://other.example/manga/n" }
+            const [a, b] = await startWith(row("x", OLD), row("other:manga:n", linkThere, at))
+            link(b, ALL)
+            const rest = async () => {
+                for (let i = 0; i < 3; i++) {
+                    await sync(a)
+                    await sync(b)
+                    await finish(b)
+                    later(60)
+                }
+            }
+            await rest()
+            await on(a, () => relinkHere("x"))
+            return { a, b, list, rest }
+        }
+        async function pausedHere(linkThere: number) {
+            const { a, b, list, rest } = await movedOnto(linkThere)
+            await on(a, () => titles.setReadingStatus("other:manga:n", "paused"))
+            await rest()
+            expect(b.manga.map(m => [m.anilistId, m.readingStatus])).toEqual([[OLD, "paused"]])
+            return list.get(OLD)!.status
+        }
+        async function pausedThere(linkThere: number) {
+            const { a, b, list, rest } = await movedOnto(linkThere)
+            await sync(a)
+            await sync(b)
+            later(5)
+            server.change(list, OLD, { status: "PAUSED" })
+            later(5)
+            await rest()
+            return b.manga.map(m => [m.anilistId, m.readingStatus])
+        }
+
+        it("sends AniList a pause when both have the same link", async () => {
+            expect(await pausedHere(OLD)).toBe("PAUSED")
+        })
+        it("hears of a pause on AniList when both have the same link", async () => {
+            expect(await pausedThere(OLD)).toEqual([[OLD, "paused"]])
+        })
+
+        // With another link there, the account's answer looks like Change to the other device: a pause from around the
+        // move is not sent to AniList or taken from it, and nothing here is lost.
+        it.fails("sends AniList a pause when that one has another link", async () => {
+            expect(await pausedHere(NEW)).toBe("PAUSED")
+        })
+        it.fails("hears of a pause on AniList when that one has another link", async () => {
+            expect(await pausedThere(NEW)).toEqual([[OLD, "paused"]])
+        })
+    })
+
     describe("tells the reader's other devices at once", () => {
         const linkThere = () => account.rows.get("t")!.anilistId
         const isTold = (id: number) => () => vi.waitFor(() => expect(linkThere()).toBe(id))

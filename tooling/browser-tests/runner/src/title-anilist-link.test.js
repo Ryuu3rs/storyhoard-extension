@@ -72,7 +72,7 @@ test("the reader changes a doubtful AniList link on the title's page, and takes 
         await section.getByRole("button", { name: "Undo" }).press("Enter")
         await expect(section).toContainText("Which one is it?")
         await expect(section.getByRole("status")).toContainText(
-            `Linked to ${OLD.title} again. ${TITLE} stays on your AniList list, where Change put it`
+            `Linked to ${OLD.title} again. If ${TITLE} is still on your AniList list, where Change put it, you can remove it there`
         )
         await expect(section).toBeFocused()
         expect(await linked()).toBe(OLD.id)
