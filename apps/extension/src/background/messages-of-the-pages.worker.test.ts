@@ -87,7 +87,7 @@ describe("a message of the app's own pages", { timeout: 60_000 }, () => {
             }
         }
         expect(await worker.ask({ type: "anilist:link", mangaId: "t" })).toBeNull()
-        expect(await worker.ask(answer)).toBeNull()
+        expect(await worker.ask(answer)).toEqual({ question: null })
         for (const wrong of [{ mangaId: "" }, { from: 0 }, { to: 1.5 }, { to: "8" }, { answer: "drop" }]) {
             await expect(worker.ask({ ...answer, ...wrong })).rejects.toThrow()
         }

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing"
 import type { LibraryManga } from "../../core/db/database"
 import { FakeAniList, refused } from "../../test-support/fake-anilist"
+import type { LinkAnswer } from "./link-question"
 
 const { db } = await import("../../core/db/database")
 const { noteLinkDoubt, readLinkDoubts, updateLinkDoubts } = await import("../../core/repositories/link-doubts")
@@ -38,8 +39,11 @@ const row = (id: string, more: Partial<LibraryManga> = {}): LibraryManga => ({
 const doubt = (id: string) =>
     updateLinkDoubts(({ titles }) => void (titles[id] = { name: TO.title, from: FROM, to: TO }))
 const ask = (mangaId = "t") => linkHandlers["anilist:link"]!({ type: "anilist:link", mangaId } as never, ctx)
-const say = (answer: string, { mangaId = "t", from = FROM.id, to = TO.id } = {}) =>
-    linkHandlers["anilist:link-answer"]!({ type: "anilist:link-answer", mangaId, from, to, answer } as never, ctx)
+const tell = (answer: string, { mangaId = "t", from = FROM.id, to = TO.id } = {}) => {
+    const request = { type: "anilist:link-answer", mangaId, from, to, answer } as never
+    return linkHandlers["anilist:link-answer"]!(request, ctx) as Promise<LinkAnswer>
+}
+const say = async (...answer: Parameters<typeof tell>) => (await tell(...answer)).question
 const linkOf = async (id = "t") => (await db.manga.get(id))?.anilistId
 
 beforeEach(async () => {
@@ -186,6 +190,30 @@ describe("the question about an AniList link", () => {
         expect(await linkOf()).toBe(TO.id)
         await Promise.all([say("undo"), say("undo")])
         expect(await linkOf()).toBe(FROM.id)
+    })
+
+    it("says of Undo whether the link was changed back, and what that put on the list", async () => {
+        const list = aniList.account("A")
+        await say("change")
+        expect(await tell("undo")).toEqual({ question: { ...ASKED, isAdded: true }, undone: { isPutBack: true } })
+        expect(list.get(FROM.id)).toMatchObject({ progress: 9 })
+        await say("change")
+        await db.manga.update("t", { title: "Quiet Baker (Official)" })
+        expect(await tell("undo")).toEqual({ question: null, undone: { isPutBack: false } })
+        expect(await tell("undo")).toEqual({ question: null })
+    })
+
+    it.each<[string, () => Promise<unknown>]>([
+        ["has another link by now", () => db.manga.update("t", { anilistId: 12 })],
+        ["is gone", () => db.manga.delete("t")]
+    ])("says that Undo changed nothing when the title %s, and forgets no change", async (_when, change) => {
+        await say("change")
+        const changedAt = Date.now()
+        await change()
+        const before = await db.manga.toArray()
+        expect(await tell("undo")).toEqual({ question: null })
+        expect(await db.manga.toArray()).toEqual(before)
+        expect((await readLinkDoubts()).titles["t"]).toMatchObject({ changedAt })
     })
 
     it("sends nothing of a title that was never read", async () => {

@@ -16,8 +16,9 @@ const HINT =
     "Change sends your progress to Title a from now on, and you can undo it here for 30 days. If Loud Butcher is on your AniList list, it stays there as it is, and you can remove it on AniList once your other devices have synced."
 const dayOf = (at: number) => new Date(at).toLocaleDateString([], { day: "numeric", month: "long" })
 const changed = () =>
-    `Now linked to Title a. If Loud Butcher is on your AniList list, it is still there, and you can remove it on AniList once your other devices have synced. You can undo this here until ${dayOf(Date.now() + 30 * 86_400_000)}.`
+    `Now linked to Title a. If Loud Butcher is on your AniList list, it is still there, and you can remove it on AniList once your other devices have synced. You can undo this here until ${dayOf(Date.now() + 30 * 86_400_000)}, unless the title moves to another site.`
 const UNDONE = "Linked to Loud Butcher again."
+const NOT_UNDONE = "Nothing was changed. The link could not be changed back."
 const STAYS =
     "Title a stays on your AniList list, where Change put it, and you can remove it on AniList once your other devices have synced."
 const KEPT = "The link to Loud Butcher stays. You will not be asked about it again on this device."
@@ -62,6 +63,7 @@ describe("the AniList link on a title's page", () => {
 
     it("changes it, and takes that back", async () => {
         const page = await open()
+        page.aniList.change(page.list, 7, { progress: 9 })
         await page.click("Change")
         expect(page.text()).toBe(`AniList link ${changed()} Undo`)
         expect((await page.stored(A))?.anilistId).toBe(8)
@@ -73,10 +75,29 @@ describe("the AniList link on a title's page", () => {
 
     it("does not say that Change put a series on the list that was there before", async () => {
         const page = await open()
+        page.aniList.change(page.list, 7, { progress: 9 })
         page.aniList.change(page.list, 8, { progress: 2 })
         await page.click("Change")
         await page.click("Undo")
         expect(page.text()).toBe(`AniList link ${UNDONE} ${QUESTION} Change Keep ${HINT}`)
+    })
+
+    it("says so when Undo puts the first series back on the list", async () => {
+        const page = await open()
+        await page.click("Change")
+        await page.click("Undo")
+        expect(page.list.get(7)?.progress).toBe(9)
+        expect(page.text()).toContain("Linked to Loud Butcher again, and it is back on your AniList list. Title a")
+    })
+
+    it("says so when Undo changed nothing", async () => {
+        const page = await open()
+        await page.click("Change")
+        const { db } = await import("./core/db/database")
+        await db.manga.update(A, { anilistId: 12 })
+        await page.click("Undo")
+        expect(page.text()).toBe(`AniList link ${NOT_UNDONE}`)
+        expect((await page.stored(A))?.anilistId).toBe(12)
     })
 
     it("names a series that only has the title's name as another one by its first name", async () => {
@@ -93,7 +114,7 @@ describe("the AniList link on a title's page", () => {
         expect(status?.textContent?.trim()).toBe("")
         for (const [name, says] of [
             ["Change", "Now linked to Title a."],
-            ["Undo", UNDONE],
+            ["Undo", "Linked to Loud Butcher again"],
             ["Keep", KEPT]
         ] as const) {
             await page.click(name)
