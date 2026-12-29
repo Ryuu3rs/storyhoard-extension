@@ -1,4 +1,4 @@
-import { describe, expect } from "vitest"
+import { describe, expect, vi } from "vitest"
 import {
     type Act,
     type Device,
@@ -48,9 +48,9 @@ const { resetSyncBaseline } = await import("./account-handlers")
 const { libraryHandlers } = await import("../library/handlers")
 const { migrateLegacyImport } = await import("../imports/legacy-import")
 
-// A value a library file or a restore point puts back is an old one, no new act of the reader's: a clear the account
-// dates after it stands, on whichever device and in whichever order. What the reader does after that wins as ever, and
-// a value the account never had cleared stays as the file has it.
+// A value a library file gives a title that had none is an old one, no new act of the reader's: a clear the account dates
+// after it stands, on whichever device and in whichever order. What the reader does after that wins as ever, and a value
+// the account never had cleared stays as the file has it. A restore point says nothing of how old its values are.
 
 const PREFS = {
     readingDirection: "rtl",
@@ -154,6 +154,9 @@ const steps = async (random: () => number, ...acts: (() => Promise<unknown>)[]) 
 const syncs = (...devices: Device[]) => devices.map(device => () => sync(device))
 const ORDERS = { orders: [1, 2, 3, 4, 5, 6, 7, 8] }
 const dated = (name: string, run: Act) => play(name, run, 2, ORDERS)
+// The clears should stand, and the old values come back instead.
+const olderPoint = (name: string, run: Act) =>
+    play(name, run, 2, { ...ORDERS, open: "restore of an older point: the old values come back" })
 const either = (name: string, run: Act) => {
     play(`${name} (rules 1)`, run, 1, ORDERS)
     play(`${name} (rules 2)`, run, 2, ORDERS)
@@ -302,7 +305,8 @@ describe("a library file brings back values B cleared", { timeout: 600_000 }, ()
 
 describe("a restore point brings back values B cleared", { timeout: 600_000 }, () => {
     for (const edits of ["nobody", "A", "B", "A and B"]) {
-        dated(`A restores a point from before, then ${edits} edits: the clears stand`, async (random, seed) => {
+        const says = edits.includes("A") ? olderPoint : dated
+        says(`A restores a point from before, then ${edits} edits: the clears stand`, async (random, seed) => {
             const [b, a, c] = (await sharing(seed % 2 ? ["B", "A", "C"] : ["B", "A"], title("t"))) as [
                 Device,
                 Device,
@@ -323,7 +327,7 @@ describe("a restore point brings back values B cleared", { timeout: 600_000 }, (
         })
     }
 
-    dated("a point made after B's clear, before A heard of it, still holds the old values", async random => {
+    olderPoint("a point made after B's clear, before A heard of it, still holds the old values", async random => {
         const [b, a] = (await sharing(["B", "A"], title("t"))) as [Device, Device]
         await setAll(b, "t")
         await syncTimes(1, b, a)
@@ -352,7 +356,8 @@ describe("a restore point brings back values B cleared", { timeout: 600_000 }, (
     })
 
     for (const told of [true, false]) {
-        dated(
+        const says = told ? dated : olderPoint
+        says(
             `${told ? "a restore after a removal that synced brings all back" : "a restore after a removal that did not sync leaves the clears"}`,
             async random => {
                 const [b, a] = (await sharing(["B", "A"], title("y"), title("t"))) as [Device, Device]
@@ -456,15 +461,6 @@ describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => 
         "after the library was lost": async a => {
             a.stores["manga"] = [own()]
             await pointOf(a)
-            await lost(a)
-        },
-        "from a point that says no times": async a => {
-            await sync(a)
-            await rate(a, "t", 5)
-            await note(a, "t", "mine")
-            await tag(a, "t", "own")
-            await pointOf(a)
-            for (const point of a.stores["backups"] as { acts?: unknown }[]) delete point.acts
             await lost(a)
         },
         "when an import is undone": async a => {
@@ -620,12 +616,6 @@ describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => 
                 await pointOf(a)
                 await lost(a)
             },
-            "imported and restored from a point of version 0.35.3": async (a, file) => {
-                await importFile(a, file)
-                await pointOf(a)
-                for (const point of a.stores["backups"] as { acts?: unknown }[]) delete point.acts
-                await lost(a)
-            },
             "imported, and another import after a point was undone": async (a, file) => {
                 a.stores["manga"] = [title("other")]
                 await importFile(a, await fileOf(newDevice("made", title("more"))))
@@ -661,7 +651,6 @@ describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => 
             const b = await clearedLongAgo(HOUR)
             const a = newDevice("A", own())
             await pointOf(a)
-            for (const point of a.stores["backups"] as { acts?: unknown }[]) delete point.acts
             const file = await fileOf(newDevice("made", own()))
             a.stores["manga"] = []
             await later(60_000, -3 * HOUR, () => back(a, file))
@@ -695,5 +684,94 @@ describe("a clear takes nothing that may be newer", { timeout: 600_000 }, () => 
         await importFile(a, file)
         await steps(random, ...syncs(a, b))
         return endsWith("t", { categories: ["new", "own"] }, a, b)
+    })
+})
+
+// What a restore point holds can be later than the times of its values say, so a restored title has none of the marks a
+// file gave it, and no clear takes its values for old ones.
+describe("a restored library says nothing of how old its values are", { timeout: 600_000 }, () => {
+    const emptied: Record<string, (a: Device) => unknown> = {
+        cleared: clearLibrary,
+        lost: a => void (a.stores["manga"] = [])
+    }
+    const restore = async (a: Device, how: string) => {
+        await emptied[how]!(a)
+        await goBack(a, "auto")
+    }
+
+    // B takes its note and tag off without a connection. The reader gives A its own, which its first sync joins with
+    // B's, and only then B is online again.
+    dated("a note and tags that an account answer joined, and the library cleared", async random => {
+        const b = newDevice("B", title("t"))
+        await sync(b)
+        await note(b, "t", "from B")
+        await tag(b, "t", "B")
+        await sync(b)
+        tick(HOUR)
+        await act(b, () => setMangaNote("t", undefined))
+        await tag(b, "t")
+        tick(HOUR)
+        const a = newDevice("A", title("t", { notes: "mine", categories: ["own"], updatedAt: Date.now() }))
+        await sync(a)
+        await pointOf(a)
+        await restore(a, "cleared")
+        await sync(b)
+        await steps(random, ...syncs(a, b))
+        await syncTimes(3, a, b)
+        const [notes, tags] = [everywhere("t", "notes", a, b), everywhere("t", "categories", a, b)]
+        const right = notes.every(one => String(one).includes("mine")) && tags.every(one => String(one).includes("own"))
+        return { right, ended: [notes, tags] }
+    })
+    dated("the same rating again from a newer file, and the library cleared", async random => {
+        const a = newDevice("A", title("t"))
+        await rate(a, "t", 5)
+        const b = newDevice("B")
+        await syncTimes(1, a, b)
+        tick(HOUR)
+        await rate(b, "t", 0)
+        tick(HOUR)
+        await importFile(a, await fileOf(newDevice("made", title("t", { rating: 5, updatedAt: Date.now() }))))
+        await pointOf(a)
+        await restore(a, "cleared")
+        await sync(b)
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", { rating: 5 }, a, b)
+    })
+    olderPoint("a rating cleared later on another device stays cleared", async random => {
+        const [a, b] = [newDevice("A", title("t")), newDevice("B", title("t"))] as const
+        await rate(a, "t", 5)
+        await pointOf(a)
+        await rate(b, "t", 5)
+        tick(HOUR)
+        await rate(b, "t", 0)
+        await sync(b)
+        await restore(a, "lost")
+        await steps(random, ...syncs(a, b))
+        return endsWith("t", { rating: null }, a, b)
+    })
+    dated("every row is as if no file had marked any", async (_random, seed) => {
+        const file = await fileOf(
+            newDevice("made", title("t", { ...EVERYTHING, updatedAt: Date.now() } as never), title("u"))
+        )
+        const restored = async (isMarked: boolean) => {
+            const a = newDevice("A", title("own", { rating: 2, updatedAt: Date.now() }))
+            await importFile(a, structuredClone(file))
+            const marked = titlesOf(a).filter(row => row.putBack).length
+            if (!isMarked) for (const row of titlesOf(a)) delete row.putBack
+            await pointOf(a)
+            if (seed % 2) await rate(a, "t", 1)
+            if (seed % 4 > 1) a.stores["manga"] = []
+            await goBack(a, "auto")
+            return { marked, rows: titlesOf(a) }
+        }
+        const now = Date.now()
+        const one = await restored(true)
+        vi.setSystemTime(now)
+        const other = await restored(false)
+        // The restore points are numbered on.
+        const plain = (rows: unknown) => JSON.stringify(rows).replace(/"point":\d+/g, "")
+        const isSame = plain(one.rows) === plain(other.rows)
+        const right = one.marked === 1 && isSame && one.rows.length === 3 && one.rows.every(row => !("putBack" in row))
+        return { right, ended: [one, other] }
     })
 })

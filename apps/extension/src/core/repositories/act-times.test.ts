@@ -12,7 +12,7 @@ const { linkMangaToUrl } = await import("./chapters")
 const { saveProgress } = await import("./progress")
 const { mergeSyncedManga, setTimesBack } = await import("./shadows")
 const { createBackup, exportDatabase, importDatabase, restoreTitleFromBackup } = await import("./backups")
-const { allPutBack, latestPlaced, standingPutBack, standingTimes } = await import("./act-times")
+const { latestPlaced, putBackByFile, standingTimes, stillPutBack } = await import("./act-times")
 
 const HOST = "https://reader.example.invalid"
 const T0 = 1_800_000_000_000
@@ -190,54 +190,32 @@ describe("two copies of a title that become one", () => {
     })
 })
 
-it("a file or restore point gives the values it has a time for, by the latest the reader can have given them", () => {
-    const row = title("t", { rating: 4, categories: ["shelf"], notes: "", onHold: true })
-    expect(allPutBack(row, key => (key === "rating" ? 50 : 60))).toEqual({ rating: 50, categories: 60, onHold: 60 })
-    expect(allPutBack(row, key => (key === "rating" ? 50 : undefined))).toEqual({ rating: 50 })
-    expect(allPutBack(row, () => undefined)).toBeUndefined()
-    expect(allPutBack(title("t"), () => 50)).toBeUndefined()
-})
-
-describe("how old a value of a title made of two copies is at the least", () => {
-    const of = (row: Partial<LibraryManga>, ...copies: Partial<LibraryManga>[]) =>
-        standingPutBack(
-            title("t", row),
-            copies.map(copy => title("t", copy))
-        )
-    const own = { rating: 4 }
-    const old = { rating: 4, putBack: { rating: 7 } }
-    const newer = { rating: 4, putBack: { rating: 9 } }
-    it("goes with the value that stands, not with the one it stands over", () => {
-        expect(of({ rating: 4 }, old, { rating: 3 })).toEqual({ rating: 7 })
-        expect(of({ rating: 3 }, old, { rating: 3 })).toBeUndefined()
-        expect(of({ rating: 4 }, {}, old)).toEqual({ rating: 7 })
+describe("the values of a title that are known to be as old as a file", () => {
+    const of = (row: Partial<LibraryManga>, was: Partial<LibraryManga> | undefined, copy = row, madeAt = 50) =>
+        putBackByFile(title("t", row), was && title("t", was), title("t", copy), madeAt)
+    const old = { rating: 4, putBack: { rating: 40 } }
+    it("are those it gave whole to a title that had none", () => {
+        const file = { rating: 4, categories: ["shelf"], notes: "", onHold: true }
+        expect(of(file, undefined)).toEqual({ rating: 50, categories: 50, onHold: 50 })
+        expect(of(file, { rating: 4, onHold: false })).toEqual({ categories: 50 })
+        expect(of({}, undefined)).toBeUndefined()
     })
-    it("is the later of two files, in either order", () => {
-        expect(of(own, old, newer)).toEqual({ rating: 9 })
-        expect(of(own, newer, old)).toEqual({ rating: 9 })
+    it("are none that were joined or that the title had", () => {
+        expect(of({ notes: "a and b" }, { notes: "a" }, { notes: "b" })).toBeUndefined()
+        expect(
+            of({ categories: ["a", "b"] }, { categories: ["a"], putBack: { categories: 40 } }, { categories: ["b"] })
+        ).toBeUndefined()
+        expect(of({ rating: 3 }, { rating: 3 }, { rating: 4 })).toBeUndefined()
     })
-    it("is not known when one copy does not say it", () => {
-        expect(of(own, own, old)).toBeUndefined()
-        expect(of(own, old, own)).toBeUndefined()
-        const joined = { notes: "a and b" }
-        expect(of(joined, { notes: "a" }, { notes: "b", putBack: { notes: 7 } })).toEqual({ notes: Infinity })
-        expect(of(joined, { notes: "a", actedAt: { notes: 5 } }, { notes: "b" })).toEqual({ notes: Infinity })
-        expect(of(joined, { notes: "a", actedAt: { notes: 5 } }, { notes: "b", putBack: { notes: 7 } })).toEqual({
-            notes: 7
-        })
-        expect(of(joined, { notes: "a", putBack: { notes: 8 } }, { notes: "b", putBack: { notes: 7 } })).toEqual({
-            notes: 8
-        })
+    it("are as old as the newer of two files that have the same, in either order", () => {
+        expect(of(old, old)).toEqual({ rating: 50 })
+        expect(of(old, old, old, 30)).toEqual({ rating: 40 })
     })
-    it("stays unknown for a joined value when that is merged again", () => {
-        const both = { notes: "a and b", putBack: { notes: Infinity } }
-        expect(of(both, both, { notes: "a" })).toEqual({ notes: Infinity })
-        expect(of(both, { notes: "a and b" }, both)).toEqual({ notes: Infinity })
-    })
-    it("goes when the value of one title is another one now", () => {
-        expect(of(old, old)).toEqual({ rating: 7 })
-        expect(of({ ...old, rating: 5 }, old)).toBeUndefined()
-        expect(of({ putBack: { rating: 7 } }, old)).toBeUndefined()
+    it("are no longer when they change", () => {
+        const still = (row: Partial<LibraryManga>) => stillPutBack(title("t", row), title("t", old))
+        expect(still({ rating: 4 })).toEqual({ rating: 40 })
+        expect(still({ rating: 5 })).toBeUndefined()
+        expect(still({})).toBeUndefined()
     })
 })
 

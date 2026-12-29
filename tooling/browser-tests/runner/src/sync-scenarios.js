@@ -283,7 +283,7 @@ export const scenarios = {
         }
     },
     "WEEB-85-restored": {
-        says: "a rating B cleared stays cleared when A restores an older copy, also when they edit the title before they sync",
+        says: "restore of an older point: a rating B cleared stays cleared, and comes back when A edits the title before it syncs",
         orders: across(syncs(A_OR_B), [{ edits: "nobody edits" }, { edits: "B edits" }, { edits: "both edit" }]),
         async play({ A, B, C, slug, sync }, { edits }) {
             const x = slug("tide")
@@ -298,7 +298,8 @@ export const scenarios = {
             if (edits === "both edit") await A.act(note(X, "from A"))
             if (edits !== "nobody edits") await B.act({ type: "library:hold", mangaId: X, onHold: true })
             const notes = edits === "both edit" ? "from A" : null
-            return { [X]: { rating: null, notes, onHold: edits === "nobody edits" ? null : true } }
+            const rating = edits === "both edit" ? 4 : null
+            return { [X]: { rating, notes, onHold: edits === "nobody edits" ? null : true } }
         }
     },
 
