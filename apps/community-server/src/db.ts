@@ -534,6 +534,12 @@ export function upsertRating(userId: string, mangaTitle: string, rating: number)
     ).run(userId, title, rating)
 }
 
+// Whether there was a rating to take back.
+export function removeRating(userId: string, mangaTitle: string): boolean {
+    const title = normalizeTitle(mangaTitle)
+    return db.prepare("DELETE FROM ratings WHERE user_id = ? AND manga_title = ?").run(userId, title).changes > 0
+}
+
 export function getMangaStats(mangaTitle: string): {
     avgRating: number | null
     ratingCount: number

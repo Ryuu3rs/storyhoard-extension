@@ -306,7 +306,7 @@ const shippedSchemas = {
         z.object({
             type: z.literal("community:rate"),
             mangaTitle: z.string().min(1),
-            rating: z.number().int().min(1).max(5)
+            rating: z.number().int().min(0).max(5)
         }),
     "community:manga-stats": () =>
         z.object({ type: z.literal("community:manga-stats"), mangaTitle: z.string().min(1) }),
