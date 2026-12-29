@@ -1,8 +1,11 @@
 name: Release Files
 
 # Tests a released version, builds its files, uploads them to its release and starts the AMO
-# submission. Release Please starts it for every new release. When it fails nothing was shipped:
-# run it by hand with the same tag.
+# submission. Release Please starts it for every new release. When it fails:
+# - the release has no files: nothing was shipped, run it by hand with the same tag.
+# - all files are there, only the AMO submission did not start: run amo-submit.yml with the tag.
+# - some files are missing: take the others off the release, then run it again with the same tag.
+#   Never start amo-submit.yml for such a release.
 
 on:
     workflow_dispatch:
@@ -36,7 +39,7 @@ jobs:
                     exit 1
                   fi
 
-    # Without the server addresses, which only the files get. The tests of CI ran with them.
+    # Without the server addresses, which only the files get. The tests of a pull request run with them.
     unit-tests:
         needs: no-files-yet
         name: unit-tests (${{ matrix.part }})
