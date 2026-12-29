@@ -301,6 +301,9 @@ export function mergeTitleRows(
     if (!primary.notes) setValue(row, "fileNote", other.fileNote)
     row["addedAt"] = firstAdded([primary, other])
     setValue(row, "formerIds", joinedFormerIds(primary, other))
+    const { anilistWas, anilistSetAt } = linkHistory(row["anilistId"] as number | undefined, [primary, other])
+    setValue(row, "anilistWas", anilistWas)
+    setValue(row, "anilistSetAt", anilistSetAt)
     // What the reader did to an imported copy stays with the title, also when that import is undone.
     const marks = [primary, other].flatMap(copy => (copy.imported && !isAsImported(copy) ? copy.imported : []))
     const mark = marks.sort((a, b) => b.point - a.point)[0]
@@ -636,6 +639,8 @@ const RELINK_KEEPS: readonly TitleField[] = [
     ...READ_GROUP.fields.filter(field => field !== "lastReadChapterUrl" && field !== "lastReadChapterId"),
     ...STATUS_GROUP.fields,
     "progressResetAt",
+    "anilistWas",
+    "anilistSetAt",
     ...DISPLAY_OVERRIDES.fields
 ]
 
@@ -962,6 +967,55 @@ export async function dropPlaceholderChapter(mangaId: string, seriesUrl: string)
 // `metadataUpdatedAt` would hold the title out of that pass.
 export async function setAnilistId(mangaId: string, anilistId: number): Promise<void> {
     await writeTitle(mangaId, { anilistId })
+}
+
+const FORMER_LINKS = 20
+
+// What goes with a new AniList link in place of another one: the old entry, which stays on the reader's list and must
+// not come back as a second title, and when. What the title was before then is no news for the new entry, nor the other
+// way round (see statusAtLink).
+export function changedLink(title: LibraryManga, to: number | null | undefined): Partial<LibraryManga> {
+    const { anilistId: from, anilistWas = [], readingStatusUpdatedAt = 0, lastReadAt = 0 } = title
+    if (from === undefined || !to || to === from) return {}
+    return {
+        anilistWas: [...anilistWas.filter(id => id !== from && id !== to), from].slice(-FORMER_LINKS),
+        anilistSetAt: Math.max(Date.now(), readingStatusUpdatedAt, lastReadAt)
+    }
+}
+
+type LinkHistory = Pick<LibraryManga, "anilistWas" | "anilistSetAt">
+
+// The same of copies of a title that become one, which is linked to `link` then: every former link, and the latest time
+// one of them was newly linked to that. Only what the copies know: that they had different links is no change of one.
+export function linkHistory(link: number | undefined, copies: readonly LibraryManga[]): LinkHistory {
+    const was = new Set(copies.flatMap(copy => copy.anilistWas ?? []))
+    if (link !== undefined) was.delete(link)
+    const times = copies.map(copy => (copy.anilistId === link ? copy.anilistSetAt : undefined))
+    const anilistWas = was.size > 0 ? [...was].slice(-FORMER_LINKS) : undefined
+    return { anilistWas, anilistSetAt: times.reduce(laterOf) } as LinkHistory
+}
+
+// The reader links the title to another AniList entry. Nothing when it has another link than `from` by now. Tells when.
+// `isTakenBack` when they undo that: then the entry it leaves is one like any other on their list.
+export async function changeAnilistLink(
+    mangaId: string,
+    from: number,
+    to: number,
+    isTakenBack = false
+): Promise<number | undefined> {
+    return await trackTitles([mangaId], () =>
+        db.transaction("rw", db.manga, async () => {
+            const current = await db.manga.get(mangaId)
+            if (current?.anilistId !== from) return undefined
+            const change: { anilistWas?: number[] | undefined; anilistSetAt?: number } = changedLink(current, to)
+            if (isTakenBack) {
+                const was = current.anilistWas?.filter(id => id !== from && id !== to) ?? []
+                change.anilistWas = was.length > 0 ? was : undefined
+            }
+            await db.manga.update(mangaId, edited({ anilistId: to, ...change }) as Partial<LibraryManga>)
+            return change.anilistSetAt
+        })
+    )
 }
 
 // The time of a status that was only found at `at`: it follows what was last done with the title here, and gives way to

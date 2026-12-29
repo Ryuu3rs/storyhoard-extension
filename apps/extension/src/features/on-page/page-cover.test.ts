@@ -500,6 +500,36 @@ describe("a stand-in with the series' name", () => {
     })
 })
 
+describe("a picture beside its own address in another spelling", () => {
+    const shown = `${SITE}/covers/my%20cover-1.jpg`
+    it.each<[string, string, Record<string, string>]>([
+        ["relative, with a space", shown, { src: "/covers/my cover-1.jpg" }],
+        ["needlessly encoded", shown, { src: "/covers/my%20cover%2D1.jpg" }],
+        ["with a fragment", shown, { src: "/covers/my%20cover-1.jpg#x" }],
+        ["of another host", shown, { src: "//cdn.example/covers/my%20cover-1.jpg" }],
+        ["without its size", `${COVER}?w=300`, { src: COVER }],
+        ["with its version", COVER, { src: `${COVER}?v=2` }],
+        ["in another format", COVER.replace(".jpg", ".webp"), { src: COVER }],
+        ["in another format behind the first", `${COVER}.webp`, { src: COVER }],
+        ["in a list without spaces", COVER, { srcset: `${SHARE} 200w,${COVER} 400w` }],
+        ["in a list without sizes", COVER, { srcset: `${SHARE}, ${COVER}` }],
+        ["in a list with commas in it", `${SITE}/w_300,h_400/a.jpg`, { srcset: `${SITE}/w_300,h_400/a.jpg 1x` }],
+        ["and the address of the series", COVER, { url: "/comics/x" }]
+    ])("is taken: %s", async (_, src, data) => {
+        await hold()
+        expect(await open(series(SLUG), { ogTitle: NAME, images: [cover({ src, data })] })).toBe(src)
+    })
+
+    it.each<[string, string, string]>([
+        ["a route that names its picture in the query", "/image?file=blank.jpg", "/image?file=lantern.jpg"],
+        ["an address that cannot be decoded", "/covers/%E0%A4%A.jpg", "/covers/lantern.jpg"]
+    ])("is not when it is a stand-in: %s", async (_, src, real) => {
+        await hold()
+        const image = cover({ src: SITE + src, data: { src: real } })
+        expect(await open(series(SLUG), { ogTitle: NAME, images: [image] })).toBeUndefined()
+    })
+})
+
 describe("a cover that weeb.ltd's route does not find", () => {
     const own = "https://uploads.mangadex.org/covers/aaaa/bbbb.jpg"
     beforeEach(() => void net.gone.add(`https://weeb.ltd/api/cover?u=${encodeURIComponent(own)}`))
@@ -560,6 +590,18 @@ describe("a title that has a cover", () => {
         nextDay()
         expect(await open(series(SLUG), page)).toBe(SHARE)
         expect(await (await db.covers.get(idOf(SLUG)))?.blob.text()).toBe(`img:${SHARE}`)
+    })
+
+    it("forgets that one was gone once it loads", async () => {
+        await hold({ coverUrl: SHARE })
+        net.imagesUp = true
+        for (const isGone of [true, false, true]) {
+            net.gone = new Set(isGone ? [SHARE] : [])
+            await db.covers.clear()
+            expect(await open(series(SLUG), page)).toBe(SHARE)
+            nextDay()
+        }
+        expect(await open(series(SLUG), page)).toBe(shown)
     })
 
     it("keeps one that is gone when the page's picture cannot be downloaded here", async () => {

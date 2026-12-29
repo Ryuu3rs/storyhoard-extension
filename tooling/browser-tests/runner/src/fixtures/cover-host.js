@@ -1,7 +1,6 @@
 import { createServer as createHttpServer } from "node:http"
 import { createServer as createHttpsServer } from "node:https"
-import { connect } from "node:net"
-import { selfSignedCertificate } from "./gated-site.js"
+import { selfSignedCertificate, tunnelTo } from "./gated-site.js"
 
 // Cover image hosts served from this machine, so the test sees the headers that really reach the image
 // server. A route sees a request before the browser's request rules run, so it cannot show whether a
@@ -75,20 +74,7 @@ export async function startCoverHosts() {
         response.writeHead(403)
         response.end()
     })
-    proxy.on("connect", (request, client, head) => {
-        if (!HOSTS.some(host => request.url === `${host}:443`)) {
-            client.end("HTTP/1.1 403 Forbidden\r\n\r\n")
-            return
-        }
-        const upstream = connect(port, "127.0.0.1", () => {
-            client.write("HTTP/1.1 200 Connection Established\r\n\r\n")
-            upstream.write(head)
-            upstream.pipe(client)
-            client.pipe(upstream)
-        })
-        upstream.on("error", () => client.destroy())
-        client.on("error", () => upstream.destroy())
-    })
+    const closeTunnels = tunnelTo(proxy, port, HOSTS)
     await new Promise(resolve => proxy.listen(0, "127.0.0.1", resolve))
 
     return {
@@ -99,6 +85,7 @@ export async function startCoverHosts() {
         close: async () => {
             server.closeAllConnections()
             proxy.closeAllConnections()
+            closeTunnels()
             await Promise.all([
                 new Promise(resolve => server.close(resolve)),
                 new Promise(resolve => proxy.close(resolve))

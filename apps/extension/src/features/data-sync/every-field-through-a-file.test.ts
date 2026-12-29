@@ -90,6 +90,8 @@ const title: Required<Omit<LibraryManga, OfThisDevice>> = {
     altTitles: ["The Harbor"],
     mediaType: "webtoon",
     formerIds: ["two.example:manga:harbor"],
+    anilistWas: [76],
+    anilistSetAt: T0 + 11,
     latestWas: { id: chapterId, number: 12, low: 11, left: 13, given: true, at: T0 + 10 }
 }
 

@@ -1,6 +1,7 @@
 import {
     SEEDS,
     account,
+    aniList,
     converge,
     ctx,
     db,
@@ -58,6 +59,7 @@ describe("an old wrong cover on two devices", () => {
     const shownOn = (device: Device) => device.manga[0]?.coverUrl
 
     beforeEach(() => {
+        aniList.getAniListConfig.mockResolvedValue({ autoSync: false, syncMembership: false })
         siteCover = undefined
         sourceRegistry.upsert({ manifest: { id: "demo", domains: ["demo.example"] }, resolveCover: vi.fn() } as never)
         vi.mocked(resolveCoverFor).mockImplementation(async () => siteCover)
@@ -69,8 +71,8 @@ describe("an old wrong cover on two devices", () => {
             if (url.includes("/api/cover/find")) return json({ coverUrl: null })
             const media = entries[acting.name]
             if (!media) return json({}, 500)
-            const { id } = (JSON.parse(String(init?.body)) as { variables: { id: number } }).variables
-            return json({ data: { Page: { media }, held: { media: media.filter(held => held.id === id) } } })
+            const { ids } = (JSON.parse(String(init?.body)) as { variables: { ids: number[] } }).variables
+            return json({ data: { Page: { media }, held: { media: media.filter(held => ids.includes(held.id)) } } })
         })
     })
     afterEach(() => sourceRegistry.unregister("demo"))

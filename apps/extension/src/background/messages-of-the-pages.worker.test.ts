@@ -78,6 +78,21 @@ describe("a message of the app's own pages", { timeout: 60_000 }, () => {
         expect(await next.ask({ type: "handoff:confirm", handle: "merlin" })).toEqual({ linked: false, handle: "" })
     })
 
+    it("anilist:link and its answer are for the app's own pages, and well-formed", async () => {
+        const worker = await start()
+        const answer = { type: "anilist:link-answer", mangaId: "t", from: 7, to: 8, answer: "change" }
+        for (const url of [one.at("12"), "https://weeb.ltd/welcome"]) {
+            for (const message of [{ type: "anilist:link", mangaId: "t" }, answer]) {
+                await expect(worker.ask(message, { url, tab: { id: 1 } })).rejects.toThrow("not allowed")
+            }
+        }
+        expect(await worker.ask({ type: "anilist:link", mangaId: "t" })).toBeNull()
+        expect(await worker.ask(answer)).toEqual({ question: null })
+        for (const wrong of [{ mangaId: "" }, { from: 0 }, { to: 1.5 }, { to: "8" }, { answer: "drop" }]) {
+            await expect(worker.ask({ ...answer, ...wrong })).rejects.toThrow()
+        }
+    })
+
     it("community:sync sends what was read once, and nothing without the reader's yes", async () => {
         const worker = await withTitles()
         await worker.ask({ type: "community:sync" })
