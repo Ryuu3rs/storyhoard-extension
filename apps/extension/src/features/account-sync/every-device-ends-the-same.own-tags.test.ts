@@ -25,8 +25,10 @@ const { createBackup, exportDatabase } = await import("../../core/repositories/b
 const { runAccountSync } = await import("./account-handlers")
 
 // Tags one device never sent are the reader's too: when its library is lost and restored, or a file brings them, they
-// are joined with those another device put on meanwhile. Losing one is worse than one taken off coming back. But where the
-// account has only some of them the others count as taken off, as nothing tells the two apart.
+// are joined with those another device put on meanwhile. The price: a tag the reader took off, which version 0.35.3 keeps
+// off, comes back beside a new one when a file, a restore point or a push without an answer still had it. Nothing tells
+// it from a tag that was never sent, and losing one is worse. But where the account has only some of them, the others
+// count as taken off, as in 0.35.3.
 
 const ORDERS = { orders: [1, 2, 3, 4, 5, 6] }
 const pointOf = (device: Device) => on(device, async () => (tick(), void (await createBackup("auto"))))
@@ -162,8 +164,9 @@ describe("a tag of A's own that was never sent, and another one from B", { timeo
     })
 })
 
-const ONLY_SOME = "the account has only some of the tags of the file: the others count as taken off"
-const OLDER_POINT = "restore of an older point: the tag comes back beside a new one"
+const ONLY_SOME = "as in 0.35.3: the account has only some of the tags of the file, so the others count as taken off"
+const RETURNS_THERE_TOO = "the old tag comes back beside the new one; 0.35.3 keeps only the old one"
+const RETURNS = "unlike 0.35.3, which keeps it off: the old tag comes back beside the new one"
 
 describe("a tag that was taken off, or looks like it", { timeout: 600_000 }, () => {
     both("B took one of the tags off that A had sent, and A restores them", async (random, seed) => {
@@ -248,7 +251,39 @@ describe("a tag that was taken off, or looks like it", { timeout: 600_000 }, () 
             await inAnyOrder(random, a, b, ...more)
             return endsWith(seed % 3 ? ["new"] : [], a, b, ...more)
         },
-        { 1: OLDER_POINT, 2: OLDER_POINT }
+        { 1: RETURNS, 2: RETURNS }
+    )
+    both(
+        "B replaced a tag that a file made before still has, and A imports the file",
+        async (random, seed) => {
+            const [a, b, more] = [newDevice("A"), newDevice("B", title("t")), third(seed)] as const
+            await tag(b, "t", "old")
+            await sync(b)
+            const file = await fileOf(b)
+            tick(HOUR)
+            await tag(b, "t", "new")
+            await sync(b)
+            await importFile(a, file)
+            await inAnyOrder(random, a, b, ...more)
+            return endsWith(["new"], a, b, ...more)
+        },
+        { 1: RETURNS, 2: RETURNS }
+    )
+    both(
+        "B replaced a tag that A had sent without an answer",
+        async (random, seed) => {
+            const [a, b, more] = [newDevice("A", title("t")), newDevice("B"), third(seed)] as const
+            await syncTimes(1, a, b, ...more)
+            await tag(a, "t", "sent")
+            await syncWithoutAnswer(a)
+            await sync(b)
+            tick(HOUR)
+            await tag(b, "t", "new")
+            await sync(b)
+            await inAnyOrder(random, a, b, ...more)
+            return endsWith(["new"], a, b, ...more)
+        },
+        { 1: RETURNS_THERE_TOO, 2: RETURNS }
     )
     both(
         "a file has a tag of B's and one that was never sent",

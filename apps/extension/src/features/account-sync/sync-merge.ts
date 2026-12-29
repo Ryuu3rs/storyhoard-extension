@@ -456,6 +456,7 @@ export function mergePulled(
     else if (notes !== undefined) take(changes, kept, "notes", notes)
     // Tags put on before either device saw the other's are no change of them, as with notes. Those put back here, or sent
     // without an answer, can be earlier ones of the account's: where it has only some of them, the others were taken off.
+    // Where it has others, a tag taken off cannot be told from one it never had, so it comes back beside them.
     const isUntagged = blank(known?.categories) === null
     const sent = known?.sent?.categories
     const isPutBack = fromFile || isBack || known?.outdated === "rewritten" || !!sent
