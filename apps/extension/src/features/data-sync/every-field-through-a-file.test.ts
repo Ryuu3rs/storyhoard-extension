@@ -35,7 +35,6 @@ type OfThisDevice =
     | "takenOff"
     | "imported"
     | "fileNote"
-    | "putBack"
     | "pageName"
 
 const T0 = 1_790_000_000_000
@@ -192,19 +191,13 @@ beforeEach(async () => {
     for (const name of names) await db.table(name).put(full[name])
 })
 
-// What the import or restore notes on the title itself: that it did, and which values it gave.
-const withoutMarks = (row: LibraryManga) => {
-    const { placedAt: _placedAt, restoredAt: _restoredAt, imported: _imported, ...rest } = row
-    const { fileNote: _fileNote, putBack: _putBack, ...own } = rest
-    return own
-}
-
 it("every field of every table comes back from a file on an empty device", async () => {
     const envelope = JSON.parse(JSON.stringify(await send({ type: "data:export" })))
     await Promise.all(db.tables.map(table => table.clear()))
     await send({ type: "data:import", envelope, resolutions: {} } as never)
     const { manga, ...rest } = await stored()
-    expect({ manga: manga.map(withoutMarks), ...rest }).toEqual(expected)
+    const { placedAt: _placedAt, restoredAt: _restoredAt, imported: _imported, fileNote: _fileNote, ...own } = manga[0]!
+    expect({ manga: [own], ...rest }).toEqual(expected)
 })
 
 it("every field of every table comes back from a restore point, once the library was cleared", async () => {
@@ -213,5 +206,6 @@ it("every field of every table comes back from a restore point, once the library
     await Promise.all(db.tables.filter(table => table.name !== "backups").map(table => table.clear()))
     await send({ type: "data:backup:restore", id } as never)
     const { manga, ...rest } = await stored()
-    expect({ manga: manga.map(withoutMarks), ...rest }).toEqual(expected)
+    const { placedAt: _placedAt, restoredAt: _restoredAt, imported: _imported, fileNote: _fileNote, ...own } = manga[0]!
+    expect({ manga: [own], ...rest }).toEqual(expected)
 })

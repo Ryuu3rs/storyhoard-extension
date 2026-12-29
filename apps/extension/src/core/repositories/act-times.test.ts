@@ -12,7 +12,7 @@ const { linkMangaToUrl } = await import("./chapters")
 const { saveProgress } = await import("./progress")
 const { mergeSyncedManga, setTimesBack } = await import("./shadows")
 const { createBackup, exportDatabase, importDatabase, restoreTitleFromBackup } = await import("./backups")
-const { latestPlaced, putBackByFile, standingTimes, stillPutBack } = await import("./act-times")
+const { latestPlaced, standingTimes } = await import("./act-times")
 
 const HOST = "https://reader.example.invalid"
 const T0 = 1_800_000_000_000
@@ -187,35 +187,6 @@ describe("two copies of a title that become one", () => {
         expect(offOf(other, mine)).toEqual(both)
         expect(offOf(title("a"), other)).toEqual(other.takenOff)
         expect(offOf(title("a"), title("b"))).toBeUndefined()
-    })
-})
-
-describe("the values of a title that are known to be as old as a file", () => {
-    const of = (row: Partial<LibraryManga>, was: Partial<LibraryManga> | undefined, copy = row, madeAt = 50) =>
-        putBackByFile(title("t", row), was && title("t", was), title("t", copy), madeAt)
-    const old = { rating: 4, putBack: { rating: 40 } }
-    it("are those it gave whole to a title that had none", () => {
-        const file = { rating: 4, categories: ["shelf"], notes: "", onHold: true }
-        expect(of(file, undefined)).toEqual({ rating: 50, categories: 50, onHold: 50 })
-        expect(of(file, { rating: 4, onHold: false })).toEqual({ categories: 50 })
-        expect(of({}, undefined)).toBeUndefined()
-    })
-    it("are none that were joined or that the title had", () => {
-        expect(of({ notes: "a and b" }, { notes: "a" }, { notes: "b" })).toBeUndefined()
-        expect(
-            of({ categories: ["a", "b"] }, { categories: ["a"], putBack: { categories: 40 } }, { categories: ["b"] })
-        ).toBeUndefined()
-        expect(of({ rating: 3 }, { rating: 3 }, { rating: 4 })).toBeUndefined()
-    })
-    it("are as old as the newer of two files that have the same, in either order", () => {
-        expect(of(old, old)).toEqual({ rating: 50 })
-        expect(of(old, old, old, 30)).toEqual({ rating: 40 })
-    })
-    it("are no longer when they change", () => {
-        const still = (row: Partial<LibraryManga>) => stillPutBack(title("t", row), title("t", old))
-        expect(still({ rating: 4 })).toEqual({ rating: 40 })
-        expect(still({ rating: 5 })).toBeUndefined()
-        expect(still({})).toBeUndefined()
     })
 })
 
