@@ -14,7 +14,7 @@
     }
     let { pairs, sourceName, onJoined }: Props = $props()
 
-    // Nothing is asked before the answers of earlier are read.
+    // Nothing is asked before the answers of earlier are read, or cannot be.
     let keptApart = $state<string[]>()
     let isBusy = $state(false)
     let said = $state("")
@@ -29,7 +29,7 @@
     onMount(() => {
         void readKept()
             .then(kept => (keptApart = kept))
-            .catch(() => undefined)
+            .catch(() => (keptApart = []))
     })
 
     async function answer(isSame: boolean, { address, plain, numbered }: SameSeriesPair, pressed: HTMLElement) {
@@ -49,7 +49,7 @@
                 const kept = [...new Set([...(await readKept()), address])]
                 await browser.storage.local.set({ [KEPT_APART_KEY]: kept })
                 keptApart = kept
-                said = "Both titles stay. You will not be asked about them again on this device."
+                said = `Both titles stay. You will not be asked about them again on this device. To join them later, open the options of one and choose "Merge into…".`
             }
         } catch (cause) {
             error = readableFailure("Nothing was changed", cause)
@@ -62,7 +62,14 @@
 
     const nameOf = ({ displayTitle, title }: LibraryManga) => displayTitle ?? title
     // Without the site's own name: the Library calls a site as the reader does.
-    const pathOf = ({ mangaUrl }: LibraryManga) => new URL(mangaUrl!).pathname.replace(/\/$/, "")
+    function pathOf({ mangaUrl }: LibraryManga) {
+        const path = new URL(mangaUrl!).pathname.replace(/\/$/, "")
+        try {
+            return decodeURI(path)
+        } catch {
+            return path
+        }
+    }
     const readTo = ({ lastReadChapterNumber: number }: LibraryManga) =>
         number === undefined ? "Not read yet" : `Read to chapter ${number}`
 </script>

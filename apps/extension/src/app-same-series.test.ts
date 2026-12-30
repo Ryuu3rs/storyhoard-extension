@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import type { LibraryManga } from "./core/db/database"
 import { opened, openApp, titleRow, wait } from "./test-support/mounted-app"
+import { press } from "./test-support/mounted-page"
 
 // A series saved without the number its site puts behind the name, and the same series added by a chapter of it. The
 // Library asks whether they are one, and joins them only then.
@@ -62,6 +63,14 @@ async function open(rows = [PLAIN, NUMBERED]) {
             await page.click(name, "[data-same-series]")
             await wait(1000)
         },
+        // Whether the Library's menu offers to merge duplicates.
+        duplicates: async () => {
+            const menu = () => page.target.querySelector(".lib-tools-menu")
+            press(page.target.querySelector<HTMLElement>('button[aria-label="Library tools"]')!)
+            await wait(0)
+            expect(menu()).not.toBeNull()
+            return menu()!.textContent!.includes("Duplicates (")
+        },
         kept: async () => (await browser.storage.local.get("seriesKeptApart"))["seriesKeptApart"],
         ids: async () => (await page.db.manga.toArray()).map(row => row.id).sort()
     }
@@ -84,8 +93,57 @@ describe("the question about two titles that can be one series", () => {
         const without = await open([PLAIN, copy("quiet-harbor-2", { title: "Quiet Harbor 2" })])
         expect(without.section()).toBeNull()
         const page = await open()
-        await page.click("Library tools").catch(() => undefined)
-        expect(page.text()).not.toContain("Duplicates (")
+        expect(await page.duplicates()).toBe(false)
+    })
+
+    it("nor are several numbers of one name, which are each asked about, unless something else ties them", async () => {
+        const nine = copy("quiet-harbor_9")
+        const page = await open([PLAIN, NUMBERED, nine])
+        await page.answer(NO)
+        await page.answer(NO)
+        expect(page.asks()).toBe(false)
+        expect(await page.duplicates()).toBe(false)
+
+        const elsewhere = copy("other", { sourceId: "other.example", mangaUrl: "https://other.example/manga/harbor" })
+        expect(await (await open([PLAIN, NUMBERED, elsewhere])).duplicates()).toBe(true)
+        expect(await (await open([NUMBERED, nine])).duplicates()).toBe(true)
+    })
+
+    it("asks when the answers of earlier cannot be read", async () => {
+        const { local } = browser.storage
+        const read = local.get.bind(local)
+        const get = vi.spyOn(local, "get")
+        onTestFinished(() => void get.mockRestore())
+        get.mockImplementation((async (keys: string) => {
+            if (keys === "seriesKeptApart") throw new Error("unreadable")
+            return read(keys)
+        }) as never)
+        const page = await open()
+        expect(page.asks()).toBe(true)
+        await page.answer(NO)
+        expect(page.section()?.querySelector('[role="alert"]')?.textContent).toContain("Nothing was changed")
+        expect(page.asks()).toBe(true)
+
+        get.mockRestore()
+        expect(await page.kept()).toBeUndefined()
+        await page.answer(NO)
+        expect(page.asks()).toBe(false)
+    })
+
+    it("after a no the two can still be joined where the answer says", async () => {
+        const page = await open()
+        await page.answer(NO)
+        await page.openTitle(PLAIN.id)
+        await page.click("Merge into…")
+        await wait(500)
+        const picker = page.target.ownerDocument.querySelector('[aria-label="Merge into another title"]')
+        expect(picker?.textContent).toContain("Quiet Harbor")
+    })
+
+    it("shows an address in the letters it stands for", async () => {
+        const slug = "тихая-гавань"
+        const page = await open([copy(encodeURIComponent(slug)), copy(`${encodeURIComponent(slug)}_142`)])
+        expect(page.section()?.textContent).toContain(`/manga/${slug}_142`)
     })
 
     it("yes joins them at the numbered address and keeps what both had", async () => {
@@ -134,7 +192,9 @@ describe("the question about two titles that can be one series", () => {
         const page = await open()
         await page.answer(NO)
         expect(page.asks()).toBe(false)
-        expect(page.says()).toBe("Both titles stay. You will not be asked about them again on this device.")
+        expect(page.says()).toBe(
+            'Both titles stay. You will not be asked about them again on this device. To join them later, open the options of one and choose "Merge into…".'
+        )
         expect(await page.db.manga.toArray()).toEqual([PLAIN, NUMBERED])
         expect(await page.kept()).toEqual(["reader.example/manga/quiet-harbor_142"])
         expect(page.sent.some(({ type }) => type === "library:merge")).toBe(false)

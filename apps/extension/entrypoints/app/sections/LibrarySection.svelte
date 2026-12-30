@@ -550,15 +550,13 @@
             arr.push(m)
             groups.set(root, arr)
         }
-        // Two titles that may be one numbered series are asked about by themselves, and stay apart after a no.
-        const asked = new Set(sameSeries.map(({ plain, numbered }) => [plain.id, numbered.id].sort().join("\n")))
-        const isAsked = (group: LibraryManga[]) =>
-            asked.has(
-                group
-                    .map(m => m.id)
-                    .sort()
-                    .join("\n")
-            )
+        // Titles that may be one numbered series are asked about by themselves, and stay apart after a no. A group is
+        // left out when that is all that ties it together.
+        const plainOf = new Map(sameSeries.map(({ plain, numbered }) => [numbered.id, plain.id]))
+        const isAsked = (group: LibraryManga[]) => {
+            const ids = new Set(group.map(m => m.id))
+            return group.filter(m => !ids.has(plainOf.get(m.id) ?? "")).length === 1
+        }
         return [...groups.values()].filter(group => group.length > 1 && !isAsked(group))
     })
 
