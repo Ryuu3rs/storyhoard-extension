@@ -13,6 +13,10 @@ import { sourceRegistry } from "@amr/sources"
 import {
     deriveChapterShape,
     firstPagesOf,
+    isNonReaderSeries,
+    isPageOfOneSeries,
+    labelledChapter,
+    looksLikeReaderPage,
     profileListsChapters,
     parseProfile,
     type CaptureSignals,
@@ -632,29 +636,78 @@ export async function findUpgradeableSeed(url: URL): Promise<SiteProfile | undef
 // gives it the chapter pattern that page's own address shows. Its id, domains, origins and series pattern stay
 // as they were, and a page its series pattern already claims teaches nothing. An address alone proves nothing
 // (a paged title list, a comments page, a second page of a chapter all carry numbers), so only a page whose
-// address names a title of that site already in the library, and ends at the chapter, teaches. A site whose
+// address ends at the chapter teaches, and only when it names a title of that site already in the library, the
+// reader gave the address themselves, or the page is a reader that links to the series page it names. A site whose
 // titles use more than one chapter shape keeps each shape it learned (the oldest goes past MAX_LEARNED_CHAPTERS),
 // and is written only when a shape is new. Returns whether it learned.
 // One learning run per page, and one at a time: the popup asks about the same page twice at once, and the second
 // must see the first one's result; tabs of several titles of one site each add their shape beside the others'.
-const learningRuns = new Map<string, Promise<boolean>>()
+const learningRuns = new Map<string, Promise<Learned>>()
 let learningQueue: Promise<unknown> = Promise.resolve()
 
-export function learnSiteChapterAddress(url: URL): Promise<boolean> {
-    const key = url.origin + url.pathname
+export type ChapterProof = {
+    // The reader pasted this address or pressed the button that adds it.
+    asked?: boolean
+    // The tab on this address, for what its page shows. A page in a private window is not read.
+    tabId?: number | undefined
+}
+
+export async function learnSiteChapterAddress(url: URL, { asked = false, tabId }: ChapterProof = {}): Promise<boolean> {
+    const learned = await learnInTurn(url, asked)
+    if (learned !== "page decides") return learned
+    const page = tabId === undefined ? undefined : await pageOfTab(tabId)
+    return page && isReaderAt(page, url) ? (await learnInTurn(url, false, page)) === true : false
+}
+
+type Learned = boolean | "page decides"
+
+// The page is read before a run and not in it: a tab that never answers would hold up every other page.
+function learnInTurn(url: URL, asked: boolean, page?: CaptureSignals): Promise<Learned> {
+    const start = () => {
+        const run = learningQueue.then(() => learnFrom(url, asked, page))
+        learningQueue = run.catch(() => undefined)
+        return run
+    }
+    if (page) return start()
+    const key = `${asked} ${url.origin}${url.pathname}`
     let run = learningRuns.get(key)
     if (!run) {
-        run = learningQueue.then(() => learnFrom(url)).finally(() => learningRuns.delete(key))
-        learningQueue = run.catch(() => undefined)
+        run = start().finally(() => learningRuns.delete(key))
         learningRuns.set(key, run)
     }
     return run
 }
 
+const PAGE_ANSWERS_WITHIN_MS = 3000
+
+async function pageOfOpenTab(tabId: number): Promise<CaptureSignals | undefined> {
+    const tab = await browser.tabs.get(tabId).catch(() => undefined)
+    return tab?.incognito === false ? captureTabSignals(tabId) : undefined
+}
+
+async function pageOfTab(tabId: number): Promise<CaptureSignals | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), PAGE_ANSWERS_WITHIN_MS)
+    })
+    try {
+        return await Promise.race([pageOfOpenTab(tabId), limit])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+// An article about a chapter has an address like one and no pages to read.
+function isReaderAt(page: CaptureSignals, url: URL): boolean {
+    if (!URL.canParse(page.url) || new URL(page.url).pathname !== url.pathname || !looksLikeReaderPage(page))
+        return false
+    return page.imageStrip === true || page.readerContainer === true || (page.largeImages ?? 0) >= 3
+}
+
 // A row an import or restore changed under a run is read again once.
-async function learnFrom(url: URL): Promise<boolean> {
+async function learnFrom(url: URL, asked: boolean, page?: CaptureSignals): Promise<Learned> {
     for (let attempt = 0; attempt < 2; attempt++) {
-        const learned = await learnOnce(url)
+        const learned = await learnOnce(url, asked, page)
         if (learned !== "row changed") return learned
     }
     return false
@@ -663,7 +716,7 @@ async function learnFrom(url: URL): Promise<boolean> {
 // A page on the site's www twin teaches it too, unless another source is registered on the page's own host: only
 // the path is learned, and the twin's chapters are then recorded under the site's own address. A page the site
 // already reads as a chapter, on its own host or its twin, teaches nothing.
-async function learnOnce(url: URL): Promise<boolean | "row changed"> {
+async function learnOnce(url: URL, asked: boolean, page?: CaptureSignals): Promise<Learned | "row changed"> {
     if (findSource(url)?.match(url) === "chapter" || twinAddressFor(url)) return false
     const onPageHost = sourceRegistry
         .list()
@@ -679,7 +732,10 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
         if (new RegExp(live.match.manga).test(url.pathname)) continue
         if (await lacksSiteAccess(id)) continue
         const shape = deriveChapterShape(url.pathname)
-        if (!shape || shape.opaqueId || !(await namesLibraryTitle(id, live, url.pathname, shape.chapterMatch))) continue
+        if (!shape || shape.opaqueId) continue
+        const proven = await isChapterOfSite(id, live, url, shape.chapterMatch, asked, page)
+        if (proven === "page decides") return proven
+        if (!proven) continue
         // In the folders the site has its series in: the ones of this page can be those of one series.
         const { match } = inFoldersOfSite(live, {
             ...live,
@@ -708,13 +764,22 @@ async function learnOnce(url: URL): Promise<boolean | "row changed"> {
     return false
 }
 
-// True when this address ends at the chapter and names the series of a title of the site already in the library.
-async function namesLibraryTitle(
+const BARE_NUMBER = /\/(\d+(?:[._-]\d+)?)\/?$/
+
+// The parts of a site that are about series, readers or lists, and hold no chapters.
+const SIDE_AREA =
+    /^(?:reviews?|discussions?|discuss|spoilers?|recaps?|summar(?:y|ies)|comments?|downloads?|reports?|users?|profiles?|members?|authors?|artists?|groups?|tags?|genres?|categor(?:y|ies)|search)$/i
+
+// True when this address ends at the chapter and its series is shown to be one of the site: by a title in the library,
+// the reader who gave the address, or the links of its page.
+async function isChapterOfSite(
     id: string,
     site: SiteProfile,
-    pathname: string,
-    chapterMatch: string
-): Promise<boolean> {
+    { pathname }: URL,
+    chapterMatch: string,
+    asked: boolean,
+    page: CaptureSignals | undefined
+): Promise<Learned> {
     const titles = await db.manga.where("sourceId").equals(id).toArray()
     const series = seriesKeyOfChapterAddress(chapterMatch, pathname, "learn", seriesAddressesOf(titles))
     if (series === undefined) return false
@@ -723,7 +788,24 @@ async function namesLibraryTitle(
             if (seriesKeyOfSeriesAddress(site.match.manga, address) === series) return true
         }
     }
-    return false
+    const slug = new RegExp(chapterMatch).exec(pathname)?.[1] ?? ""
+    if (isNonReaderSeries(slug, pathname)) return false
+    if (pathname.split("/").some(folder => folder !== slug && SIDE_AREA.test(folder))) return false
+    // "/manga/action/2" is the second page of a list as well as a chapter.
+    const bare = BARE_NUMBER.exec(pathname)?.[1]
+    if (bare && (SIDE_AREA.test(slug) || !isPageOfOneSeries(slug, `${site.origin}/title/${slug}`))) return false
+    if (asked) return true
+    if (!page) return "page decides"
+    const named = [page.activeChapterText, page.docTitle, page.ogTitle].map(text => labelledChapter(text))
+    if (bare && named.find(number => number !== undefined) !== Number(bare.replace(/[-_]/, "."))) return false
+    return page.links.some(({ href }) => {
+        const to = URL.canParse(href, page.url) ? new URL(href, page.url) : undefined
+        return (
+            to !== undefined &&
+            onSourceDomain(to.hostname, site.domains) &&
+            seriesKeyOfSeriesAddress(site.match.manga, to.href) === series
+        )
+    })
 }
 
 // A site the user added that was saved as on-visit because its first live check found no list it could read

@@ -394,13 +394,21 @@ describe("a site that puts a short code in front of some series", () => {
         expect(ordinal.mangaId).not.toBe("a4")
     })
 
-    it("learns nothing from a coded chapter whose rest names no title in the library", async () => {
+    it("learns nothing from a visit to a coded chapter whose rest names no title in the library", async () => {
         await siteACoded()
         const before = (await db.archProfiles.get(A_ID))!.profile
+        const url = coded("7kqz-unknown-demo-title", 1)
 
-        await track(coded("7kqz-unknown-demo-title", 1))
+        await handleTabUpdated(7, { url }, { url })
 
         expect((await db.archProfiles.get(A_ID))!.profile).toEqual(before)
+    })
+
+    it("adds a coded chapter of an unknown title that the reader asks for", async () => {
+        await siteACoded()
+
+        expect(await track(coded("7kqz-unknown-demo-title", 1))).toMatchObject({ supported: true, tracked: true })
+        expect(await db.manga.count()).toBe(4)
     })
 })
 
