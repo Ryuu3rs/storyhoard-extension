@@ -87,10 +87,11 @@
     const genreChoices = $derived.by(() => {
         const counts = new Map<string, number>()
         for (const pick of all) for (const genre of pick.title.genres) counts.set(genre, (counts.get(genre) ?? 0) + 1)
-        return [...counts]
+        const most = [...counts]
             .sort((a, b) => b[1] - a[1])
             .slice(0, 12)
             .map(([name]) => name)
+        return [...new Set([...most, ...view.wanted])]
     })
     const mixerPicks = $derived(still(mixed).filter(pick => hasGenres(pick, view.wanted)))
 
@@ -219,13 +220,16 @@
         {#if spotlight.length === 0}
             <p class="muted">You have answered every pick. Refresh looks for new ones.</p>
         {:else if layout === "picks"}
-            <section class="pick-row" aria-label="Your top picks">
-                <h2>Your top picks this week</h2>
-                <p class="muted">Trending on weeb.ltd, put in order by what you read.</p>
-                <div class="pick-track">
-                    {#each still(top).slice(0, TOP) as pick, i (pick.key)}{@render card(pick, "top", i + 1)}{/each}
-                </div>
-            </section>
+            {@const best = still(top).slice(0, TOP)}
+            {#if best.length > 0}
+                <section class="pick-row" aria-label="Your top picks">
+                    <h2>Your top picks this week</h2>
+                    <p class="muted">Trending on weeb.ltd, put in order by what you read.</p>
+                    <div class="pick-track">
+                        {#each best as pick, i (pick.key)}{@render card(pick, "top", i + 1)}{/each}
+                    </div>
+                </section>
+            {/if}
             {#each stillRows(topRows) as r (r.id)}{@render row(r)}{/each}
         {:else if layout === "spotlight"}
             {@const best = spotlight[0]}

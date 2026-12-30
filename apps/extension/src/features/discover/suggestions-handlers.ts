@@ -464,7 +464,7 @@ export const suggestionsHandlers: HandlerMap = {
             return await present(await inflightCompute)
         } catch (error) {
             console.warn("[StoryHoard] Suggestions computation failed", error)
-            return cache ? await present(cache.suggestions).catch(() => cache!.suggestions) : []
+            return cache ? await present(cache.suggestions).catch(() => []) : []
         }
     },
     // "Not interested". The cached list keeps the title: every list leaves hidden titles out as it is read, so taking
@@ -505,7 +505,7 @@ export const suggestionsHandlers: HandlerMap = {
             return filterHidden(await compute)
         } catch (error) {
             console.warn("[StoryHoard] Continue-series computation failed", error)
-            return cache?.suggestions ?? []
+            return []
         }
     }
 }

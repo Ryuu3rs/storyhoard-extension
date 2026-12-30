@@ -130,6 +130,13 @@ describe("Discover leaves out what the reader knows already", () => {
         expect(await railShown(rail(21, "Orange"))).toEqual(["Orange"])
     })
 
+    it("shows no pick at all when the library cannot be read, instead of ones that were sent away", async () => {
+        await hide({ anilistId: 7, title: "Glass Harbour" })
+        const read = vi.spyOn(db.manga, "toArray").mockRejectedValue(new Error("db down"))
+        expect(await picksShown([pick(7, "Glass Harbour"), pick(8, "Salt Road")])).toEqual([])
+        read.mockRestore()
+    })
+
     it("lists what was marked Not interested, newest first, and gives it back", async () => {
         await fakeBrowser.storage.local.set({ hiddenSuggestions: [5] })
         await Promise.all([

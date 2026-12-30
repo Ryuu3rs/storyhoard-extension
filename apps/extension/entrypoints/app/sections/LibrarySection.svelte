@@ -1090,7 +1090,8 @@
 
     // Searching or filtering is about the titles of the library, so it leaves the "Not interested" list.
     $effect(() => {
-        void [query, libraryFilterCount, libraryFilter]
+        void [query, libraryFilter, libraryPage.categoryFilter, libraryPage.sourceFilter]
+        void [genreFilter, ratingFilter, updatedSinceFilter]
         hiddenOpen = false
     })
 
