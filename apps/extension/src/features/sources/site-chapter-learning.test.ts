@@ -45,9 +45,11 @@ vi.mock("../on-page/panel-injection", () => ({ injectPanelForTab: vi.fn(async ()
 storageReturnsCopies()
 const permissions = { contains: vi.fn(), request: vi.fn(), remove: vi.fn(), getAll: vi.fn() }
 const tabs = { get: vi.fn(), query: vi.fn() }
+const scripting = { executeScript: vi.fn() }
 vi.stubGlobal("browser", {
     permissions,
     tabs,
+    scripting,
     storage: fakeBrowser.storage,
     runtime: { getURL: (p: string) => `chrome-extension://amr-id/${p}`, getManifest: () => ({ host_permissions: [] }) },
     action: {
@@ -61,11 +63,11 @@ vi.stubGlobal(
 )
 
 // Imported first: imported after library-site, add-source-handlers bound the unmocked capture.
-await import("./add-source-handlers")
+const { detectSource } = await import("./add-source-handlers")
 const { findSource } = await import("./sources")
 const { resyncStoredArchProfiles } = await import("./arch-sources")
 const { readerHandlers } = await import("../on-page/handlers")
-const { handleTabUpdated } = await import("../on-page/tab-updated")
+const { handleTabUpdated, joinOpenTabs } = await import("../on-page/tab-updated")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 
 const C_HOST = "reader-c.example"
@@ -124,6 +126,7 @@ beforeEach(async () => {
     permissions.getAll.mockResolvedValue({ origins: [] })
     permissions.request.mockResolvedValue(true)
     captureTabSignalsMock.mockResolvedValue(undefined)
+    scripting.executeScript.mockResolvedValue([])
 })
 
 describe("learning a site's chapter address from a page that is not a chapter", () => {
@@ -266,5 +269,188 @@ describe("what learning never changes", () => {
         expect(after.domains).toEqual(before.domains)
         expect(after.origins).toEqual(before.origins)
         expect(after.match.manga).toEqual(before.match.manga)
+    })
+})
+
+describe("the first chapter of a title that is not in the library", () => {
+    const NEW = `https://${C_HOST}/chapter/new-tale/chapter-18.2`
+    const NUMBERED = `https://${C_HOST}/chapter/demo-title_142/chapter-5`
+    const profileOf = async () => (await db.archProfiles.get(C_ID))!.profile
+    const paste = (url: string) => readerHandlers["chapter:track"]!({ type: "chapter:track", url }, fromPopup)
+    const complete = (url: string) => handleTabUpdated(7, { status: "complete" }, { url })
+    const pageIs = (result: object) => scripting.executeScript.mockResolvedValue([{ result }])
+    beforeEach(() => tabs.get.mockResolvedValue({ id: 7, incognito: false }))
+
+    const showsReader = (url: string, ...links: string[]) =>
+        pageIs({
+            url,
+            docTitle: "New Tale Chapter 18.2",
+            images: ["/p/1.jpg", "/p/2.jpg", "/p/3.jpg"],
+            largeImages: 3,
+            links: links.map(href => ({ href, text: "New Tale" }))
+        })
+
+    it.each([NEW, `https://${C_HOST}/chapter/new-tale/chapter-18`])(
+        "is added when its link is pasted: %s",
+        async url => {
+            await turnedOn()
+            expect(await paste(url)).toMatchObject({ supported: true, tracked: true, created: true })
+            expect((await db.manga.toArray()).map(row => row.mangaUrl)).toContain(`https://${C_HOST}/manga/new-tale`)
+        }
+    )
+
+    it("is added where the site numbers its chapter links and no visit could teach them", async () => {
+        await turnedOn()
+        await visit(NUMBERED)
+        expect(pageType(NEW)).not.toBe("chapter")
+        expect(await paste(NEW)).toMatchObject({ supported: true, tracked: true })
+    })
+
+    it("is learned from its open page when that links to its series page", async () => {
+        await turnedOn()
+        showsReader(NEW, "/manga/other-tale", "/manga/new-tale")
+        await complete(NEW)
+        expect(pageType(NEW)).toBe("chapter")
+    })
+
+    it.each([
+        ["links only to other series", NEW, ["/manga/other-tale"]],
+        ["links to its series on another site", NEW, ["https://reader-z.example/manga/new-tale"]],
+        ["has left for another address", `https://${C_HOST}/chapter/new-tale/chapter-19`, ["/manga/new-tale"]]
+    ])("teaches nothing from a page that %s", async (_, shown, links) => {
+        await turnedOn()
+        const before = await profileOf()
+        showsReader(shown, ...links)
+        await complete(NEW)
+        expect(await profileOf()).toEqual(before)
+    })
+
+    it("teaches nothing from a page that is no reader", async () => {
+        await turnedOn()
+        const before = await profileOf()
+        pageIs({
+            url: NEW,
+            images: [],
+            links: [{ href: "/manga/new-tale", text: "New Tale" }]
+        })
+        await complete(NEW)
+        expect(await profileOf()).toEqual(before)
+    })
+
+    it.each([
+        ["a page of the title list", "/manga/page/2"],
+        ["the comments of a chapter", "/chapter/new-tale/chapter-4/comments"],
+        ["a later page of a chapter", "/chapter/new-tale/chapter-4/2"],
+        ["a news post", "/news/chapter-1100-release-date"],
+        ["a page without a chapter", "/about"]
+    ])("a pasted link to %s teaches nothing", async (_, path) => {
+        await turnedOn()
+        const before = await profileOf()
+        expect(await paste(`https://${C_HOST}${path}`)).toMatchObject({ supported: false })
+        expect(await profileOf()).toEqual(before)
+    })
+
+    it("a pasted link teaches nothing while the site's access is taken back", async () => {
+        await turnedOn()
+        permissions.contains.mockResolvedValue(false)
+        const before = await profileOf()
+        await paste(NEW)
+        expect(await profileOf()).toEqual(before)
+    })
+
+    it("a page that asks for itself is not taken for the reader asking", async () => {
+        await turnedOn()
+        const before = await profileOf()
+        const fromPage = { sender: { tab: { id: 7, url: NEW }, url: NEW } } as unknown as HandlerContext
+        await readerHandlers["chapter:track"]!({ type: "chapter:track", url: NEW }, fromPage)
+        expect(await profileOf()).toEqual(before)
+    })
+
+    it("is learned from its page on the www twin that links to the site without www", async () => {
+        await turnedOn()
+        const twin = NEW.replace("https://", "https://www.")
+        showsReader(twin, `https://${C_HOST}/manga/new-tale`)
+        await complete(twin)
+        expect(await profileOf()).toHaveProperty("match.chapter")
+    })
+
+    it("teaches nothing from a private window", async () => {
+        await turnedOn()
+        const before = await profileOf()
+        const tab = { id: 7, url: NEW, status: "complete", incognito: true }
+        tabs.get.mockResolvedValue(tab)
+        tabs.query.mockResolvedValue([tab])
+        showsReader(NEW, "/manga/new-tale")
+        await handleTabUpdated(7, { status: "complete" }, tab)
+        await readerHandlers["page:current"]!({ type: "page:current" }, fromPopup)
+        await detectSource({ url: NEW, tabId: 7 })
+        await joinOpenTabs(C_ID)
+        expect(await profileOf()).toEqual(before)
+    })
+
+    const LISTS = [
+        "/manga/action/2",
+        "/manga/latest/2",
+        "/manga/top-10/2",
+        "/manga/genre/action/2",
+        "/manga/author/bob/2"
+    ]
+    const ABOUT = ["reviews", "discussion", "spoilers", "recaps", "download", "report"].map(
+        area => `/${area}/new-tale/chapter-3`
+    )
+
+    it.each([...LISTS, ...ABOUT, "/manga/new-tale/reviews/2", "/user/bob/chapter-3"])(
+        "%s teaches nothing, pasted or opened with covers and links to every series",
+        async path => {
+            await turnedOn()
+            const before = await profileOf()
+            const url = `https://${C_HOST}${path}`
+            showsReader(url, path.replace(/\/[^/]+$/, ""), "/manga/action", "/manga/latest", "/manga/new-tale")
+            await complete(url)
+            await paste(url)
+            expect(await profileOf()).toEqual(before)
+        }
+    )
+
+    it.each(["recommended", "favorites", "zombies", "trending-now", "new-tale/gallery"])(
+        "the second page of the list %s teaches nothing",
+        async list => {
+            await turnedOn()
+            const before = await profileOf()
+            const url = `https://${C_HOST}/manga/${list}/2`
+            showsReader(url, `/manga/${list}`, "/manga/new-tale")
+            await complete(url)
+            expect(await profileOf()).toEqual(before)
+        }
+    )
+
+    it("is learned from a chapter that is a bare number when its page names that chapter", async () => {
+        await turnedOn()
+        const url = `https://${C_HOST}/manga/new-tale/18.2`
+        showsReader(url, "/manga/new-tale")
+        await complete(url)
+        expect(pageType(url)).toBe("chapter")
+    })
+
+    it.each(["home", "all-of-us", "random", "recap", "horror-comic"])("a pasted chapter of %s is added", async name => {
+        await turnedOn()
+        expect(await paste(`https://${C_HOST}/chapter/${name}/chapter-5`)).toMatchObject({ tracked: true })
+    })
+
+    it("teaches nothing from an article without pages to read", async () => {
+        await turnedOn()
+        const before = await profileOf()
+        pageIs({ url: NEW, images: [], ogType: "article", links: [{ href: "/manga/new-tale", text: "New Tale" }] })
+        await complete(NEW)
+        expect(await profileOf()).toEqual(before)
+    })
+
+    it("a tab that never answers holds up no other page", async () => {
+        await turnedOn()
+        scripting.executeScript.mockReturnValue(new Promise(() => {}))
+        const hanging = complete(NEW)
+        await vi.waitFor(() => expect(scripting.executeScript).toHaveBeenCalled())
+        expect(await paste(NUMBERED)).toMatchObject({ supported: true })
+        await hanging
     })
 })
