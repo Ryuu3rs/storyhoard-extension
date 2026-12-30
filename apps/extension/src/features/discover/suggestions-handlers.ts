@@ -1,7 +1,9 @@
-import { normalizeTitle } from "@amr/normalize"
+import { nameKey } from "../../core/name-key"
 import { db, type LibraryManga } from "../../core/db/database"
 import { anilistProvider, type RecCandidate } from "../metadata"
 import { ownsAnyName, scoreSuggestions, diversifyOrder, type CommunityRec, type Suggestion } from "./suggestions"
+import { getHiddenTitles, hideTitle, unhideTitle } from "./hidden-titles"
+import { knownTitles } from "./known-titles"
 import { communityConfigured, getCommunityProfile } from "../community"
 import { effectiveReadingStatus, neverRead } from "../library"
 import { getSettings } from "../../settings"
@@ -121,23 +123,8 @@ function topGenres(library: LibraryManga[], limit: number): string[] {
         .slice(0, limit)
 }
 
-// "Not interested" set: candidate anilistIds the user hid from Discover. Persisted so a
-// recompute (and the score engine) permanently excludes them - a hidden pick never comes
-// back. Bounded so a user who hides hundreds doesn't grow storage without limit; the oldest
-// hides fall off first (they're the least likely to resurface as a top candidate anyway).
-const HIDDEN_KEY = "hiddenSuggestions"
-const HIDDEN_MAX = 1000
-
 async function getHiddenIds(): Promise<Set<number>> {
-    const stored = await browser.storage.local.get(HIDDEN_KEY)
-    const raw = stored[HIDDEN_KEY]
-    return new Set(Array.isArray(raw) ? raw.filter((n): n is number => typeof n === "number") : [])
-}
-
-async function setHiddenIds(ids: Set<number>): Promise<void> {
-    const arr = [...ids]
-    const trimmed = arr.length > HIDDEN_MAX ? arr.slice(arr.length - HIDDEN_MAX) : arr
-    await browser.storage.local.set({ [HIDDEN_KEY]: trimmed })
+    return new Set((await getHiddenTitles()).flatMap(entry => entry.anilistId ?? []))
 }
 
 // How much a seed's recommendations count, from how the user actually engaged that seed.
@@ -236,7 +223,7 @@ async function computeNextInSeries(): Promise<Suggestion[]> {
     const ownedTitles = new Set<string>()
     for (const manga of library) {
         if (typeof manga.anilistId === "number") ownedAnilistIds.add(manga.anilistId)
-        ownedTitles.add(normalizeTitle(manga.title))
+        for (const name of [manga.title, ...(manga.altTitles ?? [])]) if (nameKey(name)) ownedTitles.add(nameKey(name))
     }
 
     const out: Suggestion[] = []
@@ -329,24 +316,29 @@ async function computeSuggestions(): Promise<Suggestion[]> {
         library,
         anilistRecs,
         seedWeights,
-        hiddenIds,
         ...(communityRecs ? { communityRecs } : {})
     })
 
     // Backfill a thin pool with top-rated titles in the user's genres. Skipped entirely once
     // there are already enough real recommendations, so a rich library pays nothing for it.
-    const filled = scored.length < MIN_POOL ? await genreFill(library, scored, hiddenIds) : scored
+    const filled = visibleCount(scored, hiddenIds) < MIN_POOL ? await genreFill(library, scored, hiddenIds) : scored
     // Without an answer an empty list means nothing, so it is not kept.
     if (filled.length === 0 && noAnswer) throw noAnswer
 
     // Cap the surfaced list - a large library can aggregate 100+ candidates, which is slow
     // to render and more than anyone browses. The top slice by score is what matters.
-    return filled.slice(0, MAX_SUGGESTIONS)
+    // Hidden titles stay in and do not count: every reader of the list leaves them out, so a title that is put back
+    // shows at once.
+    let visible = 0
+    return filled.filter(s => hiddenIds.has(s.anilistId) || ++visible <= MAX_SUGGESTIONS)
 }
+
+const visibleCount = (list: readonly Suggestion[], hiddenIds: ReadonlySet<number>) =>
+    list.filter(s => !hiddenIds.has(s.anilistId)).length
 
 // Append genre-fill candidates to a thin scored pool. Fill picks score below real
 // recommendations (a fixed base plus a small rating nudge) so they sit beneath anything the
-// co-recommendation engine surfaced, and are deduped against owned/hidden/already-scored.
+// co-recommendation engine surfaced, and are deduped against owned/already-scored.
 async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenIds: Set<number>): Promise<Suggestion[]> {
     const browse = anilistProvider.browseByGenre?.bind(anilistProvider)
     const genres = topGenres(library, GENRE_FILL_GENRES)
@@ -356,7 +348,7 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
     const ownedTitles = new Set<string>()
     for (const manga of library) {
         if (typeof manga.anilistId === "number") ownedAnilistIds.add(manga.anilistId)
-        ownedTitles.add(normalizeTitle(manga.title))
+        for (const name of [manga.title, ...(manga.altTitles ?? [])]) if (nameKey(name)) ownedTitles.add(nameKey(name))
     }
     const present = new Set(scored.map(s => s.anilistId))
 
@@ -381,7 +373,6 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
         for (const candidate of entry.candidates) {
             if (present.has(candidate.anilistId)) continue
             if (ownedAnilistIds.has(candidate.anilistId)) continue
-            if (hiddenIds.has(candidate.anilistId)) continue
             if (ownsAnyName(ownedTitles, candidate)) continue
             present.add(candidate.anilistId)
             out.push({
@@ -400,9 +391,9 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
                     ? { searchTitles: candidate.searchTitles }
                     : {})
             })
-            if (out.length >= MAX_SUGGESTIONS) break
+            if (visibleCount(out, hiddenIds) >= MAX_SUGGESTIONS) break
         }
-        if (out.length >= MAX_SUGGESTIONS) break
+        if (visibleCount(out, hiddenIds) >= MAX_SUGGESTIONS) break
     }
     if (cacheDirty) await setGenreFillCache(cache)
     if (out.length === 0 && noAnswer) throw noAnswer
@@ -430,31 +421,13 @@ async function computeAndCache(prevCache: SuggestionsCache | null): Promise<Sugg
 }
 
 // Read-time view transform applied to every returned list, cached or freshly computed:
-// drop anything the user has since hidden (so a hide takes effect instantly without waiting
+// drop anything the user has or has hidden (so a hide takes effect instantly without waiting
 // for a recompute), then optionally re-order for genre variety. Kept out of the cached
 // payload so toggling "mix it up" or hiding a title reflects immediately - the stored list
 // stays a pure highest-score-first ordering.
-// The library as it is now, not when a cached list was computed: a title added since (read on a site,
-// imported, synced from another device) must drop out of Discover at once. Every name a title is
-// tracked under counts, including the names its other sources give it.
-async function ownedNow(): Promise<{ ids: Set<number>; names: Set<string> }> {
-    const [library, links] = await Promise.all([db.manga.toArray(), db.sourceLinks.toArray()])
-    const ids = new Set<number>()
-    const names = new Set<string>()
-    for (const manga of library) {
-        if (typeof manga.anilistId === "number") ids.add(manga.anilistId)
-        names.add(normalizeTitle(manga.title))
-    }
-    for (const link of links) if (link.title) names.add(normalizeTitle(link.title))
-    names.delete("")
-    return { ids, names }
-}
-
 async function present(list: Suggestion[]): Promise<Suggestion[]> {
-    const [hiddenIds, settings, owned] = await Promise.all([getHiddenIds(), getSettings(), ownedNow()])
-    const visible = list.filter(
-        s => !hiddenIds.has(s.anilistId) && !owned.ids.has(s.anilistId) && !ownsAnyName(owned.names, s)
-    )
+    const [settings, isKnown] = await Promise.all([getSettings(), knownTitles()])
+    const visible = list.filter(s => !isKnown(s))
     return settings.discoverDiversify ? diversifyOrder(visible) : visible
 }
 
@@ -491,32 +464,14 @@ export const suggestionsHandlers: HandlerMap = {
             return await present(await inflightCompute)
         } catch (error) {
             console.warn("[StoryHoard] Suggestions computation failed", error)
-            return cache ? await present(cache.suggestions).catch(() => cache!.suggestions) : []
+            return cache ? await present(cache.suggestions).catch(() => []) : []
         }
     },
-    // "Not interested": permanently exclude a candidate. Returns the new hidden-set size so
-    // the UI can confirm. Also drops it from the cached list right away so the grid updates
-    // even before the next recompute reaches the score engine's exclusion.
-    "suggestions:hide": async request => {
-        const hidden = await getHiddenIds()
-        hidden.add(request.anilistId)
-        await setHiddenIds(hidden)
-        const cache = await getSuggestionsCache()
-        if (cache) {
-            const pruned = cache.suggestions.filter(s => s.anilistId !== request.anilistId)
-            if (pruned.length !== cache.suggestions.length) {
-                await setSuggestionsCache({ ...cache, suggestions: pruned })
-            }
-        }
-        return { hidden: hidden.size }
-    },
-    // Undo a hide (the toast's "Undo"). The title reappears on the next recompute; there's
-    // no need to re-inject it into the cache since a force/stale refresh will pick it up.
-    "suggestions:unhide": async request => {
-        const hidden = await getHiddenIds()
-        if (hidden.delete(request.anilistId)) await setHiddenIds(hidden)
-        return { hidden: hidden.size }
-    },
+    // "Not interested". The cached list keeps the title: every list leaves hidden titles out as it is read, so taking
+    // the answer back shows it again at once.
+    "suggestions:hide": async request => ({ hidden: await hideTitle(request, Date.now()) }),
+    "suggestions:unhide": async request => ({ hidden: await unhideTitle(request) }),
+    "suggestions:hidden": async () => (await getHiddenTitles()).reverse(),
     // "Continue the series" rail: sequels of read titles the user doesn't own yet. Same
     // stale-while-revalidate discipline as suggestions:get - a fresh cache paints instantly,
     // a stale one is returned while a background recompute refreshes it. Hidden titles are
@@ -526,11 +481,8 @@ export const suggestionsHandlers: HandlerMap = {
         try {
             const stored = await browser.storage.local.get(NEXT_KEY)
             cache = (stored[NEXT_KEY] as SuggestionsCache | undefined) ?? null
-            const [hidden, owned] = await Promise.all([getHiddenIds(), ownedNow()])
-            const filterHidden = (list: Suggestion[]) =>
-                list.filter(
-                    s => !hidden.has(s.anilistId) && !owned.ids.has(s.anilistId) && !ownsAnyName(owned.names, s)
-                )
+            const isKnown = await knownTitles()
+            const filterHidden = (list: Suggestion[]) => list.filter(s => !isKnown(s))
 
             if (cache && Date.now() - cache.updatedAt < STALE_MS) {
                 return filterHidden(cache.suggestions)
@@ -553,7 +505,7 @@ export const suggestionsHandlers: HandlerMap = {
             return filterHidden(await compute)
         } catch (error) {
             console.warn("[StoryHoard] Continue-series computation failed", error)
-            return cache?.suggestions ?? []
+            return []
         }
     }
 }

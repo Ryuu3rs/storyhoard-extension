@@ -1,3 +1,4 @@
+import { nameKey } from "../../core/name-key"
 import { normalizeTitle } from "@amr/normalize"
 import type { LibraryManga } from "../../core/db/database"
 import type { RecCandidate } from "../metadata"
@@ -96,7 +97,7 @@ export function ownsAnyName(
     ownedTitles: ReadonlySet<string>,
     candidate: { title: string; searchTitles?: readonly string[] | undefined }
 ): boolean {
-    return [candidate.title, ...(candidate.searchTitles ?? [])].some(name => ownedTitles.has(normalizeTitle(name)))
+    return [candidate.title, ...(candidate.searchTitles ?? [])].some(name => ownedTitles.has(nameKey(name)))
 }
 
 export function scoreSuggestions(input: SuggestionsInput): Suggestion[] {
@@ -118,7 +119,7 @@ export function scoreSuggestions(input: SuggestionsInput): Suggestion[] {
         // Always recompute the key rather than trusting the stored normalizedTitle: some
         // add/relink paths store it under a weaker rule (no whitespace-collapse/trim), so
         // an owned title could otherwise slip past this guard and be recommended back.
-        ownedTitles.add(normalizeTitle(manga.title))
+        for (const name of [manga.title, ...(manga.altTitles ?? [])]) ownedTitles.add(nameKey(name))
         for (const genre of manga.genres ?? []) {
             const key = genre.toLocaleLowerCase("en")
             genreProfile.set(key, (genreProfile.get(key) ?? 0) + 1)
@@ -130,6 +131,8 @@ export function scoreSuggestions(input: SuggestionsInput): Suggestion[] {
             authorTotal += 1
         }
     }
+
+    ownedTitles.delete("")
 
     const communityTitles = new Set((communityRecs ?? []).map(rec => normalizeTitle(rec.title)))
 
@@ -216,10 +219,12 @@ const DIVERSITY_PENALTY = 0.5
 // sharing a genre. Pure and deterministic (ties fall back to the incoming order, which
 // scoreSuggestions already made total), so it's a stable, testable transform over the
 // output rather than a change to the scoring itself.
-export function diversifyOrder(suggestions: Suggestion[]): Suggestion[] {
+export function diversifyOrder<T extends { score: number; genres?: readonly string[] | undefined }>(
+    suggestions: T[]
+): T[] {
     if (suggestions.length < 3) return suggestions.slice()
     const remaining = suggestions.slice()
-    const picked: Suggestion[] = []
+    const picked: T[] = []
     const genreUse = new Map<string, number>()
     while (remaining.length > 0) {
         let bestIdx = 0

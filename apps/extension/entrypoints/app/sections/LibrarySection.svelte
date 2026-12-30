@@ -11,8 +11,12 @@
         effectiveReadingStatus
     } from "../../../src/features/library/reading-status"
     import { statusRequests, type StatusChoice } from "../../../src/features/library/status-choice"
-    import { onDestroy, onMount, tick, type Snippet } from "svelte"
-    import type { Suggestion } from "../../../src/features/discover/suggestions"
+    import { onDestroy, onMount, tick } from "svelte"
+    import { focusAfterRemoval } from "../../../src/ui/focus-after-removal"
+    import { suggestionAsTitle } from "../../../src/features/discover/discover-mix"
+    import type { HiddenTitle } from "../../../src/features/discover/hidden-titles"
+    import { proxiedCoverUrl, type coverCrossOrigin } from "../../../src/features/library/cover-crossorigin"
+    import DiscoverCard from "../DiscoverCard.svelte"
     import { blursCover } from "../../../src/ui/cover-view"
     import { hasNoSite } from "../../../src/features/titles/find-source"
     import { readableError, readableFailure, sendRuntimeMessage } from "../../../src/runtime"
@@ -185,7 +189,8 @@
         filterByTag,
         searchSourcesFor,
         discoverSimilarTo,
-        sugCard
+        findSuggestion,
+        coverMode
     }: {
         detailManga: LibraryManga | null
         libScanIds: string[]
@@ -218,8 +223,44 @@
         filterByTag: (tag: string) => void
         searchSourcesFor: (term: string) => void
         discoverSimilarTo: (title: string) => void
-        sugCard: Snippet<[Suggestion]>
+        findSuggestion: (title: string, searchTitles?: string[]) => void
+        coverMode: (src: string) => ReturnType<typeof coverCrossOrigin>
     } = $props()
+
+    // "Not interested" lists what the reader sent away from Discover. Those titles are not in the library, so they
+    // have a list of their own instead of a status.
+    let hiddenTitles = $state<HiddenTitle[]>([])
+    let hiddenOpen = $state(false)
+    async function loadHidden() {
+        try {
+            hiddenTitles = await sendRuntimeMessage<HiddenTitle[]>({ type: "suggestions:hidden" })
+        } catch {
+            // The list keeps what it had; opening it again asks again.
+        }
+    }
+    onMount(() => void loadHidden())
+    function showStatus(status: LibraryStatus) {
+        hiddenOpen = false
+        libraryFilter = status
+    }
+    async function showAgain(entry: HiddenTitle, button: HTMLElement) {
+        const refocus = focusAfterRemoval(button, "[data-show-again]")
+        try {
+            await sendRuntimeMessage({
+                type: "suggestions:unhide",
+                ...(entry.anilistId !== undefined ? { anilistId: entry.anilistId } : {}),
+                ...(entry.workId !== undefined ? { workId: entry.workId } : {})
+            })
+            suggestionsStore.forget(entry)
+            suggestionsStore.showToast(`Discover can show “${hiddenName(entry)}” again`)
+        } catch (cause) {
+            suggestionsStore.showToast(readableFailure("Couldn't put it back", cause))
+        }
+        await loadHidden()
+        await refocus()
+    }
+    let brokenHidden = $state<string[]>([])
+    const hiddenName = (entry: HiddenTitle) => entry.title ?? `AniList title ${entry.anilistId}`
 
     // "Next in your series" lives in the Library header: load it once per Library visit.
     onMount(() => void suggestionsStore.loadNextInSeries())
@@ -1047,6 +1088,13 @@
         if (libraryFilter === "updates" && (statusCounts["updates"] ?? 0) === 0) libraryFilter = "ongoing"
     })
 
+    // Searching or filtering is about the titles of the library, so it leaves the "Not interested" list.
+    $effect(() => {
+        void [query, libraryFilter, libraryPage.categoryFilter, libraryPage.sourceFilter]
+        void [genreFilter, ratingFilter, updatedSinceFilter]
+        hiddenOpen = false
+    })
+
     // A click anywhere outside an open Library menu or the sheet closes it.
     $effect(() => {
         if (!toolsOpen && !moreStatusOpen && !showFiltersPanel) return
@@ -1409,9 +1457,9 @@
                                 <button
                                     type="button"
                                     class="chip"
-                                    class:active={libraryFilter === f}
-                                    aria-pressed={libraryFilter === f}
-                                    onclick={() => (libraryFilter = f)}
+                                    class:active={libraryFilter === f && !hiddenOpen}
+                                    aria-pressed={libraryFilter === f && !hiddenOpen}
+                                    onclick={() => showStatus(f)}
                                     >{statusLabel(f)}<span class="chip-count">{statusCounts[f] ?? 0}</span></button>
                             {/each}
                         </div>
@@ -1598,11 +1646,11 @@
                 type="button"
                 role="tab"
                 class="lib-tab"
-                class:on={libraryFilter === f}
-                aria-selected={libraryFilter === f}
+                class:on={libraryFilter === f && !hiddenOpen}
+                aria-selected={libraryFilter === f && !hiddenOpen}
                 tabindex={libraryFilter === f || (moreStatusActive && i === 0) ? 0 : -1}
-                onclick={() => (libraryFilter = f)}
-                onkeydown={e => tabKeydown(e, TAB_STATUSES, i, f => (libraryFilter = f))}
+                onclick={() => showStatus(f)}
+                onkeydown={e => tabKeydown(e, TAB_STATUSES, i, showStatus)}
                 >{statusLabel(f)} <span class="lib-count">{statusCounts[f] ?? 0}</span></button>
         {/each}
     </div>
@@ -1610,12 +1658,13 @@
         <button
             type="button"
             class="lib-tab"
-            class:on={moreStatusActive}
+            class:on={moreStatusActive || hiddenOpen}
             bind:this={moreButtonEl}
             aria-haspopup="menu"
             aria-expanded={moreStatusOpen}
             onclick={() => (moreStatusOpen = !moreStatusOpen)}>
-            {#if moreStatusActive}{statusLabel(libraryFilter)}
+            {#if hiddenOpen}Not interested <span class="lib-count">{hiddenTitles.length}</span
+                >{:else if moreStatusActive}{statusLabel(libraryFilter)}
                 <span class="lib-count">{statusCounts[libraryFilter] ?? 0}</span>{:else}More{/if}<svg
                 class="lib-ic sm"
                 viewBox="0 0 24 24"
@@ -1633,12 +1682,21 @@
                     <button
                         type="button"
                         role="menuitemradio"
-                        aria-checked={libraryFilter === f}
+                        aria-checked={libraryFilter === f && !hiddenOpen}
                         onclick={() => {
-                            libraryFilter = f
+                            showStatus(f)
                             closeMoreMenu()
                         }}><span>{statusLabel(f)}</span><span class="lib-count">{statusCounts[f] ?? 0}</span></button>
                 {/each}
+                <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={hiddenOpen}
+                    onclick={() => {
+                        hiddenOpen = true
+                        void loadHidden()
+                        closeMoreMenu()
+                    }}><span>Not interested</span><span class="lib-count">{hiddenTitles.length}</span></button>
             </div>
         {/if}
     </div>
@@ -1685,9 +1743,9 @@
             }}>Clear all</button>
     {/if}
     <span class="lib-summary muted" aria-live="polite"
-        >{visibleLibrary.length} title{visibleLibrary.length === 1 ? "" : "s"} · {sortLabel(
-            librarySort
-        ).toLowerCase()}</span>
+        >{#if !hiddenOpen}{visibleLibrary.length} title{visibleLibrary.length === 1 ? "" : "s"} · {sortLabel(
+                librarySort
+            ).toLowerCase()}{/if}</span>
     {#if suggestionsStore.visibleNextInSeries.length > 0}
         <div class="series-pop-wrap">
             <button
@@ -1707,7 +1765,14 @@
                     </div>
                     <div class="series-pop-grid">
                         {#each suggestionsStore.visibleNextInSeries as s (s.anilistId)}
-                            {@render sugCard(s)}
+                            <DiscoverCard
+                                title={suggestionAsTitle(s)}
+                                rating={s.averageScore ?? null}
+                                reason={s.reasons[0] ? `Because you read ${s.reasons[0]}` : null}
+                                opener={`series:${s.anilistId}`}
+                                {coverHue}
+                                {coverMode}
+                                onopen={() => findSuggestion(s.title, s.searchTitles)} />
                         {/each}
                     </div>
                 </div>
@@ -1826,7 +1891,35 @@
         {/each}
     </div>
 {/if}
-{#if hiddenMatches > 0}
+{#if hiddenOpen}
+    <p class="muted">Discover leaves these out. Put one back whenever you like.</p>
+    {#if hiddenTitles.length === 0}
+        <p class="muted">Nothing here. Titles you mark Not interested in Discover are listed here.</p>
+    {/if}
+    <div class="pick-grid" data-not-interested>
+        {#each hiddenTitles as entry (entry.workId ?? entry.anilistId)}
+            <article class="pick">
+                <span class="pick-cover"
+                    >{#if entry.coverUrl && !brokenHidden.includes(entry.coverUrl)}<img
+                            crossorigin={coverMode(entry.coverUrl)}
+                            src={proxiedCoverUrl(entry.coverUrl)}
+                            alt=""
+                            loading="lazy"
+                            onerror={() => (brokenHidden = [...brokenHidden, entry.coverUrl!])} />{:else}<span
+                            class="cover-initial"
+                            style="--ph-hue:{coverHue(hiddenName(entry))}">{hiddenName(entry).charAt(0)}</span
+                        >{/if}</span>
+                <p class="pick-title" title={hiddenName(entry)}>{hiddenName(entry)}</p>
+                <button
+                    type="button"
+                    class="btn-sm btn-outline"
+                    data-show-again
+                    aria-label={`Show ${hiddenName(entry)} again`}
+                    onclick={e => void showAgain(entry, e.currentTarget)}>Show again</button>
+            </article>
+        {/each}
+    </div>
+{:else if hiddenMatches > 0}
     <button
         type="button"
         class="btn-sm btn-secondary"
@@ -1836,7 +1929,7 @@
             clearAdvancedFilters()
         }}>{hiddenMatchesLabel(hiddenMatches, visibleLibrary.length, libraryFilter, libraryFilterCount > 0)}</button>
 {/if}
-{#if visibleLibrary.length === 0}
+{#if hiddenOpen}<!-- The list above stands in for the titles. -->{:else if visibleLibrary.length === 0}
     {@const shelf = libraryShelf({
         loaded: libraryStore.loaded,
         failed: libraryStore.failed,

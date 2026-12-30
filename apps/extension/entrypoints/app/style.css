@@ -409,12 +409,6 @@ button:disabled {
     margin-bottom: 36px;
 }
 
-.suggestions-sentinel {
-    display: flex;
-    justify-content: center;
-    margin: 4px 0 32px;
-}
-
 .poster-grid article {
     position: relative;
     display: grid;
@@ -576,42 +570,6 @@ button:disabled {
     border-color: var(--accent);
 }
 
-/* Discover rails (horizontal scrollers) */
-.disc-rail {
-    margin-bottom: 22px;
-}
-.disc-rail-head {
-    font-size: 15px;
-    margin: 0 0 10px;
-}
-.disc-rail-track {
-    display: flex;
-    gap: 14px;
-    overflow-x: auto;
-    padding-bottom: 8px;
-    scrollbar-width: thin;
-    scroll-snap-type: x proximity;
-}
-.disc-rail-track > .disc-card {
-    flex: 0 0 132px;
-    width: 132px;
-    scroll-snap-align: start;
-}
-
-/* Suggestion cards are flex columns of equal height (their row stretches them), with the action
-   button pinned to the bottom - so every "Find on a source" button lines up across a row no
-   matter how many lines the title/subtitle wrap to. */
-.poster-grid article.disc-card,
-.disc-rail-track > .disc-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    height: 100%;
-}
-.disc-card > .btn-sm,
-.podium-item > .btn-sm {
-    margin-top: auto;
-}
 .disc-focus-head {
     display: flex;
     align-items: baseline;
@@ -2409,132 +2367,9 @@ button:disabled {
     }
 }
 
-.podium-heading {
-    margin-top: 8px;
-    text-align: center;
-}
-
-.podium {
-    /* Fixed-width centered cards, NOT stretched columns: on a full-width page 3 equal
-       columns would each become a giant 1/3-screen poster. Fixed width also makes the cover
-       size independent of the image's intrinsic dimensions, so a wide cover can't balloon. */
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    align-items: stretch;
-    gap: 18px;
-    margin: 20px 0 32px;
-}
-
-.podium-item {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    width: 200px;
-    flex: 0 0 200px;
-}
-
-.podium-item .poster-title {
-    overflow-wrap: anywhere;
-}
-
 /* Emphasize 1st without scaling (scale overflowed the cell and covered the text/neighbour).
    A subtle accent ring on the cover reads as "top pick" and stays inside the grid cell. */
-.podium-item.podium-first .poster-wrap {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-    border-radius: 12px;
-}
 
-.podium-rank {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    z-index: 3;
-    padding: 3px 8px;
-    border-radius: 99px;
-    font-size: 11px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    color: #1a1205;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-}
-
-.podium-rank-1 {
-    background: linear-gradient(155deg, #ffe08a, #f5b14a);
-    font-size: 13px;
-    padding: 4px 11px;
-}
-
-.podium-rank-2 {
-    background: linear-gradient(155deg, #e6ecf2, #b9c4d0);
-}
-
-.podium-rank-3 {
-    background: linear-gradient(155deg, #e5b483, #c8875a);
-}
-
-.podium-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-}
-
-/* Discover card actions: a compact Find + a More menu (mark read / plan-to-read). */
-.sug-actions {
-    position: relative;
-    display: flex;
-    gap: 6px;
-    margin-top: auto;
-}
-.sug-find-btn {
-    flex: 1;
-}
-.sug-more-btn {
-    flex: 0 0 auto;
-    white-space: nowrap;
-}
-.sug-menu {
-    position: absolute;
-    bottom: calc(100% + 4px);
-    left: 0;
-    right: 0;
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 4px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-}
-.sug-menu button {
-    text-align: left;
-    padding: 8px 10px;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    border-radius: 6px;
-    font-size: 12px;
-    cursor: pointer;
-    white-space: nowrap;
-}
-.sug-menu button:hover {
-    background: var(--surface-2);
-}
-.sug-menu-danger {
-    color: var(--danger-ink);
-}
-/* Community trending cards carry no cover; give them body so they match the rail height. */
-.trend-card {
-    justify-content: flex-end;
-    min-height: 120px;
-    padding: 12px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-}
 .disc-head-actions {
     display: flex;
     gap: 8px;
@@ -2721,60 +2556,6 @@ button:disabled {
 }
 
 /* Suggestions-tab filter bar */
-.sug-filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    margin-bottom: 12px;
-}
-
-.sug-search {
-    flex: 0 1 340px;
-    min-width: 160px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: inherit;
-    font-size: 13px;
-}
-
-.sug-search:focus {
-    outline: none;
-    border-color: var(--accent);
-}
-
-.sug-control {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--muted);
-}
-
-.sug-control select {
-    padding: 7px 10px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: inherit;
-    font-size: 13px;
-}
-
-.sug-toggle {
-    cursor: pointer;
-    user-select: none;
-}
-
-.sug-genre-chips {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 6px;
-    margin-bottom: 16px;
-}
 
 .genre-chip-btn {
     display: inline-flex;
@@ -2824,9 +2605,6 @@ button:disabled {
 }
 
 @media (max-width: 560px) {
-    .podium {
-        grid-template-columns: 1fr;
-    }
 }
 
 .source-row {
@@ -7162,5 +6940,385 @@ button.source-menu-btn[aria-expanded="true"] {
 
     .dc-files > .data-row {
         padding: 16px 18px;
+    }
+}
+
+/* Discover: one card for every layout, with the two answers on the cover so nothing hangs out of a row. */
+.pick {
+    position: relative;
+    min-width: 0;
+}
+.pick-open {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    font-weight: 400;
+}
+.pick-open:hover:not(:disabled) {
+    background: transparent;
+}
+.pick-art {
+    position: relative;
+    display: block;
+}
+.pick-cover {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    border-radius: 10px;
+    background: var(--surface);
+}
+.pick-cover img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.pick-open:hover .pick-cover,
+.pick-open:focus-visible .pick-cover {
+    box-shadow: 0 0 0 2px var(--accent);
+}
+.pick-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.pick-title,
+.pick-fact,
+.pick-reason {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 12px;
+}
+.pick-title,
+.pick-reason {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+}
+.pick-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+.pick-fact {
+    color: var(--muted);
+}
+.pick-star {
+    color: #fbbf24;
+}
+.pick-reason {
+    margin: 0;
+    color: color-mix(in srgb, var(--accent) 60%, var(--text));
+}
+.pick-answers {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 2;
+    display: flex;
+    gap: 5px;
+}
+.pick-answers button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(8, 8, 14, 0.82);
+    color: #fff;
+}
+.pick-answers button:hover:not([aria-disabled="true"]) {
+    background: var(--accent);
+}
+.pick-answers svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.pick-ranked:not(.pick-line) {
+    padding-left: 44px;
+}
+.pick-rank {
+    position: absolute;
+    bottom: 6px;
+    left: -44px;
+    z-index: 0;
+    width: 52px;
+    font-size: 84px;
+    font-weight: 800;
+    line-height: 0.8;
+    letter-spacing: -0.08em;
+    text-align: right;
+    color: transparent;
+    -webkit-text-stroke: 2px color-mix(in srgb, var(--accent) 75%, var(--text));
+    pointer-events: none;
+    user-select: none;
+}
+.pick-rank-long {
+    font-size: 54px;
+}
+.pick-row {
+    margin-bottom: 28px;
+}
+.pick-row h2,
+.pick-layout > h2 {
+    margin: 0 0 4px;
+    font-size: 17px;
+}
+.pick-row > .muted {
+    margin: 0;
+    font-size: 13px;
+}
+.pick-track {
+    display: flex;
+    gap: 16px;
+    overflow-x: auto;
+    padding: 10px 2px;
+    scrollbar-width: thin;
+}
+.pick-track > .pick {
+    flex: 0 0 140px;
+}
+.pick-track > .pick-ranked {
+    flex-basis: 184px;
+}
+.pick-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 22px 16px;
+    margin: 12px 0;
+}
+.pick-grid-ranked {
+    grid-template-columns: repeat(auto-fill, minmax(184px, 1fr));
+}
+.pick-more {
+    display: block;
+    margin: 0 auto 20px;
+}
+.layout-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 20px;
+}
+.layout-switch button,
+.mixer-genres button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+}
+.layout-switch button[aria-pressed="true"],
+.mixer-genres button[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+}
+.spotlight {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 28px;
+    margin-bottom: 28px;
+}
+.spot-best {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    min-height: 480px;
+    overflow: hidden;
+    border-radius: 16px;
+    background: var(--surface);
+}
+.spot-best > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 20%;
+}
+.spot-text {
+    position: relative;
+    width: 100%;
+    padding: 110px 24px 24px;
+    background: linear-gradient(transparent, rgba(6, 6, 12, 0.88) 38%, rgba(6, 6, 12, 0.96));
+    color: #fff;
+}
+.spot-text h2 {
+    margin: 4px 0 8px;
+    font-size: 32px;
+    line-height: 1.1;
+}
+.spot-text p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin: 0 0 8px;
+    font-size: 14px;
+}
+.spot-text .pick-reason {
+    color: #c4b5fd;
+}
+.spot-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+}
+.spot-actions .btn-outline {
+    border-color: rgba(255, 255, 255, 0.35);
+    color: #fff;
+}
+.spot-next > h2 {
+    margin: 0 0 6px;
+    font-size: 17px;
+}
+.pick-line {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+}
+.pick-line .pick-art {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+.pick-line .pick-rank {
+    position: static;
+    flex: none;
+    width: 38px;
+    font-size: 48px;
+}
+.pick-line .pick-open {
+    flex: 1;
+    flex-direction: row;
+    gap: 12px;
+    align-items: center;
+    min-width: 0;
+}
+.pick-line .pick-cover {
+    flex: none;
+    width: 54px;
+    border-radius: 7px;
+}
+.pick-line .pick-answers {
+    position: static;
+}
+.pick-line .pick-answers button {
+    background: transparent;
+    color: var(--text);
+}
+.mixer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 18px 36px;
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+}
+.mixer input {
+    width: 100%;
+    padding: 0;
+    accent-color: var(--accent);
+}
+.mixer-ends {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 13px;
+}
+.mixer-genres {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.shelf-row {
+    display: grid;
+    grid-template-columns: 176px minmax(0, 1fr);
+    gap: 24px;
+    margin-bottom: 26px;
+}
+.shelf-seed {
+    align-self: start;
+    margin-top: 10px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+}
+.shelf-seed p {
+    margin: 0 0 8px;
+    font-size: 12px;
+}
+.shelf-seed img {
+    width: 84px;
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+    border-radius: 8px;
+}
+.shelf-seed h2 {
+    margin: 8px 0 0;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+}
+@media (max-width: 860px) {
+    .spotlight,
+    .mixer,
+    .shelf-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .shelf-row {
+        gap: 6px;
+    }
+    .shelf-seed {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+    }
+    .shelf-seed p {
+        order: 1;
+        margin: 0;
+    }
+    .shelf-seed img {
+        width: 34px;
+    }
+    .shelf-seed h2 {
+        flex: 1;
+        margin: 0;
+    }
+    .pick-grid {
+        grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
     }
 }

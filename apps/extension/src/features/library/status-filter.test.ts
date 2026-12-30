@@ -24,6 +24,7 @@ function oldMatchesStatus(m: LibraryManga, f: string, autoPauseDays: number): bo
         return oldHasUpdates(m) && effective !== "on-hold" && effective !== "dropped" && effective !== "completed"
     }
     if (f === "ongoing") return isOngoing(effective)
+    if (f === "already-read") return hasNoSite(m) && effective === "completed"
     return effective === f
 }
 function oldStatusCounts(rows: readonly LibraryManga[], autoPauseDays: number): Record<string, number> {

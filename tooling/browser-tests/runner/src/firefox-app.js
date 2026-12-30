@@ -206,6 +206,99 @@ await withFirefox({ bidi: true, systemAccess: true, failureShot: "firefox-app-fa
     const pausedVisible = paused.length ? await paused[0].isDisplayed() : false
     check(pausedVisible, "community paused row")
     await shot(driver, "06-community-paused")
+
+    const toSection = async name => {
+        await (
+            await driver.findElement(
+                By.xpath(`//nav[@aria-label='Main navigation']//button[.//span[normalize-space()='${name}']]`)
+            )
+        ).click()
+        await driver.sleep(600)
+    }
+    const seesChanges = "input[aria-label='See what changed after an update']"
+    const libraryTab = await driver.findElements(button("Library & updates"))
+    if (libraryTab.length) await libraryTab[0].click()
+    await driver.sleep(400)
+    const switchOn = () => driver.executeScript(`return document.querySelector(${JSON.stringify(seesChanges)}).checked`)
+    const before = await switchOn()
+    await driver.executeScript(`document.querySelector(${JSON.stringify(seesChanges)}).click()`)
+    await driver.sleep(500)
+    await driver.navigate().refresh()
+    await driver.sleep(1500)
+    await toSection("Settings")
+    const libraryTabAgain = await driver.findElements(button("Library & updates"))
+    if (libraryTabAgain.length) await libraryTabAgain[0].click()
+    await driver.sleep(400)
+    check(before === false && (await switchOn()) === true, "the switch for the changes page starts off and stays on")
+    const appTab = await driver.getWindowHandle()
+    const version = await driver.findElement(By.css("a.sidebar-version"))
+    const wanted = await version.getAttribute("href")
+    await version.click()
+    await driver.wait(async () => (await driver.getAllWindowHandles()).length > 1, 10_000)
+    const changesTab = (await driver.getAllWindowHandles()).find(handle => handle !== appTab)
+    await driver.switchTo().window(changesTab)
+    await driver.wait(async () => (await driver.getCurrentUrl()) === wanted, 10_000).catch(() => {})
+    const opened = await driver.getCurrentUrl()
+    check(
+        opened === wanted && /\/releases\/tag\/v[\d.]+$/.test(opened),
+        "the version opens its list of changes",
+        opened
+    )
+    await driver.close()
+    await driver.switchTo().window(appTab)
+
+    const names = [
+        "Iron Garden",
+        "Glass Harbour",
+        "Salt Road",
+        "Paper Moon",
+        "Quiet Thunder",
+        "Red Lantern",
+        "Hollow Crown"
+    ]
+    await driver.executeAsyncScript(
+        `const [suggestions, done] = arguments
+        browser.storage.local.set({ suggestions: { updatedAt: Date.now(), suggestions } }).then(() => done())`,
+        names.map((title, at) => ({
+            anilistId: 500 + at,
+            title,
+            coverUrl: `https://s4.anilist.co/file/cover-${500 + at}.png`,
+            genres: ["Action"],
+            frequency: 2,
+            overlapScore: 0.5,
+            score: 9 - at,
+            averageScore: 80,
+            reasons: ["Rail Title One"]
+        }))
+    )
+    await driver.navigate().refresh()
+    await driver.sleep(2000)
+    await toSection("Discover")
+    const shown = []
+    for (const [label, id] of [
+        ["Spotlight", "spotlight"],
+        ["Mixer", "mixer"],
+        ["From your shelf", "shelf"],
+        ["Top picks", "picks"]
+    ]) {
+        await (await driver.findElement(By.xpath(`//*[@aria-label='Discover layout']//button[.='${label}']`))).click()
+        await driver.sleep(400)
+        const layout = await driver.findElements(By.css(`.pick-layout[data-layout='${id}'] .pick`))
+        if (layout.length >= names.length - 1) shown.push(id)
+        await shot(driver, `07-discover-${id}`)
+    }
+    check(shown.length === 4, "every Discover layout shows the picks", shown.join(" "))
+    const titles = () =>
+        driver.executeScript(
+            "return [...document.querySelectorAll('.pick-layout .pick-title')].map(e => e.textContent)"
+        )
+    const listed = await titles()
+    await (await driver.findElement(By.css(`button[aria-label="Already read ${listed[1]}"]`))).click()
+    await driver.sleep(5000)
+    check(
+        JSON.stringify(await titles()) === JSON.stringify(listed.filter((_, at) => at !== 1)),
+        "answering a card takes only that card away"
+    )
 }).catch(error => {
     results.push(`FAIL script error: ${error.message}`)
 })

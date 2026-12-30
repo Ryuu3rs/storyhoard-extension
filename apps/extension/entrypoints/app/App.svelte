@@ -37,7 +37,6 @@
         sanitizeProfileHealth,
         type ProfileHealth
     } from "../../src/features/sources/profile-health"
-    import type { Suggestion } from "../../src/features/discover/suggestions"
     import { coverCrossOrigin, proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
     import { coverAddress, savedCoverQuery } from "../../src/ui/cover-view"
     import { hasNoSite } from "../../src/features/titles/find-source"
@@ -1524,11 +1523,6 @@
         }
     }
 
-    function suggestionWhy(s: Suggestion): string {
-        if (s.reasons.length > 0) return `Recommended because you read ${s.reasons.slice(0, 2).join(", ")}`
-        if (s.genres && s.genres.length > 0) return `Matches genres you read: ${s.genres.slice(0, 2).join(", ")}`
-        return "Recommended for you"
-    }
     // Library-derived genre profile for the Stats tab and the Suggestions podium. Each
     // title contributes once per distinct genre (case-insensitive); the first-seen casing
     // is kept for display, and up to three owning titles are collected as examples.
@@ -1935,69 +1929,6 @@
                 </div>
             {/if}
 
-            {#snippet sugActions(s: Suggestion)}
-                <div class="sug-actions">
-                    <button
-                        type="button"
-                        class="btn-sm sug-find-btn"
-                        onclick={() => findSuggestion(s.title, s.searchTitles)}>Find</button>
-                    <button
-                        type="button"
-                        class="btn-sm sug-more-btn"
-                        aria-haspopup="menu"
-                        aria-expanded={suggestionsStore.menuFor === s.anilistId}
-                        onclick={() =>
-                            (suggestionsStore.menuFor = suggestionsStore.menuFor === s.anilistId ? null : s.anilistId)}
-                        >More ▾</button>
-                    {#if suggestionsStore.menuFor === s.anilistId}
-                        <div class="sug-menu" role="menu">
-                            <button
-                                type="button"
-                                role="menuitem"
-                                onclick={() => {
-                                    suggestionsStore.menuFor = null
-                                    findSuggestion(s.title, s.searchTitles)
-                                }}>Find on a source</button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                onclick={() => void suggestionsStore.quickAdd(s, "read")}>Mark as already read</button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                onclick={() => void suggestionsStore.quickAdd(s, "planning")}
-                                >Add to plan-to-read</button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                class="sug-menu-danger"
-                                onclick={() => void suggestionsStore.hide(s)}>Not interested</button>
-                        </div>
-                    {/if}
-                </div>
-            {/snippet}
-            {#snippet sugCard(s: Suggestion)}
-                <article class="disc-card">
-                    <div class="poster-wrap">
-                        <button type="button" class="poster" onclick={() => findSuggestion(s.title, s.searchTitles)}>
-                            {#if s.coverUrl}<img
-                                    src={proxiedCoverUrl(s.coverUrl)}
-                                    alt={s.title}
-                                    loading="lazy"
-                                    decoding="async" />{:else}<span
-                                    class="cover-initial"
-                                    style="--ph-hue:{coverHue(s.title)}">{s.title[0]}</span
-                                >{/if}
-                            {#if s.community}
-                                <div class="poster-badges"><span class="updated-chip">Readers also read</span></div>
-                            {/if}
-                        </button>
-                    </div>
-                    <p class="poster-title">{s.title}</p>
-                    <p class="poster-sub muted">{suggestionWhy(s)}</p>
-                    {@render sugActions(s)}
-                </article>
-            {/snippet}
             {#if nav.section === "Discover"}
                 {#if DiscoverSection}
                     <DiscoverSection
@@ -2016,8 +1947,6 @@
                         {openWeebSite}
                         {startSignIn}
                         {genreBreakdown}
-                        {sugCard}
-                        {sugActions}
                         overlayOpen={paletteOpen || confirmLinkHandle !== null}
                         request={discoverRequest}
                         onrequestdone={() => (discoverRequest = null)} />
@@ -2056,7 +1985,8 @@
                         {filterByTag}
                         {searchSourcesFor}
                         {discoverSimilarTo}
-                        {sugCard} />
+                        {findSuggestion}
+                        {coverMode} />
                 {/if}
             {:else if nav.section === "Activity"}
                 {#if ActivitySection}
