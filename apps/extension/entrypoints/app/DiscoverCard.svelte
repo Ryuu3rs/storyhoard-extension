@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { focusAfterRemoval } from "../../src/ui/focus-after-removal"
     import type { CatalogTitle } from "../../src/features/discover/catalog-search"
     import type { coverCrossOrigin } from "../../src/features/library/cover-crossorigin"
     import { proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
@@ -30,10 +31,13 @@
 
     let broken = $state(false)
     let busy = $state(false)
-    async function answer(send: () => Promise<unknown>) {
+    async function answer(button: HTMLElement, send: () => Promise<unknown>) {
+        if (busy) return
         busy = true
+        const refocus = focusAfterRemoval(button, `[data-answer="${button.dataset.answer}"]`)
         await send()
         busy = false
+        await refocus()
     }
 </script>
 
@@ -67,17 +71,19 @@
     <div class="pick-answers">
         <button
             type="button"
-            disabled={busy}
+            aria-disabled={busy}
+            data-answer="read"
             title="Already read"
             aria-label={`Already read ${title.title}`}
-            onclick={() => void answer(() => suggestions.quickAdd(title, "read"))}
+            onclick={e => void answer(e.currentTarget, () => suggestions.quickAdd(title, "read"))}
             ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></button>
         <button
             type="button"
-            disabled={busy}
+            aria-disabled={busy}
+            data-answer="hide"
             title="Not interested"
             aria-label={`Not interested in ${title.title}`}
-            onclick={() => void answer(() => suggestions.hide(title))}
+            onclick={e => void answer(e.currentTarget, () => suggestions.hide(title))}
             ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
     </div>
 </article>

@@ -56,6 +56,49 @@ export function suggestionAsTitle(s: Suggestion): CatalogTitle {
     }
 }
 
+const namesOf = (title: CatalogTitle) => [title.title, ...title.altTitles].map(nameKey).filter(name => name !== "")
+
+// Which of these titles are one work, by id or by any of their names, as one title that carries all ids and names. Two
+// works can share a name, so a name never joins titles that AniList counts as two.
+function sameWorks(parts: readonly CatalogTitle[]): Map<CatalogTitle, CatalogTitle> {
+    type Work = { parts: CatalogTitle[]; anilistId: number | null }
+    const workOf = new Map<CatalogTitle, Work>()
+    const byKey = new Map<string, Work[]>()
+    for (const part of parts) {
+        const keys = [
+            ...(part.anilistId !== null ? [`al:${part.anilistId}`] : []),
+            ...(part.workId !== null ? [`w:${part.workId}`] : []),
+            ...namesOf(part).map(name => `n:${name}`)
+        ]
+        const work: Work = { parts: [part], anilistId: part.anilistId }
+        for (const other of new Set(keys.flatMap(key => byKey.get(key) ?? []))) {
+            if (work.anilistId !== null && other.anilistId !== null && work.anilistId !== other.anilistId) continue
+            work.parts = [...other.parts, ...work.parts]
+            work.anilistId ??= other.anilistId
+            for (const [key, list] of byKey) {
+                if (list.includes(other)) byKey.set(key, [...new Set(list.map(w => (w === other ? work : w)))])
+            }
+        }
+        for (const key of keys) byKey.set(key, [...new Set([...(byKey.get(key) ?? []), work])])
+        for (const member of work.parts) workOf.set(member, work)
+    }
+    const joined = new Map<Work, CatalogTitle>()
+    for (const work of new Set(workOf.values())) {
+        const members = parts.filter(part => workOf.get(part) === work)
+        const first = members[0]!
+        joined.set(work, {
+            ...first,
+            anilistId: work.anilistId,
+            workId: members.find(m => m.workId !== null)?.workId ?? null,
+            altTitles: [...new Set(members.flatMap(m => [m.title, ...m.altTitles]))].filter(n => n !== first.title),
+            cover: members.find(m => m.cover)?.cover ?? null,
+            mediaType: members.find(m => m.mediaType)?.mediaType ?? null,
+            genres: members.find(m => m.genres.length > 0)?.genres ?? []
+        })
+    }
+    return new Map([...workOf].map(([part, work]) => [part, joined.get(work)!]))
+}
+
 export function mixPicks(
     rails: readonly WeebDiscoverRail[],
     suggestions: readonly Suggestion[],
@@ -69,17 +112,19 @@ export function mixPicks(
             .filter(name => share.has(lower(name)))
             .sort((a, b) => (share.get(lower(b)) ?? 0) - (share.get(lower(a)) ?? 0))[0] ?? null
 
+    const items = rails.map(rail => rail.items.map(discoverItemAsTitle))
+    const own = suggestions.map(suggestionAsTitle)
+    const works = sameWorks([...items.flat(), ...own])
+
     const picks: DiscoverPick[] = []
-    const byKey = new Map<string, DiscoverPick>()
-    const find = (title: CatalogTitle) =>
-        (title.anilistId !== null ? byKey.get(`al:${title.anilistId}`) : undefined) ??
-        (title.workId !== null ? byKey.get(`w:${title.workId}`) : undefined) ??
-        byKey.get(`n:${nameKey(title.title)}`)
-    const add = (title: CatalogTitle): DiscoverPick => {
+    const byWork = new Map<CatalogTitle, DiscoverPick>()
+    const pickOf = (part: CatalogTitle): DiscoverPick => {
+        const title = works.get(part)!
+        const known = byWork.get(title)
+        if (known) return known
         const matchedGenre = best(title.genres)
-        const key = title.anilistId !== null ? `al:${title.anilistId}` : `w:${title.workId}`
         const pick: DiscoverPick = {
-            key,
+            key: title.anilistId !== null ? `al:${title.anilistId}` : `w:${title.workId}`,
             title,
             follows: null,
             rating: null,
@@ -92,16 +137,13 @@ export function mixPicks(
             matchedGenre
         }
         picks.push(pick)
-        byKey.set(key, pick)
-        if (title.workId !== null) byKey.set(`w:${title.workId}`, pick)
-        if (nameKey(title.title)) byKey.set(`n:${nameKey(title.title)}`, pick)
+        byWork.set(title, pick)
         return pick
     }
 
-    for (const rail of rails) {
+    rails.forEach((rail, railAt) => {
         rail.items.forEach((item, at) => {
-            const title = discoverItemAsTitle(item)
-            const pick = find(title) ?? add(title)
+            const pick = pickOf(items[railAt]![at]!)
             const { follows, rating } = figure(item.metric)
             pick.follows ??= follows
             pick.rating ??= rating
@@ -109,19 +151,19 @@ export function mixPicks(
             pick.trend = Math.max(pick.trend, rail.rail === "trending" ? 0.5 + place / 2 : place / 2)
             if (rail.rail === "trending") pick.trending = true
         })
-    }
-    for (const s of suggestions) {
-        const title = suggestionAsTitle(s)
-        const pick = find(title) ?? add(title)
+    })
+    suggestions.forEach((s, at) => {
+        const pick = pickOf(own[at]!)
         // Rises with the score and levels off, so one very strong pick does not flatten the others.
         pick.taste = Math.max(pick.taste, 0.4 + 0.6 * (s.score / (s.score + 4)))
         pick.rating ??= s.averageScore ?? null
         pick.popularity = s.popularity ?? null
         pick.reasons = s.reasons
         pick.community = s.community
-    }
+    })
+    const byName = new Map(picks.flatMap(pick => namesOf(pick.title).map(name => [name, pick])))
     for (const { title, count } of communityReads) {
-        const pick = byKey.get(`n:${nameKey(title)}`)
+        const pick = byName.get(nameKey(title))
         if (!pick) continue
         pick.trend = Math.min(1, pick.trend + 0.2)
         pick.follows ??= `${count} ${count === 1 ? "reader" : "readers"} here`

@@ -316,24 +316,29 @@ async function computeSuggestions(): Promise<Suggestion[]> {
         library,
         anilistRecs,
         seedWeights,
-        hiddenIds,
         ...(communityRecs ? { communityRecs } : {})
     })
 
     // Backfill a thin pool with top-rated titles in the user's genres. Skipped entirely once
     // there are already enough real recommendations, so a rich library pays nothing for it.
-    const filled = scored.length < MIN_POOL ? await genreFill(library, scored, hiddenIds) : scored
+    const filled = visibleCount(scored, hiddenIds) < MIN_POOL ? await genreFill(library, scored, hiddenIds) : scored
     // Without an answer an empty list means nothing, so it is not kept.
     if (filled.length === 0 && noAnswer) throw noAnswer
 
     // Cap the surfaced list - a large library can aggregate 100+ candidates, which is slow
     // to render and more than anyone browses. The top slice by score is what matters.
-    return filled.slice(0, MAX_SUGGESTIONS)
+    // Hidden titles stay in and do not count: every reader of the list leaves them out, so a title that is put back
+    // shows at once.
+    let visible = 0
+    return filled.filter(s => hiddenIds.has(s.anilistId) || ++visible <= MAX_SUGGESTIONS)
 }
+
+const visibleCount = (list: readonly Suggestion[], hiddenIds: ReadonlySet<number>) =>
+    list.filter(s => !hiddenIds.has(s.anilistId)).length
 
 // Append genre-fill candidates to a thin scored pool. Fill picks score below real
 // recommendations (a fixed base plus a small rating nudge) so they sit beneath anything the
-// co-recommendation engine surfaced, and are deduped against owned/hidden/already-scored.
+// co-recommendation engine surfaced, and are deduped against owned/already-scored.
 async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenIds: Set<number>): Promise<Suggestion[]> {
     const browse = anilistProvider.browseByGenre?.bind(anilistProvider)
     const genres = topGenres(library, GENRE_FILL_GENRES)
@@ -368,7 +373,6 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
         for (const candidate of entry.candidates) {
             if (present.has(candidate.anilistId)) continue
             if (ownedAnilistIds.has(candidate.anilistId)) continue
-            if (hiddenIds.has(candidate.anilistId)) continue
             if (ownsAnyName(ownedTitles, candidate)) continue
             present.add(candidate.anilistId)
             out.push({
@@ -387,9 +391,9 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
                     ? { searchTitles: candidate.searchTitles }
                     : {})
             })
-            if (out.length >= MAX_SUGGESTIONS) break
+            if (visibleCount(out, hiddenIds) >= MAX_SUGGESTIONS) break
         }
-        if (out.length >= MAX_SUGGESTIONS) break
+        if (visibleCount(out, hiddenIds) >= MAX_SUGGESTIONS) break
     }
     if (cacheDirty) await setGenreFillCache(cache)
     if (out.length === 0 && noAnswer) throw noAnswer
@@ -417,7 +421,7 @@ async function computeAndCache(prevCache: SuggestionsCache | null): Promise<Sugg
 }
 
 // Read-time view transform applied to every returned list, cached or freshly computed:
-// drop anything the user has since hidden (so a hide takes effect instantly without waiting
+// drop anything the user has or has hidden (so a hide takes effect instantly without waiting
 // for a recompute), then optionally re-order for genre variety. Kept out of the cached
 // payload so toggling "mix it up" or hiding a title reflects immediately - the stored list
 // stays a pure highest-score-first ordering.

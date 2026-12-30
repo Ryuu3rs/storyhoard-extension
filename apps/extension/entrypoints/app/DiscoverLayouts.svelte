@@ -1,9 +1,22 @@
+<script module lang="ts">
+    const PAGE = 20
+    // Kept while a title's own page stands in for the layouts, so Back finds the list as it was left.
+    const view = $state<{ taste: number; wanted: string[]; shown: number; focus: string | null; focusShown: number }>({
+        taste: 60,
+        wanted: [],
+        shown: PAGE,
+        focus: null,
+        focusShown: PAGE
+    })
+</script>
+
 <script lang="ts">
     import { untrack } from "svelte"
     import type { LibraryManga } from "../../src/ui/row-types"
     import { catalogKey, type CatalogTitle } from "../../src/features/discover/catalog-search"
     import type { coverCrossOrigin } from "../../src/features/library/cover-crossorigin"
     import { proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
+    import { effectiveReadingStatus } from "../../src/features/library/reading-status"
     import {
         DISCOVER_LAYOUTS,
         becauseRows,
@@ -46,7 +59,6 @@
         onopen: (title: CatalogTitle, opener: string) => void
     } = $props()
 
-    const PAGE = 20
     const TOP = 10
     const TOP_POOL = 20
 
@@ -55,19 +67,23 @@
     const genres = untrack(() => genreBreakdown)
     const layout = $derived<DiscoverLayout>(settingsStore.value?.discoverLayout ?? "picks")
     const spread = $derived(settingsStore.value?.discoverDiversify ?? true)
-    let taste = $state(60)
-    let wanted = $state<string[]>([])
-    let shown = $state(PAGE)
+    untrack(() => {
+        if (!focus || focus === view.focus) return
+        view.focus = focus
+        view.focusShown = PAGE
+    })
 
     const isNew = (pick: DiscoverPick) =>
-        !suggestions.answered.has(catalogKey(pick.title)) && ownedEntry(pick.title, ownedIndex) === undefined
+        !suggestions.answered.has(pick.key) &&
+        !suggestions.answered.has(catalogKey(pick.title)) &&
+        ownedEntry(pick.title, ownedIndex) === undefined
     const still = (picks: readonly DiscoverPick[]) => picks.filter(isNew)
     const stillRows = (rows: readonly DiscoverRow[]) =>
         rows.map(row => ({ ...row, picks: still(row.picks) })).filter(row => row.picks.length > 0)
 
     const all = $derived(mixPicks(rails, suggestions.list, genres, communityReads))
     const ranked = $derived(rankPicks(all, 0.6, spread))
-    const mixed = $derived(layout === "mixer" ? rankPicks(all, taste / 100, spread) : [])
+    const mixed = $derived(layout === "mixer" ? rankPicks(all, view.taste / 100, spread) : [])
     const genreChoices = $derived.by(() => {
         const counts = new Map<string, number>()
         for (const pick of all) for (const genre of pick.title.genres) counts.set(genre, (counts.get(genre) ?? 0) + 1)
@@ -76,7 +92,7 @@
             .slice(0, 12)
             .map(([name]) => name)
     })
-    const mixerPicks = $derived(still(mixed).filter(pick => hasGenres(pick, wanted)))
+    const mixerPicks = $derived(still(mixed).filter(pick => hasGenres(pick, view.wanted)))
 
     const top = $derived.by(() => {
         const trending = ranked.filter(pick => pick.trending)
@@ -98,19 +114,34 @@
     const byTitle = $derived(new Map(library.map(entry => [entry.title, entry])))
     function seedLabel(entry: LibraryManga | undefined): string {
         if (entry?.rating) return `You rated it ${entry.rating} of 5`
-        return entry?.status === "completed" ? "You finished" : "You read"
+        const finished = entry && effectiveReadingStatus(entry, { autoPauseDays: 0, now: Date.now() }) === "completed"
+        return finished ? "You finished" : "You read"
     }
 
     function choose(next: DiscoverLayout) {
-        shown = PAGE
+        view.shown = PAGE
         void updateSetting({ discoverLayout: next })
     }
     function toggleGenre(name: string) {
-        wanted = wanted.includes(name) ? wanted.filter(genre => genre !== name) : [...wanted, name]
-        shown = PAGE
+        view.wanted = view.wanted.includes(name) ? view.wanted.filter(genre => genre !== name) : [...view.wanted, name]
+        view.shown = PAGE
+    }
+    function showMore() {
+        if (focus) view.focusShown += PAGE
+        else view.shown += PAGE
+    }
+    // The buttons stay where they are while the next title moves in under them, so a double click must not answer that
+    // one too.
+    const DOUBLE_CLICK_MS = 500
+    let answering = $state(false)
+    async function answerBest(send: () => Promise<unknown>) {
+        if (answering) return
+        answering = true
+        await send()
+        setTimeout(() => (answering = false), DOUBLE_CLICK_MS)
     }
     const mixName = $derived(
-        taste < 35 ? "Mostly what everyone reads" : taste > 75 ? "Mostly my taste" : "A bit of both"
+        view.taste < 35 ? "Mostly what everyone reads" : view.taste > 75 ? "Mostly my taste" : "A bit of both"
     )
 </script>
 
@@ -138,10 +169,14 @@
 {/snippet}
 {#snippet grid(picks: DiscoverPick[], where: string, numbered: boolean)}
     <div class="pick-grid" class:pick-grid-ranked={numbered}>
-        {#each picks.slice(0, shown) as pick, i (pick.key)}{@render card(pick, where, numbered ? i + 1 : null)}{/each}
+        {#each picks.slice(0, focus ? view.focusShown : view.shown) as pick, i (pick.key)}{@render card(
+                pick,
+                where,
+                numbered ? i + 1 : null
+            )}{/each}
     </div>
-    {#if picks.length > shown}
-        <button type="button" class="btn-sm btn-outline pick-more" onclick={() => (shown += PAGE)}>Show more</button>
+    {#if picks.length > (focus ? view.focusShown : view.shown)}
+        <button type="button" class="btn-sm btn-outline pick-more" onclick={showMore}>Show more</button>
     {/if}
 {/snippet}
 
@@ -181,7 +216,9 @@
     </div>
 
     <div class="pick-layout" data-layout={layout}>
-        {#if layout === "picks"}
+        {#if spotlight.length === 0}
+            <p class="muted">You have answered every pick. Refresh looks for new ones.</p>
+        {:else if layout === "picks"}
             <section class="pick-row" aria-label="Your top picks">
                 <h2>Your top picks this week</h2>
                 <p class="muted">Trending on weeb.ltd, put in order by what you read.</p>
@@ -221,16 +258,21 @@
                                 <button
                                     type="button"
                                     class="btn-outline"
-                                    onclick={() => void suggestions.quickAdd(best.title, "planning")}
+                                    aria-disabled={answering}
+                                    onclick={() => void answerBest(() => suggestions.quickAdd(best.title, "planning"))}
                                     >Plan to read</button>
                                 <button
                                     type="button"
                                     class="btn-outline"
-                                    onclick={() => void suggestions.quickAdd(best.title, "read")}>Already read</button>
+                                    aria-disabled={answering}
+                                    onclick={() => void answerBest(() => suggestions.quickAdd(best.title, "read"))}
+                                    >Already read</button>
                                 <button
                                     type="button"
                                     class="btn-outline"
-                                    onclick={() => void suggestions.hide(best.title)}>Not interested</button>
+                                    aria-disabled={answering}
+                                    onclick={() => void answerBest(() => suggestions.hide(best.title))}
+                                    >Not interested</button>
                             </div>
                         </div>
                     </section>
@@ -244,8 +286,10 @@
                             )}{/each}
                     </section>
                 </div>
-                <h2>More for you</h2>
-                {@render grid(spotlight.slice(6), "more", false)}
+                {#if spotlight.length > 6}
+                    <h2>More for you</h2>
+                    {@render grid(spotlight.slice(6), "more", false)}
+                {/if}
             {/if}
         {:else if layout === "mixer"}
             <div class="mixer">
@@ -258,19 +302,21 @@
                         step="5"
                         aria-label="From trending to my taste"
                         aria-valuetext={mixName}
-                        bind:value={taste} />
+                        bind:value={view.taste} />
                 </label>
                 <div class="mixer-genres">
                     {#each genreChoices as name (name)}
-                        <button type="button" aria-pressed={wanted.includes(name)} onclick={() => toggleGenre(name)}
-                            >{name}</button>
+                        <button
+                            type="button"
+                            aria-pressed={view.wanted.includes(name)}
+                            onclick={() => toggleGenre(name)}>{name}</button>
                     {/each}
                 </div>
             </div>
             {#if mixerPicks.length === 0}
                 <p class="muted">
                     No picks have all of these genres.
-                    <button type="button" class="link-btn" onclick={() => (wanted = [])}>Clear genres</button>
+                    <button type="button" class="link-btn" onclick={() => (view.wanted = [])}>Clear genres</button>
                 </p>
             {:else}
                 {@render grid(mixerPicks, "mixer", true)}
@@ -293,8 +339,11 @@
                     </div>
                 </section>
             {/each}
-            <h2>Trending, and new to you</h2>
-            {@render grid(still(shelf.rest), "rest", true)}
+            {@const rest = still(shelf.rest)}
+            {#if rest.length > 0}
+                <h2>Trending, and new to you</h2>
+                {@render grid(rest, "rest", true)}
+            {/if}
         {/if}
     </div>
 {/if}

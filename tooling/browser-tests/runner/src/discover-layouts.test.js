@@ -162,6 +162,44 @@ test("answering cards one after another leaves every other card in its place", a
     }
 })
 
+test("a double click in Spotlight answers one title, not the next one too", async () => {
+    const { context, page } = await openDiscover({ width: 1440, height: 1000 })
+    try {
+        await layoutButton(page, "Spotlight").click()
+        const best = page.locator(".spot-best h2")
+        const second = await page.locator(".spot-next .pick-title").first().textContent()
+        await page.locator(".spot-best").getByRole("button", { name: "Not interested" }).dblclick({ delay: 40 })
+        await page.waitForTimeout(800)
+        await expect(best).toHaveText(second)
+    } finally {
+        await context.close()
+    }
+})
+
+test("the keyboard goes on with the next card after an answer, and Back returns to the card that was opened", async () => {
+    const { context, page } = await openDiscover({ width: 1440, height: 1000 })
+    try {
+        await layoutButton(page, "Mixer").click()
+        await page.getByRole("slider", { name: "From trending to my taste" }).fill("100")
+        await page.getByRole("button", { name: "Show more" }).click()
+        const all = await titles(page.locator(".pick-layout"))
+        expect(all.length).toBeGreaterThan(21)
+        await page.getByRole("button", { name: `Not interested in ${all[0]}` }).focus()
+        await page.keyboard.press("Enter")
+        await expect(page.getByRole("button", { name: `Not interested in ${all[1]}` })).toBeFocused()
+
+        const last = page.locator(".pick-layout .pick-open").last()
+        const name = await last.locator(".pick-title").textContent()
+        await last.click()
+        await expect(page.locator(".title-hero-name")).toHaveText(name)
+        await page.getByRole("button", { name: "← Discover" }).click()
+        await expect(page.getByRole("slider", { name: "From trending to my taste" })).toHaveValue("100")
+        await expect(page.locator(".pick-open:focus .pick-title")).toHaveText(name)
+    } finally {
+        await context.close()
+    }
+})
+
 test("the mixer goes from trending to taste and narrows by genre", async () => {
     const { context, page } = await openDiscover({ width: 1440, height: 1000 })
     try {

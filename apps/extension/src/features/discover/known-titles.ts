@@ -23,19 +23,32 @@ export async function knownTitles(): Promise<(offered: Offered) => boolean> {
     const anilistIds = new Set<number>()
     const workIds = new Set<string>()
     const names = new Set<string>()
+    // Two works can share a name, so sending one away does not send away the other.
+    const hiddenNames = new Map<string, Set<number | undefined>>()
     for (const entry of [...library, ...hidden]) {
         if (entry.anilistId !== undefined) anilistIds.add(entry.anilistId)
         if (entry.workId !== undefined) workIds.add(entry.workId)
-        for (const name of [entry.title, ...(entry.altTitles ?? [])]) if (name) names.add(nameKey(name))
+    }
+    for (const entry of library) for (const name of [entry.title, ...(entry.altTitles ?? [])]) names.add(nameKey(name))
+    for (const entry of hidden) {
+        for (const name of [entry.title, ...(entry.altTitles ?? [])]) {
+            const key = name ? nameKey(name) : ""
+            if (key) hiddenNames.set(key, (hiddenNames.get(key) ?? new Set()).add(entry.anilistId))
+        }
     }
     for (const link of links) if (link.title) names.add(nameKey(link.title))
     names.delete("")
+    const hiddenByName = (key: string, anilistId: number | null | undefined) => {
+        const of = hiddenNames.get(key)
+        return of !== undefined && (typeof anilistId !== "number" || of.has(undefined))
+    }
     return offered =>
         (typeof offered.anilistId === "number" && anilistIds.has(offered.anilistId)) ||
         (typeof offered.workId === "string" && workIds.has(offered.workId)) ||
-        [offered.title, ...(offered.altTitles ?? []), ...(offered.searchTitles ?? [])].some(name =>
-            names.has(nameKey(name))
-        )
+        [offered.title, ...(offered.altTitles ?? []), ...(offered.searchTitles ?? [])].some(name => {
+            const key = nameKey(name)
+            return names.has(key) || hiddenByName(key, offered.anilistId)
+        })
 }
 
 export async function withoutKnown(discover: WeebDiscover): Promise<WeebDiscover> {

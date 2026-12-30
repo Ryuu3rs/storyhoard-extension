@@ -30,7 +30,7 @@ function computeNameKey(name: string): string {
 
 // The same names come back on every search, Discover render and library index, so keys are kept; the
 // oldest go first once the map is full.
-const NAME_KEY_LIMIT = 20_000
+const NAME_KEY_LIMIT = 60_000
 const nameKeys = new Map<string, string>()
 
 export function nameKey(name: string): string {

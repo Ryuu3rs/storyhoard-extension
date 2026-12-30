@@ -47,6 +47,31 @@ describe("one Discover list", () => {
         expect(pickReason(picks[0]!)).toBe("Because you read Iron Garden")
     })
 
+    it("holds one work once when only another of its names, or a later rail, ties its entries together", () => {
+        const named = (anilistId: number | null, workId: string | null, title: string, altTitles: string[] = []) => ({
+            ...rail("trending", [[1, "9K follows"]]).items[0]!,
+            anilistId,
+            workId,
+            title,
+            altTitles
+        })
+        const trending = { ...rail("trending", []), items: [named(null, "w1", "Iron Garden", ["Tetsu no Niwa"])] }
+        const byName = mixPicks([trending], [pick(5, { title: "Tetsu no Niwa" })], TASTE)
+        expect(byName).toHaveLength(1)
+        expect(byName[0]).toMatchObject({ key: "al:5", title: { anilistId: 5, workId: "w1" } })
+
+        const apart = { ...rail("trending", []), items: [named(null, "w1", "Iron Garden")] }
+        const linked = { ...rail("staff", []), items: [named(5, "w1", "Iron Garden")] }
+        const byIds = mixPicks([apart, linked], [pick(5, { title: "Another Spelling" })], TASTE)
+        expect(byIds.map(p => p.key)).toEqual(["al:5"])
+        expect(byIds[0]!.title.altTitles).toContain("Another Spelling")
+    })
+
+    it("keeps two works that share a name apart", () => {
+        const picks = mixPicks([], [pick(20, { title: "Orange" }), pick(21, { title: "Orange" })], TASTE)
+        expect(picks.map(p => p.key)).toEqual(["al:20", "al:21"])
+    })
+
     it("goes from what everyone reads to what fits the reader", () => {
         const picks = mixPicks(
             [

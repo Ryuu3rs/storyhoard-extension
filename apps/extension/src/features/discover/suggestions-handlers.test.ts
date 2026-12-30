@@ -134,6 +134,18 @@ describe("suggestions:get", () => {
         expect(forced.map(s => s.anilistId)).toEqual([999])
     })
 
+    it("shows a title that is put back at once, also after the picks were worked out without it", async () => {
+        await db.manga.put(ownedManga({ id: "m1", title: "Owned One", anilistId: 100 }))
+        getRecommendations.mockResolvedValue([
+            { anilistId: 7, title: "Sent Away" },
+            { anilistId: 8, title: "Kept" }
+        ])
+        await suggestionsHandlers["suggestions:hide"]!({ type: "suggestions:hide", anilistId: 7 }, ctx)
+        expect((await getSuggestions(true)).map(s => s.anilistId)).toEqual([8])
+        await suggestionsHandlers["suggestions:unhide"]!({ type: "suggestions:unhide", anilistId: 7 }, ctx)
+        expect((await getSuggestions()).map(s => s.anilistId).sort()).toEqual([7, 8])
+    })
+
     it("only calls AniList for a newly-added seed, not the whole cached set", async () => {
         await db.manga.put(ownedManga({ id: "m1", title: "One", anilistId: 100 }))
         getRecommendations.mockResolvedValue([{ anilistId: 999, title: "Pick" }])

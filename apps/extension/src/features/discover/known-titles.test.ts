@@ -124,6 +124,12 @@ describe("Discover leaves out what the reader knows already", () => {
         suggestionsHandlers["suggestions:hide"]!({ type: "suggestions:hide", ...request } as never, ctx)
     const hidden = () => suggestionsHandlers["suggestions:hidden"]!({ type: "suggestions:hidden" }, ctx)
 
+    it("sends away one of two works that share a name, not both", async () => {
+        await hide({ anilistId: 20, title: "Orange" })
+        expect(await picksShown([pick(20, "Orange"), pick(21, "Orange")])).toEqual(["Orange"])
+        expect(await railShown(rail(21, "Orange"))).toEqual(["Orange"])
+    })
+
     it("lists what was marked Not interested, newest first, and gives it back", async () => {
         await fakeBrowser.storage.local.set({ hiddenSuggestions: [5] })
         await Promise.all([

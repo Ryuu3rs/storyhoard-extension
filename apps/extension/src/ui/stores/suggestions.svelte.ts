@@ -149,7 +149,11 @@ class SuggestionsStore {
     }
 
     #answered(title: CatalogTitle): void {
-        this.answered = new Set(this.answered).add(catalogKey(title))
+        this.answered = new Set([
+            ...this.answered,
+            catalogKey(title),
+            ...(title.anilistId !== null ? [`al:${title.anilistId}`] : [])
+        ])
         if (title.anilistId !== null) this.quickAddedIds.add(title.anilistId)
         this.#relearn()
     }

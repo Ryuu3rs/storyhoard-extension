@@ -12,6 +12,7 @@
     } from "../../../src/features/library/reading-status"
     import { statusRequests, type StatusChoice } from "../../../src/features/library/status-choice"
     import { onDestroy, onMount, tick } from "svelte"
+    import { focusAfterRemoval } from "../../../src/ui/focus-after-removal"
     import { suggestionAsTitle } from "../../../src/features/discover/discover-mix"
     import type { HiddenTitle } from "../../../src/features/discover/hidden-titles"
     import { proxiedCoverUrl, type coverCrossOrigin } from "../../../src/features/library/cover-crossorigin"
@@ -242,7 +243,8 @@
         hiddenOpen = false
         libraryFilter = status
     }
-    async function showAgain(entry: HiddenTitle) {
+    async function showAgain(entry: HiddenTitle, button: HTMLElement) {
+        const refocus = focusAfterRemoval(button, "[data-show-again]")
         try {
             await sendRuntimeMessage({
                 type: "suggestions:unhide",
@@ -255,7 +257,9 @@
             suggestionsStore.showToast(readableFailure("Couldn't put it back", cause))
         }
         await loadHidden()
+        await refocus()
     }
+    let brokenHidden = $state<string[]>([])
     const hiddenName = (entry: HiddenTitle) => entry.title ?? `AniList title ${entry.anilistId}`
 
     // "Next in your series" lives in the Library header: load it once per Library visit.
@@ -1084,6 +1088,12 @@
         if (libraryFilter === "updates" && (statusCounts["updates"] ?? 0) === 0) libraryFilter = "ongoing"
     })
 
+    // Searching or filtering is about the titles of the library, so it leaves the "Not interested" list.
+    $effect(() => {
+        void [query, libraryFilterCount, libraryFilter]
+        hiddenOpen = false
+    })
+
     // A click anywhere outside an open Library menu or the sheet closes it.
     $effect(() => {
         if (!toolsOpen && !moreStatusOpen && !showFiltersPanel) return
@@ -1446,9 +1456,9 @@
                                 <button
                                     type="button"
                                     class="chip"
-                                    class:active={libraryFilter === f}
-                                    aria-pressed={libraryFilter === f}
-                                    onclick={() => (libraryFilter = f)}
+                                    class:active={libraryFilter === f && !hiddenOpen}
+                                    aria-pressed={libraryFilter === f && !hiddenOpen}
+                                    onclick={() => showStatus(f)}
                                     >{statusLabel(f)}<span class="chip-count">{statusCounts[f] ?? 0}</span></button>
                             {/each}
                         </div>
@@ -1889,11 +1899,12 @@
         {#each hiddenTitles as entry (entry.workId ?? entry.anilistId)}
             <article class="pick">
                 <span class="pick-cover"
-                    >{#if entry.coverUrl}<img
+                    >{#if entry.coverUrl && !brokenHidden.includes(entry.coverUrl)}<img
                             crossorigin={coverMode(entry.coverUrl)}
                             src={proxiedCoverUrl(entry.coverUrl)}
                             alt=""
-                            loading="lazy" />{:else}<span
+                            loading="lazy"
+                            onerror={() => (brokenHidden = [...brokenHidden, entry.coverUrl!])} />{:else}<span
                             class="cover-initial"
                             style="--ph-hue:{coverHue(hiddenName(entry))}">{hiddenName(entry).charAt(0)}</span
                         >{/if}</span>
@@ -1901,8 +1912,9 @@
                 <button
                     type="button"
                     class="btn-sm btn-outline"
+                    data-show-again
                     aria-label={`Show ${hiddenName(entry)} again`}
-                    onclick={() => void showAgain(entry)}>Show again</button>
+                    onclick={e => void showAgain(entry, e.currentTarget)}>Show again</button>
             </article>
         {/each}
     </div>
