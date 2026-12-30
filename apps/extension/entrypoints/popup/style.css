@@ -83,7 +83,8 @@ button {
     font-weight: 700;
     cursor: pointer;
 }
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
     cursor: wait;
     opacity: 0.65;
 }
@@ -140,7 +141,7 @@ button.primary {
 }
 button.link {
     justify-self: start;
-    min-height: 0;
+    min-height: 32px;
     padding: 0;
     color: #75baff;
     background: none;

@@ -120,7 +120,9 @@
             void saveSidebarCollapsed(next.remembered)
         }
     }
-    let sourcesPage = $state<"sites" | "fix" | "relink">("sites")
+    // The toolbar popup asks for the titles it could not check.
+    const asksForFixes = new URLSearchParams(window.location.search).get("section") === "fix"
+    let sourcesPage = $state<"sites" | "fix" | "relink">(asksForFixes ? "fix" : "sites")
     function openSourcesPage(page: "sites" | "fix" | "relink") {
         sourcesPage = page
         nav.section = "Sources"

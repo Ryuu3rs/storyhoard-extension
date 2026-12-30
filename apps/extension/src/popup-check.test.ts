@@ -102,7 +102,7 @@ describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
         const popup = await openPopup()
         await popup.click()
         expect(sendMessage).toHaveBeenCalledWith({ type: "updates:check" })
-        expect(popup.button()!.disabled).toBe(true)
+        expect(popup.button()!.getAttribute("aria-disabled")).toBe("true")
         expect(popup.button()!.textContent).toBe("Checking…")
 
         await popup.write({ updateProgress: running(3, 12) })
@@ -112,14 +112,15 @@ describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
         await popup.write({ updateProgress: ended(12, 12), updateStatus: { updated: 2 } })
         expect(popup.result()).toBe("New chapters in 2 titles.")
         expect(count("library:overview")).toBe(read + 1)
-        expect(popup.button()!.disabled).toBe(false)
-        expect(popup.target.textContent).not.toContain("See which")
+        expect(popup.button()!.getAttribute("aria-disabled")).toBe("false")
+        expect(popup.target.textContent).not.toContain("See details")
     })
 
     it.each([
         [ended(4, 4), { updated: 1 }, "New chapters in 1 title."],
         [ended(4, 4), { updated: 0 }, "No new chapters."],
-        [ended(0, 0), { updated: 0 }, "None of your titles is on a site that can be checked."],
+        [ended(0, 0), { updated: 0 }, "None of your titles can be checked for new chapters."],
+        [ended(4, 0), { updated: 0 }, "None of your titles could be checked."],
         [ended(4), undefined, "The check stopped before it was done. Press the button to try again."]
     ])("says what came of it: %j %j", async (progress, updateStatus, text) => {
         const popup = await openPopup()
@@ -133,15 +134,15 @@ describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
         await popup.click()
         await popup.write({ updateProgress: ended(4, 3), updateStatus: { updated: 0 } })
         expect(popup.result()).toBe("No new chapters. Some titles could not be checked.")
-        press([...popup.target.querySelectorAll("button")].find(b => b.textContent === "See which")!)
-        expect(created).toEqual(["chrome-extension://storyhoard/app.html?section=sources"])
+        press([...popup.target.querySelectorAll("button")].find(b => b.textContent === "See details")!)
+        expect(created).toEqual(["chrome-extension://storyhoard/app.html?section=fix"])
     })
 
     it("shows a check that runs already, and leaves its counts to the page that started it", async () => {
         stored = { updateProgress: running(5, 9) }
         const popup = await openPopup()
         expect(popup.button()!.textContent).toBe("Checking 5 of 9…")
-        expect(popup.button()!.disabled).toBe(true)
+        expect(popup.button()!.getAttribute("aria-disabled")).toBe("true")
         const read = count("library:overview")
         await popup.write({ updateProgress: ended(9, 9), updateStatus: { updated: 7 } })
         expect(popup.result()).toBe("")
@@ -150,14 +151,58 @@ describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
 
     it("can be pressed when the last check died without saying so", async () => {
         stored = { updateProgress: { ...running(5, 9), startedAt: 1, at: 1 } }
-        expect((await openPopup()).button()!.disabled).toBe(false)
+        expect((await openPopup()).button()!.getAttribute("aria-disabled")).toBe("false")
     })
 
     it("does not wait for a check that another page is just ending", async () => {
         answer = async () => ({ ok: true, data: { started: false, alreadyRunning: true } })
         const popup = await openPopup()
         await popup.click()
-        expect(popup.button()!.disabled).toBe(false)
+        expect(popup.button()!.getAttribute("aria-disabled")).toBe("false")
+        expect(popup.result()).toBe("Another check is running.")
+    })
+
+    it("takes away an old result when a check starts elsewhere", async () => {
+        const popup = await openPopup()
+        await popup.click()
+        await popup.write({ updateProgress: ended(4, 3), updateStatus: { updated: 0 } })
+        await popup.write({ updateProgress: running(1, 4) })
+        await popup.write({ updateProgress: ended(4, 4), updateStatus: { updated: 2 } })
+        expect(popup.result()).toBe("")
+        expect(popup.target.textContent).not.toContain("See details")
+    })
+
+    it("does not take the end of a check that died before for its own", async () => {
+        const dead = { ...running(5, 9), startedAt: 1, at: 1 }
+        stored = { updateProgress: dead }
+        const popup = await openPopup()
+        await popup.click()
+        await popup.write({ updateProgress: { ...dead, running: false } })
+        expect(popup.button()!.textContent).toBe("Checking…")
+        await popup.write({ updateProgress: running(1, 9) })
+        await popup.write({ updateProgress: ended(9, 9), updateStatus: { updated: 3 } })
+        expect(popup.result()).toBe("New chapters in 3 titles.")
+    })
+
+    it("sends one check however often it is pressed", async () => {
+        const popup = await openPopup()
+        await popup.click()
+        await popup.click()
+        expect(count("updates:check")).toBe(1)
+    })
+
+    it("wakes a background that went silent, and lets go of a check that is dead", async () => {
+        const every = vi.spyOn(globalThis, "setInterval")
+        stored = { updateProgress: running(5, 9) }
+        const popup = await openPopup()
+        const probe = every.mock.calls.find(([, wait]) => wait === 30_000)![0] as () => Promise<void>
+        stored = { updateProgress: { ...running(5, 9), startedAt: 1, at: 1 } }
+        const pings = count("health:ping")
+        await probe()
+        await popup.write({}, "local")
+        expect(count("health:ping")).toBe(pings + 1)
+        expect(popup.button()!.getAttribute("aria-disabled")).toBe("false")
+        every.mockRestore()
     })
 
     it("says so when the check could not be started", async () => {
@@ -165,7 +210,7 @@ describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
         const popup = await openPopup()
         await popup.click()
         expect(popup.result()).toBe("The check could not be started. Try again.")
-        expect(popup.button()!.disabled).toBe(false)
+        expect(popup.button()!.getAttribute("aria-disabled")).toBe("false")
     })
 
     it("ignores what other storage areas change", async () => {

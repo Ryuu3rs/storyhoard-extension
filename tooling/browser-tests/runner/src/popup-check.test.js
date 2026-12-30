@@ -35,17 +35,19 @@ test("the popup checks for new chapters and says what came of it", async () => {
 
         await button.click()
 
-        await expect(popup.locator(".check [role=status]")).toHaveText(
-            /^(New chapters in 1 title|No new chapters)\.|^None of your titles/,
-            { timeout: 60_000 }
-        )
+        await expect(popup.locator(".check [role=status]")).toHaveText(/could not be checked|could be checked/, {
+            timeout: 60_000
+        })
         await expect(button).toBeEnabled()
         await expect(button).toHaveText("Check for new chapters")
         await shoot("after")
 
-        const sources = await context.newPage()
-        await sources.goto(new URL("/app.html?section=sources", app.url()).href, { waitUntil: "domcontentloaded" })
-        await expect(sources.locator("button[aria-current=page], nav button.active").first()).toHaveText(/Sources/)
+        const [fixes] = await Promise.all([
+            context.waitForEvent("page"),
+            popup.getByRole("button", { name: "See details" }).click()
+        ])
+        await expect(fixes.locator('nav [aria-current="page"]').first()).toHaveText(/Sources/)
+        await expect(fixes.getByRole("button", { name: /^Fix updates/ })).toHaveAttribute("aria-current", "page")
     } finally {
         await close()
     }

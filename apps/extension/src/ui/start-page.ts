@@ -10,7 +10,7 @@ let primed: StartSection = "Discover"
 export async function primeStartSection(search = ""): Promise<StartSection> {
     const asked = new URLSearchParams(search).get("section")
     if (asked === "library") return (primed = "Library")
-    if (asked === "sources") return (primed = "Sources")
+    if (asked === "fix") return (primed = "Sources")
     try {
         primed = (await getSettings()).startPage === "library" ? "Library" : "Discover"
     } catch {
