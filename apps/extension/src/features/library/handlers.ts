@@ -58,7 +58,7 @@ import { fetchCoverBlob } from "./covers"
 import { dueCoverPassAt } from "../../core/cover-pass"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { proxiedCoverUrl } from "./cover-crossorigin"
-import { resolveMetadata } from "../metadata"
+import { isAdultCoverFor, resolveMetadata } from "../metadata"
 import { diag } from "../../core/log"
 import { matchReadChapterId, misreadFrom } from "../../core/chapter-number"
 import { removeFromAniList } from "../anilist"
@@ -499,6 +499,7 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
 
                         // A lookup that failed says nothing about whether the title has a cover.
                         let unanswered = false
+                        let isAdult = false
                         await tryUrl(storedRemoteCover, "stored")
                         if (!chosen) {
                             // Catalog covers come from one place, and it being down is not news about this one.
@@ -542,20 +543,17 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             }
                         }
                         if (!chosen) {
-                            const meta = await resolveMetadata(
-                                {
-                                    title: m.title,
-                                    sourceId: m.sourceId,
-                                    ...(m.sourceMangaId ? { sourceMangaId: m.sourceMangaId } : {})
-                                },
-                                () => (unanswered = true)
-                            ).catch(() => {
+                            const meta = await resolveMetadata(m, () => (unanswered = true)).catch(() => {
                                 unanswered = true
                                 return null
                             })
-                            await tryUrl(meta?.coverUrl, "catalog")
+                            // weeb.ltd leaves out what its catalogs call adult, but one of them may not call this
+                            // series so.
+                            isAdult = isAdultCoverFor(m, meta)
+                            if (isAdult) unanswered = true
+                            else await tryUrl(meta?.coverUrl, "catalog")
                         }
-                        if (!chosen) {
+                        if (!chosen && !isAdult) {
                             const askWeeb = async (...args: Parameters<typeof fetch>) => {
                                 const answer = await fetch(...args).catch((error: unknown) => {
                                     unanswered = true

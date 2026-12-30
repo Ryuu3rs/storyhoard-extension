@@ -19,6 +19,7 @@ export type MetadataResult = {
     title?: string
     status?: MangaStatus
     coverUrl?: string
+    isAdult?: boolean | null | undefined
     genres?: string[]
     tags?: string[]
     // AniList format ONE_SHOT - an authoritative single-chapter signal.

@@ -5,7 +5,7 @@ import { noteLinkDoubt, updateLinkDoubts } from "../../core/repositories/link-do
 import { isStillSample } from "../../core/sample-rows"
 import { hasNoSite, workIdOfRowId } from "../../core/work-identity"
 import { getAniListConfig } from "../anilist"
-import { seriesInPlaceOf } from "../metadata"
+import { isAdultCoverFor, seriesInPlaceOf } from "../metadata"
 import { whileBusy } from "../self-update"
 import { isHostnameTitle } from "../sources"
 import { downloadCover, writeCoverIfUnchanged } from "./cover-fill"
@@ -40,6 +40,19 @@ function entryOfCover(coverUrl: string | undefined): number | undefined {
     return id === undefined ? undefined : Number(id)
 }
 
+// The reader linked the title to the series `from` again: it gets the cover of that one back in place of the one of `to`,
+// which only came because the link was changed. The image comes with the next cover pass.
+export async function takeCoverBack(
+    mangaId: string,
+    before: string | undefined,
+    [from, to]: [number, number]
+): Promise<void> {
+    const title = await db.manga.get(mangaId)
+    if (!title || !before || entryOfCover(before) !== from || entryOfCover(title.coverUrl) !== to) return
+    const seen = { ...title, cachedAt: (await db.covers.get(mangaId))?.cachedAt }
+    await writeCoverIfUnchanged(mangaId, seen, { coverUrl: before, image: null })
+}
+
 type ToCheck = { entry?: number | undefined; link?: number | undefined }
 
 // The entry whose cover a title may have got by its name alone, and with `links` the one it may be linked to that way.
@@ -69,13 +82,22 @@ async function betterCover(coverUrl: string | undefined): Promise<CoverImage | "
 type CoverImage = { coverUrl: string; image: { blob: Blob; fetchedFrom: string } }
 
 // What was found holds for the cover and the link the title had then. Another one, as from a restore or an older device,
-// is looked at anew.
-function stillDue(last: CoverRecheck | undefined, { entry, link }: ToCheck, now: number): ToCheck {
+// is looked at anew. So is a cover whose better one is adult, once the reader marks the title so.
+function stillDue(
+    last: CoverRecheck | undefined,
+    { entry, link }: ToCheck,
+    now: number,
+    { nsfw }: LibraryManga
+): ToCheck {
     const failedAt = last?.failedAt
     const isWaiting = failedAt !== undefined && now >= failedAt && now - failedAt < COVER_ANSWER_MS
     const isDone = (id: number | undefined, before: number | undefined) =>
         id === before && (failedAt === undefined || isWaiting)
-    return { entry: isDone(entry, last?.entry) ? undefined : entry, link: isDone(link, last?.link) ? undefined : link }
+    const isAllowed = last?.isAdult && nsfw
+    return {
+        entry: isDone(entry, last?.entry) && !isAllowed ? undefined : entry,
+        link: isDone(link, last?.link) ? undefined : link
+    }
 }
 const isAny = ({ entry, link }: ToCheck) => entry !== undefined || link !== undefined
 
@@ -85,14 +107,7 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
     const known = await readCoverRechecks()
     const links = Boolean((await getAniListConfig()).token)
     const library = await db.manga.toArray()
-    const due = library.filter(title => isAny(stillDue(known[title.id], toCheck(title, links), startedAt)))
-    if (due.length === 0) return
-    // Those that got no answer go last, or they would hold up all the others. A title linked to another entry than its
-    // cover is of is the likeliest to have a wrong one.
-    const rank = (title: LibraryManga) =>
-        (known[title.id]?.failedAt ? 3 : 0) +
-        (toCheck(title, false).entry === undefined ? 2 : title.anilistId === undefined ? 1 : 0)
-    due.sort((a, b) => rank(a) - rank(b))
+    const due = library.filter(title => isAny(stillDue(known[title.id], toCheck(title, links), startedAt, title)))
     const kept = new Set(library.map(title => title.id))
     await updateCoverRechecks(rechecks => {
         for (const id of Object.keys(rechecks)) if (!kept.has(id)) delete rechecks[id]
@@ -100,6 +115,13 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
     await updateLinkDoubts(({ titles }) => {
         for (const id of Object.keys(titles)) if (!kept.has(id)) delete titles[id]
     })
+    if (due.length === 0) return
+    // Those that got no answer go last, or they would hold up all the others. A title linked to another entry than its
+    // cover is of is the likeliest to have a wrong one.
+    const rank = (title: LibraryManga) =>
+        (known[title.id]?.failedAt ? 3 : 0) +
+        (toCheck(title, false).entry === undefined ? 2 : title.anilistId === undefined ? 1 : 0)
+    due.sort((a, b) => rank(a) - rank(b))
     const note = (id: string, recheck: CoverRecheck) => updateCoverRechecks(rechecks => void (rechecks[id] = recheck))
 
     let failures = 0
@@ -112,17 +134,15 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
         const title = await db.manga.get(id)
         const checked = title && toCheck(title, links)
         if (!title || !checked) continue
-        const { entry, link } = stillDue(known[id], checked, Date.now())
+        const { entry, link } = stillDue(known[id], checked, Date.now(), title)
         const ids = [...new Set([entry, link])].filter(held => held !== undefined)
         if (ids.length === 0) continue
-        const { coverUrl, sourceId } = title
-        const seen = { coverUrl, sourceId, title: title.title, cachedAt: (await db.covers.get(id))?.cachedAt }
-        // A cover that waits for its better image goes on waiting when only the link is looked at.
-        const isWaiting = entry === undefined && checked.entry !== undefined && known[id]?.failedAt !== undefined
+        const seen = { ...title, cachedAt: (await db.covers.get(id))?.cachedAt }
+        // What is known of a cover, such as that it waits for its better image, holds when only the link is looked at.
         const looked: CoverRecheck = {
+            ...(entry === undefined && checked.entry !== undefined ? known[id] : {}),
             ...checked,
-            link: checked.link ?? known[id]?.link,
-            ...(isWaiting ? { failedAt: known[id]!.failedAt } : {})
+            link: checked.link ?? known[id]?.link
         }
         try {
             const found = await seriesInPlaceOf(ids, title)
@@ -133,6 +153,10 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
                 await noteLinkDoubt(id, { name: title.title, from: linked, to: { id: to, title: name } })
             }
             const isOther = found?.others.some(other => other.id === entry)
+            if (isOther && isAdultCoverFor(title, found!.better)) {
+                await note(id, { ...looked, isAdult: true })
+                continue
+            }
             const better = await betterCover(isOther ? found?.better.coverUrl : undefined)
             if (better === "unanswered") {
                 await note(id, { ...looked, failedAt: Date.now() })
@@ -140,7 +164,7 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
                 await note(id, looked)
             } else if (await writeCoverIfUnchanged(id, seen, better)) {
                 await note(id, { ...looked, entry: entryOfCover(better.coverUrl) ?? entry })
-                diag.info("cover-backfill", `cover of another series replaced for ${sourceId}`, { mangaId: id })
+                diag.info("cover-backfill", `cover of another series replaced for ${title.sourceId}`, { mangaId: id })
             }
         } catch {
             await note(id, { ...looked, failedAt: Date.now() })

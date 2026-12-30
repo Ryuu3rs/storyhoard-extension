@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest"
 import { fakeBrowser } from "wxt/testing"
-import { aniListQuery, aniListRefusal, anilistProvider, mapAniListMedia, namedMatch } from "./anilist"
+import { aniListQuery, aniListRefusal, anilistProvider, findInPlaceOf, mapAniListMedia, namedMatch } from "./anilist"
 import { moveClockTo, skipPauses } from "../../test-support/skip-pauses"
 
 // The pause between two AniList requests.
@@ -174,6 +174,54 @@ describe("namedMatch", () => {
         expect(namedMatch(results, "Solo Climb")?.id).toBe(2)
     })
 
+    describe("of two series with the title's name", () => {
+        afterEach(() => vi.unstubAllGlobals())
+        const A = { id: 1, title: { english: "Solo Climb" }, status: "RELEASING", genres: ["Action"] }
+        const B = { ...A, id: 2, status: "FINISHED", genres: ["Drama"] }
+        const comic = { format: "MANGA", isAdult: false }
+        const adult = { format: "MANGA", isAdult: true }
+        const novel = { format: "NOVEL", isAdult: false }
+        const adultNovel = { format: "NOVEL", isAdult: true }
+        const oneShot = { format: "ONE_SHOT", isAdult: false }
+        const adultOneShot = { format: "ONE_SHOT", isAdult: true }
+        const [MANY, FEW] = [90_000, 12]
+
+        it.each([
+            [adult, MANY, comic, FEW, 1],
+            [adult, FEW, comic, MANY, 2],
+            [comic, MANY, adult, FEW, 1],
+            [adult, MANY, oneShot, FEW, 1],
+            [adult, FEW, oneShot, MANY, 2],
+            [adultOneShot, MANY, comic, FEW, 1],
+            [adultOneShot, FEW, comic, MANY, 2],
+            [adult, FEW, novel, MANY, 1],
+            [adultNovel, MANY, comic, FEW, 2],
+            [adultNovel, MANY, novel, FEW, 1],
+            [adultNovel, FEW, novel, MANY, 2],
+            [adultNovel, MANY, oneShot, FEW, 2],
+            [comic, MANY, novel, FEW, 1],
+            [comic, FEW, novel, MANY, 1],
+            [comic, FEW, oneShot, MANY, 2],
+            [adult, FEW, adultOneShot, MANY, 2],
+            [comic, FEW, comic, FEW, 1]
+        ])(
+            "takes %o read by %i, or %o read by %i: the comic, then the most read (%i)",
+            async (a, manyA, b, manyB, id) => {
+                const media = [
+                    { ...A, ...a, popularity: manyA },
+                    { ...B, ...b, popularity: manyB }
+                ]
+                const held = { media: [{ id: 5, title: { english: "Loud Butcher" }, format: "NOVEL" }] }
+                vi.stubGlobal("fetch", async () => Response.json({ data: { Page: { media }, held } }))
+                const { status, genres } = id === 1 ? A : B
+                const found = { anilistId: id, status: status === "FINISHED" ? "completed" : "ongoing", genres }
+                for (const title of [{ title: "Solo Climb" }, { title: "Solo Climb", nsfw: true }]) {
+                    expect(await anilistProvider.resolve(title)).toMatchObject(found)
+                    expect((await findInPlaceOf([5], title))?.better).toMatchObject(found)
+                }
+            }
+        )
+    })
     it("takes no match for an empty title", () => {
         expect(namedMatch([{ id: 1, title: { english: "!!" } }], "!!")).toBeUndefined()
     })

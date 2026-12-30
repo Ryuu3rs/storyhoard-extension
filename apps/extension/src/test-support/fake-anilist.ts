@@ -89,10 +89,11 @@ export class FakeAniList {
             case "viewer":
                 return answer({ data: { Viewer: { id: 1, name } } })
             case "list": {
-                const entries = [...list].map(([id, held]) => ({
-                    ...held,
-                    media: { id, title: { romaji: `Title ${id}` }, status: "RELEASING", genres: [] }
-                }))
+                const entries = [...list].map(([id, held]) => {
+                    const chapters = this.totals.get(id) ?? null
+                    const status = chapters === null ? "RELEASING" : "FINISHED"
+                    return { ...held, media: { id, title: { romaji: `Title ${id}` }, status, chapters, genres: [] } }
+                })
                 return answer({ data: { MediaListCollection: { lists: [{ entries }] } } })
             }
             case "delete": {

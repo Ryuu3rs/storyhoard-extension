@@ -91,12 +91,13 @@ async function siteCoverImage(title: LibraryManga, coverUrl: string): Promise<Bl
     return blob
 }
 
-// `title` where the cover was found by that name.
+// `title` where the cover goes by that name and by the link the title has with it.
 export type CoverSnapshot = {
-    coverUrl: string | undefined
+    coverUrl?: string | undefined
     sourceId: string
     cachedAt: number | undefined
     title?: string
+    anilistId?: number | undefined
 }
 
 // "drop" clears both the address and the image. Otherwise an absent key leaves that part alone and a
@@ -114,7 +115,7 @@ export async function writeCoverIfUnchanged(mangaId: string, seen: CoverSnapshot
             !row ||
             row.coverUrl !== seen.coverUrl ||
             row.sourceId !== seen.sourceId ||
-            (seen.title !== undefined && row.title !== seen.title) ||
+            (seen.title !== undefined && (row.title !== seen.title || row.anilistId !== seen.anilistId)) ||
             cover?.cachedAt !== seen.cachedAt
         ) {
             return false
