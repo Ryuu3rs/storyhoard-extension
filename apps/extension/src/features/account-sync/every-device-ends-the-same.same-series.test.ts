@@ -284,7 +284,5 @@ describe.each([
     }
 
     scenario(`${before}: neither copy read`, random => movedOn(random, false), { open: BEFORE_DATES })
-    // Older than the question about numbered pairs, and no part of it (WEEB-314).
-    const open = "B can keep the address the series left"
-    scenario(`${before}: B reads on at the new address`, random => movedOn(random, true), { open, openThere: open })
+    scenario(`${before}: B reads on at the new address`, random => movedOn(random, true), { open: BEFORE_DATES })
 })
