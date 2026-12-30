@@ -62,7 +62,7 @@ export function hasNoSite(manga: { sourceId: string }): boolean {
     return isCatalogAdd(manga) || manga.sourceId === "import"
 }
 
-// Where a title is that the reader keeps by hand, because its source cannot be read.
+// Where a title is that the reader keeps by hand, because no site of theirs has it.
 export const MANUAL_SOURCE_ID = "manual"
 
 // A title added from the catalog by its Work id alone, before AniList or any of the user's sites has it.

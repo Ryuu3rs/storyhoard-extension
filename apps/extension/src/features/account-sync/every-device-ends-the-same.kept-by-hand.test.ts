@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { fakeBrowser } from "wxt/testing"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "../../core/db/database"
 import type { SyncItem } from "./account"
 import {
@@ -46,11 +47,13 @@ const { toSyncItem } = await import("./account")
 const { createBackup } = await import("../../core/repositories/backups")
 const { workRowId, workRowUrl } = await import("../../core/work-identity")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { putArchProfile } = await import("../../core/repositories/sources")
+const { initUserSources, registerReturnedSites } = await import("../sources/arch-sources")
 const { libraryHandlers } = await import("../library/handlers")
 
-// The reader keeps a title by hand ("Mark as manual") on one device. Every other device that cannot read the title's
-// source either has it so too then, with the source and the mark against checks together. One that reads it on a site
-// keeps that site (WEEB-298).
+// The reader keeps a title by hand ("Mark as manual") on one device. Every other device that does not have the
+// title's source either has it so too then, with the source and the mark against checks together. One that has it on a
+// site of its own, also one that is off, keeps that site (WEEB-298).
 
 const HOST = "lost.example"
 const LOST: Partial<LibraryManga> = {
@@ -63,6 +66,7 @@ const LOST: Partial<LibraryManga> = {
 const { manualTracking: _mark, ...UNMARKED } = LOST
 
 beforeEach(() => beginUserSourcesInit(async () => undefined))
+afterEach(() => void vi.restoreAllMocks())
 
 const keep = (device: Device, mangaId = "t") =>
     on(device, () => (tick(), send(libraryHandlers, { type: "library:dismiss", mangaId })))
@@ -94,6 +98,28 @@ async function reading<T>(sourceIds: readonly string[], act: () => Promise<T>): 
 const siteOf = (id: string, ...devices: Device[]): string[] => {
     const [sources, marks] = ["sourceId", "manualTracking"].map(field => everywhere(id, field, ...devices))
     return sources!.map((source, i) => `${String(source)}${marks![i] ? ", no checks" : ""}`)
+}
+const profile = {
+    profileFormat: 2,
+    id: HOST,
+    name: "Lost",
+    engine: "generic",
+    origin: `https://${HOST}`,
+    domains: [HOST],
+    languages: ["en"],
+    capabilities: ["chapters", "manga"],
+    numberingKind: "chapter",
+    requestRateLimit: { requests: 50, intervalMs: 1000 },
+    origins: [`https://${HOST}/*`],
+    match: { manga: "^/manga/([a-z0-9-]+)/?$", chapter: "^/manga/([a-z0-9-]+)/chapter-([0-9.]+)/?$" },
+    series: {
+        urlTemplate: "/manga/{slug}",
+        titlePattern: '<meta property="og:title" content="(?<title>[^"]+)"'
+    },
+    list: {
+        itemPattern:
+            '<a href="(?<chapterUrl>/manga/[a-z0-9-]+/chapter-(?<chapterNumber>[0-9.]+))">(?<chapterTitle>[^<]*)</a>'
+    }
 }
 const KEPT = "manual, no checks"
 
@@ -277,6 +303,41 @@ describe("kept by hand on A, on a site for B", () => {
         await addSite(adds)
         await inAnyOrder([() => withSiteAdded(() => sync(adds)), () => sync(other)], random)
         return endsAs(KEPT, [a, b], HARBOR_DETECTED)
+    })
+    // Switched off by the reader, or its access could not be read: either way the site is still one of B's.
+    scenario("which is off while B hears of it, stays on the site with its address", async (random, seed) => {
+        const [a, b] = await both(UNMARKED)
+        await on(b, () => putArchProfile(HOST, profile as never, "user"))
+        let isOn = false
+        vi.spyOn(fakeBrowser.permissions, "getAll").mockImplementation((async () => ({
+            origins: isOn ? profile.origins : []
+        })) as never)
+        vi.spyOn(fakeBrowser.permissions, "contains").mockImplementation((async () => {
+            if (!isOn && seed % 2) throw new Error("not read")
+            return isOn
+        }) as never)
+        await keep(a)
+        await on(a, () => db.manga.update("t", { mangaUrl: `https://${HOST}/en/manga/t` }))
+        const where = () => {
+            const { sourceId, mangaUrl, sourceUrl, manualTracking } = titlesOf(b)[0]!
+            return { sourceId, mangaUrl, sourceUrl, manualTracking }
+        }
+        const before = where()
+        await on(b, () => beginUserSourcesInit(initUserSources))
+        const wasOff = sourceRegistry.get(HOST) === undefined
+        await inAnyOrder([() => sync(a), () => sync(b)], random)
+        await syncTimes(2, a, b)
+        const whileOff = where()
+        isOn = true
+        await on(b, registerReturnedSites)
+        const isBack = sourceRegistry.get(HOST) !== undefined
+        await syncTimes(2, b, a)
+        const { seq } = account
+        await syncTimes(1, a, b)
+        sourceRegistry.unregister(HOST)
+        const stays = [whileOff, where()].every(site => JSON.stringify(site) === JSON.stringify(before))
+        const right = wasOff && isBack && stays && siteOf("t", a)[0] === KEPT && account.seq === seq
+        return { right, ended: { wasOff, isBack, whileOff, after: where() } }
     })
     it("stays as it is while the added sites are not known", async () => {
         for (const rules of [1, 2] as const) {

@@ -1058,8 +1058,11 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
     const apart = detectedAt >= 0 && held?.title === undefined
     const earlier = apart ? shownBefore[detectedAt] : undefined
     const known = earlier ? { ...earlier, notes: before ?? null, ...(held?.sent ? { sent: held.sent } : {}) } : held
-    // While the added sites are not known, any of them would look like a source that cannot be read here.
-    const isKeptByHand = item.sourceId === MANUAL_SOURCE_ID && (await userSourcesRegistered())
+    // A site that is off, or could not be registered, is still one of this device's and can come back.
+    const isKeptByHand =
+        item.sourceId === MANUAL_SOURCE_ID &&
+        (await userSourcesRegistered()) &&
+        !(await db.archProfiles.get(present.sourceId))
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = withEarlier({ ...values, notes: item.notes ?? null } as SyncShadow, stored)
     return mergeSyncedManga(
@@ -1101,7 +1104,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
                       : oneSite
                         ? !nowhere || undone
                         : !remoteIsNewer || undone
-            // Kept by hand on another device, a title that cannot be read here either is so here too, at the address it has.
+            // Kept by hand on another device, a title whose source this one does not have either is so here too.
             const isLetGo =
                 isKeptByHand && isElsewhere && !isReadSource(local.sourceId) && !ADDRESS_FIELDS.some(isEdited)
             const takesSite =
