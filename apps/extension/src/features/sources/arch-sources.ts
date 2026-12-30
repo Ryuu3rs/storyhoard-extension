@@ -3,6 +3,7 @@
 // registry on every startup. They are created by the typed source:* handlers (add-source-handlers.ts).
 
 import {
+    CHAPTER_WORDS,
     createBoundedRequestClient,
     matchesSourceDomain,
     type FetchFunction,
@@ -13,6 +14,9 @@ import { sourceRegistry } from "@amr/sources"
 import {
     deriveChapterShape,
     firstPagesOf,
+    isBehindSeries,
+    isLanguageFolder,
+    isNameOfSeries,
     isNonReaderSeries,
     isPageOfOneSeries,
     labelledChapter,
@@ -770,6 +774,23 @@ const BARE_NUMBER = /\/(\d+(?:[._-]\d+)?)\/?$/
 const SIDE_AREA =
     /^(?:reviews?|discussions?|discuss|spoilers?|recaps?|summar(?:y|ies)|comments?|downloads?|reports?|users?|profiles?|members?|authors?|artists?|groups?|tags?|genres?|categor(?:y|ies)|search)$/i
 
+const CHAPTER_FOLDER = new RegExp(`^(?:${CHAPTER_WORDS}|chapters|episodes)$`, "i")
+
+// Whether the name read from a chapter address is a folder of its site: "/chapter/it/chapter-5", where the series "It"
+// reads as a language, or the one a series keeps its chapters or reviews in ("/manga/lantern/reviews/chapter-3"). Right
+// in a folder of the site ("/manga/chapter/chapter-5", "/library/reviews/chapter-3") it is a title.
+function isFolderOfSite(slug: string, pathname: string): boolean {
+    const isChapterFolder = CHAPTER_FOLDER.test(slug)
+    if (!isChapterFolder && !SIDE_AREA.test(slug)) return false
+    const folders = pathname.split("/").filter(Boolean)
+    const at = folders.lastIndexOf(slug)
+    const front = folders[at - 1]
+    if (front === undefined || folders.slice(0, at).every(isLanguageFolder)) return isChapterFolder
+    if (isChapterFolder && isBehindSeries(folders[at + 1] ?? "")) return true
+    if (folders.slice(0, at - 1).every(isLanguageFolder)) return false
+    return isNameOfSeries(front) || /^\d+$/.test(front)
+}
+
 // True when this address ends at the chapter and its series is shown to be one of the site: by a title in the library,
 // the reader who gave the address, or the links of its page.
 async function isChapterOfSite(
@@ -789,7 +810,7 @@ async function isChapterOfSite(
         }
     }
     const slug = new RegExp(chapterMatch).exec(pathname)?.[1] ?? ""
-    if (isNonReaderSeries(slug, pathname)) return false
+    if (isNonReaderSeries(slug, pathname) || isFolderOfSite(slug, pathname)) return false
     if (pathname.split("/").some(folder => folder !== slug && SIDE_AREA.test(folder))) return false
     // "/manga/action/2" is the second page of a list as well as a chapter.
     const bare = BARE_NUMBER.exec(pathname)?.[1]
