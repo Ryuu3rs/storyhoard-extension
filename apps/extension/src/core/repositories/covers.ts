@@ -111,8 +111,14 @@ export async function forgetCoverLookups(sourceId: string): Promise<void> {
 const COVER_RECHECKS_KEY = "coverRechecks"
 
 // For each title that was looked at again (see cover-recheck.ts), the entry its catalog cover is of, the one it is linked
-// to, and when the look got no answer. Kept on this device only.
-export type CoverRecheck = { entry?: number | undefined; link?: number | undefined; failedAt?: number }
+// to, and when the look got no answer. `isAdult`: a better cover was left because the title is not marked adult. Kept on
+// this device only.
+export type CoverRecheck = {
+    entry?: number | undefined
+    link?: number | undefined
+    failedAt?: number
+    isAdult?: boolean
+}
 
 export async function readCoverRechecks(): Promise<Record<string, CoverRecheck>> {
     try {

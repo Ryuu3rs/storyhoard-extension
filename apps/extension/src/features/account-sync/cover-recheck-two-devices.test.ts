@@ -7,11 +7,13 @@ import {
     db,
     fetchCoverBlob,
     fetchMock,
+    getProtected,
     json,
     libraryHandlers,
     on,
     resolveCoverFor,
     rng,
+    setProtected,
     settled,
     shuffle,
     sourceRegistry,
@@ -22,6 +24,8 @@ import {
     type Device
 } from "../../test-support/two-devices"
 import { coverRecheckSettled } from "../library/cover-recheck"
+import { linkHandlers } from "../anilist/link-question"
+import { kept, link, onOneAniListAccount, row, server } from "../../test-support/two-anilist-devices"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // Both devices look again at a cover the old lookup by name got wrong, in any order and with different answers.
@@ -115,5 +119,90 @@ describe("an old wrong cover on two devices", () => {
         entries = { A: [WRONG, RIGHT], B: [WRONG] }
         siteCover = SITE_COVER
         expect(await lookInAnyOrder(seed, await start())).toBe(coverOf(1))
+    })
+})
+
+// One device changes the link of a title and takes that back. Both have an AniList account.
+describe.each([1, 2] as const)("the cover of a title whose changed link is taken back (rules %i)", rules => {
+    onOneAniListAccount()
+    const coverOf = (id: number) => `https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx${id}-a.jpg`
+    const MEDIA = [
+        [7, "Loud Butcher"],
+        [8, "Title 8"]
+    ].map(([id, name]) => ({
+        id: id as number,
+        title: { english: name },
+        format: "MANGA",
+        popularity: 4200,
+        coverImage: { extraLarge: coverOf(id as number) }
+    }))
+    beforeEach(() => {
+        sourceRegistry.upsert({ manifest: { id: "demo", domains: ["demo.example"] }, resolveCover: vi.fn() } as never)
+        vi.mocked(fetchCoverBlob).mockImplementation(async url => new Blob([`image of ${url}`]))
+        const usual = fetchMock.getMockImplementation()!
+        fetchMock.mockImplementation(async (input, init) => {
+            const url = String(input instanceof Request ? input.url : input)
+            if (url.includes("/api/cover/find")) return json({ coverUrl: null })
+            const body = url.startsWith("https://graphql.anilist.co") ? String(init?.body) : ""
+            if (!body.includes("id_in")) return usual(input, init)
+            const { ids } = (JSON.parse(body) as { variables: { ids: number[] } }).variables
+            return json({ data: { Page: { media: MEDIA }, held: { media: MEDIA.filter(m => ids.includes(m.id)) } } })
+        })
+    })
+    afterEach(() => sourceRegistry.unregister("demo"))
+
+    const withConfig = (device: Device, act: () => Promise<unknown>) =>
+        on(device, async () => {
+            tick()
+            await setProtected("anilistConfig", kept.get(device)!.config)
+            await act()
+            kept.set(device, { ...kept.get(device)!, config: await getProtected("anilistConfig") })
+        })
+    const pass = (device: Device) =>
+        withConfig(device, async () => {
+            const message = { type: "library:covers:backfill", automatic: true } as never
+            await libraryHandlers["library:covers:backfill"]!(message, ctx)
+            await coverRecheckSettled()
+        })
+    const say = (device: Device, answer: string) =>
+        withConfig(device, async () => {
+            const request = { type: "anilist:link-answer", mangaId: "t", from: 7, to: 8, answer }
+            await linkHandlers["anilist:link-answer"]!(request as never, ctx)
+        })
+
+    it.each(["a", "b"])("is that of before on both, whichever took the other one (%s)", async which => {
+        account.rules = rules
+        server.change(server.account("A", "reader"), 7, { progress: 9, status: "CURRENT" })
+        server.account("B", "reader")
+        const [a, b] = await startWith(
+            row("t", 7, {
+                title: "Title 8",
+                normalizedTitle: "title 8",
+                coverUrl: coverOf(7),
+                genres: ["x"],
+                rating: 4
+            })
+        )
+        for (const device of [a, b]) link(device, {})
+        const shown = () => [a, b].map(({ manga: [held] }) => [held!.anilistId, held!.coverUrl, held!.rating])
+        await pass(a)
+        await say(a, "change")
+        await converge(a, b)
+        await pass(which === "a" ? a : b)
+        await converge(a, b)
+        expect(shown()).toEqual(Array(2).fill([8, coverOf(8), 4]))
+        await say(a, "undo")
+        for (const device of [a, b, a, b]) {
+            await sync(device)
+            await pass(device)
+        }
+        await converge(a, b)
+        expect(shown()).toEqual(Array(2).fill([7, coverOf(7), 4]))
+        const rows = account.seq
+        for (const device of [a, b]) {
+            await pass(device)
+            await sync(device)
+        }
+        expect(account.seq).toBe(rows)
     })
 })

@@ -357,6 +357,97 @@ describe.each([1, 2] as const)("a title the reader links to another AniList seri
         expect(a.manga.map(m => m.anilistId).sort()).toEqual([OLD, NEW])
     })
 
+    describe("and the import", () => {
+        const withOld = [
+            ["anilist:manga:7", OLD],
+            ["t", NEW]
+        ]
+        const all = (...devices: Device[]) =>
+            devices.map(d => d.manga.map(m => [m.id, m.anilistId]).sort((x, y) => (x[0]! < y[0]! ? -1 : 1)))
+
+        it("brings the old series in on both devices when the reader follows it too", async () => {
+            const { a, b, list, entry, settle } = await start()
+            server.change(list, OLD, { progress: 40 })
+            await settle()
+            await say(a, "change")
+            await settle()
+            for (const device of [a, b]) await withConfig(device, runAniListImport)
+            await settle()
+            expect(all(a, b)).toEqual([withOld, withOld])
+            for (const { manga } of [a, b]) {
+                expect(manga.find(m => m.id === "t")).toMatchObject({ lastReadChapterNumber: 9 })
+            }
+            expect([entry(OLD), entry()]).toEqual([
+                [40, "CURRENT"],
+                [9, "CURRENT"]
+            ])
+        })
+
+        it("brings it in where two devices had only looked the title up differently", async () => {
+            const { a, b, list } = await start()
+            server.change(list, OLD, { progress: 40 })
+            await on(b, async () => {
+                tick()
+                await titles.setAnilistId("t", NEW)
+            })
+            await converge(a, b)
+            expect(a.manga[0]).toMatchObject({ anilistId: NEW, anilistWas: [OLD] })
+            await withConfig(a, runAniListImport)
+            expect(all(a)).toEqual([withOld])
+        })
+
+        it("first hears what was read in the title on another device, which told AniList", async () => {
+            const { a, b, list, settle } = await start()
+            await settle()
+            await say(a, "change")
+            await on(b, () => readHere("t", 14))
+            await finish(b)
+            expect(list.get(OLD)!.progress).toBe(14)
+            // The other device tells the account, and this one has not asked it since.
+            await sync(b)
+            await withConfig(a, runAniListImport)
+            await settle()
+            expect(all(a, b)).toEqual([[["t", NEW]], [["t", NEW]]])
+        })
+
+        it("does not bring in a title that is removed while it asks the account", async () => {
+            const { a, list, settle } = await start()
+            server.change(list, OLD, { progress: 40 })
+            server.change(list, 12, { progress: 3 })
+            await settle()
+            await say(a, "change")
+            await withConfig(a, async () => {
+                await db.manga.put(row("z", 12, { title: "Title 12", normalizedTitle: "title 12" }))
+                const usual = fetchMock.getMockImplementation()!
+                let isRemoved = false
+                fetchMock.mockImplementation(async (input, init) => {
+                    if (!isRemoved && !String(input).startsWith("https://graphql.anilist.co")) {
+                        isRemoved = true
+                        await db.manga.delete("z")
+                        const config = (await getProtected("anilistConfig")) as object
+                        await setProtected("anilistConfig", { ...config, leaving: { 12: { id: "z", at: Date.now() } } })
+                    }
+                    return usual(input, init)
+                })
+                await runAniListImport()
+                fetchMock.mockImplementation(usual)
+                expect(isRemoved).toBe(true)
+                expect((await db.manga.toArray()).map(m => m.id).sort()).toEqual(["anilist:manga:7", "t"])
+            })
+        })
+
+        it("leaves it out while the account cannot be reached to hear of that", async () => {
+            const { a, list, settle } = await start()
+            await settle()
+            await say(a, "change")
+            server.change(list, OLD, { progress: 40 })
+            await withoutAccount(() => withConfig(a, runAniListImport))
+            expect(all(a)).toEqual([[["t", NEW]]])
+            await withConfig(a, runAniListImport)
+            expect(all(a)).toEqual([withOld])
+        })
+    })
+
     it("stays as it is when AniList does not answer", async () => {
         const { a, list } = await start()
         const was = structuredClone(a.manga)

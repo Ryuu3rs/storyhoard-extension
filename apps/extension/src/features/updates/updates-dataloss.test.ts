@@ -33,7 +33,8 @@ const {
     notifyNewChaptersMock: vi.fn()
 }))
 
-vi.mock("../metadata", () => ({
+vi.mock("../metadata", async importOriginal => ({
+    ...(await importOriginal<typeof import("../metadata")>()),
     resolveMetadata: resolveMetadataMock
 }))
 
