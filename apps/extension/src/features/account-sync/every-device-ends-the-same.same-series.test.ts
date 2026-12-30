@@ -28,7 +28,7 @@ import {
 } from "../../test-support/devices-in-any-order"
 
 const { sourceRegistry } = await import("@amr/sources")
-const { findSource } = await import("../sources/sources")
+const { findSource, listChaptersForSource } = await import("../sources/sources")
 const { findSameSeries, KEPT_APART_KEY } = await import("../library/same-series")
 const { libraryHandlers } = await import("../library/handlers")
 const { readerHandlers } = await import("../on-page/handlers")
@@ -79,6 +79,18 @@ const reads = (device: Device, slug: string, n: number) =>
             sourceRegistry.unregister(SITE)
             vi.mocked(findSource).mockReset()
         }
+    })
+
+// Another series page of the same site, picked for the title by hand.
+const picks = (device: Device, mangaId: string, slug: string) =>
+    on(device, () => {
+        tick()
+        const url = `${pageOf(slug)}/chapter-1`
+        vi.mocked(listChaptersForSource).mockResolvedValueOnce([
+            { id: `${SITE}:chapter:${slug}:1`, mangaId, sourceId: SITE, title: "Chapter 1", url, sortKey: 1 }
+        ] as never)
+        const place = { sourceId: SITE, sourceMangaId: slug, mangaUrl: pageOf(slug) }
+        return send(libraryHandlers, { type: "library:switch", mangaId, ...place })
     })
 
 const pairOn = (device: Device) => {
@@ -285,4 +297,26 @@ describe.each([
 
     scenario(`${before}: neither copy read`, random => movedOn(random, false), { open: BEFORE_DATES })
     scenario(`${before}: B reads on at the new address`, random => movedOn(random, true), { open: BEFORE_DATES })
+
+    // The page B picked is newer than anything the merge says, so it stands on B and on the account.
+    const picked = async (random: () => number, isThere: boolean, order: "B first" | "A first") => {
+        const at = isThere ? { sourceMangaId: now, mangaUrl: pageOf(now) } : {}
+        const [a, b] = (await sharing(["A", "B"], title("y"), { ...quiet(before, 30), ...at })) as [Device, Device]
+        tick(HOUR)
+        a.stores["manga"]!.push({ ...quiet(now, 5), addedAt: Date.now() })
+        await syncTimes(1, a, b)
+        const merges = async () => (await merge(a, OLD, NEW), await sync(a))
+        const steps = [merges, () => picks(b, OLD, "third-harbor")]
+        for (const step of order === "A first" ? steps : steps.reverse()) await step()
+        await syncTimes(1, ...shuffled([b, a], random))
+        await syncTimes(3, a, b)
+        const titles = titlesEverywhere(a, b)
+        const [, address, onAccount] = everywhere(OLD, "sourceMangaId", a, b)
+        const right = all(titles, [OLD]) && all([address, onAccount], "third-harbor")
+        return { right, ended: { titles, address, onAccount } }
+    }
+
+    scenario(`${before}: B picks another page, then A merges`, random => picked(random, false, "B first"))
+    scenario(`${before}: A merges, then B picks another page`, random => picked(random, false, "A first"))
+    scenario(`${before}: B left the new address by hand, then A merges`, random => picked(random, true, "B first"))
 })

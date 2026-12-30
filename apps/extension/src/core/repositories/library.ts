@@ -809,11 +809,12 @@ function foldedValues({ row: from, held }: FoldedSide, { row: to, held: shown }:
     return { ...values, ...site, fileNote } as Partial<LibraryManga>
 }
 
-// On the account the title `fromId` is `toId` now. The one there keeps its id and what the account showed of it, and takes
-// the other's address when the account names that one or it is the later one. The other gives it all the reader has on this device. Nothing changes when one of the two is gone. Otherwise it
-// happens at once, so a worker stopped in between leaves both. `isSameSeries` unless the reader of another device merged it
-// into another title or moved it to another site: then the chapters stay apart, and only what was read here since the
-// account last showed it takes the title there further.
+// On the account the title `fromId` is `toId` now. The one there keeps its id and what the account showed of it, and
+// takes the other's address when the account names that one or it is the later one. The other gives it all the reader has
+// on this device. Nothing changes when one of the two is gone. Otherwise it happens at once, so a worker stopped in
+// between leaves both. `isSameSeries` unless the reader of another device merged it into another title or moved it to
+// another site: then the chapters stay apart, and only what was read here since the account last showed it takes the
+// title there further.
 export async function foldMovedTitle(fromId: string, toId: string, isSameSeries = true): Promise<void> {
     const [fromSourceId = ""] = fromId.split(":manga:")
     // A visit being recorded on the old id finishes first, or it would write the title there again.
@@ -845,8 +846,12 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                     const sameSite = isSameSeries && from.sourceId === fromSourceId
                     if (isSameSeries) await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
                     // The account names the address of `from` for the title: the other device followed the series there.
+                    // A place picked here that the account has not heard of yet is newer than that.
                     const isAtFrom =
-                        !!from.sourceMangaId && shown?.accountPlace === placeAt(from.sourceId, from.sourceMangaId)
+                        !!from.sourceMangaId &&
+                        shown?.accountPlace === placeAt(from.sourceId, from.sourceMangaId) &&
+                        shown.sourceId === to.sourceId &&
+                        shown.sourceMangaId === to.sourceMangaId
                     const merged = {
                         ...(await mergeMangaRecords(toId, [fromId], {
                             sameSite,
