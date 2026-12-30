@@ -66,6 +66,7 @@ import { normalizeTitle } from "@amr/normalize"
 import { sanitizeMangaRow } from "./backups"
 import { libraryMangaSchema } from "../validate"
 import { isDistinctiveName } from "../name-key"
+import { isNumberedCopy } from "../series-address"
 import { hasNoSite, isDifferentWork } from "../work-identity"
 import { matchReadChapterId, misreadFrom } from "../chapter-number"
 import { isAsImported, isDefaultStatus, markImported, READ_GROUP, readerValues, touchedMark } from "./title-fields"
@@ -844,7 +845,10 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                     const sameSite = isSameSeries && from.sourceId === fromSourceId
                     if (isSameSeries) await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
                     const merged = {
-                        ...(await mergeMangaRecords(toId, [fromId], { sameSite, keepsAddress: true })),
+                        ...(await mergeMangaRecords(toId, [fromId], {
+                            sameSite,
+                            keepsAddress: isNumberedCopy(to.mangaUrl, from.mangaUrl)
+                        })),
                         ...values
                     }
                     const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(

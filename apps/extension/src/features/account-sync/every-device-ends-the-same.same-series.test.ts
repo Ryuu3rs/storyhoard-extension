@@ -3,10 +3,12 @@ import type { LibraryManga } from "../../core/db/database"
 import {
     type Device,
     type Ending,
+    HOUR,
     SITE,
     account,
     everywhere,
     all,
+    merge,
     note,
     on,
     rate,
@@ -34,8 +36,8 @@ const { readerHandlers } = await import("../on-page/handlers")
 // A series saved without the number its site puts behind the name, and again with it. The reader says on one device or on
 // both whether they are one, while the other device goes on. The titles and what is known of them end the same everywhere.
 
-// The account of today does not say into which title a removed one went (WEEB-142). With the dates it does.
-const TODAY = "the account of today only says that a title was removed"
+// Until 2026-12-28 the account did not say into which title a removed one went (WEEB-142). With the dates it does.
+const BEFORE_DATES = "the account before the dates only says that a title was removed"
 
 const idOf = (slug: string) => `${SITE}:manga:${slug}`
 const [PLAIN, NUMBERED] = [idOf("quiet-harbor"), idOf("quiet-harbor_142")]
@@ -141,7 +143,7 @@ describe("two titles that can be one series, asked about on two devices", () => 
     })
 
     for (const [slug, open] of [
-        ["quiet-harbor", TODAY],
+        ["quiet-harbor", BEFORE_DATES],
         ["quiet-harbor_142", undefined]
     ] as const) {
         scenario(
@@ -240,7 +242,7 @@ describe("two titles that can be one series, asked about on two devices", () => 
             const [a, b] = await readAtTheOldAddress(random)
             return endsAs(a, b, [NUMBERED], { lastReadChapterNumber: 31 })
         },
-        { open: TODAY }
+        { open: BEFORE_DATES }
     )
     scenario(
         "a title that came back by that is asked about again, and a yes makes it one with all reading",
@@ -253,4 +255,33 @@ describe("two titles that can be one series, asked about on two devices", () => 
             return { right: right && same, ended }
         }
     )
+})
+
+// A merge the other device hears of takes the address the reader moved to, unless the two are a numbered pair.
+describe("a series its site moved to another address, merged into the copy that was there", () => {
+    const [OLD, NEW] = [idOf("old-harbor"), idOf("new-harbor")]
+    const movedOn = async (random: () => number, isRead: boolean, bReads: boolean) => {
+        const file = (slug: string, lastRead: number): LibraryManga => {
+            const { lastReadChapterNumber, lastReadAt, ...unread } = quiet(slug, lastRead)
+            return isRead ? ({ ...unread, lastReadChapterNumber, lastReadAt } as LibraryManga) : unread
+        }
+        const [a, b] = (await sharing(["A", "B"], title("y"), file("old-harbor", 30))) as [Device, Device]
+        tick(HOUR)
+        a.stores["manga"]!.push({ ...file("new-harbor", 5), addedAt: Date.now() })
+        await syncTimes(1, a, b)
+        const steps = [() => merge(a, OLD, NEW), maybe(random, a), maybe(random, b)]
+        if (bReads) steps.push(() => reads(b, "new-harbor", 31))
+        for (const step of shuffled(steps, random)) await step()
+        await settle(random, a, b)
+        const titles = titlesEverywhere(a, b)
+        const address = everywhere(OLD, "mangaUrl", a, b).slice(0, 2)
+        const chapter = everywhere(OLD, "lastReadChapterNumber", a, b)
+        const right = all(titles, [OLD]) && all(address, pageOf("new-harbor")) && all(chapter, bReads ? 31 : null)
+        return { right, ended: { titles, address, chapter } }
+    }
+
+    scenario("neither copy read", random => movedOn(random, false, false), { open: BEFORE_DATES })
+    // Older than the question about numbered pairs, and no part of it.
+    const open = "B can keep the address the series left"
+    scenario("B reads on at the new address", random => movedOn(random, true, true), { open, openThere: open })
 })
