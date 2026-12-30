@@ -26,6 +26,7 @@
     import type { AppSettings } from "../../src/settings"
     import BackgroundGate from "../app/BackgroundGate.svelte"
     import UsageNotice from "../app/UsageNotice.svelte"
+    import CheckForChapters from "./CheckForChapters.svelte"
 
     type PageState = {
         supported: boolean
@@ -596,6 +597,7 @@
                 <button type="button" class="primary" onclick={openLibrary}>Open library</button>
             </div>
         {:else}
+            <CheckForChapters onChecked={() => void rereadOverview()} />
             <ul class="titles">
                 {#each shown as m (m.id)}
                     {@const unread = newRows.has(m)}
