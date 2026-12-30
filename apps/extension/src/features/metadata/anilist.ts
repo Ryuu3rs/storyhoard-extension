@@ -64,6 +64,7 @@ type AniListMedia = {
     genres?: (string | null)[] | null
     tags?: ({ name?: string | null } | null)[] | null
     coverImage?: { extraLarge?: string | null; large?: string | null } | null
+    isAdult?: boolean | null
 }
 
 // Pure mapping - exported for tests, no network.
@@ -77,6 +78,7 @@ export function mapAniListMedia(media: AniListMedia): MetadataResult {
         ...(title ? { title } : {}),
         status: mapStatus(media.status),
         ...(coverUrl ? { coverUrl } : {}),
+        isAdult: media.isAdult,
         ...(genres.length > 0 ? { genres } : {}),
         ...(tags.length > 0 ? { tags } : {}),
         isOneshot: media.format === "ONE_SHOT"
@@ -92,6 +94,7 @@ const MEDIA_FIELDS = `
     genres
     tags { name }
     coverImage { extraLarge large }
+    isAdult
 `
 
 // Every AniList request waits in one queue, so one that never answers would stall all the rest (and the
