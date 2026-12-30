@@ -197,7 +197,7 @@ describe("app section loading", () => {
             expect(app).toContain(`discoverRequest = ${request}`)
         }
         expect(discoverSection).toMatch(
-            /onMount\(\(\) => \{\s*void loadSuggestions\(false\)\s*void suggestionsStore\.loadNextInSeries\(\)\s*void loadTrending\(\)\s*void loadWeebDiscover\(\)/
+            /onMount\(\(\) => \{\s*void loadSuggestions\(false\)\s*void suggestionsStore\.loadNextInSeries\(\)\s*void loadCommunityReads\(\)\s*void loadWeebDiscover\(\)/
         )
         expect(discoverSection).toMatch(/const asked = request\s*if \(!asked\) return/)
         expect(discoverSection).not.toContain('nav.section === "Discover"')

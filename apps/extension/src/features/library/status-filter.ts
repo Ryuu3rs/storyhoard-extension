@@ -47,6 +47,8 @@ export function statusMatches(f: string, facts: StatusFacts): boolean {
     if (f === "manual") return facts.manual && !facts.noSite
     if (f === "no-site") return facts.noSite
     const { effective } = facts
+    // Marked as read from Discover or a list, with no site behind it.
+    if (f === "already-read") return facts.noSite && effective === "completed"
     if (f === "updates") return facts.updates && wantsUpdates(effective)
     if (f === "ongoing") return isOngoing(effective)
     // "unread" | "reading" | "completed" | "on-hold" | "dropped" map 1:1 to the effective status.

@@ -1,5 +1,5 @@
 <script module lang="ts">
-    import { tick, type Snippet } from "svelte"
+    import { tick } from "svelte"
     import type { LibraryManga } from "../../../src/ui/row-types"
     import { readableError, readableFailure, sendRuntimeMessage } from "../../../src/runtime"
     import { sourceOrigins } from "../../../src/features/sources/permissions"
@@ -30,14 +30,12 @@
         isOfficialUrl,
         type OfficialSite
     } from "../../../src/features/sources/official-sources"
-    import type { Suggestion } from "../../../src/features/discover/suggestions"
     import {
         discoverItemAsTitle,
         isColdStartLibrary,
         planToReadRequest,
         withoutOwned,
         type WeebDiscover,
-        type WeebDiscoverItem,
         type WeebDiscoverRail
     } from "../../../src/features/discover/weeb-discover"
     import {
@@ -51,14 +49,14 @@
     import { openExternal } from "../../../src/ui/open-external"
     import { account } from "../../../src/ui/stores/account.svelte"
     import { nav } from "../../../src/ui/stores/nav.svelte"
-    import { updateSetting } from "../../../src/ui/save-setting"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
-    import { SUGGESTIONS_PAGE, suggestions as suggestionsStore } from "../../../src/ui/stores/suggestions.svelte"
+    import { suggestions as suggestionsStore } from "../../../src/ui/stores/suggestions.svelte"
+    import type { CommunityRead } from "../../../src/features/discover/discover-mix"
+    import DiscoverLayouts from "../DiscoverLayouts.svelte"
     import { copyText } from "../../../src/ui/copy-text"
     import { keepFocusIn } from "../../../src/ui/focus-trap"
     import { uniqueBy } from "../../../src/ui/unique"
-    import { normalizeTitle } from "@amr/normalize"
     import { hasNoSite } from "../../../src/features/titles/find-source"
     import { isStillSample } from "../../../src/core/sample-rows"
     import { normTitle } from "../../../src/features/titles/reconcile-match"
@@ -524,63 +522,6 @@
         "Vagabond",
         "Oshi no Ko"
     ]
-    // "Trending in the community": most-read titles across all opted-in users (public
-    // aggregate). Owned titles are filtered out so it stays a discovery rail.
-    let trending = $state<{ title: string; sourceId: string; count: number }[]>([])
-    const communitySuggestions = $derived(suggestions.filter(s => s.community))
-    // Suggestions-tab filters. Genre keys are lowercased; a suggestion must carry ALL
-    // selected genres (AND narrowing). Community-only keeps just the "readers also read"
-    // picks. Sort re-orders the already score-ranked list.
-    let sugQuery = $state("")
-    let sugGenres = $state<string[]>([])
-    let sugCommunityOnly = $state(false)
-    let sugSort = $state<"score" | "frequency" | "title">("score")
-    const sugFiltersActive = $derived(sugQuery.trim() !== "" || sugGenres.length > 0 || sugCommunityOnly)
-    // Distinct genres present across the current suggestions, most-common first, keeping the
-    // first-seen casing for display. Drives the filter chip row.
-    const suggestionGenreOptions = $derived.by(() => {
-        const counts = new Map<string, { name: string; count: number }>()
-        for (const s of suggestions) {
-            const seen = new Set<string>()
-            for (const g of s.genres ?? []) {
-                const key = g.toLocaleLowerCase("en")
-                if (seen.has(key)) continue
-                seen.add(key)
-                const e = counts.get(key)
-                if (e) e.count += 1
-                else counts.set(key, { name: g, count: 1 })
-            }
-        }
-        return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-    })
-    const filteredSuggestions = $derived.by(() => {
-        const q = sugQuery.trim().toLocaleLowerCase("en")
-        const need = sugGenres
-        const out = suggestions.filter(s => {
-            if (sugCommunityOnly && !s.community) return false
-            if (q && !s.title.toLocaleLowerCase("en").includes(q)) return false
-            if (need.length > 0) {
-                const have = new Set((s.genres ?? []).map(g => g.toLocaleLowerCase("en")))
-                for (const g of need) if (!have.has(g)) return false
-            }
-            return true
-        })
-        // `suggestions` arrives already score-sorted; only re-sort for the other modes.
-        if (sugSort === "frequency")
-            out.sort((a, b) => b.frequency - a.frequency || b.score - a.score || a.title.localeCompare(b.title))
-        else if (sugSort === "title") out.sort((a, b) => a.title.localeCompare(b.title))
-        return out
-    })
-    function toggleSugGenre(key: string) {
-        sugGenres = sugGenres.includes(key) ? sugGenres.filter(g => g !== key) : [...sugGenres, key]
-        suggestionsStore.shown = SUGGESTIONS_PAGE
-    }
-    function clearSugFilters() {
-        sugQuery = ""
-        sugGenres = []
-        sugCommunityOnly = false
-        suggestionsStore.shown = SUGGESTIONS_PAGE
-    }
     // weeb.ltd's public rails (trending, this season, staff and community picks) lead Discover; the personal
     // picks follow below them.
     let weebDiscover = $state<WeebDiscover | null>(null)
@@ -597,13 +538,13 @@
     }
     // A rail item opens the same title page a search result does: where to read, official offers (asked for
     // only now), and Track on the user's own sites.
-    function openDiscoverItem(item: WeebDiscoverItem, opener: string) {
+    function openPick(title: CatalogTitle, opener: string) {
         void sendRuntimeMessage({ type: "analytics:record", event: "discover_rail_open" }).catch(() => {})
-        browseQuery = item.title
+        browseQuery = title.title
         otherNames = []
-        otherNamesFor = item.title
+        otherNamesFor = title.title
         showAllSiteResults = false
-        openTitle(discoverItemAsTitle(item), opener)
+        openTitle(title, opener)
         titleFromRail = true
     }
     // The browser's own default search engine, in a new tab. The permission request is the first call so
@@ -627,13 +568,13 @@
         clearSearch()
         nav.findSite(entry.id)
     }
-    async function loadTrending() {
+    // What people who share their reading read most: it lifts those titles in the picks.
+    let communityReads = $state.raw<CommunityRead[]>([])
+    async function loadCommunityReads() {
         try {
-            trending = await sendRuntimeMessage<{ title: string; sourceId: string; count: number }[]>({
-                type: "community:trending"
-            })
+            communityReads = await sendRuntimeMessage<CommunityRead[]>({ type: "community:trending" })
         } catch {
-            // Community offline / not configured - just no trending rail this visit.
+            // Community offline or not set up: the picks do without it.
         }
     }
     // Send the user to the global search prefilled with a suggestion's title so they can
@@ -651,50 +592,6 @@
         otherNamesFor = otherNames.length > 0 ? browseQuery.trim() : ""
         doSearch()
     }
-    // Flip the "mix it up" ordering and re-render from the (cheap, cached) handler so the
-    // change is visible immediately without a fresh AniList fetch.
-    async function toggleDiversify() {
-        if (await updateSetting({ discoverDiversify: !(settings?.discoverDiversify ?? true) }))
-            void loadSuggestions(false)
-    }
-    // Suggestions past the top-3 podium feed the paginated grid; keep its lazy-load slice
-    // counting against this so the podium picks are never duplicated below. Based on the
-    // filtered list so paging respects the active filters.
-    const restSuggestionsCount = $derived(Math.max(0, filteredSuggestions.length - 3))
-
-    // --- Discover rails (all derived from the already-fetched `suggestions`, no new network) ---
-    // "Because you read X": group suggestions by the owned titles that led to them (a
-    // Suggestion carries the owned titles in `reasons`). One rail per owned title with
-    // enough picks, strongest first.
-    const becauseYouReadRails = $derived.by(() => {
-        const byTitle = new Map<string, Suggestion[]>()
-        for (const s of suggestions) {
-            for (const reason of new Set(s.reasons)) {
-                const arr = byTitle.get(reason) ?? []
-                if (arr.length < 24) arr.push(s)
-                byTitle.set(reason, arr)
-            }
-        }
-        return [...byTitle.entries()]
-            .filter(([, items]) => items.length >= 3)
-            .sort((a, b) => b[1].length - a[1].length)
-            .slice(0, 6)
-            .map(([title, items]) => ({ title, items: items.slice(0, 15) }))
-    })
-    // "Hidden gems": highly rated on AniList but not widely read. Filter to well-scored picks
-    // that carry a popularity figure, then surface the LEAST popular of them - a great title
-    // most people haven't found. Needs a few to be worth a rail of its own.
-    const hiddenGems = $derived.by(() => {
-        const scored = suggestions.filter(s => (s.averageScore ?? 0) >= 75 && typeof s.popularity === "number")
-        if (scored.length < 4) return []
-        return [...scored]
-            .sort(
-                (a, b) =>
-                    (a.popularity as number) - (b.popularity as number) || (b.averageScore ?? 0) - (a.averageScore ?? 0)
-            )
-            .slice(0, 15)
-    })
-
     // Search results grouped by source, with display name + homepage from the registry.
     const searchBySource = $derived.by(() => {
         const groups = new Map<string, SearchResult[]>()
@@ -729,8 +626,6 @@
         openWeebSite,
         startSignIn,
         genreBreakdown,
-        sugCard,
-        sugActions,
         overlayOpen,
         request,
         onrequestdone
@@ -750,21 +645,25 @@
         openWeebSite: () => void
         startSignIn: () => void
         genreBreakdown: { name: string; count: number; titles: string[] }[]
-        sugCard: Snippet<[Suggestion]>
-        sugActions: Snippet<[Suggestion]>
         overlayOpen: boolean
         request: DiscoverRequest | null
         onrequestdone: () => void
     } = $props()
 
-    let suggestionsSentinel = $state<HTMLElement>()
+    // The picks and the rails arrive together almost always. A slow first answer from AniList must not hold the rails
+    // back, so they show by themselves after a moment.
+    let waitedForPicks = $state(false)
+    onMount(() => {
+        const timer = setTimeout(() => (waitedForPicks = true), 1500)
+        return () => clearTimeout(timer)
+    })
 
     // One load attempt per visit: a failed first load retries on the next visit, and a success
     // revalidates cheaply via the cached handler.
     onMount(() => {
         void loadSuggestions(false)
         void suggestionsStore.loadNextInSeries()
-        void loadTrending()
+        void loadCommunityReads()
         void loadWeebDiscover()
     })
 
@@ -774,7 +673,6 @@
         untrack(() => {
             if ("similar" in asked) {
                 discoverFocus = asked.similar
-                suggestionsStore.shown = SUGGESTIONS_PAGE
             } else if ("find" in asked) {
                 findSuggestion(asked.find, asked.searchTitles)
             } else {
@@ -919,13 +817,9 @@
         }
     }
 
-    const visibleTrending = $derived.by(() => {
-        const owned = new Set(library.map(m => normalizeTitle(m.title)))
-        return uniqueBy(trending, t => t.title)
-            .filter(t => !owned.has(normalizeTitle(t.title)))
-            .slice(0, 15)
-    })
     const discoverColdStart = $derived(libraryLoaded && isColdStartLibrary(library.length))
+    const hasPicks = $derived(libraryLoaded && suggestions.length > 0)
+    const waitingForPicks = $derived(suggestionsLoading && suggestions.length === 0 && !waitedForPicks)
     const weebRails = $derived(weebDiscover ? withoutOwned(weebDiscover.rails, ownedIndex) : [])
     // Adds the title on show with no site yet, as Plan to read (the same quick-add Discover suggestions use).
     // It then leaves the rails, and the user's sites can be searched for it from its library entry.
@@ -958,44 +852,9 @@
             .then(info => (webSearchShown = webSearchAvailable(info.os)))
             .catch(() => {})
     })
-    $effect(() => {
-        // Reveal the next page when the end-of-list sentinel scrolls into view. The effect
-        // re-runs whenever the sentinel is (re)mounted; once every item is shown the
-        // sentinel is removed from the DOM and this cleanup tears the observer down.
-        const el = suggestionsSentinel
-        if (!el) return
-        const observer = new IntersectionObserver(entries => {
-            if (entries.some(e => e.isIntersecting) && suggestionsStore.shown < restSuggestionsCount) {
-                suggestionsStore.shown = Math.min(suggestionsStore.shown + SUGGESTIONS_PAGE, restSuggestionsCount)
-            }
-        })
-        observer.observe(el)
-        return () => observer.disconnect()
-    })
-    // The user's strongest genres, used to highlight matched-genre chips on the podium.
-    const topGenreKeys = $derived(new Set(genreBreakdown.slice(0, 10).map(g => g.name.toLocaleLowerCase("en"))))
-    function matchedGenres(s: Suggestion): string[] {
-        if (!s.genres) return []
-        return s.genres.filter(g => topGenreKeys.has(g.toLocaleLowerCase("en"))).slice(0, 3)
-    }
-    // "More <genre>": one rail per the user's strongest genres, filled from suggestions
-    // carrying that genre. Skipped when a genre has too few picks to be worth a row.
-    const byGenreRails = $derived.by(() => {
-        const rails: { genre: string; items: Suggestion[] }[] = []
-        for (const g of genreBreakdown) {
-            const key = g.name.toLocaleLowerCase("en")
-            const items = suggestions.filter(s => (s.genres ?? []).some(x => x.toLocaleLowerCase("en") === key))
-            if (items.length >= 4) rails.push({ genre: g.name, items: items.slice(0, 15) })
-            if (rails.length >= 5) break
-        }
-        return rails
-    })
     // Focus mode: "Find similar" on a library title opens Discover scoped to that title's
     // picks (the suggestions whose `reasons` cite it). Null = the full Discover page.
     let discoverFocus = $state<string | null>(null)
-    const focusedSuggestions = $derived(
-        discoverFocus ? suggestions.filter(s => s.reasons.includes(discoverFocus as string)) : []
-    )
     function clearDiscoverFocus() {
         discoverFocus = null
     }
@@ -1548,16 +1407,6 @@
     </div>
 {/if}
 {#if !searchActive}
-    {#snippet rail(heading: string, items: Suggestion[])}
-        <section class="disc-rail">
-            <h2 class="disc-rail-head">{heading}</h2>
-            <div class="disc-rail-track">
-                {#each uniqueBy(items, s => s.anilistId) as s (s.anilistId)}
-                    {@render sugCard(s)}
-                {/each}
-            </div>
-        </section>
-    {/snippet}
     {#snippet weebRail(r: WeebDiscoverRail, main: boolean)}
         {@const ranked = main && r.rail === "trending"}
         <section class="weeb-rail" class:weeb-rail-main={main} aria-label={r.label}>
@@ -1573,7 +1422,7 @@
                         class="weeb-card"
                         class:weeb-card-ranked={ranked}
                         data-opener={opener}
-                        onclick={() => openDiscoverItem(item, opener)}>
+                        onclick={() => openPick(discoverItemAsTitle(item), opener)}>
                         {#if ranked}<span class="weeb-rank" aria-hidden="true">{i + 1}</span>{/if}
                         <span class="weeb-cover">
                             {#if item.cover && !brokenCovers.has(item.cover)}<img
@@ -1594,8 +1443,8 @@
             </div>
         </section>
     {/snippet}
-    {#if !discoverFocus && libraryLoaded}
-        {#if weebRails.length > 0}
+    {#if !discoverFocus && !hasPicks}
+        {#if weebRails.length > 0 && libraryLoaded && !waitingForPicks}
             <div class="weeb-discover weeb-discover-main">
                 <div class="weeb-intro">
                     <p class="weeb-kicker">From weeb.ltd</p>
@@ -1613,7 +1462,7 @@
                     {@render weebRail(r, true)}
                 {/each}
             </div>
-        {:else if weebDiscoverLoading && !weebDiscover}
+        {:else if (weebDiscoverLoading && !weebDiscover) || waitingForPicks}
             <div class="weeb-discover weeb-discover-main" aria-busy="true">
                 <div class="weeb-rail-track">
                     {#each Array.from({ length: 6 }, (_, i) => i) as i (i)}
@@ -1628,17 +1477,16 @@
             <button type="button" class="link-btn" onclick={clearDiscoverFocus}>‹ Back to Discover</button>
             <h2>More like {discoverFocus}</h2>
         </div>
-        {#if focusedSuggestions.length === 0}
-            <p class="muted">
-                No similar picks for {discoverFocus} yet. Read a bit more of it, then hit Refresh.
-            </p>
-        {:else}
-            <div class="poster-grid">
-                {#each focusedSuggestions as s (s.anilistId)}
-                    {@render sugCard(s)}
-                {/each}
-            </div>
-        {/if}
+        <DiscoverLayouts
+            rails={weebDiscover?.rails ?? []}
+            {communityReads}
+            {library}
+            {ownedIndex}
+            {genreBreakdown}
+            focus={discoverFocus}
+            {coverHue}
+            {coverMode}
+            onopen={openPick} />
     {:else if !libraryLoaded || (suggestionsLoading && suggestions.length === 0)}
         <p class="muted">Finding titles you might like…</p>
     {:else if suggestions.length === 0}
@@ -1705,186 +1553,16 @@
             </div>
         {/if}
     {:else}
-        <div class="picks-head" data-picks-head>
-            <div>
-                <h2 class="picks-heading">Picks for you</h2>
-                <p class="muted">Based on the genres and authors you read.</p>
-            </div>
-            <div class="disc-head-actions">
-                <button
-                    type="button"
-                    class="btn-sm btn-outline sug-mix-btn"
-                    class:on={settings?.discoverDiversify ?? true}
-                    aria-pressed={settings?.discoverDiversify ?? true}
-                    title="Reorder picks to break up runs of the same genre"
-                    onclick={() => void toggleDiversify()}>Mix it up</button>
-                <button
-                    type="button"
-                    class="btn-sm btn-outline"
-                    disabled={suggestionsLoading}
-                    onclick={() => void loadSuggestions(true)}>
-                    {suggestionsLoading ? "Refreshing…" : "Refresh"}
-                </button>
-            </div>
-        </div>
-        <div class="sug-filters">
-            <input
-                class="sug-search"
-                type="search"
-                placeholder="Filter by title…"
-                bind:value={sugQuery}
-                oninput={() => (suggestionsStore.shown = SUGGESTIONS_PAGE)} />
-            <label class="sug-control">
-                <span>Sort</span>
-                <select bind:value={sugSort} onchange={() => (suggestionsStore.shown = SUGGESTIONS_PAGE)}>
-                    <option value="score">Best match</option>
-                    <option value="frequency">Most recommended</option>
-                    <option value="title">Title A-Z</option>
-                </select>
-            </label>
-            <label class="sug-control sug-toggle">
-                <input
-                    type="checkbox"
-                    bind:checked={sugCommunityOnly}
-                    onchange={() => (suggestionsStore.shown = SUGGESTIONS_PAGE)} />
-                <span>Community picks</span>
-            </label>
-            {#if sugFiltersActive}
-                <button type="button" class="btn-sm" onclick={clearSugFilters}>
-                    Clear ({filteredSuggestions.length})
-                </button>
-            {/if}
-        </div>
-        {#if suggestionGenreOptions.length > 0}
-            <div class="sug-genre-chips">
-                {#each suggestionGenreOptions as g (g.name)}
-                    {@const key = g.name.toLocaleLowerCase("en")}
-                    <button
-                        type="button"
-                        class="genre-chip genre-chip-btn"
-                        class:genre-chip-on={sugGenres.includes(key)}
-                        aria-pressed={sugGenres.includes(key)}
-                        onclick={() => toggleSugGenre(key)}>
-                        {g.name} <span class="genre-chip-count">{g.count}</span>
-                    </button>
-                {/each}
-            </div>
-        {/if}
-        {#if filteredSuggestions.length === 0}
-            <p class="muted">
-                No suggestions match these filters.
-                <button type="button" class="link-btn" onclick={clearSugFilters}>Clear filters</button>
-            </p>
-        {:else}
-            <div class="podium">
-                {#each filteredSuggestions.slice(0, 3) as s, i (s.anilistId)}
-                    {@const matched = matchedGenres(s)}
-                    <article class="podium-item" class:podium-first={i === 0}>
-                        <div class="poster-wrap">
-                            <button
-                                type="button"
-                                class="poster"
-                                onclick={() => findSuggestion(s.title, s.searchTitles)}>
-                                {#if s.coverUrl}<img
-                                        src={proxiedCoverUrl(s.coverUrl)}
-                                        alt={s.title}
-                                        loading="lazy"
-                                        decoding="async" />{:else}<span
-                                        class="cover-initial"
-                                        style="--ph-hue:{coverHue(s.title)}">{s.title[0]}</span
-                                    >{/if}
-                                <span class="podium-rank podium-rank-{i + 1}"
-                                    >{i === 0 ? "1st" : i === 1 ? "2nd" : "3rd"}</span>
-                                {#if s.community}
-                                    <div class="poster-badges">
-                                        <span class="updated-chip">Readers also read</span>
-                                    </div>
-                                {/if}
-                            </button>
-                        </div>
-                        <p class="poster-title">{s.title}</p>
-                        {#if s.reasons.length > 0}
-                            <p class="poster-sub muted">
-                                Because you read {s.reasons.slice(0, 2).join(", ")}
-                            </p>
-                        {:else if matched.length === 0}
-                            <p class="poster-sub muted">Popular with readers like you</p>
-                        {/if}
-                        {#if matched.length > 0}
-                            <div class="podium-chips">
-                                {#each matched as g}<span class="genre-chip">{g}</span>{/each}
-                            </div>
-                        {/if}
-                        {@render sugActions(s)}
-                    </article>
-                {/each}
-            </div>
-            {#if restSuggestionsCount > 0}
-                <div class="poster-grid">
-                    {#each filteredSuggestions.slice(3, 3 + suggestionsStore.shown) as s (s.anilistId)}
-                        {@render sugCard(s)}
-                    {/each}
-                </div>
-                {#if suggestionsStore.shown < restSuggestionsCount}
-                    <div bind:this={suggestionsSentinel} class="suggestions-sentinel">
-                        <button
-                            type="button"
-                            class="btn-sm"
-                            onclick={() =>
-                                (suggestionsStore.shown = Math.min(
-                                    suggestionsStore.shown + SUGGESTIONS_PAGE,
-                                    restSuggestionsCount
-                                ))}>
-                            Load more ({restSuggestionsCount - suggestionsStore.shown} remaining)
-                        </button>
-                    </div>
-                {/if}
-            {/if}
-        {/if}
-        {#if !sugFiltersActive && communitySuggestions.length > 0}
-            <h2 style="margin-top:8px">Readers also read</h2>
-            <p class="muted">Popular with readers who share your library.</p>
-            <div class="poster-grid">
-                {#each communitySuggestions as s (s.anilistId)}
-                    {@render sugCard(s)}
-                {/each}
-            </div>
-        {/if}
-        {#if !sugFiltersActive}
-            <!-- Supplementary discovery rails, below the main picks so the familiar
-             top-3 + genre-filter layout leads. Hidden while a filter is active. -->
-            {#if hiddenGems.length > 0}
-                {@render rail("Hidden gems", hiddenGems)}
-            {/if}
-            {#if visibleTrending.length > 0}
-                <section class="disc-rail">
-                    <h2 class="disc-rail-head">Trending in the community</h2>
-                    <div class="disc-rail-track">
-                        {#each visibleTrending as t (t.title)}
-                            <article class="disc-card trend-card">
-                                <p class="poster-title">{t.title}</p>
-                                <p class="poster-sub muted">
-                                    {t.count}
-                                    {t.count === 1 ? "reader" : "readers"}
-                                </p>
-                                <div class="sug-actions">
-                                    <button
-                                        type="button"
-                                        class="btn-sm sug-find-btn"
-                                        onclick={() => findSuggestion(t.title)}>Find</button>
-                                </div>
-                            </article>
-                        {/each}
-                    </div>
-                </section>
-            {/if}
-            {#each becauseYouReadRails as r (r.title)}
-                {@render rail(`Because you read ${r.title}`, r.items)}
-            {/each}
-            {#each byGenreRails as r (r.genre)}
-                {@render rail(`More ${r.genre}`, r.items)}
-            {/each}
-        {/if}
+        <DiscoverLayouts
+            rails={weebDiscover?.rails ?? []}
+            {communityReads}
+            {library}
+            {ownedIndex}
+            {genreBreakdown}
+            focus={null}
+            {coverHue}
+            {coverMode}
+            onopen={openPick} />
     {/if}
     {#if !discoverFocus && weebRails.length > 0}
         <p class="muted weeb-credit">

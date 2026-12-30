@@ -67,6 +67,8 @@ export type AppSettings = {
     // grid isn't dominated by whatever the biggest slice of the library is. On by default;
     // turn off for a pure highest-score-first ordering.
     discoverDiversify: boolean
+    // How Discover lays out its picks. Every layout shows the same titles.
+    discoverLayout: "picks" | "spotlight" | "mixer" | "shelf"
     // Which page the app opens to. Discover (default) or the Library.
     startPage: "discover" | "library"
     // Show the weeb.ltd Community link (sidebar nav + footer). On by default; the links also
@@ -123,6 +125,7 @@ export const defaultSettings: AppSettings = {
     anilistImportPlanning: false,
     searchDisabledSourceIds: [],
     discoverDiversify: true,
+    discoverLayout: "picks",
     startPage: "discover",
     showCommunity: true,
     usageAnalytics: true,

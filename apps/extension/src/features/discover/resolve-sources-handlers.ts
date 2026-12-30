@@ -5,6 +5,7 @@ import { getSettings } from "../../settings"
 import { chaptersForLanguage, listChaptersBySource } from "../sources"
 import { fetchOfficialOffer, searchCatalog } from "./catalog-search"
 import { createWeebDiscoverSource } from "./weeb-discover"
+import { withoutKnown } from "./known-titles"
 import { aniListQuery, findOtherNames } from "../metadata"
 import { resolveSource, type ResolveSourceInput } from "../titles"
 import type { HandlerMap } from "../../background/handler-types"
@@ -42,7 +43,7 @@ export const resolveSourcesHandlers: HandlerMap = {
         (await fetchOfficialOffer({ siteBase: SITE_BASE, fetch: (...args) => fetch(...args) }, request.id)) ?? null,
 
     // weeb.ltd's public Discover rails, for a library too small to recommend from. Cached for ten minutes.
-    "discover:weeb": async request => weebDiscover.get(request.force === true),
+    "discover:weeb": async request => withoutKnown(await weebDiscover.get(request.force === true)),
 
     // How far one of the user's sites has got with a title found in search, so a behind or stalled site
     // shows before the title is tracked. Reads the site's chapter list once and stores nothing.

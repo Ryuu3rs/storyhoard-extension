@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { CatalogTitle } from "../../features/discover/catalog-search"
 import type { Suggestion } from "../../features/discover/suggestions"
 
 const sendRuntimeMessage = vi.hoisted(() => vi.fn())
@@ -11,6 +12,21 @@ async function freshStore() {
     vi.resetModules()
     return await import("./suggestions.svelte")
 }
+
+const title = (anilistId: number, patch: Partial<CatalogTitle> = {}): CatalogTitle => ({
+    workId: null,
+    anilistId,
+    title: `Title ${anilistId}`,
+    altTitles: [],
+    cover: null,
+    mediaType: null,
+    status: null,
+    year: null,
+    genres: [],
+    isAdult: false,
+    readers: 0,
+    ...patch
+})
 
 const pick = (anilistId: number, patch: Partial<Suggestion> = {}): Suggestion => ({
     anilistId,
@@ -33,16 +49,14 @@ afterEach(() => {
 })
 
 describe("suggestions store", () => {
-    it("loads picks once each and resets the visible page", async () => {
-        const { suggestions, SUGGESTIONS_PAGE } = await freshStore()
-        suggestions.shown = 40
+    it("loads picks once each", async () => {
+        const { suggestions } = await freshStore()
         sendRuntimeMessage.mockResolvedValue([pick(1), pick(2), pick(1)])
 
         await suggestions.load(true)
 
         expect(sendRuntimeMessage).toHaveBeenCalledWith({ type: "suggestions:get", force: true })
         expect(suggestions.list.map(s => s.anilistId)).toEqual([1, 2])
-        expect(suggestions.shown).toBe(SUGGESTIONS_PAGE)
         expect(suggestions.loading).toBe(false)
         expect(suggestions.failed).toBe(false)
     })
@@ -65,12 +79,11 @@ describe("suggestions store", () => {
         const { suggestions } = await freshStore()
         suggestions.list = [pick(1), pick(2)]
         suggestions.nextInSeries = [pick(2), pick(3)]
-        suggestions.menuFor = 2
         sendRuntimeMessage.mockImplementation(async (message: { type: string }) =>
             message.type === "library:quick-add" ? { added: true } : [pick(1), pick(2)]
         )
 
-        await suggestions.quickAdd(pick(2, { genres: ["Drama"] }), "planning")
+        await suggestions.quickAdd(title(2, { genres: ["Drama"] }), "planning")
 
         expect(sendRuntimeMessage).toHaveBeenCalledWith({
             type: "library:quick-add",
@@ -79,14 +92,34 @@ describe("suggestions store", () => {
             genres: ["Drama"],
             mode: "planning"
         })
-        expect(suggestions.menuFor).toBeNull()
         expect(suggestions.toast).toBe("Added “Title 2” to plan-to-read")
         expect(suggestions.visibleNextInSeries.map(s => s.anilistId)).toEqual([3])
-        await vi.waitFor(() =>
-            expect(sendRuntimeMessage).toHaveBeenCalledWith({ type: "suggestions:get", force: true })
-        )
-        await vi.waitFor(() => expect(suggestions.loading).toBe(false))
-        expect(suggestions.list.map(s => s.anilistId)).toEqual([1])
+    })
+
+    it("moves nothing on the page when titles are answered, and learns from them once afterwards", async () => {
+        const { suggestions } = await freshStore()
+        suggestions.list = [pick(1), pick(2), pick(3), pick(4)]
+        sendRuntimeMessage.mockResolvedValue({ added: true })
+
+        await suggestions.quickAdd(title(2), "read")
+        await suggestions.quickAdd(title(3), "read")
+
+        expect(suggestions.list.map(s => s.anilistId)).toEqual([1, 2, 3, 4])
+        expect([...suggestions.answered]).toEqual(["al:2", "al:3"])
+        expect(suggestions.loading).toBe(false)
+        const asked = () => sendRuntimeMessage.mock.calls.filter(([m]) => m.type === "suggestions:get").length
+        expect(asked()).toBe(0)
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(asked()).toBe(1)
+        expect(suggestions.list.map(s => s.anilistId)).toEqual([1, 2, 3, 4])
+    })
+
+    it("keeps a title on the page when the answer could not be saved", async () => {
+        const { suggestions } = await freshStore()
+        sendRuntimeMessage.mockRejectedValue(new Error("offline"))
+        await suggestions.quickAdd(title(2), "read")
+        await suggestions.hide(title(3))
+        expect(suggestions.answered.size).toBe(0)
     })
 
     it("hides a pick at once and offers an undo that asks for it back", async () => {
@@ -96,15 +129,16 @@ describe("suggestions store", () => {
             message.type === "suggestions:hide" ? { hidden: 1 } : message.type === "suggestions:get" ? [pick(1)] : {}
         )
 
-        await suggestions.hide(pick(2))
+        await suggestions.hide(title(2))
 
-        expect(suggestions.list.map(s => s.anilistId)).toEqual([1])
+        expect([...suggestions.answered]).toEqual(["al:2"])
         expect(suggestions.toast).toBe("Hidden “Title 2”")
         expect(suggestions.toastAction?.label).toBe("Undo")
         suggestions.toastAction?.run()
         await vi.waitFor(() =>
             expect(sendRuntimeMessage).toHaveBeenCalledWith({ type: "suggestions:unhide", anilistId: 2 })
         )
+        await vi.waitFor(() => expect(suggestions.answered.size).toBe(0))
     })
 
     it("keeps a long toast for as long as it takes to read", async () => {

@@ -375,14 +375,17 @@ export type PlanToReadRequest = {
     coverUrl?: string
     genres?: string[]
     mediaType?: CatalogMediaType
-    mode: "planning"
+    mode: "planning" | "read"
 }
 
 // "Add to library" on a title page: the existing quick-add with no site, as Plan to read. The AniList id
 // keys the row when there is one, else the weeb.ltd Work id does; either way the Work id goes along so
 // the row matches the catalog title later. Only plain arrays leave here, so no state proxy crosses the
 // message boundary.
-export function planToReadRequest(title: CatalogTitle): PlanToReadRequest | null {
+export function planToReadRequest(
+    title: CatalogTitle,
+    mode: PlanToReadRequest["mode"] = "planning"
+): PlanToReadRequest | null {
     const workId = isWorkId(title.workId) ? title.workId : null
     if (title.anilistId === null && workId === null) return null
     const altTitles = title.altTitles
@@ -397,6 +400,6 @@ export function planToReadRequest(title: CatalogTitle): PlanToReadRequest | null
         ...(isPublicCoverUrl(title.cover) ? { coverUrl: title.cover } : {}),
         ...(title.genres.length > 0 ? { genres: [...title.genres] } : {}),
         ...(title.mediaType ? { mediaType: title.mediaType } : {}),
-        mode: "planning"
+        mode
     }
 }

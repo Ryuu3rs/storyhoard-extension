@@ -496,9 +496,26 @@ const shippedSchemas = {
     "fixit:names": () => z.object({ type: z.literal("fixit:names"), after: z.string().min(1).max(2000).optional() }),
     "suggestions:get": () => z.object({ type: z.literal("suggestions:get"), force: z.boolean().optional() }),
     "suggestions:continue": () => z.object({ type: z.literal("suggestions:continue") }),
-    "suggestions:hide": () => z.object({ type: z.literal("suggestions:hide"), anilistId: z.number().int().positive() }),
+    "suggestions:hide": () =>
+        z
+            .object({
+                type: z.literal("suggestions:hide"),
+                anilistId: z.number().int().positive().optional(),
+                workId: z.string().regex(WORK_ID).optional(),
+                title: z.string().max(300).optional(),
+                altTitles: z.array(z.string().max(300)).max(8).optional(),
+                coverUrl: z.string().optional()
+            })
+            .refine(r => r.anilistId !== undefined || r.workId !== undefined, "needs an AniList id or a Work id"),
     "suggestions:unhide": () =>
-        z.object({ type: z.literal("suggestions:unhide"), anilistId: z.number().int().positive() }),
+        z
+            .object({
+                type: z.literal("suggestions:unhide"),
+                anilistId: z.number().int().positive().optional(),
+                workId: z.string().regex(WORK_ID).optional()
+            })
+            .refine(r => r.anilistId !== undefined || r.workId !== undefined, "needs an AniList id or a Work id"),
+    "suggestions:hidden": () => z.object({ type: z.literal("suggestions:hidden") }),
     "health:ping": () => z.object({ type: z.literal("health:ping"), reopen: z.boolean().optional() }),
     "settings:get": () => z.object({ type: z.literal("settings:get") }),
     "settings:update": () =>
@@ -532,6 +549,7 @@ const shippedSchemas = {
                 anilistImportDropped: z.boolean().optional(),
                 anilistImportPlanning: z.boolean().optional(),
                 discoverDiversify: z.boolean().optional(),
+                discoverLayout: z.enum(["picks", "spotlight", "mixer", "shelf"]).optional(),
                 startPage: z.enum(["discover", "library"]).optional(),
                 showCommunity: z.boolean().optional(),
                 usageAnalytics: z.boolean().optional(),
