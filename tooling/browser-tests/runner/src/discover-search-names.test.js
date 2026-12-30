@@ -212,7 +212,7 @@ test("a slow answer for an old search does not replace a newer one", async () =>
     }
 })
 
-test("Find on a suggestion tries the names it came with and says which one matched", async () => {
+test("opening a pick looks for it on the sites under the names it came with", async () => {
     const { context, page, asked, box } = await openApp({
         onSites: { [OTHER_NAME]: [series("1", OTHER_NAME)] },
         suggestions: [
@@ -228,11 +228,10 @@ test("Find on a suggestion tries the names it came with and says which one match
         ]
     })
     try {
-        await page.locator(".podium-item .poster").click()
-        await expect(resultsButton(page)).toContainText(`under “${OTHER_NAME}”`, { timeout: 15_000 })
+        await page.locator(".pick-open").click()
+        await expect(page.locator(".title-hero-name")).toHaveText(TITLE)
+        await expect.poll(() => asked.sites, { timeout: 15_000 }).toEqual([TITLE, "Song of Towers", OTHER_NAME])
         await expect(box).toHaveValue(TITLE)
-        expect(asked.sites).toEqual([TITLE, "Song of Towers", OTHER_NAME])
-        expect(asked.catalog).toEqual([TITLE])
     } finally {
         await context.close()
     }

@@ -1,0 +1,49 @@
+import { db } from "../../core/db/database"
+import { nameKey } from "../../core/name-key"
+import { getHiddenTitles } from "./hidden-titles"
+import type { WeebDiscover } from "./weeb-discover"
+
+type Offered = {
+    anilistId?: number | null
+    workId?: string | null
+    title: string
+    altTitles?: readonly string[] | undefined
+    searchTitles?: readonly string[] | undefined
+}
+
+// The one rule for every Discover list: whether the reader has a title already, under any name one of its sites
+// gives it, or marked it "Not interested". Read afresh each time, so a title added on a site or synced from another
+// device leaves Discover at once.
+export async function knownTitles(): Promise<(offered: Offered) => boolean> {
+    const [library, links, hidden] = await Promise.all([
+        db.manga.toArray(),
+        db.sourceLinks.toArray(),
+        getHiddenTitles()
+    ])
+    const anilistIds = new Set<number>()
+    const workIds = new Set<string>()
+    const names = new Set<string>()
+    for (const entry of [...library, ...hidden]) {
+        if (entry.anilistId !== undefined) anilistIds.add(entry.anilistId)
+        if (entry.workId !== undefined) workIds.add(entry.workId)
+        for (const name of [entry.title, ...(entry.altTitles ?? [])]) if (name) names.add(nameKey(name))
+    }
+    for (const link of links) if (link.title) names.add(nameKey(link.title))
+    names.delete("")
+    return offered =>
+        (typeof offered.anilistId === "number" && anilistIds.has(offered.anilistId)) ||
+        (typeof offered.workId === "string" && workIds.has(offered.workId)) ||
+        [offered.title, ...(offered.altTitles ?? []), ...(offered.searchTitles ?? [])].some(name =>
+            names.has(nameKey(name))
+        )
+}
+
+export async function withoutKnown(discover: WeebDiscover): Promise<WeebDiscover> {
+    const isKnown = await knownTitles()
+    return {
+        ...discover,
+        rails: discover.rails
+            .map(rail => ({ ...rail, items: rail.items.filter(item => !isKnown(item)) }))
+            .filter(rail => rail.items.length > 0)
+    }
+}

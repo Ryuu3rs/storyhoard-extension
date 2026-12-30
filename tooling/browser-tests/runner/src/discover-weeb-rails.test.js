@@ -128,7 +128,7 @@ const seedPicks = page =>
             }
         })
     )
-test("weeb.ltd rails lead Discover, for an empty library and with the picks below them once there is one", async () => {
+test("weeb.ltd rails lead Discover, for an empty library and join the picks once there is one", async () => {
     const { context, page, requests } = await openApp()
     try {
         const main = page.locator(".weeb-discover-main")
@@ -180,14 +180,14 @@ test("weeb.ltd rails lead Discover, for an empty library and with the picks belo
         await seedPicks(page)
         await page.reload({ waitUntil: "domcontentloaded" })
 
-        await expect(main.getByRole("button", { name: /Rail Title One/ })).toBeVisible()
-        await expect(main.getByRole("button", { name: /Rail Title Two/ })).toHaveCount(0)
+        const layout = page.locator(".pick-layout")
+        await expect(layout.locator(".pick-title", { hasText: "Rail Title One" })).toBeVisible()
+        await expect(layout.locator(".pick-title", { hasText: "Pick One" })).toBeVisible()
+        await expect(layout.locator(".pick-title", { hasText: "Rail Title Two" })).toHaveCount(0)
+        await expect(main).toHaveCount(0)
         const picks = page.locator("[data-picks-head]")
         await expect(picks.getByRole("button", { name: "Mix it up" })).toBeVisible()
         await expect(picks.getByRole("button", { name: "Refresh" })).toBeVisible()
-        const railsBox = await main.boundingBox()
-        const picksBox = await picks.boundingBox()
-        expect(picksBox.y).toBeGreaterThan(railsBox.y + railsBox.height - 1)
         await expect(page.getByRole("heading", { name: "Continue the series" })).toHaveCount(0)
         await expect(page.getByText("Rails powered by")).toBeVisible()
         await page.screenshot({ path: path.join(SHOTS, "discover-rails-then-picks.png"), fullPage: true })
