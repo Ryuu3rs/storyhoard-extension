@@ -22,10 +22,11 @@ describe("start page read before the app mounts", () => {
         expect(primedStartSection()).toBe("Library")
     })
 
-    it("opens on Library when the address asks for it, whatever the chosen start page is", async () => {
+    it("opens on the page the address asks for, whatever the chosen start page is", async () => {
         await fakeBrowser.storage.local.set({ settings: { startPage: "discover" } })
         expect(await primeStartSection("?section=library")).toBe("Library")
         expect(primedStartSection()).toBe("Library")
+        expect(await primeStartSection("?section=fix")).toBe("Sources")
         expect(await primeStartSection("?section=nothing")).toBe("Discover")
         expect(await primeStartSection("?open=some-title")).toBe("Discover")
     })
