@@ -47,6 +47,8 @@
     import { openExternal } from "../../../src/ui/open-external"
     import { stripSlugHash } from "@amr/source-engine"
     import CoverLoader from "../CoverLoader.svelte"
+    import SameSeries from "../SameSeries.svelte"
+    import { findSameSeries } from "../../../src/features/library/same-series"
     import { nav } from "../../../src/ui/stores/nav.svelte"
     import { settingsStore } from "../../../src/ui/stores/settings.svelte"
     import { sources } from "../../../src/ui/stores/sources.svelte"
@@ -490,6 +492,14 @@
         return [...group].map(m => m.id).sort()[0] ?? ""
     }
 
+    const sameSeries = $derived(findSameSeries(libraryStore.rows))
+
+    function seriesJoined(goneId: string) {
+        libraryStore.rows = libraryStore.rows.filter(m => m.id !== goneId)
+        libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => id !== goneId))
+        void refresh()
+    }
+
     // Group duplicates by title AND by source + rotation-stable slug, unioned. The slug key
     // catches the Asura class where a rotated per-series hash forks a second entry whose title
     // may also have drifted (a stale "... Chapter N" or a hash-in-slug) - the title key alone
@@ -540,7 +550,16 @@
             arr.push(m)
             groups.set(root, arr)
         }
-        return [...groups.values()].filter(group => group.length > 1)
+        // Two titles that may be one numbered series are asked about by themselves, and stay apart after a no.
+        const asked = new Set(sameSeries.map(({ plain, numbered }) => [plain.id, numbered.id].sort().join("\n")))
+        const isAsked = (group: LibraryManga[]) =>
+            asked.has(
+                group
+                    .map(m => m.id)
+                    .sort()
+                    .join("\n")
+            )
+        return [...groups.values()].filter(group => group.length > 1 && !isAsked(group))
     })
 
     // Deterministic primary pick, shared by mergeDuplicates and the merge-suggestion UI
@@ -1160,6 +1179,7 @@
         {#if libraryAccessNote}<span class="update-hint">{libraryAccessNote}</span>{/if}
     </div>
 {/if}
+<SameSeries pairs={sameSeries} {sourceName} onJoined={seriesJoined} />
 {#if libraryPage.selectMode}
     <div class="lib-ctxbar" role="group" aria-label="Selected titles">
         <span class="lib-ctx-n" aria-live="polite">{libraryPage.selectedIds.size} selected</span>

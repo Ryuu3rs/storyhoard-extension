@@ -843,7 +843,10 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                     // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
                     const sameSite = isSameSeries && from.sourceId === fromSourceId
                     if (isSameSeries) await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
-                    const merged = { ...(await mergeMangaRecords(toId, [fromId], { sameSite })), ...values }
+                    const merged = {
+                        ...(await mergeMangaRecords(toId, [fromId], { sameSite, keepsAddress: true })),
+                        ...values
+                    }
                     const gave = ([...Object.keys(values), ...READ_GROUP.fields] as (keyof LibraryManga)[]).some(
                         field => !same(merged[field], to[field])
                     )
@@ -875,11 +878,12 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
 // `sameSite` says the losers are the same physical site as the primary under another source id (a detected
 // site that has since been followed): their numbering is identical, so positions are maxed as for a
 // same-source duplicate instead of being treated as foreign. `takesAddress` says the loser has the address its site gives
-// the series now. `holds` picks the chapters of the losers' series from a primary that has those of another one too.
+// the series now, `keepsAddress` that the primary has it. `holds` picks the chapters of the losers' series from a primary that has those of another one too.
 type MergeOptions = {
     sameSite?: boolean
     placedAt?: number
     takesAddress?: boolean
+    keepsAddress?: boolean | undefined
     holds?: (chapterUrl: string) => boolean
 }
 export async function mergeMangaRecords(
@@ -975,7 +979,8 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
 
                 // A copy started at the series' new address holds the address that still works; the primary
                 // keeps its id but follows the series there, so the next visit and update check land on it.
-                if (loser.sourceId === primary.sourceId && loser.mangaUrl && loser.mangaUrl !== merged.mangaUrl) {
+                const isSameSite = loser.sourceId === primary.sourceId && !options.keepsAddress
+                if (isSameSite && loser.mangaUrl && loser.mangaUrl !== merged.mangaUrl) {
                     const readLater =
                         loser.lastReadAt !== undefined &&
                         (primary.lastReadAt === undefined || loser.lastReadAt > primary.lastReadAt)
