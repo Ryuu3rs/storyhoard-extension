@@ -293,8 +293,6 @@ async function trackChapterOnSite(request: ChapterRequest, ctx: HandlerContext, 
     return await onVisit(tabId, request.url, mayCreate => recordOnSite(request, ctx, mayCreate, completed))
 }
 
-const pageProof = (tabId: number | undefined) => (tabId === undefined ? {} : { page: () => captureTabSignals(tabId) })
-
 type ChapterRequest = { url: string; label?: string | undefined }
 
 async function recordOnSite(
@@ -441,7 +439,7 @@ export const readerHandlers: HandlerMap = {
         } catch {
             return { supported: false }
         }
-        await learnSiteChapterAddress(parsedUrl, pageProof(tab.id))
+        await learnSiteChapterAddress(parsedUrl, { tabId: tab.incognito ? undefined : tab.id })
         // A chapter on the www twin of an added site is named by its address there, so adding it needs only the
         // access that site already has. A site whose access was taken back is not read through its twin.
         const siteUrl = siteAddressOf(url)

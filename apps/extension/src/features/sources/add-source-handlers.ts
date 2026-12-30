@@ -653,7 +653,7 @@ export async function detectSource(request: { url: string; tabId?: number | unde
     const url = parseUrl(request.url)
     if (!url) return { status: "none" }
     const tabId = request.tabId
-    await learnSiteChapterAddress(url, tabId === undefined ? {} : { page: () => captureTabSignals(tabId) })
+    await learnSiteChapterAddress(url, { tabId })
     const known = knownSourceFor(url)
     const upgrade = known ? await findUpgradeableSeed(url) : undefined
     const off = upgrade ? undefined : await offSiteFor(url, known)

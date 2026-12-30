@@ -363,4 +363,61 @@ describe("the first chapter of a title that is not in the library", () => {
         await readerHandlers["chapter:track"]!({ type: "chapter:track", url: NEW }, fromPage)
         expect(await profileOf()).toEqual(before)
     })
+
+    it("is learned from its page on the www twin that links to the site without www", async () => {
+        await turnedOn()
+        const twin = NEW.replace("https://", "https://www.")
+        showsReader(twin, `https://${C_HOST}/manga/new-tale`)
+        await complete(twin)
+        expect(await profileOf()).toHaveProperty("match.chapter")
+    })
+
+    it("teaches nothing from a private window", async () => {
+        await turnedOn()
+        const before = await profileOf()
+        showsReader(NEW, "/manga/new-tale")
+        await handleTabUpdated(7, { status: "complete" }, { url: NEW, incognito: true })
+        expect(await profileOf()).toEqual(before)
+    })
+
+    const LISTS = [
+        "/manga/action/2",
+        "/manga/latest/2",
+        "/manga/top-10/2",
+        "/manga/genre/action/2",
+        "/manga/author/bob/2"
+    ]
+    const ABOUT = ["reviews", "discussion", "spoilers", "recaps", "download", "report"].map(
+        area => `/${area}/new-tale/chapter-3`
+    )
+
+    it.each([...LISTS, ...ABOUT, "/manga/new-tale/reviews/2", "/user/bob/chapter-3"])(
+        "%s teaches nothing, pasted or opened with covers and links to every series",
+        async path => {
+            await turnedOn()
+            const before = await profileOf()
+            const url = `https://${C_HOST}${path}`
+            showsReader(url, path.replace(/\/[^/]+$/, ""), "/manga/action", "/manga/latest", "/manga/new-tale")
+            await complete(url)
+            await paste(url)
+            expect(await profileOf()).toEqual(before)
+        }
+    )
+
+    it("teaches nothing from an article without pages to read", async () => {
+        await turnedOn()
+        const before = await profileOf()
+        pageIs({ url: NEW, images: [], ogType: "article", links: [{ href: "/manga/new-tale", text: "New Tale" }] })
+        await complete(NEW)
+        expect(await profileOf()).toEqual(before)
+    })
+
+    it("a tab that never answers holds up no other page", async () => {
+        await turnedOn()
+        scripting.executeScript.mockReturnValue(new Promise(() => {}))
+        const hanging = complete(NEW)
+        await vi.waitFor(() => expect(scripting.executeScript).toHaveBeenCalled())
+        expect(await paste(NUMBERED)).toMatchObject({ supported: true })
+        await hanging
+    })
 })
