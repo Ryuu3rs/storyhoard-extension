@@ -46,7 +46,7 @@ import {
 } from "../sources"
 import { abortCoverRecheck, findMissingCover, mayFillCover, saveCoverImage } from "../library"
 import { abortAniListSync, answerStatus } from "../anilist"
-import { resolveMetadata } from "../metadata"
+import { isAdultCoverFor, resolveMetadata } from "../metadata"
 import { beginTrace, endTrace, endTraceRun, saveTraces, traceGaveUp, traceList } from "../../core/check-trace"
 import { diag } from "../../core/log"
 import { onAndroid } from "../../core/platform"
@@ -1990,7 +1990,12 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
                         if (meta.anilistId && titleMatchesMeta && fresh.anilistId === undefined) {
                             found.anilistId = meta.anilistId
                         }
-                        if (meta.coverUrl && !waitsForSite && (await mayFillCover(manga.id, meta.coverUrl))) {
+                        if (
+                            meta.coverUrl &&
+                            !waitsForSite &&
+                            !isAdultCoverFor(fresh, meta) &&
+                            (await mayFillCover(manga.id, meta.coverUrl))
+                        ) {
                             found.coverUrl = meta.coverUrl
                         }
                     }

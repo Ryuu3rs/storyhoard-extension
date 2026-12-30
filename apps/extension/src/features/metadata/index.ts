@@ -1,4 +1,5 @@
 import { isPlaceholderCoverUrl, isPublicCoverUrl } from "../../core/cover-url"
+import type { LibraryManga } from "../../core/db/database"
 import { anilistProvider, findInPlaceOf, type SeriesInPlace, type TitleNames } from "./anilist"
 import { vpsProvider } from "./vps"
 import type { MangaStatus, MetadataProvider, MetadataQuery, MetadataResult } from "./provider"
@@ -29,11 +30,17 @@ export function sanitizeMetadataResult(raw: MetadataResult): MetadataResult {
         ...(isPublicCoverUrl(r["coverUrl"]) && !isPlaceholderCoverUrl(r["coverUrl"])
             ? { coverUrl: r["coverUrl"] }
             : {}),
+        isAdult: raw.isAdult,
         ...(genres ? { genres } : {}),
         ...(tags ? { tags } : {}),
         ...(typeof r["isOneshot"] === "boolean" ? { isOneshot: r["isOneshot"] } : {})
     }
 }
+
+// Whether a title may not have the cover of the series found by its name: an adult one's, on a title that the reader did
+// not mark adult. It would show without the blur, and a name alone is no reason to mark the title.
+export const isAdultCoverFor = (title: Pick<LibraryManga, "nsfw">, found: MetadataResult | null): boolean =>
+    Boolean(found?.isAdult && !title.nsfw)
 
 // Ordered provider chain. The self-hosted VPS catalog goes first once its service is
 // deployed and origin configured (it caches AniList lookups across all users);

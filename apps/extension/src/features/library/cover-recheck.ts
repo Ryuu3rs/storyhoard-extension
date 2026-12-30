@@ -5,7 +5,7 @@ import { noteLinkDoubt, updateLinkDoubts } from "../../core/repositories/link-do
 import { isStillSample } from "../../core/sample-rows"
 import { hasNoSite, workIdOfRowId } from "../../core/work-identity"
 import { getAniListConfig } from "../anilist"
-import { seriesInPlaceOf } from "../metadata"
+import { isAdultCoverFor, seriesInPlaceOf } from "../metadata"
 import { whileBusy } from "../self-update"
 import { isHostnameTitle } from "../sources"
 import { downloadCover, writeCoverIfUnchanged } from "./cover-fill"
@@ -132,7 +132,7 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
             if (linked && to !== undefined) {
                 await noteLinkDoubt(id, { name: title.title, from: linked, to: { id: to, title: name } })
             }
-            const isOther = found?.others.some(other => other.id === entry)
+            const isOther = found?.others.some(other => other.id === entry) && !isAdultCoverFor(title, found.better)
             const better = await betterCover(isOther ? found?.better.coverUrl : undefined)
             if (better === "unanswered") {
                 await note(id, { ...looked, failedAt: Date.now() })
