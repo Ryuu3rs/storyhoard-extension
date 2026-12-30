@@ -408,7 +408,7 @@ describe("a site that puts a short code in front of some series", () => {
         await siteACoded()
 
         expect(await track(coded("7kqz-unknown-demo-title", 1))).toMatchObject({ supported: true, tracked: true })
-        expect(await db.manga.count()).toBe(5)
+        expect(await db.manga.count()).toBe(4)
     })
 })
 
