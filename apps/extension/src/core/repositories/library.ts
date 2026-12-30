@@ -26,7 +26,7 @@ import {
 import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
 import { joinShadows, liveShadow, noteBeforeMove, type SyncShadow } from "./shadows"
 import { atNewAddress } from "./title-site"
-import { formerIdsAfterChange, formerIdsUnder } from "./former-ids"
+import { formerIdsAfterChange, formerIdsUnder, placeAt } from "./former-ids"
 import { removedPlaces } from "./removed-places"
 import { holdPromotion } from "../promotion-lock"
 import {
@@ -844,10 +844,13 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                     // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
                     const sameSite = isSameSeries && from.sourceId === fromSourceId
                     if (isSameSeries) await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
+                    // The other device followed the series to the address of `from`.
+                    const isAtFrom =
+                        !!from.sourceMangaId && shown?.accountPlace === placeAt(from.sourceId, from.sourceMangaId)
                     const merged = {
                         ...(await mergeMangaRecords(toId, [fromId], {
                             sameSite,
-                            keepsAddress: isNumberedCopy(to.mangaUrl, from.mangaUrl)
+                            keepsAddress: !isAtFrom && isNumberedCopy(to.mangaUrl, from.mangaUrl)
                         })),
                         ...values
                     }

@@ -257,31 +257,34 @@ describe("two titles that can be one series, asked about on two devices", () => 
     )
 })
 
-// A merge the other device hears of takes the address the reader moved to, unless the two are a numbered pair.
-describe("a series its site moved to another address, merged into the copy that was there", () => {
-    const [OLD, NEW] = [idOf("old-harbor"), idOf("new-harbor")]
-    const movedOn = async (random: () => number, isRead: boolean, bReads: boolean) => {
+// A merge the other device hears of takes the address the series has now, also when its site dropped the number.
+describe.each([
+    ["old-harbor", "new-harbor"],
+    ["quiet-harbor_142", "quiet-harbor"]
+])("a series its site moved from %s to %s, merged into the copy that was there", (before, now) => {
+    const [OLD, NEW] = [idOf(before), idOf(now)]
+    const movedOn = async (random: () => number, isRead: boolean) => {
         const file = (slug: string, lastRead: number): LibraryManga => {
             const { lastReadChapterNumber, lastReadAt, ...unread } = quiet(slug, lastRead)
             return isRead ? ({ ...unread, lastReadChapterNumber, lastReadAt } as LibraryManga) : unread
         }
-        const [a, b] = (await sharing(["A", "B"], title("y"), file("old-harbor", 30))) as [Device, Device]
+        const [a, b] = (await sharing(["A", "B"], title("y"), file(before, 30))) as [Device, Device]
         tick(HOUR)
-        a.stores["manga"]!.push({ ...file("new-harbor", 5), addedAt: Date.now() })
+        a.stores["manga"]!.push({ ...file(now, 5), addedAt: Date.now() })
         await syncTimes(1, a, b)
         const steps = [() => merge(a, OLD, NEW), maybe(random, a), maybe(random, b)]
-        if (bReads) steps.push(() => reads(b, "new-harbor", 31))
+        if (isRead) steps.push(() => reads(b, now, 31))
         for (const step of shuffled(steps, random)) await step()
         await settle(random, a, b)
         const titles = titlesEverywhere(a, b)
         const address = everywhere(OLD, "mangaUrl", a, b).slice(0, 2)
         const chapter = everywhere(OLD, "lastReadChapterNumber", a, b)
-        const right = all(titles, [OLD]) && all(address, pageOf("new-harbor")) && all(chapter, bReads ? 31 : null)
+        const right = all(titles, [OLD]) && all(address, pageOf(now)) && all(chapter, isRead ? 31 : null)
         return { right, ended: { titles, address, chapter } }
     }
 
-    scenario("neither copy read", random => movedOn(random, false, false), { open: BEFORE_DATES })
-    // Older than the question about numbered pairs, and no part of it.
+    scenario(`${before}: neither copy read`, random => movedOn(random, false), { open: BEFORE_DATES })
+    // Older than the question about numbered pairs, and no part of it (WEEB-314).
     const open = "B can keep the address the series left"
-    scenario("B reads on at the new address", random => movedOn(random, true, true), { open, openThere: open })
+    scenario(`${before}: B reads on at the new address`, random => movedOn(random, true), { open, openThere: open })
 })
