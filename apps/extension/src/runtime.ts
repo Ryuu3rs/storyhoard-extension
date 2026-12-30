@@ -55,7 +55,8 @@ const shippedSchemas = {
         z.object({
             type: z.literal("library:merge"),
             primaryId: z.string().min(1),
-            loserIds: z.array(z.string().min(1)).min(1).max(50)
+            loserIds: z.array(z.string().min(1)).min(1).max(50),
+            keepsAddress: z.boolean().optional()
         }),
     "library:cleanup:scan": () => z.object({ type: z.literal("library:cleanup:scan") }),
     "library:cleanup:apply": () =>

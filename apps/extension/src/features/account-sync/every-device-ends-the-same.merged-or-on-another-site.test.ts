@@ -146,7 +146,7 @@ describe("a title moved to another site on A is used at the old one on B", () =>
         { open: "WEEB-143" }
     )
 
-    // The account of today says that one title was removed and another added, not that they are the same one.
+    // The account said until 2026-12-28 that one title was removed and another added, not that they are the same one.
     for (const how of ["linked to another series", "merged into another title"] as const) {
         const id = how === "merged into another title" ? "p" : RELINKED
         scenario(
