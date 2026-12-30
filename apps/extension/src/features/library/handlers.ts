@@ -1009,7 +1009,7 @@ export const libraryHandlers: HandlerMap = {
                 const merged = await mergeMangaRecords(
                     request.primaryId,
                     request.loserIds,
-                    present.length > 0 ? { placedAt: Date.now() } : {}
+                    present.length > 0 ? { placedAt: Date.now(), keepsAddress: request.keepsAddress } : {}
                 )
                 return { removed: present, value: merged }
             }

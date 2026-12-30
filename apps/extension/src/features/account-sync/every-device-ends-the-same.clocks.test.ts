@@ -102,11 +102,11 @@ describe("what came after a reset by a clock half a minute ahead", () => {
     for (const what of ["chapter read", "newest chapter"] as const) {
         play(`the ${what} stays`, goesOn(what, ANY), 2, { orders })
     }
-    play("the newest chapter stays on the account of today", goesOn("newest chapter", ANY), 1, { orders })
+    play("the newest chapter stays on the account before the dates", goesOn("newest chapter", ANY), 1, { orders })
     play("the chapter read by a clock as far ahead stays there", goesOn("chapter read", [AHEAD]), 1, { orders })
     play("the chapter read by a clock that is right stays there", goesOn("chapter read", [0]), 1, {
         orders,
-        open: "the account of today takes it as read before the reset"
+        open: "the account before the dates takes it as read before the reset"
     })
 })
 

@@ -10,8 +10,8 @@ import { storageReturnsCopies } from "./fake-storage"
 // not decide the outcome: every device and the account end with the same titles and values, the ones the reader's
 // acts call for. Each scenario runs all its orders in one test. One marked `open` still ends wrong in some of them
 // and names its ticket; its test starts to fail once every order is right, and the mark goes then. Every scenario runs
-// against the account as it is today and against the one that keeps the time of every value, `openThere` being the mark
-// of the second.
+// against the account as it was until 2026-12-28 and against the one of now, which keeps the time of every value,
+// `openThere` being the mark of the second.
 // With SYNC_ORDERS=200 and SYNC_ORDERS_FILE=<path> that many orders of each run and the file counts the wrong ones.
 // A test file imports this module first and loads the modules it uses itself after it, with `await import`: the mocks
 // below only count for what is loaded later.
