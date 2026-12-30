@@ -96,6 +96,19 @@ export function localStatusKind(m: LibraryManga): SyncStatusKind | "unread" {
 
 export type AniListImportResult = { imported: number; skipped: number; total: number }
 
+// The furthest chapter that the titles which were linked to each AniList entry before were read to. No sync gave the
+// entry a higher one, unless the number here was set back since, or was made the whole series there by the status
+// Completed. Nor can it be told while another device may have read on in the title and told AniList but not this one.
+async function readUnderFormerLinks(config: AniListConfig, isHeard = true): Promise<Map<number, number>> {
+    const read = new Map<number, number>()
+    for (const m of await db.manga.toArray()) {
+        const isUnsure = !isHeard || m.progressResetAt || localStatusKind(m) === "completed"
+        const number = isUnsure ? Infinity : (m.lastReadChapterNumber ?? 0)
+        for (const id of asLinked(m, config).anilistWas ?? []) read.set(id, Math.max(read.get(id) ?? 0, number))
+    }
+    return read
+}
+
 // Pulls the user's AniList manga list INTO the library. Each new title lands as a
 // backup-style "needs a source" entry: a hostname-style (dot-containing) sourceId
 // plus manualTracking, exactly the shape a broken backup import produces, so the
@@ -108,15 +121,18 @@ export async function runAniListImport(): Promise<AniListImportResult> {
     if (!config.token) throw new Error("Connect your AniList account first")
     const entries = await getViewerMangaList(config.token)
     const settings = await getSettings()
-    const replaced = new Set((await db.manga.toArray()).flatMap(m => asLinked(m, config).anilistWas ?? []))
+    let left = await readUnderFormerLinks(config)
+    if (left.size > 0) left = await readUnderFormerLinks(config, await hearOrGoOn())
+    const { leaving } = await getAniListConfig()
     const now = Date.now()
     const candidates: LibraryManga[] = []
     for (const entry of entries) {
         try {
             const title = entry.title.trim()
-            if (!title || entry.anilistId <= 0 || config.leaving?.[entry.anilistId]) continue
-            // The reader said that a title here is not this series. Its entry stays on their list, and is no new title.
-            if (replaced.has(entry.anilistId)) continue
+            if (!title || entry.anilistId <= 0 || leaving?.[entry.anilistId]) continue
+            // The reader said that a title here is not this series. Its entry stays on their list, and is no new title,
+            // unless they got further in it than in that one: they follow both.
+            if (entry.progress <= (left.get(entry.anilistId) ?? -1)) continue
             // Respect the import-status opt-outs: when the user turned off importing
             // paused/dropped/planning titles, skip those AniList entries entirely.
             if (entry.listStatus === "paused" && !settings.anilistImportPaused) continue
