@@ -270,7 +270,7 @@ export async function joinOpenTabs(sourceId: string, asked?: { tabId: number; ur
             if (id === undefined || !url || status === "loading" || isInternalTab(id)) return
             if (id === asked?.tabId && url === asked.url) return
             if (!onSourceDomain(new URL(url).hostname, domains)) return
-            await learnChapterAddressOf(url)
+            await learnChapterAddressOf(url, id)
             if (chapterSourceOf(url)?.manifest.id !== sourceId) return
             forgetTab(id)
             await clearAddAvailableBadge(id).catch(() => {})
@@ -297,9 +297,11 @@ function isChapterOfKnownSource(rawUrl: string): boolean {
     }
 }
 
-async function learnChapterAddressOf(rawUrl: string): Promise<void> {
+// `loadedTab`: the tab whose page is there to be read.
+async function learnChapterAddressOf(rawUrl: string, loadedTab?: number): Promise<void> {
     try {
-        await learnSiteChapterAddress(new URL(rawUrl))
+        const proof = loadedTab === undefined ? {} : { page: () => captureTabSignals(loadedTab) }
+        await learnSiteChapterAddress(new URL(rawUrl), proof)
     } catch (error) {
         console.warn("[StoryHoard] Learning a site's chapter address failed", error)
     }
@@ -347,7 +349,7 @@ async function followTab(
     // asks whether this page is one of its chapters.
     const visited = changeInfo.url ?? (changeInfo.status === "complete" ? tab.url : undefined)
     if (visited && !internal && !isInternalUrl(visited)) {
-        await learnChapterAddressOf(visited)
+        await learnChapterAddressOf(visited, changeInfo.status === "complete" ? tabId : undefined)
     }
 
     if (change && changeInfo.url && !internal && !isInternalUrl(changeInfo.url)) {

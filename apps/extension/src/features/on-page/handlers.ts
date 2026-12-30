@@ -293,6 +293,8 @@ async function trackChapterOnSite(request: ChapterRequest, ctx: HandlerContext, 
     return await onVisit(tabId, request.url, mayCreate => recordOnSite(request, ctx, mayCreate, completed))
 }
 
+const pageProof = (tabId: number | undefined) => (tabId === undefined ? {} : { page: () => captureTabSignals(tabId) })
+
 type ChapterRequest = { url: string; label?: string | undefined }
 
 async function recordOnSite(
@@ -301,13 +303,13 @@ async function recordOnSite(
     mayCreate: () => boolean,
     completed?: boolean
 ) {
-    await learnSiteChapterAddress(new URL(request.url))
+    const asked = !fromContentScript(ctx)
+    await learnSiteChapterAddress(new URL(request.url), { asked })
     // A chapter on the www twin of a site the user added is recorded under that site, on its own address.
     const url = siteAddressOf(request.url)
     const parsedUrl = new URL(url)
     const source = findSource(parsedUrl)
     const pageType = source?.match(parsedUrl)
-    const asked = !fromContentScript(ctx)
     if (!source || pageType !== "chapter" || (await isPostOutsideSeries(source, parsedUrl, asked))) {
         // The caller tells the user which address to paste instead, so a series page is named as one.
         return pageType === "manga" || (asked && seriesAddressFor(parsedUrl) !== parsedUrl)
@@ -439,7 +441,7 @@ export const readerHandlers: HandlerMap = {
         } catch {
             return { supported: false }
         }
-        await learnSiteChapterAddress(parsedUrl)
+        await learnSiteChapterAddress(parsedUrl, pageProof(tab.id))
         // A chapter on the www twin of an added site is named by its address there, so adding it needs only the
         // access that site already has. A site whose access was taken back is not read through its twin.
         const siteUrl = siteAddressOf(url)
