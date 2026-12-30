@@ -68,6 +68,7 @@ export {
     isLanguageFolder,
     isNonReaderHost,
     isNamedLikeAFolder,
+    isNameOfSeries,
     isNonReaderSeries,
     isPageOfOneSeries,
     isPieceOfSeries,

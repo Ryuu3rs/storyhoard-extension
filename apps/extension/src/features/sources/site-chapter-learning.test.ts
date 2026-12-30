@@ -437,6 +437,41 @@ describe("the first chapter of a title that is not in the library", () => {
         expect(await paste(`https://${C_HOST}/chapter/${name}/chapter-5`)).toMatchObject({ tracked: true })
     })
 
+    it.each([
+        "/chapter/it/chapter-5",
+        "/chapter/en/chapter-5",
+        "/en/chapter/it/chapter-5",
+        "/episode/it/episode-5",
+        "/chapter/volume-2/chapter-5",
+        "/comic/1234/reviews/chapter-3",
+        "/manga/new-tale/reviews/chapter-3",
+        "/manga/new-tale/recap/chapter-3",
+        "/manga/en/new-tale/spoilers/chapter-3"
+    ])("a pasted %s adds no title named after a folder of its site", async path => {
+        await turnedOn()
+        const before = await profileOf()
+        expect(await paste(`https://${C_HOST}${path}`)).toMatchObject({ supported: false })
+        expect(await profileOf()).toEqual(before)
+        expect(await db.manga.count()).toBe(1)
+    })
+
+    it.each([
+        ["/chapter/reviews/chapter-5", "reviews"],
+        ["/library/recap/chapter-5", "recap"],
+        ["/en/library/recap/chapter-5", "recap"],
+        ["/manga/reviews/chapter-5", "reviews"],
+        ["/manga/en/reviews/chapter-5", "reviews"],
+        ["/manga/action/recap/chapter-5", "recap"],
+        ["/manga/chapter/chapter-5", "chapter"],
+        ["/chapter/the-last-chapter/chapter-5", "the-last-chapter"],
+        ["/chapter/new-tale/en/chapter-5", "new-tale"],
+        ["/chapter/peer-reviews/chapter-5", "peer-reviews"]
+    ])("a pasted %s is added as %s", async (path, name) => {
+        await turnedOn()
+        expect(await paste(`https://${C_HOST}${path}`)).toMatchObject({ tracked: true })
+        expect((await db.manga.toArray()).map(row => row.sourceMangaId)).toContain(name)
+    })
+
     it("teaches nothing from an article without pages to read", async () => {
         await turnedOn()
         const before = await profileOf()

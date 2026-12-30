@@ -23,6 +23,7 @@ vi.stubGlobal("browser", {
 
 const { db } = await import("../../core/db/database")
 const { readerHandlers } = await import("./handlers")
+const { backgroundWorkSettled } = await import("./capture")
 
 const ORIGIN = "https://reader.example"
 const at = (ending: string) => `/manga/demo-title/chapter-${ending}`
@@ -35,6 +36,7 @@ type Answer = (message: unknown, context: HandlerContext) => Promise<unknown>
 
 let restore = () => {}
 let sent: Item[][] = []
+const answering = new Set<Promise<unknown>>()
 
 // The real panel on a page of a site that is not added, with the real background behind its messages.
 function openPage(path: string, list: string, title = "Demo Title Chapter 12") {
@@ -67,7 +69,10 @@ function openPage(path: string, list: string, title = "Demo Title Chapter 12") {
     sendMessage.mockImplementation(async (message: Message) => {
         if (message.items) sent.push(structuredClone(message.items))
         const answer = readerHandlers[message.type as keyof typeof readerHandlers] as Answer | undefined
-        return answer ? { ok: true, data: await answer(message, context) } : { ok: false }
+        if (!answer) return { ok: false }
+        const work = answer(message, context)
+        answering.add(work)
+        return { ok: true, data: await work.finally(() => answering.delete(work)) }
     })
     const support = { sourceName: "", sourceUrl: null, amrUrl: "", amrLabel: "", addressDecimal: ADDRESS_DECIMAL }
     injectChapterPrompt(location.href, [], support, {}, "detected")
@@ -78,14 +83,38 @@ const stored = async () =>
     (await db.chapters.toArray())
         .sort((a, b) => a.sortKey - b.sortKey)
         .map(({ sortKey, title }) => [sortKey, title] as const)
-const listed = (rows: unknown[][]) => vi.waitFor(async () => expect(await stored()).toEqual(rows), { timeout: 4000 })
+
+const answersDone = async () => {
+    while (answering.size > 0) await Promise.allSettled([...answering])
+    await backgroundWorkSettled()
+}
+
+// The panel looks at its page again after 1, 2 and 4 seconds. Its clock is moved on here instead of sat out, and stands
+// still while the background works on an answer, so the limit is one of the panel's own time and not of the computer's.
+const PANEL_LIMIT_MS = 10_000
+async function eventually(check: () => unknown) {
+    for (let waited = 0; ; waited += 50) {
+        try {
+            return await check()
+        } catch (error) {
+            if (waited >= PANEL_LIMIT_MS) throw error
+        }
+        await vi.advanceTimersByTimeAsync(50)
+        await new Promise<void>(resolve => setImmediate(resolve))
+        await answersDone()
+    }
+}
+const listed = (rows: unknown[][]) => eventually(async () => expect(await stored()).toEqual(rows))
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
     await Promise.all(db.tables.map(table => table.clear()))
     sent = []
 })
-afterEach(() => {
+// What the panel asked last can still be written when its test is over, and would be a row too many in the next one.
+afterEach(async () => {
+    sendMessage.mockImplementation(async () => ({ ok: false }))
+    await answersDone()
     restore()
     vi.useRealTimers()
 })
@@ -137,9 +166,7 @@ describe("a chapter the page links to more than once, on a site that is not adde
         ["an anchor", `${PART}#comments`]
     ])("is one chapter when 'Latest' links to it with %s", async (_, latest) => {
         openPage(HERE, link(latest, "Latest") + rowsOf())
-        await vi.waitFor(async () => expect((await stored()).map(([number]) => number)).toEqual([12, 13.1, 14]), {
-            timeout: 4000
-        })
+        await eventually(async () => expect((await stored()).map(([number]) => number)).toEqual([12, 13.1, 14]))
     })
 
     it.each(["/1", "/1.html", "/viewer", "?back=/manga/demo-title", "/#comments"])(
@@ -171,7 +198,7 @@ describe("a chapter the page links to more than once, on a site that is not adde
     it("is listed right when a script fills the names in after the list was sent", async () => {
         const endings = Object.keys(NAMES)
         const document = openPage(HERE, endings.map(ending => link(at(ending), PICTURE)).join(""))
-        await vi.waitFor(async () => expect(await stored()).toHaveLength(3), { timeout: 4000 })
+        await eventually(async () => expect(await stored()).toHaveLength(3))
         const links = document.querySelectorAll(".chapter-list a")
         Object.values(NAMES).forEach((name, i) => (links[i]!.textContent = name))
         await listed(RIGHT)
@@ -212,7 +239,7 @@ describe("a very long list", () => {
         const rows = (words: (n: number) => string) =>
             Array.from({ length: count }, (_, i) => link(address(i + 1), words(i + 1))).join("")
         openPage(HERE, `<div>${rows(() => PICTURE)}</div><div class="chapters">${rows(n => `Chapter ${n}.1`)}</div>`)
-        await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0), { timeout: 4000 })
+        await eventually(() => expect(sent.length).toBeGreaterThan(0))
         return sent[0]!
     }
 
