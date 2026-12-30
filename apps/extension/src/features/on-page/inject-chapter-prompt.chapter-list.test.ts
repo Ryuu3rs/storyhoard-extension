@@ -78,7 +78,7 @@ const stored = async () =>
     (await db.chapters.toArray())
         .sort((a, b) => a.sortKey - b.sortKey)
         .map(({ sortKey, title }) => [sortKey, title] as const)
-const listed = (rows: unknown[][]) => vi.waitFor(async () => expect(await stored()).toEqual(rows), { timeout: 15_000 })
+const listed = (rows: unknown[][]) => vi.waitFor(async () => expect(await stored()).toEqual(rows), { timeout: 4000 })
 
 beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
@@ -138,7 +138,7 @@ describe("a chapter the page links to more than once, on a site that is not adde
     ])("is one chapter when 'Latest' links to it with %s", async (_, latest) => {
         openPage(HERE, link(latest, "Latest") + rowsOf())
         await vi.waitFor(async () => expect((await stored()).map(([number]) => number)).toEqual([12, 13.1, 14]), {
-            timeout: 15_000
+            timeout: 4000
         })
     })
 
@@ -171,7 +171,7 @@ describe("a chapter the page links to more than once, on a site that is not adde
     it("is listed right when a script fills the names in after the list was sent", async () => {
         const endings = Object.keys(NAMES)
         const document = openPage(HERE, endings.map(ending => link(at(ending), PICTURE)).join(""))
-        await vi.waitFor(async () => expect(await stored()).toHaveLength(3), { timeout: 15_000 })
+        await vi.waitFor(async () => expect(await stored()).toHaveLength(3), { timeout: 4000 })
         const links = document.querySelectorAll(".chapter-list a")
         Object.values(NAMES).forEach((name, i) => (links[i]!.textContent = name))
         await listed(RIGHT)
@@ -212,7 +212,7 @@ describe("a very long list", () => {
         const rows = (words: (n: number) => string) =>
             Array.from({ length: count }, (_, i) => link(address(i + 1), words(i + 1))).join("")
         openPage(HERE, `<div>${rows(() => PICTURE)}</div><div class="chapters">${rows(n => `Chapter ${n}.1`)}</div>`)
-        await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0), { timeout: 15_000 })
+        await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0), { timeout: 4000 })
         return sent[0]!
     }
 

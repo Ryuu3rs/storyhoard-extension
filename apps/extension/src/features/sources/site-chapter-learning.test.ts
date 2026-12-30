@@ -63,11 +63,11 @@ vi.stubGlobal(
 )
 
 // Imported first: imported after library-site, add-source-handlers bound the unmocked capture.
-await import("./add-source-handlers")
+const { detectSource } = await import("./add-source-handlers")
 const { findSource } = await import("./sources")
 const { resyncStoredArchProfiles } = await import("./arch-sources")
 const { readerHandlers } = await import("../on-page/handlers")
-const { handleTabUpdated } = await import("../on-page/tab-updated")
+const { handleTabUpdated, joinOpenTabs } = await import("../on-page/tab-updated")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
 
 const C_HOST = "reader-c.example"
@@ -279,6 +279,8 @@ describe("the first chapter of a title that is not in the library", () => {
     const paste = (url: string) => readerHandlers["chapter:track"]!({ type: "chapter:track", url }, fromPopup)
     const complete = (url: string) => handleTabUpdated(7, { status: "complete" }, { url })
     const pageIs = (result: object) => scripting.executeScript.mockResolvedValue([{ result }])
+    beforeEach(() => tabs.get.mockResolvedValue({ id: 7, incognito: false }))
+
     const showsReader = (url: string, ...links: string[]) =>
         pageIs({
             url,
@@ -375,8 +377,14 @@ describe("the first chapter of a title that is not in the library", () => {
     it("teaches nothing from a private window", async () => {
         await turnedOn()
         const before = await profileOf()
+        const tab = { id: 7, url: NEW, status: "complete", incognito: true }
+        tabs.get.mockResolvedValue(tab)
+        tabs.query.mockResolvedValue([tab])
         showsReader(NEW, "/manga/new-tale")
-        await handleTabUpdated(7, { status: "complete" }, { url: NEW, incognito: true })
+        await handleTabUpdated(7, { status: "complete" }, tab)
+        await readerHandlers["page:current"]!({ type: "page:current" }, fromPopup)
+        await detectSource({ url: NEW, tabId: 7 })
+        await joinOpenTabs(C_ID)
         expect(await profileOf()).toEqual(before)
     })
 
@@ -403,6 +411,31 @@ describe("the first chapter of a title that is not in the library", () => {
             expect(await profileOf()).toEqual(before)
         }
     )
+
+    it.each(["recommended", "favorites", "zombies", "trending-now", "new-tale/gallery"])(
+        "the second page of the list %s teaches nothing",
+        async list => {
+            await turnedOn()
+            const before = await profileOf()
+            const url = `https://${C_HOST}/manga/${list}/2`
+            showsReader(url, `/manga/${list}`, "/manga/new-tale")
+            await complete(url)
+            expect(await profileOf()).toEqual(before)
+        }
+    )
+
+    it("is learned from a chapter that is a bare number when its page names that chapter", async () => {
+        await turnedOn()
+        const url = `https://${C_HOST}/manga/new-tale/18.2`
+        showsReader(url, "/manga/new-tale")
+        await complete(url)
+        expect(pageType(url)).toBe("chapter")
+    })
+
+    it.each(["home", "all-of-us", "random", "recap", "horror-comic"])("a pasted chapter of %s is added", async name => {
+        await turnedOn()
+        expect(await paste(`https://${C_HOST}/chapter/${name}/chapter-5`)).toMatchObject({ tracked: true })
+    })
 
     it("teaches nothing from an article without pages to read", async () => {
         await turnedOn()

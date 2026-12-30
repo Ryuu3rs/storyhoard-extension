@@ -15,6 +15,7 @@ import {
     firstPagesOf,
     isNonReaderSeries,
     isPageOfOneSeries,
+    labelledChapter,
     looksLikeReaderPage,
     profileListsChapters,
     parseProfile,
@@ -647,7 +648,7 @@ let learningQueue: Promise<unknown> = Promise.resolve()
 export type ChapterProof = {
     // The reader pasted this address or pressed the button that adds it.
     asked?: boolean
-    // The tab on this address, for what its page shows.
+    // The tab on this address, for what its page shows. A page in a private window is not read.
     tabId?: number | undefined
 }
 
@@ -679,13 +680,18 @@ function learnInTurn(url: URL, asked: boolean, page?: CaptureSignals): Promise<L
 
 const PAGE_ANSWERS_WITHIN_MS = 3000
 
+async function pageOfOpenTab(tabId: number): Promise<CaptureSignals | undefined> {
+    const tab = await browser.tabs.get(tabId).catch(() => undefined)
+    return tab?.incognito === false ? captureTabSignals(tabId) : undefined
+}
+
 async function pageOfTab(tabId: number): Promise<CaptureSignals | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined
     const limit = new Promise<undefined>(resolve => {
         timer = setTimeout(() => resolve(undefined), PAGE_ANSWERS_WITHIN_MS)
     })
     try {
-        return await Promise.race([captureTabSignals(tabId), limit])
+        return await Promise.race([pageOfOpenTab(tabId), limit])
     } finally {
         clearTimeout(timer)
     }
@@ -758,6 +764,8 @@ async function learnOnce(url: URL, asked: boolean, page?: CaptureSignals): Promi
     return false
 }
 
+const BARE_NUMBER = /\/(\d+(?:[._-]\d+)?)\/?$/
+
 // The parts of a site that are about series, readers or lists, and hold no chapters.
 const SIDE_AREA =
     /^(?:reviews?|discussions?|discuss|spoilers?|recaps?|summar(?:y|ies)|comments?|downloads?|reports?|users?|profiles?|members?|authors?|artists?|groups?|tags?|genres?|categor(?:y|ies)|search)$/i
@@ -781,10 +789,15 @@ async function isChapterOfSite(
         }
     }
     const slug = new RegExp(chapterMatch).exec(pathname)?.[1] ?? ""
-    if (isNonReaderSeries(slug, pathname) || !isPageOfOneSeries(slug, `${site.origin}/title/${slug}`)) return false
-    if (pathname.split("/").some(folder => SIDE_AREA.test(folder))) return false
+    if (isNonReaderSeries(slug, pathname)) return false
+    if (pathname.split("/").some(folder => folder !== slug && SIDE_AREA.test(folder))) return false
+    // "/manga/action/2" is the second page of a list as well as a chapter.
+    const bare = BARE_NUMBER.exec(pathname)?.[1]
+    if (bare && (SIDE_AREA.test(slug) || !isPageOfOneSeries(slug, `${site.origin}/title/${slug}`))) return false
     if (asked) return true
     if (!page) return "page decides"
+    const named = [page.activeChapterText, page.docTitle, page.ogTitle].map(text => labelledChapter(text))
+    if (bare && named.find(number => number !== undefined) !== Number(bare.replace(/[-_]/, "."))) return false
     return page.links.some(({ href }) => {
         const to = URL.canParse(href, page.url) ? new URL(href, page.url) : undefined
         return (

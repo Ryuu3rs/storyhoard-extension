@@ -439,7 +439,7 @@ export const readerHandlers: HandlerMap = {
         } catch {
             return { supported: false }
         }
-        await learnSiteChapterAddress(parsedUrl, { tabId: tab.incognito ? undefined : tab.id })
+        await learnSiteChapterAddress(parsedUrl, { tabId: tab.id })
         // A chapter on the www twin of an added site is named by its address there, so adding it needs only the
         // access that site already has. A site whose access was taken back is not read through its twin.
         const siteUrl = siteAddressOf(url)
