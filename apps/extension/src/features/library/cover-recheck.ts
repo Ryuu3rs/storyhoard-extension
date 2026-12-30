@@ -40,6 +40,19 @@ function entryOfCover(coverUrl: string | undefined): number | undefined {
     return id === undefined ? undefined : Number(id)
 }
 
+// The reader linked the title to the series `from` again: it gets the cover of that one back in place of the one of `to`,
+// which only came because the link was changed. The image comes with the next cover pass.
+export async function takeCoverBack(
+    mangaId: string,
+    before: string | undefined,
+    [from, to]: [number, number]
+): Promise<void> {
+    const title = await db.manga.get(mangaId)
+    if (!title || !before || entryOfCover(before) !== from || entryOfCover(title.coverUrl) !== to) return
+    const seen = { ...title, cachedAt: (await db.covers.get(mangaId))?.cachedAt }
+    await writeCoverIfUnchanged(mangaId, seen, { coverUrl: before, image: null })
+}
+
 type ToCheck = { entry?: number | undefined; link?: number | undefined }
 
 // The entry whose cover a title may have got by its name alone, and with `links` the one it may be linked to that way.
@@ -86,13 +99,6 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
     const links = Boolean((await getAniListConfig()).token)
     const library = await db.manga.toArray()
     const due = library.filter(title => isAny(stillDue(known[title.id], toCheck(title, links), startedAt)))
-    if (due.length === 0) return
-    // Those that got no answer go last, or they would hold up all the others. A title linked to another entry than its
-    // cover is of is the likeliest to have a wrong one.
-    const rank = (title: LibraryManga) =>
-        (known[title.id]?.failedAt ? 3 : 0) +
-        (toCheck(title, false).entry === undefined ? 2 : title.anilistId === undefined ? 1 : 0)
-    due.sort((a, b) => rank(a) - rank(b))
     const kept = new Set(library.map(title => title.id))
     await updateCoverRechecks(rechecks => {
         for (const id of Object.keys(rechecks)) if (!kept.has(id)) delete rechecks[id]
@@ -100,6 +106,13 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
     await updateLinkDoubts(({ titles }) => {
         for (const id of Object.keys(titles)) if (!kept.has(id)) delete titles[id]
     })
+    if (due.length === 0) return
+    // Those that got no answer go last, or they would hold up all the others. A title linked to another entry than its
+    // cover is of is the likeliest to have a wrong one.
+    const rank = (title: LibraryManga) =>
+        (known[title.id]?.failedAt ? 3 : 0) +
+        (toCheck(title, false).entry === undefined ? 2 : title.anilistId === undefined ? 1 : 0)
+    due.sort((a, b) => rank(a) - rank(b))
     const note = (id: string, recheck: CoverRecheck) => updateCoverRechecks(rechecks => void (rechecks[id] = recheck))
 
     let failures = 0
@@ -115,8 +128,7 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
         const { entry, link } = stillDue(known[id], checked, Date.now())
         const ids = [...new Set([entry, link])].filter(held => held !== undefined)
         if (ids.length === 0) continue
-        const { coverUrl, sourceId } = title
-        const seen = { coverUrl, sourceId, title: title.title, cachedAt: (await db.covers.get(id))?.cachedAt }
+        const seen = { ...title, cachedAt: (await db.covers.get(id))?.cachedAt }
         // A cover that waits for its better image goes on waiting when only the link is looked at.
         const isWaiting = entry === undefined && checked.entry !== undefined && known[id]?.failedAt !== undefined
         const looked: CoverRecheck = {
@@ -140,7 +152,7 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
                 await note(id, looked)
             } else if (await writeCoverIfUnchanged(id, seen, better)) {
                 await note(id, { ...looked, entry: entryOfCover(better.coverUrl) ?? entry })
-                diag.info("cover-backfill", `cover of another series replaced for ${sourceId}`, { mangaId: id })
+                diag.info("cover-backfill", `cover of another series replaced for ${title.sourceId}`, { mangaId: id })
             }
         } catch {
             await note(id, { ...looked, failedAt: Date.now() })

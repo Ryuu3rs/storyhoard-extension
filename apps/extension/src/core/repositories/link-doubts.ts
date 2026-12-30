@@ -3,12 +3,13 @@
 export type LinkedSeries = { id: number; title: string }
 
 // `name`: the title's name then, which is one of the names of the series `to`. `changedAt`: when the reader took that
-// one. `isAdded`: that put it on their AniList list.
+// one, and `coverUrl` the cover the title had then. `isAdded`: that put it on their AniList list.
 export type LinkDoubt = {
     name: string
     from: LinkedSeries
     to: LinkedSeries
     changedAt?: number | undefined
+    coverUrl?: string | undefined
     isAdded?: boolean | undefined
 }
 
