@@ -18,6 +18,7 @@ import {
     latestNumberedChapter,
     parseChapterLabel,
     sanitizeScrapedText,
+    withoutStrayNumbers,
     type SourceAdapter,
     type SourcePageMatch
 } from "@amr/source-sdk"
@@ -213,7 +214,10 @@ export async function recordObservedChapters(input: {
                 const listedAt = new Map(
                     stored.filter(c => !isVisitRow(c.id)).map(chapter => [chapter.url, chapter.id])
                 )
-                const known = stored.map(chapter => chapter.sortKey).filter(n => Number.isFinite(n))
+                const { lastReadChapterNumber } = before
+                const known = withoutStrayNumbers(stored, lastReadChapterNumber)
+                    .map(chapter => chapter.sortKey)
+                    .filter(n => Number.isFinite(n))
                 if (manga.latestChapterNumber !== undefined && Number.isFinite(manga.latestChapterNumber)) {
                     known.push(manga.latestChapterNumber)
                 }
@@ -224,9 +228,8 @@ export async function recordObservedChapters(input: {
                 if (chapters.length === 0) return
                 await db.chapters.bulkPut(chapters)
                 // Judged by the number it was read to before the rows above moved: two parts read as 5 both count.
-                const { lastReadChapterNumber } = before
                 await foldVisitRows({ ...manga, lastReadChapterNumber }, stored, chapters)
-                const latest = latestNumberedChapter(chapters)
+                const latest = latestNumberedChapter(chapters, lastReadChapterNumber)
                 // Its latest may have gone along with a row that moved to a listed one just now.
                 const title = (await db.manga.get(input.mangaId)) ?? manga
                 const { still, from } = compareListEnd(title, latest, stored)

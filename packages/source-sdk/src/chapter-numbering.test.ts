@@ -10,6 +10,7 @@ import {
     isNumberedChapter,
     isPlainerAddress,
     latestNumberedChapter,
+    withoutStrayNumbers,
     parseChapterLabel,
     parseChapterNumber,
     partNumbersIn
@@ -535,5 +536,53 @@ describe("halvesByEnding on a page of long links", () => {
     ])("reads %s beside %s", (address, other, half) => {
         const [one, two] = [address, other].map(ending => `https://reader.example/manga/${ending}`) as [string, string]
         expect(halvesByEnding([one, two])(one, 11)).toBe(half)
+    })
+})
+
+describe("withoutStrayNumbers", () => {
+    const rows = (...numbers: number[]) => numbers.map(sortKey => ({ sortKey }))
+    const run = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+    const latest = (numbers: number[], readTo?: number) => latestNumberedChapter(rows(...numbers), readTo)?.sortKey
+
+    it.each<[string, number[], number]>([
+        ["one", [...run(1, 138), 5368], 138],
+        ["one that comes first in the list", [5368, ...run(1, 138)], 138],
+        ["one that is listed twice", [...run(1, 138), 5368, 5368], 138],
+        ["one beside halves and parts", [...run(1, 138), 12.5, 40.1, 40.2, 5368], 138],
+        ["two far apart", [...run(1, 138), 5368, 7741], 138],
+        ["one of two above the other by as much again", [...run(1, 138), 2500, 40_000], 138],
+        ["one in a list with gaps", [...run(1, 60), ...run(90, 160), 5368], 160]
+    ])("leaves out %s", (_, numbers, end) => {
+        expect(latest(numbers)).toBe(end)
+    })
+
+    it.each<[string, number[]]>([
+        ["a short list", [...run(1, 40), 5368]],
+        ["the first few and the newest", [1, 2, 3, 1100, 1101]],
+        ["the first few and only the newest", [1, 2, 3, 1100]],
+        ["the first hundred and only the newest", [...run(1, 100), 2500]],
+        ["the first two hundred and the newest two", [...run(1, 200), 5367, 5368]],
+        ["the first hundred and fifty of a long comic and its newest", [...run(1, 150), 1190]],
+        ["seasons", run(1, 12).flatMap(season => run(season * 100 + 1, season * 100 + 20))],
+        ["a season numbered from two thousand", [...run(1, 150), 2001]],
+        ["a list with gaps", [...run(1, 120), 300, 700, 1500]],
+        ["a half beside the newest", [...run(1, 138), 5368, 5368.5]],
+        ["a list that has filled in", run(1, 5368)],
+        ["a list of more than five hundred chapters", [...run(1, 540), 5368]]
+    ])("keeps %s", (_, numbers) => {
+        expect(latest(numbers)).toBe(Math.max(...numbers))
+        expect(withoutStrayNumbers(rows(...numbers))).toHaveLength(numbers.length)
+    })
+
+    it("goes by how far the title was read", () => {
+        const numbers = [...run(1, 138), 5368]
+        for (const readTo of [undefined, 5, 138, 140]) expect(latest(numbers, readTo)).toBe(138)
+        for (const readTo of [200, 5360, 5368, 5400]) expect(latest(numbers, readTo)).toBe(5368)
+    })
+
+    it("keeps a chapter without a number", () => {
+        const list = rows(...run(1, 138), 5368, Number.POSITIVE_INFINITY)
+        expect(withoutStrayNumbers(list).at(-1)).toEqual({ sortKey: Number.POSITIVE_INFINITY })
+        expect(withoutStrayNumbers(list)).toHaveLength(139)
     })
 })

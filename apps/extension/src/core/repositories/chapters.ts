@@ -455,7 +455,9 @@ export async function putChapters(
                     const moved = (await db.manga.get(mangaId))!
                     await foldVisitRows({ ...moved, lastReadChapterNumber }, await chaptersOf(mangaId), listed)
                 }
-                const latest = counted && latestNumberedChapter(underTheirHalves(counted, stored, rows))
+                const latest =
+                    counted &&
+                    latestNumberedChapter(underTheirHalves(counted, stored, rows), title.lastReadChapterNumber)
                 const known = (await db.manga.get(mangaId))!
                 const isFirst = lastListEnd(title, stored) === undefined
                 if (latest && latest.sortKey > (known.latestChapterNumber ?? -1)) {
@@ -557,7 +559,7 @@ export async function saveLinkedChapters(
                 )
                 if (rows.length === 0 || !latestPatch) return
                 // The rows as stored: a chapter read as a whole number can be a half one the title holds already.
-                const latest = latestNumberedChapter(rows)
+                const latest = latestNumberedChapter(rows, (await db.manga.get(mangaId))?.lastReadChapterNumber)
                 await db.manga.update(mangaId, {
                     ...latestPatch,
                     ...(latest ? { latestChapterId: latest.id, latestChapterNumber: latest.sortKey } : {}),

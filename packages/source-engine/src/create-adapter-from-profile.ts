@@ -594,7 +594,7 @@ export function createAdapterFromProfile(
             return []
         }
         let list = readAll()
-        const links = highestOf(list)
+        const links = highestOf(list, known)
         const linked = list.length
         const read: FurtherRead = { links, cheaper: links }
         let top = links
@@ -602,8 +602,9 @@ export function createAdapterFromProfile(
         const takeData = (text: string, step: "data" | "address") => {
             extractChaptersFromHtml(plainData(text), scope, found, further?.isOwn ?? (() => true))
             list = withoutStrays(readAll(), Math.max(known ?? -1, links))
-            if (highestOf(list) > top) Object.assign(read, { cheaper: top, step })
-            top = highestOf(list)
+            const end = highestOf(list, known)
+            if (end > top) Object.assign(read, { cheaper: top, step })
+            top = end
         }
         if (!isEnough()) {
             takeData(html, "data")

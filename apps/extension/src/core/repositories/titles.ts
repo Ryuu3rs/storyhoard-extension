@@ -1,4 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
+import { latestNumberedChapter, withoutStrayNumbers } from "@amr/source-sdk"
 import { db, trackKeys, trackTitles, type LatestWas, type LibraryManga } from "../db/database"
 import { changedTags, MAX_TAGS, type TagChange } from "../tags"
 import { actedAt, actsIn, resetAfter, standingTimes, takenOffAfter, takenOffOf } from "./act-times"
@@ -126,7 +127,10 @@ export function captureTitle(
 
     const stored = existing.latestChapterNumber
     const isSameSource = existing.sourceId === chapter.sourceId
-    const rises = !isSameSource || stored === undefined || (numbered && chapter.sortKey >= stored)
+    const rises =
+        !isSameSource ||
+        stored === undefined ||
+        (numbered && chapter.sortKey >= stored && !isStrayAmong(held, chapter.id, existing.lastReadChapterNumber))
     const opened = rises ? undefined : openedUnder(existing, chapter, held)
     if (rises) {
         setGroup(row, ["latestChapterId", "latestChapterNumber"], {
@@ -370,6 +374,33 @@ type Row = Pick<ChapterRecord, "id" | "url" | "sortKey">
 type ListEnd = Pick<LatestWas, "id" | "number" | "low" | "left" | "at">
 
 const finite = (number: number | undefined) => (Number.isFinite(number) ? number : undefined)
+
+// Whether the site's list has this chapter under a stray number (see withoutStrayNumbers).
+export const isStrayAmong = (rows: readonly Row[], id: string, readTo: number | undefined): boolean =>
+    rows.some(row => row.id === id) && !withoutStrayNumbers(rows, readTo).some(row => row.id === id)
+
+// The latest of a title is a stray number of its site's list: it goes back to the chapter the list ended with before,
+// so that one it has beyond that is new. Undefined when there is nothing to put right.
+export function dropStrayLatest(
+    title: LibraryManga,
+    listed: readonly Row[],
+    held: readonly Row[]
+): Partial<LibraryManga> | undefined {
+    const { latestChapterNumber: shown, lastReadChapterNumber: read, latestResetAt: resetAt } = title
+    const all = [...listed, ...held]
+    const rest = withoutStrayNumbers(all, read)
+    const isShown = (row: Row) => row.sortKey === shown
+    const end = latestNumberedChapter(rest)
+    if (!end || !all.some(isShown) || rest.some(isShown)) return undefined
+    const to = latestNumberedChapter(held.filter(row => row.sortKey <= end.sortKey)) ?? end
+    const at = Date.now()
+    return {
+        ...applyLatest(shown, { chapterId: to.id, number: to.sortKey }, at, { isNew: false, resetAt }),
+        latestWas: undefined,
+        sourceUrl: to.url,
+        updatedAt: at
+    }
+}
 
 // The chapter a list ends with. `low` is as far down as single steps go in what is held: what is stored far below a
 // wrong chapter was never the latest.

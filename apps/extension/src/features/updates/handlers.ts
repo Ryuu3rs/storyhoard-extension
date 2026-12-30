@@ -1274,7 +1274,7 @@ async function runUpdateCheck(
                     // keeps applyUpdateCheckResult's documented "non-finite means advanced"
                     // id-change self-heal working for a manga with no numbered chapters at all.
                     const latest =
-                        latestNumberedChapter(localized) ??
+                        latestNumberedChapter(localized, item.lastReadChapterNumber) ??
                         localized.reduce(
                             (current, chapter) => (chapter.sortKey > (current?.sortKey ?? -1) ? chapter : current),
                             localized[0]
