@@ -4,7 +4,7 @@ import { changeAnilistLink } from "../../core/repositories/titles"
 import { hasNoSite } from "../../core/work-identity"
 import type { HandlerMap } from "../../background/handler-types"
 import { SyncDataPermissionError, syncDataAllowed, tellOtherDevices } from "../account-sync"
-import { neverRead } from "../library"
+import { neverRead, takeCoverBack } from "../library"
 import { isSameName } from "../metadata"
 import {
     getAniListConfig,
@@ -132,10 +132,14 @@ async function answerQuestion(
     if (isSame && answer === "keep" && shown?.isChanged === false) {
         await updateLinkDoubts(({ kept }) => void kept.push(pairOf(doubt)))
     } else if (isSame && answer === "change" && shown?.isChanged === false) {
-        await updateLinkDoubts(({ titles }) => void (titles[mangaId]!.changedAt = Date.now()))
+        const coverUrl = (await db.manga.get(mangaId))?.coverUrl
+        await updateLinkDoubts(
+            ({ titles }) => void Object.assign(titles[mangaId]!, { changedAt: Date.now(), coverUrl })
+        )
         await changeLink(mangaId, doubt.from, doubt.to)
     } else if (isSame && answer === "undo") {
         const back = shown?.isChanged ? await changeLink(mangaId, doubt.to, doubt.from, true) : undefined
+        if (back) await takeCoverBack(mangaId, doubt.coverUrl, [from, to])
         await updateLinkDoubts(doubts => {
             doubts.kept = doubts.kept.filter(pair => pair !== pairOf(doubt))
             if (back) delete doubts.titles[mangaId]?.changedAt

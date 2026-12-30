@@ -10,6 +10,7 @@ const { noteLinkDoubt, readLinkDoubts, updateLinkDoubts } = await import("../../
 const { changedLink, mergeTitleRows } = await import("../../core/repositories/titles")
 const { getAniListConfig, setAniListConfig } = await import("./anilist")
 const { linkHandlers } = await import("./link-question")
+const { runAniListImport, runAniListSync } = await import("./handlers")
 
 const DAY = 24 * 60 * 60_000
 const FROM = { id: 7, title: "Quiet Bakers" }
@@ -230,6 +231,105 @@ describe("the question about an AniList link", () => {
         expect(aniList.account("A").get(8)).toMatchObject({ progress: 9, status: "CURRENT" })
         expect((await getAniListConfig()).relinked).toEqual({ 8: { at: Date.now(), status: undefined, was: [7] } })
     })
+})
+
+describe("the AniList import after a link was changed", () => {
+    const OTHER = "anilist:manga:7"
+    async function changed(progress: number, status = "CURRENT") {
+        aniList.change(aniList.account("A"), FROM.id, { progress, status })
+        await say("change")
+    }
+    const ids = async () => (await db.manga.toArray()).map(m => m.id).sort()
+
+    it("brings in the other series when the reader got further in it than in the title", async () => {
+        await changed(40)
+        const before = await db.manga.get("t")
+        expect(await runAniListImport()).toEqual({ imported: 1, skipped: 1, total: 2 })
+        expect(await db.manga.get(OTHER)).toMatchObject({ anilistId: 7, lastReadChapterNumber: 40 })
+        expect(await db.manga.get("t")).toEqual(before)
+        expect(await runAniListImport()).toMatchObject({ imported: 0 })
+        // Undo leaves them two titles.
+        await say("undo")
+        expect(await db.manga.get("t")).toMatchObject({ anilistId: 7, lastReadChapterNumber: 9 })
+        expect(await ids()).toEqual([OTHER, "t"])
+    })
+
+    it.each([
+        ["the chapters read in the title", 9, {}],
+        ["fewer chapters", 4, {}],
+        ["none", 0, {}],
+        ["the whole chapters of a half one", 9, { lastReadChapterNumber: 9.5 }],
+        ["what was read before the number was set back", 9, { lastReadChapterNumber: 3, progressResetAt: 6 }]
+    ] as [string, number, Partial<LibraryManga>][])("leaves it out when it has %s", async (_what, progress, extra) => {
+        await changed(progress)
+        await db.manga.update("t", extra)
+        expect(await runAniListImport()).toMatchObject({ imported: 0 })
+        expect(await ids()).toEqual(["t"])
+    })
+
+    it.each([
+        ["has a new chapter", { latestChapterNumber: 10, latestChapterId: "c10" }],
+        ["is dropped", { readingStatus: "dropped" }],
+        ["is paused", { readingStatus: "paused" }]
+    ] as [string, Partial<LibraryManga>][])(
+        "leaves it out when the title was Completed under it, and %s since",
+        async (_what, since) => {
+            await db.manga.update("t", { status: "completed", latestChapterNumber: 9, latestChapterId: "c9" })
+            await changed(12, "COMPLETED")
+            await db.manga.update("t", since)
+            expect(await runAniListImport()).toMatchObject({ imported: 0 })
+            expect(await ids()).toEqual(["t"])
+        }
+    )
+
+    it("goes by the chapters also when the title here is finished", async () => {
+        aniList.totals.set(FROM.id, 12)
+        await db.manga.update("t", { status: "completed", latestChapterNumber: 9, latestChapterId: "c9" })
+        await changed(12)
+        expect(await runAniListImport()).toMatchObject({ imported: 0 })
+        aniList.change(aniList.account("A"), FROM.id, { progress: 11 })
+        expect(await runAniListImport()).toMatchObject({ imported: 1 })
+    })
+
+    it("leaves it out when the title was Completed under it and had another status before the link was changed", async () => {
+        aniList.totals.set(FROM.id, 12)
+        await changed(12, "PAUSED")
+        expect(await runAniListImport()).toMatchObject({ imported: 0 })
+        aniList.change(aniList.account("A"), FROM.id, { progress: 11 })
+        expect(await runAniListImport()).toMatchObject({ imported: 1 })
+    })
+
+    it("leaves it out when the title was never read and the entry is only planned", async () => {
+        const { lastReadChapterNumber: _read, lastReadAt: _at, ...unread } = row("t")
+        await db.manga.put(unread)
+        await changed(0, "PLANNING")
+        expect(await runAniListImport()).toMatchObject({ imported: 0 })
+    })
+
+    it("goes by the title that was read furthest of those that left it", async () => {
+        await db.manga.put(row("u", { title: "Other", anilistId: 9, anilistWas: [7], lastReadChapterNumber: 40 }))
+        await changed(40)
+        expect(await runAniListImport()).toMatchObject({ imported: 0 })
+        aniList.change(aniList.account("A"), FROM.id, { progress: 41 })
+        expect(await runAniListImport()).toMatchObject({ imported: 1 })
+    })
+})
+
+it("links a title to the series most people read, though it is adult and the title is not marked so", async () => {
+    const named = { title: { english: TO.title }, synonyms: [], format: "MANGA", status: "RELEASING", genres: [] }
+    const media = [
+        { ...named, id: 11, popularity: 12, isAdult: false },
+        { ...named, id: 33, popularity: 90_000, isAdult: true }
+    ]
+    aniList.before = ({ kind }) =>
+        kind === "search" ? new Response(JSON.stringify({ data: { Page: { media } } })) : undefined
+    const { anilistId: _none, ...unlinked } = row("t")
+    await db.manga.put(unlinked)
+    const list = aniList.account("A")
+    aniList.change(list, 33, { progress: 5 })
+    await runAniListSync()
+    expect([...list].map(([id, { progress }]) => [id, progress])).toEqual([[33, 9]])
+    expect(await linkOf()).toBe(33)
 })
 
 describe("the links a title had", () => {
