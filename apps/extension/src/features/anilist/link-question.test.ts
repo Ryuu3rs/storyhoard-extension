@@ -10,7 +10,7 @@ const { noteLinkDoubt, readLinkDoubts, updateLinkDoubts } = await import("../../
 const { changedLink, mergeTitleRows } = await import("../../core/repositories/titles")
 const { getAniListConfig, setAniListConfig } = await import("./anilist")
 const { linkHandlers } = await import("./link-question")
-const { runAniListImport } = await import("./handlers")
+const { runAniListImport, runAniListSync } = await import("./handlers")
 
 const DAY = 24 * 60 * 60_000
 const FROM = { id: 7, title: "Quiet Bakers" }
@@ -313,6 +313,23 @@ describe("the AniList import after a link was changed", () => {
         aniList.change(aniList.account("A"), FROM.id, { progress: 41 })
         expect(await runAniListImport()).toMatchObject({ imported: 1 })
     })
+})
+
+it("links a title to the series most people read, though it is adult and the title is not marked so", async () => {
+    const named = { title: { english: TO.title }, synonyms: [], format: "MANGA", status: "RELEASING", genres: [] }
+    const media = [
+        { ...named, id: 11, popularity: 12, isAdult: false },
+        { ...named, id: 33, popularity: 90_000, isAdult: true }
+    ]
+    aniList.before = ({ kind }) =>
+        kind === "search" ? new Response(JSON.stringify({ data: { Page: { media } } })) : undefined
+    const { anilistId: _none, ...unlinked } = row("t")
+    await db.manga.put(unlinked)
+    const list = aniList.account("A")
+    aniList.change(list, 33, { progress: 5 })
+    await runAniListSync()
+    expect([...list].map(([id, { progress }]) => [id, progress])).toEqual([[33, 9]])
+    expect(await linkOf()).toBe(33)
 })
 
 describe("the links a title had", () => {

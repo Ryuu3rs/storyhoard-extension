@@ -155,6 +155,7 @@ beforeEach(async () => {
     for (const level of ["warn", "debug", "info"] as const) vi.spyOn(console, level).mockImplementation(() => {})
     await Promise.all(db.tables.map(table => table.clear()))
     fakeBrowser.reset()
+    await _resetProtectedStoreForTests()
     clearSourceResponseCaches()
     Object.assign(net, {
         entries: [],
@@ -397,27 +398,39 @@ describe("the cover of an adult series", () => {
         expect((await db.manga.toArray()).map(row => row.coverUrl)).toEqual([shared, shared, shared])
     })
 
-    it.each([
-        ["the cover pass", pass],
-        ["the metadata pass", backfill]
-    ])("does not win from an ordinary one of the same name, through %s", async (_which, look) => {
-        const row = title("quiet-baker")
-        await db.manga.put(row)
-        net.entries = [entry(3, NAME, { isAdult: true, popularity: 90_000 }), entry(1, NAME)]
-        await look()
-        expect((await db.manga.get(row.id))?.coverUrl).toBe(coverOfEntry(1))
-        await db.manga.put({ ...row, nsfw: true })
-        await look()
-        expect((await db.manga.get(row.id))?.coverUrl).toBe(coverOfEntry(3))
-    })
+    describe("that has an obscure ordinary namesake", () => {
+        const popular = entry(3, NAME, { isAdult: true, popularity: 90_000 })
+        const namesake = entry(1, NAME, { popularity: 12, format: "ONE_SHOT" })
+        beforeEach(() => {
+            Object.assign(popular, { status: "RELEASING" })
+            Object.assign(namesake, { status: "FINISHED" })
+            net.entries = [namesake, entry(2, "Loud Butcher"), popular]
+        })
 
-    it("does not win from an ordinary one in place of a wrong cover", async () => {
-        const id = await hold(coverOfEntry(2))
-        net.entries = [entry(2, "Loud Butcher"), entry(3, NAME, { isAdult: true, popularity: 90_000 }), entry(1, NAME)]
-        await pass()
-        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
-    })
+        it("leaves the link and the status of the title as they are", async () => {
+            const id = await hold(coverOfEntry(3), { anilistId: 3, status: "ongoing" })
+            await backfill()
+            expect(await db.manga.get(id)).toMatchObject({ anilistId: 3, status: "ongoing" })
+            expect(await shown(id)).toEqual(showing(coverOfEntry(3)))
+        })
 
+        it.each([
+            ["the cover pass", pass],
+            ["the metadata pass", backfill]
+        ])("gives an unmarked title no cover of either through %s", async (_which, look) => {
+            const row = title("quiet-baker")
+            await db.manga.put(row)
+            await look()
+            expect(await db.manga.get(row.id)).not.toHaveProperty("coverUrl")
+        })
+
+        it("is the one a question about the link is of", async () => {
+            await setAniListConfig({ token: "reader" })
+            const id = await hold(coverOfEntry(2), { anilistId: 2 })
+            await pass()
+            expect((await readLinkDoubts()).titles[id]).toMatchObject({ from: { id: 2 }, to: { id: 3 } })
+        })
+    })
     it.each([[false], [true]])(
         "takes the place of a wrong one once the reader marks the title (%s)",
         async linksToo => {
@@ -431,7 +444,6 @@ describe("the cover of an adult series", () => {
             expect(await asksOf(pass)).toBe(1)
             // Connected later: only the link is looked at, which does not settle the cover.
             if (linksToo) {
-                await _resetProtectedStoreForTests()
                 await setAniListConfig({ token: "reader" })
                 expect(await asksOf(pass)).toBe(1)
             }
