@@ -77,7 +77,7 @@ test("two search results that share a work id still render, and the app keeps wo
         await search(page, "copy")
         await page.waitForTimeout(1500)
         expect(errors.filter(e => /each_key_duplicate|Keyed each block/i.test(e))).toEqual([])
-        await expect(page.locator(".title-card", { hasText: "Copy One" })).toBeVisible()
+        await expect(page.locator("button.title-card", { hasText: "Copy One" })).toBeVisible()
     } finally {
         await context.close()
     }
@@ -87,7 +87,7 @@ test("a search result that repeats a genre still opens its title page", async ()
     const { context, page, errors } = await openApp([result({ title: "Genre Repeat", genres: ["Action", "Action"] })])
     try {
         await search(page, "genre repeat")
-        await page.locator(".title-card", { hasText: "Genre Repeat" }).click()
+        await page.locator("button.title-card", { hasText: "Genre Repeat" }).click()
         await page.waitForTimeout(1000)
         expect(errors.filter(e => /each_key_duplicate|Keyed each block/i.test(e))).toEqual([])
         await expect(page.locator(".title-hero-name")).toHaveText("Genre Repeat")
@@ -101,7 +101,7 @@ test("Add to library from a search result does not store a direction override or
     const { context, page } = await openApp([result({ workId: "work-spoof", anilistId: 7002, title: spoofed })])
     try {
         await search(page, "real name")
-        await page.locator(".title-card").first().click()
+        await page.locator("button.title-card").first().click()
         await page.getByRole("button", { name: "Add to library" }).click()
         await expect(page.getByRole("button", { name: "✓ In your library" })).toBeDisabled()
         const listed = await page.evaluate(async () => chrome.runtime.sendMessage({ type: "library:list" }))
@@ -132,7 +132,7 @@ test("where the browser has no search API, the title page offers the name to cop
     })
     try {
         await search(page, "phone title")
-        await page.locator(".title-card", { hasText: "Phone Title" }).click()
+        await page.locator("button.title-card", { hasText: "Phone Title" }).click()
         await expect(page.locator(".title-hero-name")).toHaveText("Phone Title")
         await expect(page.getByRole("button", { name: /Search the web/ })).toHaveCount(0)
         await expect(page.locator(".where-web-hint")).toContainText("Phone Title manhwa")

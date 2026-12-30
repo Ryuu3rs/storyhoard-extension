@@ -154,7 +154,7 @@ test("a search title opens as a dialog, and Escape goes back to the card in the 
         const field = page.getByPlaceholder("Search for a title…")
         await field.fill("search")
         await field.press("Enter")
-        const card = page.locator(".title-card", { hasText: "Search Beta" })
+        const card = page.locator("button.title-card", { hasText: "Search Beta" })
         await expect(card).toBeVisible()
         await card.focus()
         await page.keyboard.press("Enter")
@@ -164,7 +164,7 @@ test("a search title opens as a dialog, and Escape goes back to the card in the 
 
         await page.keyboard.press("Escape")
         await expect(page.getByRole("dialog")).toHaveCount(0)
-        await expect(page.locator(".title-card", { hasText: "Search Beta" })).toBeFocused()
+        await expect(page.locator("button.title-card", { hasText: "Search Beta" })).toBeFocused()
 
         await page.keyboard.press("Escape")
         await expect(page.locator(".search-backdrop")).toHaveCount(0)
@@ -179,7 +179,7 @@ test("a search title with only a Work id is added with no site and shows in Libr
         const field = page.getByPlaceholder("Search for a title…")
         await field.fill("search")
         await field.press("Enter")
-        await page.locator(".title-card", { hasText: "Search Alpha" }).click()
+        await page.locator("button.title-card", { hasText: "Search Alpha" }).click()
         const dialog = page.getByRole("dialog", { name: "Search Alpha" })
         await expect(dialog).toBeVisible()
         await expect(dialog.getByText("as Plan to read, no site needed")).toBeVisible()

@@ -137,7 +137,7 @@ async function openApp({
 
 const resultsButton = page => page.locator(".search-all-sites")
 const openTitlePage = async (page, name) => {
-    await page.locator(".title-card", { hasText: name }).click()
+    await page.locator("button.title-card", { hasText: name }).click()
     const dialog = page.getByRole("dialog", { name })
     await expect(dialog).toBeVisible()
     await expect(dialog.locator(".where-progress")).toHaveCount(0)
@@ -153,7 +153,7 @@ test("the typed name and its titles stay while the site search tries the other n
         await box.fill(TITLE)
         await expect(resultsButton(page)).toContainText(/1$/, { timeout: 15_000 })
         await expect(box).toHaveValue(TITLE)
-        await expect(page.locator(".title-card")).toHaveText(new RegExp(TITLE))
+        await expect(page.locator("button.title-card")).toHaveText(new RegExp(TITLE))
         expect(asked.catalog).toEqual([TITLE])
         expect(asked.sites).toEqual([TITLE, OTHER_NAME])
         await expect(resultsButton(page)).toContainText(`under “${OTHER_NAME}”`)
@@ -166,7 +166,7 @@ test("the typed name and its titles stay while the site search tries the other n
 
         await page.locator(".search-other-names").getByRole("button", { name: "Song of Towers" }).click()
         await expect(box).toHaveValue("Song of Towers")
-        await expect(page.locator(".title-card")).toHaveText(/Song of Towers/)
+        await expect(page.locator("button.title-card")).toHaveText(/Song of Towers/)
         await expect(page.locator(".search-other-names").getByRole("button", { name: TITLE })).toBeVisible()
     } finally {
         await context.close()
@@ -204,7 +204,7 @@ test("a slow answer for an old search does not replace a newer one", async () =>
         await expect(resultsButton(page)).toContainText(/1$/, { timeout: 15_000 })
         await page.waitForTimeout(3000)
         await expect(box).toHaveValue("New Harbor")
-        await expect(page.locator(".title-card")).toHaveText(/New Harbor/)
+        await expect(page.locator("button.title-card")).toHaveText(/New Harbor/)
         await resultsButton(page).click()
         await expect(page.locator(".result-title")).toHaveText(["New Harbor"])
     } finally {
