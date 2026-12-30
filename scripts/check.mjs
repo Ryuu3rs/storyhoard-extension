@@ -4,7 +4,11 @@
 // without caches.
 // With --short: no builds, and only the tests that the branch's changes can reach. With --quick, the check before a
 // push: no tests either. The full check of every pull request runs on GitHub.
+// On a PC that has the `vtest` command, test files that already passed on exactly the same code are left out. With
+// --all they run too: use that before a release. On a CI runner every test always runs.
 import { spawn } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
 
 const onCi = Boolean(process.env.CI)
 const quick = process.argv.includes("--quick")
@@ -24,9 +28,33 @@ const steps = {
 const tested = ["apps/extension", "contracts", "normalize", "source-engine", "source-sdk", "sources", "test-fixtures"]
     .map(name => `--workspace ${name.includes("/") ? name : `packages/${name}`}`)
     .join(" ")
-const tests = short
-    ? ["tests of what changed", `npm exec ${tested} -- vitest run --changed origin/main --passWithNoTests`]
-    : ["tests", "npm run test"]
+const vtestFile = process.platform === "win32" ? "vtest.cmd" : "vtest"
+const hasVtest =
+    !onCi && (process.env.PATH ?? "").split(path.delimiter).some(folder => fs.existsSync(path.join(folder, vtestFile)))
+
+// Packages whose tests are not vitest's, read from the package files so that a new package is never left out.
+function otherTests() {
+    const read = folder => JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"))
+    return read(".")
+        .workspaces.flatMap(entry =>
+            entry.endsWith("/*")
+                ? fs.readdirSync(entry.slice(0, -2)).map(name => `${entry.slice(0, -1)}${name}`)
+                : [entry]
+        )
+        .filter(folder => fs.existsSync(path.join(folder, "package.json")))
+        .filter(folder => !/\bvitest\b/.test(read(folder).scripts?.test ?? "vitest"))
+        .map(folder => `--workspace ${folder}`)
+        .join(" ")
+}
+
+function testCommand() {
+    if (!hasVtest) {
+        return short ? `npm exec ${tested} -- vitest run --changed origin/main --passWithNoTests` : "npm run test"
+    }
+    if (short) return "vtest --changed origin/main --passWithNoTests"
+    return `vtest --passWithNoTests${process.argv.includes("--all") ? " --all" : ""} && npm run test ${otherTests()}`
+}
+const tests = [short ? "tests of what changed" : "tests", testCommand()]
 
 function run(command) {
     return new Promise(resolve => {
@@ -42,7 +70,9 @@ function run(command) {
 const failed = []
 async function step([name, command]) {
     const { code, output, seconds } = await run(command)
-    const totals = output.split("\n").filter(line => /^\W*(\[\d+m)*\s*Tests .*(passed|failed)/.test(line))
+    const totals = output
+        .split("\n")
+        .filter(line => /^\W*(\[\d+m)*\s*Tests .*(passed|failed)|^vtest: left out/.test(line))
     console.log([`${code === 0 ? "ok    " : "FAILED"} ${name} (${seconds}s)`, ...totals].join("\n"))
     if (code !== 0) failed.push({ name, output })
 }
