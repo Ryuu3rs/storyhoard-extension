@@ -444,6 +444,9 @@ describe("the first chapter of a title that is not in the library", () => {
         "/episode/it/episode-5",
         "/chapter/volume-2/chapter-5",
         "/comic/1234/reviews/chapter-3",
+        "/manga/new-tale/chapters/chapter-5",
+        "/manga/new-tale/chapter/chapter-5",
+        "/manga/new-tale/episodes/episode-5",
         "/manga/new-tale/reviews/chapter-3",
         "/manga/new-tale/recap/chapter-3",
         "/manga/en/new-tale/spoilers/chapter-3"
@@ -453,6 +456,17 @@ describe("the first chapter of a title that is not in the library", () => {
         expect(await paste(`https://${C_HOST}${path}`)).toMatchObject({ supported: false })
         expect(await profileOf()).toEqual(before)
         expect(await db.manga.count()).toBe(1)
+    })
+
+    it("pasted chapters of three series in a folder for chapters leave the library as it was", async () => {
+        await turnedOn()
+        const [before, titles] = [await profileOf(), await db.manga.toArray()]
+        for (const name of ["new-tale", "other-tale", "third-tale"])
+            expect(await paste(`https://${C_HOST}/manga/${name}/chapters/chapter-5`)).toMatchObject({
+                supported: false
+            })
+        expect(await profileOf()).toEqual(before)
+        expect(await db.manga.toArray()).toEqual(titles)
     })
 
     it.each([

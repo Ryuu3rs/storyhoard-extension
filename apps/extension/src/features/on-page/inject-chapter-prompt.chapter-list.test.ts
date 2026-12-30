@@ -91,7 +91,7 @@ const answersDone = async () => {
 
 // The panel looks at its page again after 1, 2 and 4 seconds. Its clock is moved on here instead of sat out, and stands
 // still while the background works on an answer, so the limit is one of the panel's own time and not of the computer's.
-const PANEL_LIMIT_MS = 10_000
+const PANEL_LIMIT_MS = 4000
 async function eventually(check: () => unknown) {
     for (let waited = 0; ; waited += 50) {
         try {

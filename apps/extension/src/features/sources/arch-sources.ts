@@ -777,15 +777,17 @@ const SIDE_AREA =
 const CHAPTER_FOLDER = new RegExp(`^(?:${CHAPTER_WORDS}|chapters|episodes)$`, "i")
 
 // Whether the name read from a chapter address is a folder of its site: "/chapter/it/chapter-5", where the series "It"
-// reads as a language, or the reviews of a series at "/manga/lantern/reviews/chapter-3". Right in a folder of the site
-// ("/manga/chapter/chapter-5", "/library/reviews/chapter-3") it is a title.
+// reads as a language, or the one a series keeps its chapters or reviews in ("/manga/lantern/reviews/chapter-3"). Right
+// in a folder of the site ("/manga/chapter/chapter-5", "/library/reviews/chapter-3") it is a title.
 function isFolderOfSite(slug: string, pathname: string): boolean {
+    const isChapterFolder = CHAPTER_FOLDER.test(slug)
+    if (!isChapterFolder && !SIDE_AREA.test(slug)) return false
     const folders = pathname.split("/").filter(Boolean)
     const at = folders.lastIndexOf(slug)
-    if (CHAPTER_FOLDER.test(slug))
-        return folders.slice(0, at).every(isLanguageFolder) || isBehindSeries(folders[at + 1] ?? "")
     const front = folders[at - 1]
-    if (!SIDE_AREA.test(slug) || front === undefined || folders.slice(0, at - 1).every(isLanguageFolder)) return false
+    if (front === undefined || folders.slice(0, at).every(isLanguageFolder)) return isChapterFolder
+    if (isChapterFolder && isBehindSeries(folders[at + 1] ?? "")) return true
+    if (folders.slice(0, at - 1).every(isLanguageFolder)) return false
     return isNameOfSeries(front) || /^\d+$/.test(front)
 }
 
