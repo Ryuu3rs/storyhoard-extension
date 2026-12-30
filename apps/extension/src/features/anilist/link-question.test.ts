@@ -259,17 +259,44 @@ describe("the AniList import after a link was changed", () => {
         ["fewer chapters", 4, {}],
         ["none", 0, {}],
         ["the whole chapters of a half one", 9, { lastReadChapterNumber: 9.5 }],
-        ["what was read before the number was set back", 9, { lastReadChapterNumber: 3, progressResetAt: 6 }],
-        [
-            "all of a finished series, as AniList makes of Completed",
-            12,
-            { status: "completed", latestChapterNumber: 9, latestChapterId: "c9" }
-        ]
+        ["what was read before the number was set back", 9, { lastReadChapterNumber: 3, progressResetAt: 6 }]
     ] as [string, number, Partial<LibraryManga>][])("leaves it out when it has %s", async (_what, progress, extra) => {
         await changed(progress)
         await db.manga.update("t", extra)
         expect(await runAniListImport()).toMatchObject({ imported: 0 })
         expect(await ids()).toEqual(["t"])
+    })
+
+    it.each([
+        ["has a new chapter", { latestChapterNumber: 10, latestChapterId: "c10" }],
+        ["is dropped", { readingStatus: "dropped" }],
+        ["is paused", { readingStatus: "paused" }]
+    ] as [string, Partial<LibraryManga>][])(
+        "leaves it out when the title was Completed under it, and %s since",
+        async (_what, since) => {
+            await db.manga.update("t", { status: "completed", latestChapterNumber: 9, latestChapterId: "c9" })
+            await changed(12, "COMPLETED")
+            await db.manga.update("t", since)
+            expect(await runAniListImport()).toMatchObject({ imported: 0 })
+            expect(await ids()).toEqual(["t"])
+        }
+    )
+
+    it("goes by the chapters also when the title here is finished", async () => {
+        aniList.totals.set(FROM.id, 12)
+        await db.manga.update("t", { status: "completed", latestChapterNumber: 9, latestChapterId: "c9" })
+        await changed(12)
+        expect(await runAniListImport()).toMatchObject({ imported: 0 })
+        aniList.change(aniList.account("A"), FROM.id, { progress: 11 })
+        expect(await runAniListImport()).toMatchObject({ imported: 1 })
+    })
+
+    it("leaves it out when the title was Completed under it and had another status before the link was changed", async () => {
+        aniList.totals.set(FROM.id, 12)
+        await changed(12, "PAUSED")
+        expect(await runAniListImport()).toMatchObject({ imported: 0 })
+        aniList.change(aniList.account("A"), FROM.id, { progress: 11 })
+        expect(await runAniListImport()).toMatchObject({ imported: 1 })
     })
 
     it("leaves it out when the title was never read and the entry is only planned", async () => {

@@ -1946,14 +1946,7 @@ async function fillMissingMetadata(goesOn: () => void): Promise<void> {
                 const found: MetadataFound = {}
                 let refused = false
                 try {
-                    const meta = await resolveMetadata(
-                        {
-                            title: fresh.title,
-                            sourceId: fresh.sourceId,
-                            ...(fresh.sourceMangaId ? { sourceMangaId: fresh.sourceMangaId } : {})
-                        },
-                        error => (refused ||= answerStatus(error) === 429)
-                    )
+                    const meta = await resolveMetadata(fresh, error => (refused ||= answerStatus(error) === 429))
                     if (meta) {
                         // resolveMetadata is a FUZZY AniList search that always returns a
                         // best guess for any string, with no title verification. Before it

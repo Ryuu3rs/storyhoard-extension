@@ -397,6 +397,64 @@ describe("the cover of an adult series", () => {
         expect((await db.manga.toArray()).map(row => row.coverUrl)).toEqual([shared, shared, shared])
     })
 
+    it.each([
+        ["the cover pass", pass],
+        ["the metadata pass", backfill]
+    ])("does not win from an ordinary one of the same name, through %s", async (_which, look) => {
+        const row = title("quiet-baker")
+        await db.manga.put(row)
+        net.entries = [entry(3, NAME, { isAdult: true, popularity: 90_000 }), entry(1, NAME)]
+        await look()
+        expect((await db.manga.get(row.id))?.coverUrl).toBe(coverOfEntry(1))
+        await db.manga.put({ ...row, nsfw: true })
+        await look()
+        expect((await db.manga.get(row.id))?.coverUrl).toBe(coverOfEntry(3))
+    })
+
+    it("does not win from an ordinary one in place of a wrong cover", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.entries = [entry(2, "Loud Butcher"), entry(3, NAME, { isAdult: true, popularity: 90_000 }), entry(1, NAME)]
+        await pass()
+        expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+    })
+
+    it.each([[false], [true]])(
+        "takes the place of a wrong one once the reader marks the title (%s)",
+        async linksToo => {
+            const id = await hold(coverOfEntry(2), { anilistId: 5 })
+            net.entries = [entry(2, "Loud Butcher"), entry(5, "Stone Garden"), adult]
+            const asksOf = async (look: () => Promise<unknown>) => {
+                const before = net.aniListAsks.length
+                await look()
+                return net.aniListAsks.length - before
+            }
+            expect(await asksOf(pass)).toBe(1)
+            // Connected later: only the link is looked at, which does not settle the cover.
+            if (linksToo) {
+                await _resetProtectedStoreForTests()
+                await setAniListConfig({ token: "reader" })
+                expect(await asksOf(pass)).toBe(1)
+            }
+            expect(await asksOf(pass)).toBe(0)
+            expect((await db.manga.get(id))?.coverUrl).toBe(coverOfEntry(2))
+            await db.manga.update(id, { nsfw: true })
+            expect(await asksOf(pass)).toBe(1)
+            expect(await shown(id)).toEqual(showing(coverOfEntry(1)))
+            expect(await asksOf(pass)).toBe(0)
+        }
+    )
+
+    it("is asked about once more, and no more, when the marked title keeps its cover", async () => {
+        const id = await hold(coverOfEntry(2))
+        net.entries = [entry(2, "Loud Butcher"), adult]
+        await pass()
+        await db.manga.update(id, { nsfw: true })
+        net.entries = [entry(2, "Loud Butcher")]
+        for (let i = 0; i < 3; i++) await pass()
+        expect(net.aniListAsks).toHaveLength(2)
+        expect(await shown(id)).toEqual(showing(coverOfEntry(2)))
+    })
+
     it("does not keep the cover of another series away", async () => {
         const row = title("quiet-baker")
         await db.manga.put(row)

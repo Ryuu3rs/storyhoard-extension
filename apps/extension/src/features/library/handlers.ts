@@ -543,18 +543,12 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             }
                         }
                         if (!chosen) {
-                            const meta = await resolveMetadata(
-                                {
-                                    title: m.title,
-                                    sourceId: m.sourceId,
-                                    ...(m.sourceMangaId ? { sourceMangaId: m.sourceMangaId } : {})
-                                },
-                                () => (unanswered = true)
-                            ).catch(() => {
+                            const meta = await resolveMetadata(m, () => (unanswered = true)).catch(() => {
                                 unanswered = true
                                 return null
                             })
-                            // weeb.ltd would find the same cover, and does not tell that it is an adult one.
+                            // weeb.ltd leaves out what its catalogs call adult, but one of them may not call this
+                            // series so.
                             isAdult = isAdultCoverFor(m, meta)
                             if (isAdult) unanswered = true
                             else await tryUrl(meta?.coverUrl, "catalog")

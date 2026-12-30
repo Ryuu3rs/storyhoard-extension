@@ -174,6 +174,15 @@ describe("namedMatch", () => {
         expect(namedMatch(results, "Solo Climb")?.id).toBe(2)
     })
 
+    it("prefers a series that is not adult, unless the title is marked so or only a novel is left", () => {
+        const adult = { id: 1, format: "MANGA", popularity: 9000, isAdult: true, title: { english: "Solo Climb" } }
+        const plain = { ...adult, id: 2, popularity: 10, isAdult: false }
+        expect(namedMatch([adult, plain], "Solo Climb")?.id).toBe(2)
+        expect(namedMatch([plain, adult], "Solo Climb", true)?.id).toBe(1)
+        expect(namedMatch([adult, { ...plain, format: "NOVEL" }], "Solo Climb")?.id).toBe(1)
+        expect(namedMatch([adult], "Solo Climb")?.id).toBe(1)
+    })
+
     it("takes no match for an empty title", () => {
         expect(namedMatch([{ id: 1, title: { english: "!!" } }], "!!")).toBeUndefined()
     })

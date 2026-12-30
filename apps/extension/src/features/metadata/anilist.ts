@@ -221,13 +221,16 @@ export function namedLike(media: Pick<AniListMedia, "title" | "synonyms">): (tit
 // title it does not hold with whichever series it ranks first, which put another series' cover, genres and
 // AniList id on the title. A result counts only when one of its names is the title: a parent series or a
 // spin-off sharing its first words is a different entry, and linking it would send progress to the wrong
-// AniList entry. Comics win over novels of the same name, then the most read. Pure, exported for tests.
-export function namedMatch(results: readonly AniListMedia[], term: string): AniListMedia | undefined {
+// AniList entry. Comics win over novels of the same name, then for a title that the reader did not mark adult those that
+// are not, then the most read. Pure, exported for tests.
+export function namedMatch(results: readonly AniListMedia[], term: string, nsfw = false): AniListMedia | undefined {
     return results
         .filter(media => namedLike(media)(term))
         .sort(
             (a, b) =>
-                Number(a.format === "NOVEL") - Number(b.format === "NOVEL") || (b.popularity ?? 0) - (a.popularity ?? 0)
+                Number(a.format === "NOVEL") - Number(b.format === "NOVEL") ||
+                (nsfw ? 0 : Number(a.isAdult ?? 0) - Number(b.isAdult ?? 0)) ||
+                (b.popularity ?? 0) - (a.popularity ?? 0)
         )[0]
 }
 
@@ -248,7 +251,7 @@ function isNearName(a: string, b: string): boolean {
     return (2 * shared.length) / (a.length + b.length - 2) >= 0.5
 }
 
-export type TitleNames = Pick<LibraryManga, "title" | "displayTitle" | "altTitles">
+export type TitleNames = Pick<LibraryManga, "title" | "displayTitle" | "altTitles" | "nsfw">
 
 // Whether a series is surely not the title's: it has names, but none of the title's, nor one written nearly like them,
 // nor one they are a part of.
@@ -275,7 +278,7 @@ export async function findInPlaceOf(heldIds: readonly number[], title: TitleName
         { search: title.title, ids: heldIds }
     )
     if (!data?.Page || !data.held) throw new Error("AniList: empty response")
-    const named = namedMatch(data.Page.media, title.title)
+    const named = namedMatch(data.Page.media, title.title, title.nsfw)
     if (!named) return undefined
     const others = data.held.media.filter(
         held =>
@@ -307,7 +310,7 @@ export const anilistProvider: MetadataProvider = {
                 { search: title }
             )
             if (!data?.Page) onFailure?.(new Error("AniList: empty response"))
-            const match = namedMatch(data?.Page?.media ?? [], title)
+            const match = namedMatch(data?.Page?.media ?? [], title, q.nsfw)
             return match ? mapAniListMedia(match) : null
         } catch (error) {
             onFailure?.(error)

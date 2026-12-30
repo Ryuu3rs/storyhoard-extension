@@ -82,13 +82,22 @@ async function betterCover(coverUrl: string | undefined): Promise<CoverImage | "
 type CoverImage = { coverUrl: string; image: { blob: Blob; fetchedFrom: string } }
 
 // What was found holds for the cover and the link the title had then. Another one, as from a restore or an older device,
-// is looked at anew.
-function stillDue(last: CoverRecheck | undefined, { entry, link }: ToCheck, now: number): ToCheck {
+// is looked at anew. So is a cover whose better one is adult, once the reader marks the title so.
+function stillDue(
+    last: CoverRecheck | undefined,
+    { entry, link }: ToCheck,
+    now: number,
+    { nsfw }: LibraryManga
+): ToCheck {
     const failedAt = last?.failedAt
     const isWaiting = failedAt !== undefined && now >= failedAt && now - failedAt < COVER_ANSWER_MS
     const isDone = (id: number | undefined, before: number | undefined) =>
         id === before && (failedAt === undefined || isWaiting)
-    return { entry: isDone(entry, last?.entry) ? undefined : entry, link: isDone(link, last?.link) ? undefined : link }
+    const isAllowed = last?.isAdult && nsfw
+    return {
+        entry: isDone(entry, last?.entry) && !isAllowed ? undefined : entry,
+        link: isDone(link, last?.link) ? undefined : link
+    }
 }
 const isAny = ({ entry, link }: ToCheck) => entry !== undefined || link !== undefined
 
@@ -98,7 +107,7 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
     const known = await readCoverRechecks()
     const links = Boolean((await getAniListConfig()).token)
     const library = await db.manga.toArray()
-    const due = library.filter(title => isAny(stillDue(known[title.id], toCheck(title, links), startedAt)))
+    const due = library.filter(title => isAny(stillDue(known[title.id], toCheck(title, links), startedAt, title)))
     const kept = new Set(library.map(title => title.id))
     await updateCoverRechecks(rechecks => {
         for (const id of Object.keys(rechecks)) if (!kept.has(id)) delete rechecks[id]
@@ -125,16 +134,15 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
         const title = await db.manga.get(id)
         const checked = title && toCheck(title, links)
         if (!title || !checked) continue
-        const { entry, link } = stillDue(known[id], checked, Date.now())
+        const { entry, link } = stillDue(known[id], checked, Date.now(), title)
         const ids = [...new Set([entry, link])].filter(held => held !== undefined)
         if (ids.length === 0) continue
         const seen = { ...title, cachedAt: (await db.covers.get(id))?.cachedAt }
-        // A cover that waits for its better image goes on waiting when only the link is looked at.
-        const isWaiting = entry === undefined && checked.entry !== undefined && known[id]?.failedAt !== undefined
+        // What is known of a cover, such as that it waits for its better image, holds when only the link is looked at.
         const looked: CoverRecheck = {
+            ...(entry === undefined && checked.entry !== undefined ? known[id] : {}),
             ...checked,
-            link: checked.link ?? known[id]?.link,
-            ...(isWaiting ? { failedAt: known[id]!.failedAt } : {})
+            link: checked.link ?? known[id]?.link
         }
         try {
             const found = await seriesInPlaceOf(ids, title)
@@ -144,7 +152,11 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
             if (linked && to !== undefined) {
                 await noteLinkDoubt(id, { name: title.title, from: linked, to: { id: to, title: name } })
             }
-            const isOther = found?.others.some(other => other.id === entry) && !isAdultCoverFor(title, found.better)
+            const isOther = found?.others.some(other => other.id === entry)
+            if (isOther && isAdultCoverFor(title, found!.better)) {
+                await note(id, { ...looked, isAdult: true })
+                continue
+            }
             const better = await betterCover(isOther ? found?.better.coverUrl : undefined)
             if (better === "unanswered") {
                 await note(id, { ...looked, failedAt: Date.now() })

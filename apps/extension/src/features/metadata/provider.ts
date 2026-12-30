@@ -30,6 +30,7 @@ export type MetadataQuery = {
     title: string
     sourceId?: string
     sourceMangaId?: string
+    nsfw?: boolean
 }
 
 export interface MetadataProvider {
