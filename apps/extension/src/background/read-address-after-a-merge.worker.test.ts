@@ -232,6 +232,9 @@ describe("the read chapter of two copies that were merged", { timeout: 120_000 }
                 .map(row => row.url)
         ).toEqual([at(OLD, 2)])
         made.site.hasNoLists = false
+        // Many titles have the chapter they were added from as their source address.
+        for (const row of rowsOf<{ id: string; sourceUrl: string }>(saved, "manga"))
+            if (row.id === kept.id) row.sourceUrl = at(NEW, 5)
         worker = await startWorker(ENTRY, web, saved)
         made.asked.length = 0
         const resume = async () =>

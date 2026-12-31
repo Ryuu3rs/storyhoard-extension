@@ -1709,7 +1709,9 @@ export const libraryHandlers: HandlerMap = {
         }
         if (link !== undefined) return { url: link }
         const first = (numbered.length > 0 ? numbered : chapters)[0]
-        const url = isHere(first) ? first!.url : manga.sourceUrl
+        // The source address of a title can be a chapter. One that was joined opens its series page, not an early chapter.
+        const page = (manga.formerIds && manga.mangaUrl) || manga.sourceUrl
+        const url = isHere(first) ? first!.url : page
         return { url: isHttpUrl(url) ? url : undefined }
     },
 
