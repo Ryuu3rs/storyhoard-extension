@@ -5,6 +5,7 @@ import { compile, compileModule } from "svelte/compiler"
 import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
 import { MODERN_DEXIE } from "./src/build/modern-dexie"
+import { EvenParts } from "./test-support/even-parts"
 
 // UI stores are `.svelte.ts` modules: once the TypeScript is stripped, Svelte compiles their runes for the
 // client, and tests get the client runtime too, so a store's reactivity is what the tests exercise. A
@@ -44,5 +45,5 @@ export const HANG_LIMIT_MS = 30_000
 
 export default defineConfig({
     plugins: [svelteModules(), fastIndexedDb()],
-    test: { testTimeout: HANG_LIMIT_MS, hookTimeout: HANG_LIMIT_MS }
+    test: { testTimeout: HANG_LIMIT_MS, hookTimeout: HANG_LIMIT_MS, sequence: { sequencer: EvenParts } }
 })
