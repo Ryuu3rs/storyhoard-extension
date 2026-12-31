@@ -328,6 +328,66 @@ describe("a library with very much wrong in it", () => {
     })
 })
 
+describe("lines that say the same", () => {
+    const row = title("t1")
+    const flood = (n: number, more: (at: number) => Partial<LogEntry>): LogEntry[] =>
+        Array.from({ length: n }, (_, i) => ({
+            ts: NOW - i * HOUR,
+            level: "warn",
+            scope: "cover-backfill",
+            message: `no cover found for ${SITE}`,
+            detail: JSON.stringify({ mangaId: row.id }),
+            ...more(NOW - i * HOUR)
+        }))
+    const removed: LogEntry = {
+        ts: NOW - 900 * HOUR,
+        level: "info",
+        scope: "library",
+        message: "title removed: Old One",
+        detail: JSON.stringify({ mangaId: row.id, by: "removed by the reader" })
+    }
+    const eventsOf = (text: string) => text.slice(text.indexOf("last events:")).split("\n").slice(1)
+
+    it("are one line, the newest with how many there are, and leave room for the others", () => {
+        const given = facts({ library: [row], logs: [...flood(300, () => ({})), removed] })
+        for (const text of [supportLog(given), titleInfo(given, row.id)!]) {
+            expect(eventsOf(text)).toEqual([
+                "- 2026-12-27 12:00 warn cover-backfill: no cover found for Source 1 x300",
+                expect.stringContaining("library: title removed: Old One (by: removed by the reader)")
+            ])
+        }
+    })
+
+    it("are also those of a site that is paused again and again, each time until later", () => {
+        const pauses = flood(300, at => ({
+            scope: "sites",
+            message: `paused ${SITE}`,
+            detail: JSON.stringify({ why: "challenge", until: at + HOUR })
+        }))
+        expect(eventsOf(supportLog(facts({ library: [row], logs: [...pauses, removed] })))).toEqual([
+            "- 2026-12-27 12:00 warn sites: paused Source 1 (why: challenge, until: 2026-12-27 13:00) x300",
+            expect.stringContaining("title removed: Old One")
+        ])
+    })
+
+    it("are not those of two titles, sites or reasons", () => {
+        const logs = [
+            removed,
+            { ...removed, message: "title removed: Another One" },
+            ...["challenge", "blocked"].map(why => ({
+                ...removed,
+                scope: "sites",
+                message: `paused ${SITE}`,
+                detail: JSON.stringify({ why, until: NOW })
+            })),
+            { ...removed, scope: "sites", message: "paused other.example" }
+        ]
+        const events = eventsOf(supportLog(facts({ library: [row], logs })))
+        expect(events).toHaveLength(5)
+        expect(events.join()).not.toMatch(/x\d/)
+    })
+})
+
 describe("a latest number at the end of its site's list", () => {
     type List = { count: number; first: number; last: number; below?: number }
     const oddOf = (list: List, more: Partial<LibraryManga> = {}, isStored = false) => {

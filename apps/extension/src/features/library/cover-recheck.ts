@@ -9,7 +9,7 @@ import { isAdultCoverFor, seriesInPlaceOf } from "../metadata"
 import { whileBusy } from "../self-update"
 import { isHostnameTitle } from "../sources"
 import { downloadCover, writeCoverIfUnchanged } from "./cover-fill"
-import { COVER_ANSWER_MS } from "./cover-lookup"
+import { COVER_ANSWER_MS, isRecent } from "./cover-lookup"
 import { isCatalogCoverUrl } from "./placeholder-covers"
 
 // Up to 0.35.0 a title without a cover took that of whichever series AniList ranked first for its name, often another
@@ -39,6 +39,17 @@ function entryOfCover(coverUrl: string | undefined): number | undefined {
     const id = ANILIST_COVER.exec(image.pathname)?.[1]
     return id === undefined ? undefined : Number(id)
 }
+
+const lookedUpAs = ({ title, anilistId }: LibraryManga) => `${anilistId} ${title}`
+
+export const noteAdultSeries = (title: LibraryManga): Promise<void> =>
+    updateCoverRechecks(rechecks => {
+        rechecks[title.id] = { ...rechecks[title.id], adult: { at: Date.now(), of: lookedUpAs(title) } }
+    })
+
+// Whether the series found for a title without a cover was an adult one lately, which its catalog need not tell again.
+export const isKnownAdult = (title: LibraryManga, adult: CoverRecheck["adult"]): boolean =>
+    !title.nsfw && adult?.of === lookedUpAs(title) && isRecent(adult, Date.now())
 
 // The reader linked the title to the series `from` again: it gets the cover of that one back in place of the one of `to`,
 // which only came because the link was changed. The image comes with the next cover pass.
@@ -142,7 +153,8 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
         const looked: CoverRecheck = {
             ...(entry === undefined && checked.entry !== undefined ? known[id] : {}),
             ...checked,
-            link: checked.link ?? known[id]?.link
+            link: checked.link ?? known[id]?.link,
+            adult: known[id]?.adult
         }
         try {
             const found = await seriesInPlaceOf(ids, title)
