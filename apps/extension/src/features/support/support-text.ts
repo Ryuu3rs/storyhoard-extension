@@ -308,19 +308,22 @@ function settingLines(facts: SupportFacts): string[] {
     ]
 }
 
-// Lines that say the same are one, the newest, with how many there are: a title without a cover tells so at every look,
+// Lines that say the same are one, the newest, with how many there are and since when: a title without a cover tells so at every look,
 // and would leave no room for what happened to the library. A site is paused until another time each time.
+// How a latest number went up and down is told by the order of its lines.
 function eventLines(logs: readonly LogEntry[], room: number, eventLine: (entry: LogEntry) => string): string[] {
-    const told = new Map<string, { line: string; times: number }>()
+    const told = new Map<string, { line: string; times: number; since: string }>()
     for (const entry of logs) {
         const line = eventLine(entry)
-        const said = line.slice(minute(entry.ts).length).replace(/until: [\d-]{10} [\d:]{5}\)$/, "")
-        const same = told.get(said)
-        if (same) same.times += 1
-        else told.set(said, { line, times: 1 })
+        const since = minute(entry.ts)
+        const isOwn = entry.message.startsWith("latest number jumped")
+        const said = isOwn ? `${told.size}` : line.slice(since.length).replace(/until: [\d-]{10} [\d:]{5}\)$/, "")
+        const { line: newest = line, times = 0 } = told.get(said) ?? {}
+        told.set(said, { line: newest, times: times + 1, since })
     }
     const lines = [...told.values()].slice(0, room)
-    return lines.length > 0 ? lines.map(({ line, times }) => `- ${line}${times > 1 ? ` x${times}` : ""}`) : ["- none"]
+    if (lines.length === 0) return ["- none"]
+    return lines.map(({ line, times, since }) => `- ${line}${times > 1 ? ` x${times} since ${since}` : ""}`)
 }
 
 const andMore = (all: readonly unknown[], shown: number, what: string) =>

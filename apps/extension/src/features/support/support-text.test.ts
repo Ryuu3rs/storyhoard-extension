@@ -352,7 +352,7 @@ describe("lines that say the same", () => {
         const given = facts({ library: [row], logs: [...flood(300, () => ({})), removed] })
         for (const text of [supportLog(given), titleInfo(given, row.id)!]) {
             expect(eventsOf(text)).toEqual([
-                "- 2026-12-27 12:00 warn cover-backfill: no cover found for Source 1 x300",
+                "- 2026-12-27 12:00 warn cover-backfill: no cover found for Source 1 x300 since 2026-12-15 01:00",
                 expect.stringContaining("library: title removed: Old One (by: removed by the reader)")
             ])
         }
@@ -365,9 +365,20 @@ describe("lines that say the same", () => {
             detail: JSON.stringify({ why: "challenge", until: at + HOUR })
         }))
         expect(eventsOf(supportLog(facts({ library: [row], logs: [...pauses, removed] })))).toEqual([
-            "- 2026-12-27 12:00 warn sites: paused Source 1 (why: challenge, until: 2026-12-27 13:00) x300",
+            "- 2026-12-27 12:00 warn sites: paused Source 1 (why: challenge, until: 2026-12-27 13:00) x300 since 2026-12-15 01:00",
             expect.stringContaining("title removed: Old One")
         ])
+    })
+
+    it("stay apart when they tell how the latest number of a title went", () => {
+        const jumps = [1, 2, 3, 4].map(n => ({
+            ...removed,
+            ts: NOW - n * HOUR,
+            message: "latest number jumped: Old One",
+            detail: JSON.stringify({ mangaId: row.id, was: n % 2 ? 200 : 5368, now: n % 2 ? 5368 : 200 })
+        }))
+        const events = eventsOf(supportLog(facts({ library: [row], logs: jumps })))
+        expect(events.map(line => /now: (\d+)/.exec(line)?.[1])).toEqual(["5368", "200", "5368", "200"])
     })
 
     it("are not those of two titles, sites or reasons", () => {

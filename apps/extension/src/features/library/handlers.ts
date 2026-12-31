@@ -434,11 +434,12 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
         Array.from({ length: Math.min(4, queue.length) }, async () => {
             for (let group = queue.shift(); group; group = queue.shift()) {
                 for (const m of group) {
-                    coverBackfillAttempted.add(m.id)
+                    if (!targeted) coverBackfillAttempted.add(m.id)
                     try {
                         const isPlaceholder = placeholders.has(m.id)
                         const replaces = isPlaceholder || suspects.has(m.id)
-                        const seen = { coverUrl: m.coverUrl, sourceId: m.sourceId, cachedAt: cachedAt.get(m.id) }
+                        const { coverUrl, sourceId, nsfw } = m
+                        const seen = { coverUrl, sourceId, nsfw, cachedAt: cachedAt.get(m.id) }
                         const storedRemoteCover = !replaces && isRemote(m.coverUrl) ? m.coverUrl : undefined
                         const canReadStored = !storedRemoteCover || (await canReadCoverHost(storedRemoteCover))
 
@@ -547,7 +548,7 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             }
                         }
                         if (!chosen) {
-                            isAdult = isKnownAdult(m, rechecks[m.id]?.adult)
+                            isAdult = ask === "cooldown" && isKnownAdult(m, rechecks[m.id]?.adult)
                             const meta = isAdult
                                 ? null
                                 : await resolveMetadata(m, () => (unanswered = true)).catch(() => {
@@ -1608,7 +1609,7 @@ export const libraryHandlers: HandlerMap = {
         const { id, coverUrl } = await storedTitle(request.mangaId)
         await setNsfw(id, request.nsfw)
         // It may have none only because its series is an adult one.
-        if (request.nsfw && !coverUrl) void runCoverBackfill("insist", id).catch(() => undefined)
+        if (request.nsfw && !coverUrl) void runCoverBackfill("cooldown", id).catch(() => undefined)
         return null
     },
 

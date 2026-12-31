@@ -60,7 +60,7 @@ export async function takeCoverBack(
 ): Promise<void> {
     const title = await db.manga.get(mangaId)
     if (!title || !before || entryOfCover(before) !== from || entryOfCover(title.coverUrl) !== to) return
-    const seen = { ...title, cachedAt: (await db.covers.get(mangaId))?.cachedAt }
+    const seen = { ...title, nsfw: title.nsfw, cachedAt: (await db.covers.get(mangaId))?.cachedAt }
     await writeCoverIfUnchanged(mangaId, seen, { coverUrl: before, image: null })
 }
 
@@ -148,7 +148,7 @@ async function recheckCatalogCovers(goesOn: () => void, stop: AbortSignal): Prom
         const { entry, link } = stillDue(known[id], checked, Date.now(), title)
         const ids = [...new Set([entry, link])].filter(held => held !== undefined)
         if (ids.length === 0) continue
-        const seen = { ...title, cachedAt: (await db.covers.get(id))?.cachedAt }
+        const seen = { ...title, nsfw: title.nsfw, cachedAt: (await db.covers.get(id))?.cachedAt }
         // What is known of a cover, such as that it waits for its better image, holds when only the link is looked at.
         const looked: CoverRecheck = {
             ...(entry === undefined && checked.entry !== undefined ? known[id] : {}),
