@@ -43,6 +43,24 @@ function seedProfile(): SiteProfile {
     return parsed.profile
 }
 
+// A seed that brings a list of its own, for markup only an opened page of the site has.
+function seedWithList(): SiteProfile {
+    const parsed = parseProfile({
+        ...seedProfile(),
+        capabilities: ["manga", "chapters"],
+        match: {
+            manga: "^/series/([^/]+)/?$",
+            chapter: "^/series/([^/]+)/(?:vol(?:ume)?[-_][^/]+/)?chapter(?=[^/])(?:-(\\d+(?:[.-]\\d+)?))?[^/]*(?:/|$)"
+        },
+        list: {
+            itemPattern:
+                '<li[^>]*\\bwp-manga-chapter\\b[^>]*>\\s*<a\\s+href="(?<chapterUrl>[^"]*chapter-(?<chapterNumber>\\d+(?:[.-]\\d+)?)[^"]*)"'
+        }
+    })
+    if (!parsed.ok) throw new Error(`fixture profile must parse: ${parsed.error}`)
+    return parsed.profile
+}
+
 function userSite(itemPattern: string, extra: Record<string, unknown> = {}): SiteProfile {
     const parsed = parseProfile({
         ...seedProfile(),
@@ -65,7 +83,8 @@ vi.mock("./arch-sources", async importOriginal => ({
 }))
 vi.mock("./seed-profiles", async importOriginal => ({
     ...(await importOriginal<typeof import("./seed-profiles")>()),
-    isCommittedSeedProfile: (profile: unknown) => JSON.stringify(profile) === JSON.stringify(seedProfile())
+    isCommittedSeedProfile: (profile: unknown) =>
+        [seedProfile(), seedWithList()].some(seed => JSON.stringify(profile) === JSON.stringify(seed))
 }))
 vi.mock("../../settings", () => ({ getSettings: async () => ({ language: "en" }) }))
 const notifyNewChaptersMock = vi.fn()
@@ -107,6 +126,7 @@ vi.stubGlobal("browser", {
 const { deriveSeedListOnVisit } = await import("./add-source-handlers")
 const { checkUpdates } = await import("../updates/handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { readPageBudget } = await import("../updates")
 const { isTrackingOnlySource, resyncStoredArchProfiles } = await import("./arch-sources")
 
 const readerSignals: CaptureSignals = {
@@ -367,6 +387,131 @@ describe("nothing is repaired without good evidence", () => {
         await deriveSeedListOnVisit(7, CHAPTER_URL)
         expect(fetched.length).toBeGreaterThan(0)
         expect((await db.archProfiles.get(SEED_ID))?.previousDerivedList).toEqual(STALE_LIST)
+    })
+})
+
+describe("a seed with a list of its own, on a site that groups its chapters by volume", () => {
+    const at = (volume: number, n: number) => `https://${HOST}${TITLE_PATH}/volume-${volume}/chapter-${n}/`
+    const button = (volume: number, n: number) => `<a href="${at(volume, n)}">Read</a>`
+    const BUTTONS = button(3, 18) + button(2, 8)
+    const rows = (volume: number, numbers: number[]) =>
+        `<li class="parent"><a href="javascript:void(0)">Volume ${volume}</a><ul>${numbers
+            .map(n => `<li class="wp-manga-chapter    ">\n<a href="${at(volume, n)}">\nChapter ${n} - Night</a></li>`)
+            .join("")}</ul></li>`
+    const LIST = rows(3, [18, 17, 16, 15, 13, 14]) + rows(2, [8, 9, 10, 7, 12, 11])
+    const page = (body: string) => `<html><head><title>Demo Title</title></head><body>${body}</body></html>`
+    const listed = async () =>
+        (await db.chapters.orderBy("sortKey").toArray()).map(({ sortKey, url }) => [sortKey, url])
+
+    it.each([
+        ["not on a button", 2, 11],
+        ["on the button to the newest", 3, 18]
+    ])("reads the list again from a visit to a chapter that is %s", async (_, volume, n) => {
+        await installRow({ id: SEED_ID, profile: seedWithList(), importedAt: 1, origin: "seed" })
+        await installTitle(SEED_ID, 11)
+        const id = `${SEED_ID}:chapter:demo-title:11`
+        // What an earlier version made of chapter 11: the name and address of the first chapter of the site's menu.
+        await db.chapters.put({
+            ...{ id, mangaId: MANGA_ID, sourceId: SEED_ID, title: "Chapter 8 - Night" },
+            ...{ url: `${at(2, 11)}chapter-8`, sortKey: 11, language: "en" }
+        })
+        await db.progress.put({ chapterId: id, mangaId: MANGA_ID, completed: true, updatedAt: 1 } as never)
+        await db.manga.update(MANGA_ID, { lastReadChapterId: id, lastReadChapterNumber: 11, latestChapterId: id })
+        titlePage = page(BUTTONS)
+        fetchChapterHtmlViaTabMock.mockResolvedValue(page(BUTTONS + LIST))
+        expect((await check()).emptyLists).toEqual({ [SEED_ID]: 1 })
+        await check()
+        expect(healthOf(SEED_ID)?.state).toBe("degraded")
+
+        const visited = at(volume, n)
+        tabs.get.mockResolvedValue({ id: 7, url: visited })
+        captureTabSignalsMock.mockResolvedValue({ ...readerSignals, url: visited })
+        await deriveSeedListOnVisit(7, visited)
+        expect(healthOf(SEED_ID)).toMatchObject({ state: "healthy", heal: { ok: true } })
+        const row = await db.archProfiles.get(SEED_ID)
+        expect(row?.profile).toEqual(seedWithList())
+        expect(row?.derivedList).toMatchObject({ listSource: "tab" })
+        expect(row?.previousDerivedList).toBeNull()
+
+        expect(await check()).toMatchObject({ checked: 1, emptyLists: {} })
+        const right = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].map(n => [n, at(n > 12 ? 3 : 2, n)])
+        expect(await listed()).toEqual(right)
+        expect((await db.chapters.get(id))?.title).not.toContain("Chapter 8")
+        expect(await db.progress.get(id)).toMatchObject({ completed: true })
+        expect(await db.manga.get(MANGA_ID)).toMatchObject({ lastReadChapterNumber: 11, latestChapterNumber: 18 })
+    })
+
+    it("gets its own list back when the repaired one goes bad soon", async () => {
+        await installRow({ id: SEED_ID, profile: seedWithList(), importedAt: 1, origin: "seed" })
+        await installTitle(SEED_ID, 11)
+        setHealth(SEED_ID, { state: "degraded" })
+        titlePage = page(BUTTONS)
+        fetchChapterHtmlViaTabMock.mockResolvedValue(page(BUTTONS + LIST))
+        tabs.get.mockResolvedValue({ id: 7, url: at(2, 11) })
+        captureTabSignalsMock.mockResolvedValue({ ...readerSignals, url: at(2, 11) })
+        await deriveSeedListOnVisit(7, at(2, 11))
+        expect(sourceRegistry.get(SEED_ID)?.chapterListViaMangaPageTab).toBe(true)
+
+        titlePage = EMPTY_PAGE
+        fetchChapterHtmlViaTabMock.mockResolvedValue(EMPTY_PAGE)
+        for (let i = 0; i < 3; i++) {
+            await check()
+            now += DAY
+        }
+
+        const row = await db.archProfiles.get(SEED_ID)
+        expect(row).toMatchObject({ origin: "seed", profile: seedWithList() })
+        expect(row).not.toHaveProperty("derivedList")
+        expect(row).not.toHaveProperty("previousDerivedList")
+        expect(healthOf(SEED_ID)?.heal).toMatchObject({ ok: true, rolledBack: true })
+        expect(sourceRegistry.get(SEED_ID)?.chapterListViaMangaPageTab).toBeFalsy()
+        expect(isTrackingOnlySource(SEED_ID)).toBe(false)
+    })
+
+    it("gets its own list back after a second repair too, and has what its pages showed before forgotten", async () => {
+        const earlier = {
+            list: { itemPattern: 'href="(?<chapterUrl>/series/{slug}/episode-(?<chapterNumber>[0-9]+))"' }
+        }
+        const seed = { id: SEED_ID, profile: seedWithList(), importedAt: 1, origin: "seed" as const }
+        await installRow({ ...seed, derivedList: earlier, previousDerivedList: null })
+        await installTitle(SEED_ID, 11)
+        setHealth(SEED_ID, { state: "degraded" })
+        titlePage = page(BUTTONS)
+        fetchChapterHtmlViaTabMock.mockResolvedValue(page(BUTTONS + LIST))
+        tabs.get.mockResolvedValue({ id: 7, url: at(2, 11) })
+        captureTabSignalsMock.mockResolvedValue({ ...readerSignals, url: at(2, 11) })
+        const named = { names: "18,8", at: now, isSure: true }
+        await browser.storage.local.set({
+            tabListRenderedAt: {
+                looks: { [`${SEED_ID}:demo-title`]: { named }, "other:demo": { named } },
+                pages: [],
+                short: {}
+            }
+        })
+
+        await deriveSeedListOnVisit(7, at(2, 11))
+
+        const row = await db.archProfiles.get(SEED_ID)
+        expect(row?.derivedList).toMatchObject({ listSource: "tab" })
+        expect(row?.previousDerivedList).toBeNull()
+        const { looks } = await readPageBudget()
+        expect(looks[`${SEED_ID}:demo-title`]).not.toHaveProperty("named")
+        expect(looks["other:demo"]).toEqual({ named })
+    })
+
+    it("keeps its own list when the opened page shows no more than the buttons", async () => {
+        await installRow({ id: SEED_ID, profile: seedWithList(), importedAt: 1, origin: "seed" })
+        await installTitle(SEED_ID, 18)
+        setHealth(SEED_ID, { state: "degraded" })
+        titlePage = page(BUTTONS)
+        fetchChapterHtmlViaTabMock.mockResolvedValue(page(BUTTONS))
+        tabs.get.mockResolvedValue({ id: 7, url: at(3, 18) })
+        captureTabSignalsMock.mockResolvedValue({ ...readerSignals, url: at(3, 18) })
+
+        await deriveSeedListOnVisit(7, at(3, 18))
+
+        expect(healthOf(SEED_ID)?.heal).toMatchObject({ ok: false })
+        expect(await db.archProfiles.get(SEED_ID)).not.toHaveProperty("derivedList")
     })
 })
 

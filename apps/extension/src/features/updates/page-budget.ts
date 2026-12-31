@@ -18,6 +18,7 @@ const SHORTEST_WAIT = 4 * HOUR
 // A title that asked for a page and did not get one keeps its place before one that last asked up to this much later.
 const KEEPS_PLACE_FOR = 2 * DAY
 const SITE_IS_SHORT_FOR = 30 * DAY
+const NAMES_COUNT_FOR = 30 * DAY
 const MAX_LOOKS = 2000
 
 // The key once held one time per title. Those still count, as a page that worked.
@@ -35,6 +36,9 @@ export type Look = {
     asked?: number
     // Its list was once looked for past the links of its page, so a chapter found past them now is new.
     seen?: boolean
+    // The chapters its page named by the way when an opened page last showed no list beside them (see list-reach).
+    // `isSure`: two in a row showed none, as one can be of a list that did not load. Forgotten after a month.
+    named?: { names: string; at: number; isSure: boolean }
 }
 // Where the list of a page that links only a part of it goes on, in the order they are read.
 export const STEPS = ["data", "address", "page"] as const
@@ -79,13 +83,14 @@ export async function readState(): Promise<State> {
     const isPast = (at: number | undefined, within = Infinity) => at !== undefined && at <= now && at > now - within
     const kept: State = { looks: {}, pages: pages.filter(page => isPast(page.at, COUNTS_FOR)), short: {} }
     for (const [key, look] of Object.entries(looks)) {
-        const { page, address, asked, seen } =
+        const { page, address, asked, seen, named } =
             typeof look === "number" ? ({ page: { at: look, misses: 0 } } as Look) : (look as Look)
         kept.looks[key] = {
             ...(page && isPast(page.at) ? { page } : {}),
             ...(address && isPast(address.at) ? { address } : {}),
             ...(isPast(asked) ? { asked: asked! } : {}),
-            ...(seen ? { seen } : {})
+            ...(seen ? { seen } : {}),
+            ...(named && isPast(named.at, NAMES_COUNT_FOR) ? { named } : {})
         }
     }
     for (const [site, steps] of Object.entries(short)) {
@@ -122,6 +127,8 @@ export type PageTurn = {
     isBlocked?: boolean
     // The reader asked for this title or its site by itself, so one whose last page brought nothing waits no longer.
     isAskedFor?: boolean
+    // The chapters the plain page named by the way, when the page is opened to look for a list beside them.
+    named?: string | undefined
 }
 
 const hasWaited = (page: Tries, isAskedFor = false): boolean =>
@@ -231,11 +238,22 @@ export async function takePage(
                 }
                 if (brought === "blocked" || brought === "unopened") look.page = earlier
             }
+            const names = pageTurn.named
+            if (look && brought === "nothing" && names) look.named = { names, at, isSure: look.named?.names === names }
             if (opened && brought === "failed" && earlier.misses < 0) opened.cost = PAGES_PER_SITE / 4
             if (brought === "unopened") state.pages = state.pages.filter(page => page !== opened)
             return true
         }).catch(() => {})
 }
+
+export const namesShown = ({ named }: Look = {}): string | undefined => (named?.isSure ? named.names : undefined)
+
+// The list of a site is read another way from now on, so what its opened pages did not show before says nothing.
+export const forgetNames = (sourceId: string): Promise<void> =>
+    changeState(({ looks }) => {
+        for (const [key, look] of Object.entries(looks)) if (siteOf(key) === sourceId) delete look.named
+        return true
+    })
 
 // Whether a title still waits for a page it asked for.
 export const isWaiting = ({ page, asked = 0 }: Look = {}): boolean =>
