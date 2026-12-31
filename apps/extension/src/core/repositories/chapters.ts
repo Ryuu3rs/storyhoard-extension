@@ -9,6 +9,7 @@ import {
     isNumberedChapter,
     isPlainerAddress,
     latestNumberedChapter,
+    withoutStrayNumbers,
     partNumbersIn,
     pathToChapter,
     sanitizePageText
@@ -455,7 +456,9 @@ export async function putChapters(
                     const moved = (await db.manga.get(mangaId))!
                     await foldVisitRows({ ...moved, lastReadChapterNumber }, await chaptersOf(mangaId), listed)
                 }
-                const latest = counted && latestNumberedChapter(underTheirHalves(counted, stored, rows))
+                const latest =
+                    counted &&
+                    latestNumberedChapter(underTheirHalves(counted, stored, rows), title.lastReadChapterNumber)
                 const known = (await db.manga.get(mangaId))!
                 const isFirst = lastListEnd(title, stored) === undefined
                 if (latest && latest.sortKey > (known.latestChapterNumber ?? -1)) {
@@ -557,7 +560,7 @@ export async function saveLinkedChapters(
                 )
                 if (rows.length === 0 || !latestPatch) return
                 // The rows as stored: a chapter read as a whole number can be a half one the title holds already.
-                const latest = latestNumberedChapter(rows)
+                const latest = latestNumberedChapter(rows, (await db.manga.get(mangaId))?.lastReadChapterNumber)
                 await db.manga.update(mangaId, {
                     ...latestPatch,
                     ...(latest ? { latestChapterId: latest.id, latestChapterNumber: latest.sortKey } : {}),
@@ -595,6 +598,19 @@ export async function chaptersForUpdateCheck(
     }
     const standIn = !oneLanguageSite && own.length < stored.length && (await isWholeList()) ? stored : own
     return standIn.length > 0 ? standIn : chapters
+}
+
+// What the site of a list with a stray number had listed for the title before, in the language of that list.
+export async function listedBefore(
+    mangaId: string,
+    listed: readonly ChapterRecord[],
+    readTo: number | undefined
+): Promise<ChapterRecord[]> {
+    if (withoutStrayNumbers(listed, readTo).length === listed.length) return []
+    const languages = new Set(listed.map(chapter => chapter.language))
+    return (await chaptersOf(mangaId)).filter(
+        row => row.sourceId === listed[0]!.sourceId && languages.has(row.language) && !isVisitRow(row.id)
+    )
 }
 
 // The list of a site as the rows of a title that is on it. Some sources file a chapter under their own id of the series,

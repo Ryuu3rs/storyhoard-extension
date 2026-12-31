@@ -66,7 +66,8 @@ export type FurtherLook = {
 
 type Silence = "new" | "old"
 
-const topOf = (chapters: SourceChapter[]): number => latestNumberedChapter(chapters)?.sortKey ?? -1
+const topOf = (chapters: SourceChapter[], look?: FurtherLook): number =>
+    latestNumberedChapter(chapters, look?.known)?.sortKey ?? -1
 
 function seriesIdOf(link: SourceLinkRecord): string | undefined {
     if (link.sourceMangaId) return link.sourceMangaId
@@ -135,7 +136,7 @@ export async function lookFurther(
 export function wantsPage(link: SourceLinkRecord, look: FurtherLook | undefined, chapters: SourceChapter[]): boolean {
     if (!isTabListSource(link.sourceId) || look?.page) return false
     if (chapters.length === 0) return true
-    const top = topOf(chapters)
+    const top = topOf(chapters, look)
     const links = look?.read?.links ?? -1
     const isPart = look?.further.isShort === true && links >= 0 && (top <= links || look.short.page !== undefined)
     return isPart || look?.read?.goesOn === true || top < (look?.known ?? -1)
@@ -154,7 +155,7 @@ export async function listRenderedChapters(
     if (!source) return undefined
     const sourceMangaId = seriesIdOf(link)
     if (!sourceMangaId) return chapters
-    const above = topOf(chapters)
+    const above = topOf(chapters, look)
     const onOpened = () => {
         if (look) look.isOpened = true
     }
@@ -168,7 +169,7 @@ export async function listRenderedChapters(
         return []
     })
     if (look && rendered && rendered.length > 0) look.page = "nothing"
-    if (!rendered || (chapters.length > 0 && topOf(rendered) <= above)) return rendered && chapters
+    if (!rendered || (chapters.length > 0 && topOf(rendered, look) <= above)) return rendered && chapters
     if (look) look.page = "more"
     if (look?.read) Object.assign(look.read, { cheaper: above, goesOn: false })
     return rendered
@@ -178,7 +179,7 @@ export async function listRenderedChapters(
 // there: what is above it has been out for an unknown time (see applyUpdateCheckResult).
 export function linksEndAt(look: FurtherLook | undefined, chapters: SourceChapter[]): number | undefined {
     const end = look?.seen ? -1 : (look?.read?.cheaper ?? -1)
-    return end >= 0 && topOf(chapters) > end ? end : undefined
+    return end >= 0 && topOf(chapters, look) > end ? end : undefined
 }
 
 // Whether the address a title's page names for its list did not answer, or was left alone because of that. "new" when it
@@ -199,7 +200,7 @@ export function titlesBehind({ isUp, ends }: ListAddresses, titles: string[], be
 // address that did not answer, or a page that showed no more than the links for the first time, does not say so.
 function isLooked(link: SourceLinkRecord, look: FurtherLook, read: FurtherRead, chapters: SourceChapter[]): boolean {
     if (wantsPage(link, look, chapters) || read.goesOn) return false
-    if (look.page === "more" || (topOf(chapters) > read.links && !look.further.isPastData)) return true
+    if (look.page === "more" || (topOf(chapters, look) > read.links && !look.further.isPastData)) return true
     return read.address !== "gone" && !silenceOf(look) && (look.page === undefined || look.hasMissed)
 }
 
@@ -208,7 +209,7 @@ export async function noteLook(link: SourceLinkRecord, look: FurtherLook | undef
     if (!look?.read) return
     const { known = 0, read, further, seen, short, page } = look
     const now = Date.now()
-    const reached = topOf(chapters) >= known
+    const reached = topOf(chapters, look) >= known
     const step = page === "more" ? "page" : read.step
     const partAt = step && reached && read.links >= 0 && read.links < known && now - (short[step] ?? 0) > DAY && step
     const isNew = !seen && reached && (read.links < known || !!further.isShort) && isLooked(link, look, read, chapters)

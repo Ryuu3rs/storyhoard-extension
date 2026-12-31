@@ -1,5 +1,5 @@
 import type { ChapterRecord, MangaRecord, SourceLinkRecord } from "@amr/contracts"
-import { SourceError, latestNumberedChapter } from "@amr/source-sdk"
+import { SourceError, latestNumberedChapter, withoutStrayNumbers } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { normalizeTitle } from "@amr/normalize"
 import { removeEverywhere } from "../account-sync"
@@ -715,7 +715,7 @@ export async function switchSource(
     // sourceUrl pointing at it while the finite-guarded latestChapterNumber stays
     // unset. Fall back to the raw reduce only when nothing is numbered.
     const latest =
-        latestNumberedChapter(chapters) ??
+        latestNumberedChapter(chapters, existing.lastReadChapterNumber) ??
         chapters.reduce(
             (current, chapter) => (chapter.sortKey > (current?.sortKey ?? -1) ? chapter : current),
             chapters[0]
@@ -1235,10 +1235,7 @@ export const libraryHandlers: HandlerMap = {
                         canonicalChapters = []
                     }
                     if (canonicalChapters.length === 0 && scrapeResolved) canonicalChapters = [scrapeResolved.chapter]
-                    const representativeChapter = canonicalChapters.reduce<ChapterRecord | undefined>(
-                        (max, c) => (!max || c.sortKey > max.sortKey ? c : max),
-                        undefined
-                    )
+                    const representativeChapter = latestNumberedChapter(canonicalChapters) ?? canonicalChapters[0]
                     if (!representativeChapter) {
                         failed.push({
                             canonicalId: group.canonicalId,
@@ -1548,7 +1545,7 @@ export const libraryHandlers: HandlerMap = {
                 // latestChapterNumber stays unset. Fall back to the raw reduce only when
                 // nothing is numbered.
                 const latest =
-                    latestNumberedChapter(chapters) ??
+                    latestNumberedChapter(chapters, linked.lastReadChapterNumber) ??
                     chapters.reduce((cur, ch) => (ch.sortKey > (cur?.sortKey ?? -1) ? ch : cur), chapters[0])
                 await saveLinkedChapters(
                     request.mangaId,
@@ -1698,7 +1695,7 @@ export const libraryHandlers: HandlerMap = {
             let next: ChapterRecord | null = null
             let prev: ChapterRecord | null = null
             let maxSortKey = -Infinity
-            for (const chapter of chaptersForLanguage(chapters, language)) {
+            for (const chapter of chaptersForLanguage(withoutStrayNumbers(chapters, current ?? -1), language)) {
                 // Skip unnumbered chapters (sortKey === UNNUMBERED_SORT_KEY === +Infinity): they have
                 // no position, so they can't be a by-number prev/next, and letting Infinity into
                 // maxSortKey would make the stale-cache check (maxSortKey <= current) always false
