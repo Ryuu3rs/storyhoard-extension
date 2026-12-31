@@ -62,7 +62,7 @@ class SuggestionsStore {
         this.#loads += 1
         this.loading = true
         try {
-            this.list = await this.#fetch(force)
+            this.list = await this.#picks(force)
             this.failed = false
         } catch {
             // A failed refresh (AniList unreachable / rate-limited) must NOT blank the page - keep whatever
@@ -70,7 +70,7 @@ class SuggestionsStore {
             this.failed = true
             if (force) {
                 // What was worked out after the last answer is stored, but the page does not have it yet.
-                const stored = await this.#fetch(false).catch(() => [])
+                const stored = await this.#picks(false).catch(() => [])
                 if (stored.length > 0) this.list = stored
                 this.showToast("Couldn't refresh right now.")
             }
@@ -80,7 +80,7 @@ class SuggestionsStore {
         }
     }
 
-    async #fetch(force: boolean): Promise<Suggestion[]> {
+    async #picks(force: boolean): Promise<Suggestion[]> {
         const fetched = await sendRuntimeMessage<Suggestion[]>({
             type: "suggestions:get",
             ...(force ? { force: true } : {})

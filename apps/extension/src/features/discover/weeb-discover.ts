@@ -333,8 +333,8 @@ export function createWeebDiscoverSource(deps: WeebDiscoverDeps & { now: () => n
     async function refresh(previous: CacheEntry | null): Promise<WeebDiscover> {
         const now = deps.now()
         let wait = DISCOVER_RETRY_MS
-        const ask: typeof deps.fetch = async (...args) => {
-            const res = await deps.fetch(...args)
+        const ask: typeof deps.fetch = async (url, init) => {
+            const res = await deps.fetch(url, { ...init, credentials: "omit" })
             const seconds = res.ok ? 0 : Number(res.headers.get("Retry-After")) || 0
             wait = Math.max(wait, Math.min(seconds * 1000, LONGEST_WAIT_MS))
             return res

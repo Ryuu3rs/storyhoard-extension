@@ -328,13 +328,16 @@
         ]
     }
 
+    let isShown = true
+    onDestroy(() => (isShown = false))
+
     // What was left undone, in the bar with those titles still selected. A bar that is not on the screen cannot tell.
     function leftUndone(left: (id: string) => boolean, done: string, failed = 0) {
         const say = (rest: string) => (failed > 0 ? `${done} ${failed} failed${rest}` : done)
         if (libraryPage.selectMode && !hiddenOpen) {
             libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(left))
             libraryPage.bulkMessage = say(" - still selected, try again.")
-            if (nav.section === "Library") return
+            if (isShown) return
         }
         suggestionsStore.showToast(say(". Try again."))
     }
