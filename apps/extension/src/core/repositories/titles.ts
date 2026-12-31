@@ -935,18 +935,17 @@ export async function setChapterNumbers(
             const putAside = before?.readingStatus === "paused" || before?.readingStatus === "dropped"
             const resumed = putAside ? setStatus(undefined, now) : {}
             const held = await db.chapters.where("mangaId").equals(mangaId).toArray()
-            const isLatest = before && typed.lastReadChapterNumber === before.latestChapterNumber
-            const corrected =
-                forwardOnly && isLatest && isListedAt(held, before.latestChapterNumber)
-                    ? dropStrayLatest(before, [], held)
-                    : undefined
-            if (corrected) {
-                await db.manga.update(mangaId, corrected)
-                const { latestChapterNumber, latestChapterId } = corrected
+            const shown = held.find(row => row.sortKey === typed.lastReadChapterNumber && !isVisitRow(row.id))
+            // The page may show the stray number still when the title was put right since.
+            const isStray = forwardOnly && before && shown && isStrayAmong(held, shown.id, before.lastReadChapterNumber)
+            if (isStray) {
+                const corrected = dropStrayLatest(before, [], held)
+                if (corrected) await db.manga.update(mangaId, corrected)
+                const { latestChapterNumber, latestChapterId } = { ...before, ...corrected }
                 typed = { lastReadChapterNumber: latestChapterNumber, lastReadChapterId: latestChapterId }
             }
             if (forwardOnly && (!before || lowers(typed.lastReadChapterNumber ?? null, before.lastReadChapterNumber))) {
-                if (!putAside) return corrected ? "status" : false
+                if (!putAside) return isStray ? "status" : false
                 await db.manga.update(mangaId, edited(resumed, now) as Partial<LibraryManga>)
                 return "status"
             }
@@ -982,7 +981,7 @@ export async function setChapterNumbers(
                 patch["updatedAt"] = now
                 await db.manga.update(mangaId, patch as Partial<LibraryManga>)
             }
-            return corrected ? "status" : true
+            return isStray ? "status" : true
         })
     )
 }

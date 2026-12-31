@@ -204,6 +204,30 @@ describe("a title that has it for its latest since 0.35.4, before the first chec
         60_000
     )
 
+    it("a page that still shows it when the title was put right: caught up with the real latest", async () => {
+        const site: Site = { to: 138, more: [STRAY] }
+        const worker = await start(130, site)
+        const { id, latestChapterId } = await titleOf(worker)
+        await worker.check()
+        const sent = { type: "library:numbers", mangaId: id, forwardOnly: true, lastReadChapterNumber: STRAY }
+        expect(await worker.ask({ ...sent, lastReadChapterId: latestChapterId })).toBe("status")
+        expect(await titleOf(worker)).toMatchObject({ ...RIGHT, lastReadChapterNumber: 138 })
+        site.to = 139
+        await worker.check()
+        expect(await titleOf(worker)).toMatchObject({ latestChapterNumber: 139, lastReadChapterNumber: 138 })
+        expect(worker.notices).toEqual([NAME])
+    }, 60_000)
+
+    it("the page waits for the change notice instead of showing the title as read up to it", async () => {
+        expect(await caughtUp(await start(130, { to: 138, more: [STRAY] }))).toBe("status")
+    }, 60_000)
+
+    it("the title keeps the address of the chapter that was opened", async () => {
+        const worker = await start(130, { to: 138, more: [STRAY] })
+        await worker.visit(at(ON_SITE, 131))
+        expect(await titleOf(worker)).toMatchObject({ ...RIGHT, sourceUrl: at(ON_SITE, 131) })
+    }, 60_000)
+
     it("caught up with a real latest is taken as before", async () => {
         const worker = await follow(webOf({ [ON_SITE]: { to: 138, more: [STRAY] } }))
         expect(await caughtUp(worker)).toBe(true)
