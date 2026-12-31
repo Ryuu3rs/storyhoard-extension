@@ -9,6 +9,7 @@ import {
     isNumberedChapter,
     isPlainerAddress,
     latestNumberedChapter,
+    withoutStrayNumbers,
     partNumbersIn,
     pathToChapter,
     sanitizePageText
@@ -597,6 +598,19 @@ export async function chaptersForUpdateCheck(
     }
     const standIn = !oneLanguageSite && own.length < stored.length && (await isWholeList()) ? stored : own
     return standIn.length > 0 ? standIn : chapters
+}
+
+// What the site of a list with a stray number had listed for the title before, in the language of that list.
+export async function listedBefore(
+    mangaId: string,
+    listed: readonly ChapterRecord[],
+    readTo: number | undefined
+): Promise<ChapterRecord[]> {
+    if (withoutStrayNumbers(listed, readTo).length === listed.length) return []
+    const languages = new Set(listed.map(chapter => chapter.language))
+    return (await chaptersOf(mangaId)).filter(
+        row => row.sourceId === listed[0]!.sourceId && languages.has(row.language) && !isVisitRow(row.id)
+    )
 }
 
 // The list of a site as the rows of a title that is on it. Some sources file a chapter under their own id of the series,

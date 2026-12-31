@@ -168,6 +168,49 @@ describe("one address of a list with a number far above the others", () => {
     }, 60_000)
 })
 
+describe("a title that has it for its latest since 0.35.4, before the first check", () => {
+    const start = async (read: number, site: Site) => {
+        const web = webOf({ [ON_SITE]: site })
+        return startWorker(ENTRY, web, asBefore(await (await follow(web, ON_SITE, read)).save()))
+    }
+    const caughtUp = async (worker: WholeWorker) => {
+        const { id, latestChapterNumber, latestChapterId } = await titleOf(worker)
+        return worker.ask({
+            ...{ type: "library:numbers", mangaId: id, forwardOnly: true },
+            ...{ lastReadChapterNumber: latestChapterNumber, lastReadChapterId: latestChapterId }
+        })
+    }
+
+    it.each([
+        ["the stray chapter is opened", 138, (worker: WholeWorker) => worker.visit(at(ON_SITE, STRAY)), 138],
+        ["another chapter is opened", 130, (worker: WholeWorker) => worker.visit(at(ON_SITE, 131)), 131],
+        ["it is marked as caught up", 138, caughtUp, 138],
+        ["it is marked as caught up from further back", 130, caughtUp, 138]
+    ] as const)(
+        "%s: chapter 139 is told",
+        async (_, read, act, readAfter) => {
+            const site: Site = { to: 138, more: [STRAY] }
+            const worker = await start(read, site)
+            await act(worker)
+            expect(await titleOf(worker)).toMatchObject({ ...RIGHT, lastReadChapterNumber: readAfter })
+            await worker.check()
+            expect(await titleOf(worker)).toMatchObject({ ...RIGHT, lastReadChapterNumber: readAfter })
+            expect(worker.notices).toEqual([])
+            site.to = 139
+            await worker.check()
+            expect(await titleOf(worker)).toMatchObject({ latestChapterNumber: 139, lastReadChapterNumber: readAfter })
+            expect(worker.notices).toEqual([NAME])
+        },
+        60_000
+    )
+
+    it("caught up with a real latest is taken as before", async () => {
+        const worker = await follow(webOf({ [ON_SITE]: { to: 138, more: [STRAY] } }))
+        expect(await caughtUp(worker)).toBe(true)
+        expect(await titleOf(worker)).toMatchObject({ ...RIGHT, lastReadChapterNumber: 138 })
+    }, 60_000)
+})
+
 describe("on a site with an adapter", () => {
     const DRAWN = `https://demo.example/manga/${NAME}`
     const withAdapter = async () => {
@@ -241,6 +284,23 @@ describe("a high number that is right", () => {
             await worker.check()
             expect(await titleOf(worker)).toMatchObject({ latestChapterNumber: Math.max(...site.more!) })
             expect(worker.notices).toEqual([NAME])
+        }
+    }, 60_000)
+})
+
+describe("a long series of which the site lists the first chapters and only its newest", () => {
+    it("is told of each chapter that comes out after the first check", async () => {
+        const site: Site = { to: 150, more: [2500] }
+        const worker = await follow(webOf({ [ON_SITE]: site }), ON_SITE, 40)
+        for (const [newest, told] of [
+            [2501, 1],
+            [2502, 2],
+            [2503, 3]
+        ] as const) {
+            site.more = [newest]
+            await worker.check()
+            expect(await titleOf(worker)).toMatchObject({ latestChapterNumber: newest })
+            expect(worker.notices).toHaveLength(told)
         }
     }, 60_000)
 })

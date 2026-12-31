@@ -8,6 +8,7 @@ import { applyUpdateCheckResult, useListedLatest } from "../../core/repositories
 import { recordMetadataLookup, setGenres, type MetadataFound } from "../../core/repositories/titles"
 import {
     chaptersForUpdateCheck,
+    listedBefore,
     clampIdSizedChapterNumbers,
     repairMangahubChapters
 } from "../../core/repositories/chapters"
@@ -1274,7 +1275,11 @@ async function runUpdateCheck(
                     // keeps applyUpdateCheckResult's documented "non-finite means advanced"
                     // id-change self-heal working for a manga with no numbered chapters at all.
                     const latest =
-                        latestNumberedChapter(localized, item.lastReadChapterNumber) ??
+                        latestNumberedChapter(
+                            localized,
+                            item.lastReadChapterNumber,
+                            await listedBefore(item.id, localized, item.lastReadChapterNumber)
+                        ) ??
                         localized.reduce(
                             (current, chapter) => (chapter.sortKey > (current?.sortKey ?? -1) ? chapter : current),
                             localized[0]

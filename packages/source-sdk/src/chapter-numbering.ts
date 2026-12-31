@@ -382,13 +382,17 @@ export function withoutStrayNumbers<T extends { sortKey: number }>(chapters: rea
 // Returns undefined when nothing in `chapters` is numbered - a meaningful result, not
 // an error. Callers must SKIP the latest-chapter write they were about to make rather
 // than falling back to the first chapter or to the unnumbered one. A stray number is none
-// (see withoutStrayNumbers, also for `readTo`).
+// (see withoutStrayNumbers, also for `readTo`). `beside`: chapters the site listed before, which tell a stray number from
+// the newest chapter of a series the site shows only the start and the end of.
 export function latestNumberedChapter<T extends { sortKey: number }>(
     chapters: readonly T[],
-    readTo?: number
+    readTo?: number,
+    beside: readonly T[] = []
 ): T | undefined {
+    const kept = withoutStrayNumbers([...chapters, ...beside], readTo)
+    const isKept = beside.length > 0 && new Set(kept)
     let best: T | undefined
-    for (const chapter of withoutStrayNumbers(chapters, readTo)) {
+    for (const chapter of isKept ? chapters.filter(chapter => isKept.has(chapter)) : kept) {
         if (!isNumberedChapter(chapter.sortKey)) continue
         if (best === undefined || chapter.sortKey > best.sortKey) best = chapter
     }

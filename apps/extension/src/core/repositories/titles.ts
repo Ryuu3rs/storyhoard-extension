@@ -17,7 +17,7 @@ import {
     type FieldGroup,
     type TitleField
 } from "./title-fields"
-import { MAX_GAP } from "../chapter-urls"
+import { isVisitRow, MAX_GAP } from "../chapter-urls"
 import { hasNoSite, MANUAL_SOURCE_ID, workKeyOf } from "../work-identity"
 import { joinedFormerIds, withFormerId } from "./former-ids"
 import { putVersions } from "./versions"
@@ -139,6 +139,9 @@ export function captureTitle(
         })
         setValue(row, "latestWas", isSameSource ? wasAfter(existing, chapter, held, Date.now()) : undefined)
     } else if (opened) setValue(row, "latestWas", opened)
+    // A latest that is a stray number of the list is put right before the reading counts, or it would count up to there.
+    const corrected = rises || !isListedAt(held, stored) ? undefined : dropStrayLatest(existing, [], held)
+    if (corrected) Object.assign(row, corrected, { sourceUrl: chapter.url, updatedAt: row["updatedAt"] })
     if (isSameSource && numbered && (rises || opened) && isNewRelease(existing, chapter, held))
         row["latestChapterAt"] = manga.updatedAt
 
@@ -378,6 +381,9 @@ const finite = (number: number | undefined) => (Number.isFinite(number) ? number
 // Whether the site's list has this chapter under a stray number (see withoutStrayNumbers).
 export const isStrayAmong = (rows: readonly Row[], id: string, readTo: number | undefined): boolean =>
     rows.some(row => row.id === id) && !withoutStrayNumbers(rows, readTo).some(row => row.id === id)
+
+const isListedAt = (rows: readonly Row[], number: number | undefined) =>
+    rows.some(row => row.sortKey === number && !isVisitRow(row.id))
 
 // The latest of a title is a stray number of its site's list: it goes back to the chapter the list ended with before,
 // so that one it has beyond that is new. Undefined when there is nothing to put right.
@@ -911,7 +917,9 @@ async function endMarksBefore(mangaId: string, now: number): Promise<void> {
 // reset, and sync would refuse it without the stamp. With `forwardOnly` (the Caught up buttons) a title already read
 // past that chapter keeps its number: the page may hold an old one, so it is checked against the stored row. Only a
 // paused or dropped status is cleared there. The read time stays, or sync would take the kept number for reading done
-// after a lower one typed on another device. Tells whether the numbers were taken, or only the status changed.
+// after a lower one typed on another device. A latest that is a stray number of the site's list is put right first, and
+// the title is caught up with the real one. Tells whether the numbers were taken, or "status" when the change notice
+// brings what became of them.
 export async function setChapterNumbers(
     mangaId: string,
     typed: TypedNumbers,
@@ -926,12 +934,22 @@ export async function setChapterNumbers(
                 current !== undefined && (next === null || next < current)
             const putAside = before?.readingStatus === "paused" || before?.readingStatus === "dropped"
             const resumed = putAside ? setStatus(undefined, now) : {}
+            const held = await db.chapters.where("mangaId").equals(mangaId).toArray()
+            const isLatest = before && typed.lastReadChapterNumber === before.latestChapterNumber
+            const corrected =
+                forwardOnly && isLatest && isListedAt(held, before.latestChapterNumber)
+                    ? dropStrayLatest(before, [], held)
+                    : undefined
+            if (corrected) {
+                await db.manga.update(mangaId, corrected)
+                const { latestChapterNumber, latestChapterId } = corrected
+                typed = { lastReadChapterNumber: latestChapterNumber, lastReadChapterId: latestChapterId }
+            }
             if (forwardOnly && (!before || lowers(typed.lastReadChapterNumber ?? null, before.lastReadChapterNumber))) {
-                if (!putAside) return false
+                if (!putAside) return corrected ? "status" : false
                 await db.manga.update(mangaId, edited(resumed, now) as Partial<LibraryManga>)
                 return "status"
             }
-            const held = await db.chapters.where("mangaId").equals(mangaId).toArray()
             if (before && typed.latestChapterNumber !== undefined)
                 Object.assign(patch, applyNumber(before, typed.latestChapterNumber ?? undefined, held, now))
             if (typed.lastReadChapterNumber !== undefined) {
@@ -964,7 +982,7 @@ export async function setChapterNumbers(
                 patch["updatedAt"] = now
                 await db.manga.update(mangaId, patch as Partial<LibraryManga>)
             }
-            return true
+            return corrected ? "status" : true
         })
     )
 }
