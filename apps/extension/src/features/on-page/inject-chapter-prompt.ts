@@ -837,9 +837,15 @@ export function injectChapterPrompt(
         ext.runtime
             .sendMessage({ type: "work:chapter-list", url: chapterUrl })
             .then((resp: any) => {
-                const list = resp?.ok ? (resp.data as Array<{ url: string; title: string; sortKey: number }>) : null
+                type Listed = { url: string; title: string; sortKey: number; isOpen?: boolean }
+                const list = resp?.ok ? (resp.data as Listed[]) : null
                 if (!Array.isArray(list) || list.length === 0) return
                 chapSel.innerHTML = ""
+                const open = list.find(c => c.url === chapterUrl) ?? list.find(c => c.isOpen)
+                if (!open) {
+                    chapSel.appendChild(curOpt)
+                    curOpt.selected = true
+                }
                 for (const c of list) {
                     const o = document.createElement("option")
                     o.value = c.url
@@ -848,7 +854,7 @@ export function injectChapterPrompt(
                     const hasNumber = typeof c.sortKey === "number" && Number.isFinite(c.sortKey)
                     o.textContent =
                         c.title && c.title !== "N/A" ? c.title : hasNumber ? "Chapter " + c.sortKey : "Extra"
-                    if (c.url === chapterUrl) o.selected = true
+                    if (c === open) o.selected = true
                     chapSel.appendChild(o)
                 }
                 applyCurrentChapterLabel()
@@ -1087,11 +1093,13 @@ export function injectChapterPrompt(
         return { handle: label || "Tracking", footer: "tracked by StoryHoard", retry: false }
     }
     let rescansDone = 0
+    // The chapters in the dropdown, without the entry that stands for this one while no list has it.
+    const listedCount = () => chapSel.options.length - (curOpt.parentNode === chapSel ? 1 : 0)
     function currentPanelState(): PanelState {
         return selectPanelState({
             mode,
             labelResolved: chapLabel !== "",
-            listCount: chapSel.options.length,
+            listCount: listedCount(),
             mangaResolved: !!panelMangaId || detectedDeclined,
             hasNeighbour: !!prevUrl || !!nextUrl,
             backoffExhausted: rescansDone >= RESCAN_DELAYS.length,
@@ -1200,7 +1208,7 @@ export function injectChapterPrompt(
     function settlePageChapterLabel() {
         const state = currentPanelState()
         if (state === "detecting" || state === "couldnt-read-list") return
-        if (chapLabel || chapSel.options.length > 1 || curOpt.textContent !== "This chapter") return
+        if (chapLabel || listedCount() > 1 || curOpt.textContent !== "This chapter") return
         const own = pageChapterLabel()
         if (own) curOpt.textContent = own
     }
@@ -1289,6 +1297,21 @@ export function injectChapterPrompt(
         const list = chapterNumberInUrl(listUrl)
         if (here === null || page === null || list === null) return false
         return direction === 1 ? here < page && page < list : list < page && page < here
+    }
+
+    // A site that lists its chapters out of order links "next" to the chapter that stands beside this one in its list,
+    // which can be an earlier one. That shows only in two addresses that differ in the chapter's number alone: another
+    // volume, season or side story counts from 1 again. From 1000 up the number can be an id (SHORT_ID_MIN).
+    function goesBackwards(pageUrl: string, direction: 1 | -1): boolean {
+        const [own, link] = [chapterUrl, pageUrl].map(url =>
+            /^(.*?)(\d+)((?:\.html?)?\/?(?:\?.*)?)$/i.exec(url.replace(/#.*/, ""))
+        )
+        const here = chapterNumberInUrl(chapterUrl)
+        const page = chapterNumberInUrl(pageUrl)
+        if (!own || !link || own[1] !== link[1] || own[3] !== link[3]) return false
+        if (here === null || page === null || Math.max(here, page) >= 1000) return false
+        // Part 10 comes after part 9, though 10.10 is the lower number.
+        return (page - here) * direction < 0 && (Number(link[2]) - Number(own[2])) * direction < 0
     }
 
     ;(function seedNavFromDom() {
@@ -1389,7 +1412,7 @@ export function injectChapterPrompt(
                 const wantsNext = !pageNextUrl && NEXT.test(label)
                 if (!wantsPrev && !wantsNext) continue
                 const target = usable(a)
-                if (!target) continue
+                if (!target || goesBackwards(target, wantsPrev ? -1 : 1)) continue
                 if (wantsPrev) pagePrevUrl = target
                 else if (wantsNext) pageNextUrl = target
                 if (pagePrevUrl && pageNextUrl) break
@@ -1458,6 +1481,17 @@ export function injectChapterPrompt(
             // A picture or "Latest" can link to a chapter before the name that says it is a half does.
             if (first && item.text !== first.text && canNameHalf(item)) names.set(`${absolute} ${item.text}`, item)
         }
+        // Where a menu goes when a chapter is picked. Its value can be only the chapter's name in the address ("chapter-8").
+        // Then the address beside it that ends in that name counts. Without one the name stands in the folder of this
+        // chapter, when the menu has this chapter's own name picked. A bare number can be a page of this chapter.
+        const [, folder, ownName, slash] = /^(.*\/)([^/]+)(\/?)$/.exec(chapterUrl.replace(/[?#].*/, "")) ?? []
+        const addressOf = (option: HTMLOptionElement): string => {
+            const name = option.value
+            if (!/^[a-z][\w-]*\d[\w-]*$/i.test(name)) return name
+            const address = option.getAttribute("data-redirect")
+            if (address?.replace(/\/$/, "").endsWith("/" + name)) return address
+            return option.closest("select")?.value === ownName ? folder + name + slash : name
+        }
         const containers = renderedSelectors?.container
             ? query(document, renderedSelectors.container)
             : query(document, KNOWN_CONTAINERS)
@@ -1467,7 +1501,7 @@ export function injectChapterPrompt(
                 ? query(container, renderedSelectors.item)
                 : query(container, "a[href], option[value]")
             for (const entry of entries.slice(0, LIST_ITEM_CAP)) {
-                if (entry instanceof HTMLOptionElement) add(entry.value, entry.textContent)
+                if (entry instanceof HTMLOptionElement) add(addressOf(entry), entry.textContent)
                 else if (entry instanceof HTMLAnchorElement) add(entry.getAttribute("href"), entry.textContent)
                 else add(entry.querySelector("a[href]")?.getAttribute("href") ?? null, entry.textContent)
             }
@@ -1521,7 +1555,7 @@ export function injectChapterPrompt(
     // Knowing the title is not enough to stop: on a first visit it is saved before its chapter list, so
     // stopping there leaves the dropdown and prev/next empty until the page is opened again.
     function scanSettled(): boolean {
-        return chapSel.options.length > 1
+        return listedCount() > 1
     }
     // A detected page has no registered source, so no title exists for its list to attach to until the
     // background has kept its tracking-only record of the visit. Success-gated like the list report:
