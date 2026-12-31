@@ -328,6 +328,43 @@ describe("a library with very much wrong in it", () => {
     })
 })
 
+describe("a latest number at the end of its site's list", () => {
+    type List = { count: number; first: number; last: number; below?: number }
+    const oddOf = (list: List, more: Partial<LibraryManga> = {}, isStored = false) => {
+        const moon = title("moon", { latestChapterNumber: list.last, lastReadChapterNumber: 1, ...more })
+        const known = isStored
+            ? { stored: { [moon.id]: list } }
+            : { titles: { [moon.id]: { at: NOW, listAt: NOW, ...list } } }
+        return /odd: (.*)/.exec(titleInfo(facts({ library: [moon], ...known }), moon.id)!)?.[1]
+    }
+    const STRAY = "latest is far above the chapter below it"
+
+    it.each<[string, List]>([
+        ["only the newest 50", { count: 50, first: 532, last: 581, below: 580 }],
+        ["the newest 50 and the first", { count: 51, first: 1, last: 258, below: 257 }],
+        ["the newest 50 of a very long series and the first", { count: 51, first: 1, last: 3200, below: 3199 }],
+        ["only the newest 50, read by an older version", { count: 50, first: 532, last: 581 }],
+        ["the newest 50 and the first, read by an older version", { count: 51, first: 1, last: 258 }],
+        ["a gap of some hundred chapters", { count: 60, first: 1, last: 700, below: 59 }]
+    ])("is nothing odd with %s", (_, list) => {
+        expect(oddOf(list)).toBeUndefined()
+        expect(oddOf(list, {}, true)).toBeUndefined()
+    })
+
+    it.each<[string, List]>([
+        ["chapters 1 to 138 and one 5368", { count: 139, first: 1, last: 5368, below: 138 }],
+        ["the same, read by an older version", { count: 139, first: 1, last: 5368 }]
+    ])("is odd with %s", (_, list) => {
+        expect(oddOf(list)).toBe(STRAY)
+        expect(oddOf(list, {}, true)).toBe(STRAY)
+    })
+
+    it("is not odd for a title that was read past the rest of the list", () => {
+        const list = { count: 139, first: 1, last: 5368, below: 138 }
+        expect(oddOf(list, { lastReadChapterNumber: 5367 })).toBeUndefined()
+    })
+})
+
 describe("what a public text never holds", () => {
     const SECRETS = {
         host: "hidden-reader.example",
