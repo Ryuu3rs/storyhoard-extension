@@ -6,7 +6,7 @@ import { removeEverywhere } from "../account-sync"
 import { SITE_BASE } from "../../core/config"
 import { findWeebCover } from "../discover"
 import { sanitizePageText, sanitizeTextList } from "../../core/page-text"
-import { backfillMangaGenres, scheduleChapterListRefresh } from "../updates"
+import { askSite, backfillMangaGenres, scheduleChapterListRefresh, siteLimit } from "../updates"
 import { db, isHttpUrl, type LibraryManga } from "../../core/db/database"
 import {
     addImportedManga,
@@ -39,6 +39,7 @@ import {
     fetchChapterHtmlViaTab,
     findSource,
     isProfileSource,
+    lacksSiteAccess,
     listChaptersBySource,
     listChaptersForSource,
     listChaptersFromSourceHtml,
@@ -97,11 +98,13 @@ import {
 import { isStillSample } from "../../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
 import { isChapterLink } from "../../core/chapter-link"
+import { userSourcesReady } from "../../background/user-sources-ready"
 import {
     changeCategories,
     isOnAnotherSite,
     moveToManualSource,
     relinkTitle,
+    readUpTo,
     setCategories,
     setChapterNumbers,
     setManualTracking,
@@ -771,9 +774,7 @@ export async function switchSource(
             ...(recoveredReadChapter
                 ? {
                       lastReadChapterId: recoveredReadChapter.id,
-                      ...(Number.isFinite(recoveredReadChapter.sortKey)
-                          ? { lastReadChapterNumber: recoveredReadChapter.sortKey }
-                          : {})
+                      ...(Number.isFinite(recoveredReadChapter.sortKey) ? readUpTo(recoveredReadChapter) : {})
                   }
                 : {}),
             ...(clearDanglingReadId ? { lastReadChapterId: undefined } : {}),
@@ -801,6 +802,67 @@ export async function switchSource(
         throw new SourceError("invalid-input", "That title changed meanwhile, or its new source already has a title")
     }
     return { sourceId: request.sourceId, latest: latest?.sortKey ?? null }
+}
+
+// How long Resume waits for a list. The reader is looking at the button.
+const RESUME_LIST_MS = 5_000
+// A list that could not be read is not asked for again sooner, however often the button is pressed. Kept in
+// storage.session: the worker stops long before.
+const RESUME_RETRY_MS = 10 * 60_000
+const RESUME_FAILED_KEY = "resumeListFailed"
+const resumeLists = new Map<string, Promise<void>>()
+
+async function failedLists(): Promise<Record<string, number>> {
+    const stored = await browser.storage.session.get(RESUME_FAILED_KEY)
+    const failed = Object.entries((stored[RESUME_FAILED_KEY] ?? {}) as Record<string, number>)
+    return Object.fromEntries(failed.filter(([, at]) => Math.abs(Date.now() - at) < RESUME_RETRY_MS))
+}
+
+async function readListForResume(manga: LibraryManga, sourceMangaId: string): Promise<void> {
+    const { id, sourceId } = manga
+    const mangaUrl = manga.mangaUrl ?? manga.sourceUrl
+    const site = { sourceId, mangaUrl }
+    await userSourcesReady()
+    if (!isReadSource(sourceId) || (await lacksSiteAccess(sourceId))) return
+    if ((await failedLists())[id] !== undefined || (await siteLimit(site))) return
+    const { language } = await getSettings()
+    const languages = language ? [language] : undefined
+    const reading = await startListReading(id)
+    const chapters = await askSite(
+        site,
+        check =>
+            listChaptersForSource(manga, sourceId, sourceMangaId, mangaUrl, { maxRetries: 0 }, languages, check).catch(
+                error => {
+                    diag.info("chapters", "Resume could not read the list", { mangaId: id, error: String(error) })
+                    return []
+                }
+            ),
+        true
+    )
+    if (chapters === "paused") return
+    if (chapters.length > 0) await putChapters(chapters, { reading, foldVisits: isProfileSource(sourceId) })
+    else await browser.storage.session.set({ [RESUME_FAILED_KEY]: { ...(await failedLists()), [id]: Date.now() } })
+}
+
+// A title that came through the account can have a read number and nothing that says where that chapter is: no list was
+// read here yet, and the number came without an address. Its list is read first then, or Resume could only open the
+// series page. A list that comes too late is still kept for the next time.
+async function listForResume(manga: LibraryManga): Promise<void> {
+    const { id, sourceMangaId, lastReadChapterNumber: read, lastReadChapterUrl } = manga
+    if (read === undefined || isChapterLink(lastReadChapterUrl) || !sourceMangaId) return
+    if ((await db.chapters.where("mangaId").equals(id).count()) > 0) return
+    let list = resumeLists.get(id)
+    if (!list) {
+        list = readListForResume(manga, sourceMangaId)
+            .catch(error =>
+                diag.warn("chapters", "Resume went on without a list", { mangaId: id, error: String(error) })
+            )
+            .finally(() => resumeLists.delete(id))
+        resumeLists.set(id, list)
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>(resolve => (timer = setTimeout(resolve, RESUME_LIST_MS)))
+    await Promise.race([list, late]).finally(() => clearTimeout(timer))
 }
 
 export const libraryHandlers: HandlerMap = {
@@ -1605,6 +1667,7 @@ export const libraryHandlers: HandlerMap = {
     "chapter:resume": async request => {
         const manga = await db.manga.get(request.mangaId)
         if (!manga) return { url: undefined }
+        await listForResume(manga)
         // The caller opens this url in a tab, and stored urls can come from an imported file,
         // so only web urls are ever handed back.
         const stored = (await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")).filter(c =>

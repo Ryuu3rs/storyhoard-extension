@@ -53,7 +53,7 @@ import {
     withTimes
 } from "./act-times"
 import { lastUses, renewedMark, storedUses, untouchedImports } from "./import-marks"
-import { isOnAnotherSite, mergeTitleRows } from "./titles"
+import { isOnAnotherSite, mergeTitleRows, readUpTo } from "./titles"
 import {
     CHAPTER_STORES,
     CHAPTER_TABLES,
@@ -666,7 +666,7 @@ async function takeRowsHere({
             numberNow(title.lastReadChapterId, title.lastReadChapterNumber),
             numberNow(title.latestChapterId, title.latestChapterNumber)
         ]
-        if (read) Object.assign(title, { lastReadChapterId: read.id, lastReadChapterNumber: read.sortKey })
+        if (read) Object.assign(title, readUpTo(read))
         if (latest) Object.assign(title, { latestChapterId: latest.id, latestChapterNumber: latest.sortKey })
     }
     if (rowsNow.size === 0) return

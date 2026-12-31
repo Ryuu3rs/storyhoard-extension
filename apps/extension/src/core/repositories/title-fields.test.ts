@@ -1206,7 +1206,7 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
         expect(after?.readingStatus).toBeUndefined()
     })
 
-    it("a read that moves takes the id of the stored chapter at its new number", async () => {
+    it("a read that moves takes the id and link of the stored chapter at its new number", async () => {
         await db.manga.put(full(ID, "src-a", A_VALUES, "a"))
         await db.chapters.bulkPut([chapter(ID, "src-a", 9), chapter(ID, "src-a", 20)])
         await intents.markCompletedFromAniList(ID, 20, AT)
@@ -1215,7 +1215,7 @@ describe("AniList completing a finished series (markCompletedFromAniList)", () =
             number: after.lastReadChapterNumber,
             id: after.lastReadChapterId,
             url: after.lastReadChapterUrl ?? null
-        }).toEqual({ number: 20, id: `${ID}:chapter:20`, url: null })
+        }).toEqual({ number: 20, id: `${ID}:chapter:20`, url: chapter(ID, "src-a", 20).url })
     })
 
     it("a read already at the total keeps its whole group", async () => {

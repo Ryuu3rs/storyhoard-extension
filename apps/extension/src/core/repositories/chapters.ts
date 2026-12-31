@@ -29,6 +29,7 @@ import {
     moveLatest,
     moveToListEnd,
     openedUnder,
+    readUpTo,
     takeListEnd
 } from "./titles"
 import { touchedMark } from "./title-fields"
@@ -305,8 +306,7 @@ export async function followRenumbered(
     const readTo = latestNumberedChapter(
         opened.filter((_, at) => marks[at]?.completed && marks[at].updatedAt >= progressResetAt)
     )
-    if (readTo && readTo.sortKey > lastReadChapterNumber)
-        Object.assign(patch, { lastReadChapterId: readTo.id, lastReadChapterNumber: readTo.sortKey })
+    if (readTo && readTo.sortKey > lastReadChapterNumber) Object.assign(patch, readUpTo(readTo))
     await trackTitles([mangaId], () => db.manga.update(mangaId, patch))
 }
 
@@ -773,9 +773,9 @@ async function clampIdSizedRows(mangaId: string): Promise<boolean> {
                     >((acc, c) => (!acc || c.sortKey > acc.sortKey ? c : acc), undefined)
             }
             await db.table("manga").update(mangaId, {
-                lastReadChapterNumber: readTo?.sortKey,
-                lastReadChapterId: readTo?.id,
-                ...(readTo === undefined ? { lastReadAt: undefined } : {}),
+                ...(readTo
+                    ? readUpTo(readTo)
+                    : { lastReadChapterNumber: undefined, lastReadChapterId: undefined, lastReadAt: undefined }),
                 progressResetAt: resetAfter(existing.progressResetAt),
                 updatedAt: Date.now()
             })
@@ -877,7 +877,7 @@ async function moveReadRows(title: ReadTitle, moves: ReadonlyMap<ChapterRecord, 
         async () => {
             await moveChapterRows(title.id, new Map([...moves].map(([row, next]) => [row.id, next])))
             if (!readTo || readTo.sortKey <= ((await db.manga.get(title.id))?.lastReadChapterNumber ?? -1)) return
-            await db.manga.update(title.id, { lastReadChapterNumber: readTo.sortKey, lastReadChapterId: readTo.id })
+            await db.manga.update(title.id, readUpTo(readTo))
         },
         CHAPTER_STORES
     )
@@ -1265,9 +1265,7 @@ export async function putIdsRight(
         const to = latestNumberedChapter(read ? [read, ...done] : done.filter(isFurther))
         if (to) {
             Object.assign(patch, {
-                lastReadChapterId: to.id,
-                lastReadChapterNumber: to.sortKey,
-                lastReadChapterUrl: to.url,
+                ...readUpTo(to),
                 ...(read || isReadGone ? { progressResetAt: Math.max(lastReadAt, progressResetAt) + 1 } : {})
             })
         }

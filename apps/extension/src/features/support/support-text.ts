@@ -18,6 +18,10 @@ const MAX_SITES = 4
 const MIN_EVENTS = 5
 const TITLE_EVENTS = 30
 const FAR_ABOVE = 5
+// How far a number stands above the chapter below it when the site must have written another number into that address:
+// further than a series gets while the site lists only its newest chapters, or those and the first.
+const STRAY_STEP = 2000
+const STRAY_TIMES = 10
 const STORAGE_NEARLY_FULL = 0.9
 const ASKED_TOGETHER_MS = 10 * 60 * 1000
 
@@ -102,8 +106,8 @@ function readerOf(facts: SupportFacts) {
     const nameOf = (title: LibraryManga) => `"${orPlaceholder(clean.title(title.title), "(untitled)")}"`
 
     const listOf = (id: string) => {
-        const { listAt, count, first, last } = titles[id] ?? ({} as Partial<CheckedTitle>)
-        if (count !== undefined) return { count, first, last, at: listAt }
+        const { listAt, count, first, last, below } = titles[id] ?? ({} as Partial<CheckedTitle>)
+        if (count !== undefined) return { count, first, last, below, at: listAt }
         return stored[id] && { ...stored[id], at: undefined }
     }
     const verified = (status?.needsVerify ?? []).flatMap(row => idsOf(row.titleIds))
@@ -156,14 +160,20 @@ function readerOf(facts: SupportFacts) {
         return { from: from(), at: (move?.to === shown ? move?.at : undefined) ?? latestChapterAt, address }
     }
 
+    // A list read by an older version tells only where it starts, not the chapter below the last.
+    const isStray = (shown: number, list: ReturnType<typeof listOf>, read: number) => {
+        const below = list?.below ?? list?.first
+        if (!list || below === undefined || read > below + FAR_ABOVE) return false
+        return shown - below >= STRAY_STEP && shown >= STRAY_TIMES * Math.max(below, list.count)
+    }
+
     const oddness = (title: LibraryManga): { rank: number; why: string[] } => {
         const { id, latestChapterNumber: shown = -1, lastReadChapterNumber: read = -1 } = title
         const list = listOf(id)
         const last = list?.last ?? title.latestWas?.number
         const found: [number, string][] = []
         if (last !== undefined && shown > last + FAR_ABOVE) found.push([0, "latest is far above the end of the list"])
-        else if (list && list.count > 0 && shown > 2 * list.count + 50)
-            found.push([1, "latest is far above the length of the list"])
+        else if (isStray(shown, list, read)) found.push([1, "latest is far above the chapter below it"])
         if (list?.count === 0 || listRow.get(id) === "empty") found.push([2, "empty list"])
         if (last !== undefined && read > last) found.push([2, "list ends below the chapter read"])
         else if (listRow.get(id) === "short") found.push([2, "list ends below a chapter known before"])

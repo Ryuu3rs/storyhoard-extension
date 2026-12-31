@@ -308,6 +308,7 @@ function convertEntry(
             sortKey: lastReadNumber
         }
         manga.lastReadChapterId = chapterId
+        manga.lastReadChapterUrl = chapter.url
         manga.latestChapterId = chapterId
         manga.latestChapterNumber = lastReadNumber
         manga.lastReadAt = now
