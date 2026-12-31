@@ -1303,13 +1303,15 @@ export function injectChapterPrompt(
     // which can be an earlier one. That shows only in two addresses that differ in the chapter's number alone: another
     // volume, season or side story counts from 1 again. From 1000 up the number can be an id (SHORT_ID_MIN).
     function goesBackwards(pageUrl: string, direction: 1 | -1): boolean {
-        const [rest, restOfLink] = [chapterUrl, pageUrl].map(url =>
-            url.replace(/[?#].*/, "").replace(/\d+(\.html?)?\/?$/i, "$1")
+        const [own, link] = [chapterUrl, pageUrl].map(url =>
+            /^(.*?)(\d+)((?:\.html?)?\/?(?:\?.*)?)$/i.exec(url.replace(/#.*/, ""))
         )
         const here = chapterNumberInUrl(chapterUrl)
         const page = chapterNumberInUrl(pageUrl)
-        if (rest !== restOfLink || here === null || page === null || Math.max(here, page) >= 1000) return false
-        return (page - here) * direction < 0
+        if (!own || !link || own[1] !== link[1] || own[3] !== link[3]) return false
+        if (here === null || page === null || Math.max(here, page) >= 1000) return false
+        // Part 10 comes after part 9, though 10.10 is the lower number.
+        return (page - here) * direction < 0 && (Number(link[2]) - Number(own[2])) * direction < 0
     }
 
     ;(function seedNavFromDom() {
@@ -1485,7 +1487,7 @@ export function injectChapterPrompt(
         const [, folder, ownName, slash] = /^(.*\/)([^/]+)(\/?)$/.exec(chapterUrl.replace(/[?#].*/, "")) ?? []
         const addressOf = (option: HTMLOptionElement): string => {
             const name = option.value
-            if (!/^[a-z][\w-]*$/i.test(name)) return name
+            if (!/^[a-z][\w-]*\d[\w-]*$/i.test(name)) return name
             const address = option.getAttribute("data-redirect")
             if (address?.replace(/\/$/, "").endsWith("/" + name)) return address
             return option.closest("select")?.value === ownName ? folder + name + slash : name

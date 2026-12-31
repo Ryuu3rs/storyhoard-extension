@@ -29,7 +29,7 @@ import {
 } from "../sources"
 import { lacksList, namesIn, showsList, storedList, withoutLoneNumber } from "./list-reach"
 import { notifyNewChapters } from "./notifications"
-import { readState, takePage, titleKey, type PageTurn } from "./page-budget"
+import { namesShown, readState, takePage, titleKey, type PageTurn } from "./page-budget"
 
 // Manga IDs currently having their chapter list refreshed, mapped to the in-flight
 // refresh promise - dedupes concurrent calls for the same manga (e.g. capturing
@@ -428,7 +428,7 @@ export async function listChaptersWithTabFallback(
     if (source!.chapterListViaMangaPageTab && lacksList(chapters)) {
         const listed = await storedList(mangaId, source!.manifest.id)
         const state = await readState().catch(() => undefined)
-        const shown = state?.looks[titleKey(source!.manifest.id, sourceMangaId)]?.named
+        const shown = namesShown(state?.looks[titleKey(source!.manifest.id, sourceMangaId)])
         if (lacksList(chapters, { listed, shown })) named = chapters
     }
     if ((chapters.length === 0 || named) && source!.chapterListViaMangaPageTab && !(await onAndroid())) {

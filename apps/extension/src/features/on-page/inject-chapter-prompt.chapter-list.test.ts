@@ -466,7 +466,11 @@ describe("the page's own next and previous link", () => {
         ["ids", "/chapter/88213", "/chapter/4410"],
         ["short ids", "/chapter/5704", "/chapter/5612"],
         ["ids behind a word", "/manga/demo/chapter-88213", "/manga/demo/chapter-4410"],
-        ["the next chapter", "/manga/demo/chapter-11/", "/manga/demo/chapter-12/"]
+        ["the next chapter", "/manga/demo/chapter-11/", "/manga/demo/chapter-12/"],
+        ["part 10 after part 9", "/manga/demo/chapter-10-9", "/manga/demo/chapter-10-10"],
+        ["part 10 after part 9 with a point", "/manga/demo/chapter-10.9", "/manga/demo/chapter-10.10"],
+        ["chapter 10 of a volume after its chapter 9", "/manga/demo/1-9", "/manga/demo/1-10"],
+        ["a season in the query", "/manga/demo/chapter-10?season=1", "/manga/demo/chapter-1?season=2"]
     ])("is taken: %s", (_, from, to) => {
         openWith(from, "Next", to)
         expect(stepIsOff(1)).toBe(false)
@@ -478,6 +482,7 @@ describe("the page's own next and previous link", () => {
     it.each([
         ["/manga/demo/volume-2/chapter-12/", "/manga/demo/volume-2/chapter-7/"],
         ["/manga/demo/chapter-12.html", "/manga/demo/chapter-7.html"],
+        ["/manga/demo/chapter-12?style=list", "/manga/demo/chapter-7?style=list"],
         ["/manga/demo/vol-2-chapter-12", "/manga/demo/vol-2-chapter-7"]
     ])("is left when only the number differs and goes the other way: %s", (from, to) => {
         openWith(from, "Next", to)
@@ -570,7 +575,14 @@ describe("the addresses in a menu of chapters", () => {
             menu("chapter-8", "", "chapter-11"),
             "/manga/demo/chapter-11/p/2/chapter-8"
         ],
-        ["a bare number", "/manga/demo/11/", menu("8", "", "11"), "/manga/demo/11/8"]
+        ["a bare number", "/manga/demo/11/", menu("8", "", "11"), "/manga/demo/11/8"],
+        ["a language", "/manga/demo/11/en/", menu("fr", "", "en"), "/manga/demo/11/en/fr"],
+        [
+            "a name beside the address of something else",
+            "/manga/demo/chapter-11/",
+            menu("chapter-8", 'data-redirect="/manga/demo/comments/"'),
+            "/manga/demo/chapter-11/chapter-8"
+        ]
     ])("are read as they are: %s", async (_, path, list, address) => {
         expect(await firstSent(path, list)).toBe(address)
     })

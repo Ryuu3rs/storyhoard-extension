@@ -11,6 +11,7 @@ import {
     changeState,
     hasRested,
     isWaiting,
+    namesShown,
     readState,
     siteWorks,
     STEPS,
@@ -104,14 +105,17 @@ export async function lookFurther(
     const state = await readState().catch((): Pick<State, "looks" | "short"> => ({ looks: {}, short: {} }))
     const short = state.short[link.sourceId] ?? {}
     const own = state.looks[keyOf(link)]
-    const { page, address, seen = false, named: shown } = own ?? {}
+    const { page, address, seen = false } = own ?? {}
     const site: ListAddresses = addresses.get(link.sourceId) ?? { failed: 0, ends: new Map() }
     addresses.set(link.sourceId, site)
     const isSilent = site.failed >= BAD_ANSWERS
     const isResting = address !== undefined && !isAskedFor && !hasRested(address)
     const look: FurtherLook = {
         known: known < 0 ? undefined : known,
-        reach: { listed: isTabListSource(link.sourceId) ? await storedList(item.id, link.sourceId) : [], shown },
+        reach: {
+            listed: isTabListSource(link.sourceId) ? await storedList(item.id, link.sourceId) : [],
+            shown: namesShown(own)
+        },
         further: {
             isShort: STEPS.some(step => short[step]),
             isPastData: short.address !== undefined,

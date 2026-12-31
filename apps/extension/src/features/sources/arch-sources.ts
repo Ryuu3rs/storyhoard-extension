@@ -61,7 +61,7 @@ import {
     setExtraSourceOrigins,
     wrapFetch
 } from "./sources"
-import { scheduleChapterListRefresh } from "../updates"
+import { forgetNames, scheduleChapterListRefresh } from "../updates"
 import { fetchChapterHtmlViaTab } from "./tab-fetch"
 import { chaptersFromPage, detectedTitleLinks, titleAt } from "./title-on-site"
 import { diag } from "../../core/log"
@@ -922,12 +922,15 @@ export async function saveHealedRecipe(
         row => {
             if (!unchanged(row)) return undefined
             if (target.kind === "seed") {
-                return { ...row, origin: "seed", derivedList: routed, previousDerivedList: row.derivedList ?? null }
+                const isOwnList = row.previousDerivedList === null
+                const previousDerivedList = isOwnList ? null : (row.derivedList ?? null)
+                return { ...row, origin: "seed", derivedList: routed, previousDerivedList }
             }
             return { ...row, profile: next, previousProfile: row.profile }
         },
         isSameRecipe
     )
+    if (stored) await forgetNames(target.profile.id).catch(() => {})
     return stored && registerProfile(next, target.kind === "seed" ? otherLearnedShapes(target.row, next) : [])
 }
 

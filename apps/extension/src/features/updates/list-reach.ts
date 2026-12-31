@@ -5,7 +5,7 @@ import { db } from "../../core/db/database"
 
 type Numbered = { sortKey: number }
 // `listed`: the title's stored list on this site, empty when it has no more than a few chapters of it.
-// `shown`: the chapters its page named the last time an opened page showed no list beside them (see namesIn).
+// `shown`: the chapters its page named when the opened pages showed no list beside them (see namesIn).
 export type Reach = { listed: readonly Numbered[]; shown?: string | undefined }
 
 export async function storedList(mangaId: string, sourceId: string): Promise<Numbered[]> {
@@ -19,7 +19,7 @@ export const namesIn = (chapters: readonly Numbered[]): string => chapters.map((
 const topOf = (chapters: readonly Numbered[]): number => latestNumberedChapter(chapters)?.sortKey ?? -1
 
 // Whether the plain page named only a few chapters by the way and the stored list does not reach them. A short series
-// with a gap looks the same, so an opened page that showed no more is not asked for again until the names change.
+// with a gap looks the same, so once opened pages showed no more none is asked for until the names change or a month is over.
 export const lacksList = (chapters: SourceChapter[], reach?: Reach): boolean =>
     isNamedByTheWay(chapters) && namesIn(chapters) !== reach?.shown && topOf(chapters) > topOf(reach?.listed ?? []) + 1
 

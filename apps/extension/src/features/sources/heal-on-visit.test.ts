@@ -126,6 +126,7 @@ vi.stubGlobal("browser", {
 const { deriveSeedListOnVisit } = await import("./add-source-handlers")
 const { checkUpdates } = await import("../updates/handlers")
 const { beginUserSourcesInit } = await import("../../background/user-sources-ready")
+const { readPageBudget } = await import("../updates")
 const { isTrackingOnlySource, resyncStoredArchProfiles } = await import("./arch-sources")
 
 const readerSignals: CaptureSignals = {
@@ -465,6 +466,37 @@ describe("a seed with a list of its own, on a site that groups its chapters by v
         expect(healthOf(SEED_ID)?.heal).toMatchObject({ ok: true, rolledBack: true })
         expect(sourceRegistry.get(SEED_ID)?.chapterListViaMangaPageTab).toBeFalsy()
         expect(isTrackingOnlySource(SEED_ID)).toBe(false)
+    })
+
+    it("gets its own list back after a second repair too, and has what its pages showed before forgotten", async () => {
+        const earlier = {
+            list: { itemPattern: 'href="(?<chapterUrl>/series/{slug}/episode-(?<chapterNumber>[0-9]+))"' }
+        }
+        const seed = { id: SEED_ID, profile: seedWithList(), importedAt: 1, origin: "seed" as const }
+        await installRow({ ...seed, derivedList: earlier, previousDerivedList: null })
+        await installTitle(SEED_ID, 11)
+        setHealth(SEED_ID, { state: "degraded" })
+        titlePage = page(BUTTONS)
+        fetchChapterHtmlViaTabMock.mockResolvedValue(page(BUTTONS + LIST))
+        tabs.get.mockResolvedValue({ id: 7, url: at(2, 11) })
+        captureTabSignalsMock.mockResolvedValue({ ...readerSignals, url: at(2, 11) })
+        const named = { names: "18,8", at: now, isSure: true }
+        await browser.storage.local.set({
+            tabListRenderedAt: {
+                looks: { [`${SEED_ID}:demo-title`]: { named }, "other:demo": { named } },
+                pages: [],
+                short: {}
+            }
+        })
+
+        await deriveSeedListOnVisit(7, at(2, 11))
+
+        const row = await db.archProfiles.get(SEED_ID)
+        expect(row?.derivedList).toMatchObject({ listSource: "tab" })
+        expect(row?.previousDerivedList).toBeNull()
+        const { looks } = await readPageBudget()
+        expect(looks[`${SEED_ID}:demo-title`]).not.toHaveProperty("named")
+        expect(looks["other:demo"]).toEqual({ named })
     })
 
     it("keeps its own list when the opened page shows no more than the buttons", async () => {
