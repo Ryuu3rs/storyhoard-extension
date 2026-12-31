@@ -439,12 +439,12 @@
             return
         }
         opening = m.id
-        let target = m.sourceUrl
+        let target = m.lastReadChapterUrl ?? m.sourceUrl
         try {
             const resumed = await sendRuntimeMessage<{ url?: string }>({ type: "chapter:resume", mangaId: m.id })
             if (resumed?.url) target = resumed.url
         } catch {
-            // fall back to sourceUrl
+            // keep the address the row has
         } finally {
             opening = null
         }

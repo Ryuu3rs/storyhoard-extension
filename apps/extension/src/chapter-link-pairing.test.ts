@@ -17,10 +17,12 @@ vi.stubGlobal("fetch", fetchMock)
 const { db } = await import("./core/db/database")
 const { rekeyManga, mergeMangaRecords } = await import("./core/repositories/library")
 const { saveResolvedChapter } = await import("./core/repositories/chapters")
+const { markCompletedFromAniList } = await import("./core/repositories/titles")
 const { saveProgress } = await import("./core/repositories/progress")
 const { toSyncItem } = await import("./features/account-sync/account")
 const { applyRemoteItem } = await import("./features/account-sync/account-handlers")
 const { libraryHandlers } = await import("./features/library/handlers")
+const { migrateLegacyImport } = await import("./features/imports/legacy-import")
 const { isChapterLink, MAX_CHAPTER_LINK } = await import("./core/chapter-link")
 
 const ctx = { sender: {} as never }
@@ -269,6 +271,52 @@ describe("saveProgress and library:numbers keep the clocks", () => {
             displayTitle: "X",
             lastReadChapterNumber: 4
         })
+    })
+})
+
+describe("a read number that is not from reading", () => {
+    // Another device gets the number and the link through the account, and none of the chapters.
+    const numbers = (more: object) =>
+        libraryHandlers["library:numbers"]!({ type: "library:numbers", mangaId: "t", ...more } as never, ctx)
+    const linkOf = async () => (await db.manga.get("t"))!.lastReadChapterUrl
+
+    beforeEach(async () => {
+        await db.manga.put(title("t", { lastReadChapterNumber: 2, lastReadChapterUrl: `${HOST}/night-walker/2` }))
+        await db.chapters.bulkPut([2, 18, 18.2].map(n => chapter("t", n)))
+    })
+
+    it("brings the link of the chapter with Caught up", async () => {
+        const read = { lastReadChapterNumber: 18.2, lastReadChapterId: "t:chapter:18.2" }
+        await numbers({ ...read, forwardOnly: true })
+        expect(await db.manga.get("t")).toMatchObject({ ...read, lastReadChapterUrl: `${HOST}/night-walker/18.2` })
+    })
+
+    it("brings it when it is typed, and none for a chapter that is not stored", async () => {
+        await numbers({ lastReadChapterNumber: 18 })
+        expect(await linkOf()).toBe(`${HOST}/night-walker/18`)
+        await numbers({ lastReadChapterNumber: 17 })
+        expect(await linkOf()).toBeUndefined()
+    })
+
+    it("brings no link to a site the title was moved away from", async () => {
+        await db.chapters.put({ ...chapter("t", 20, "https://left.example.invalid/night-walker/20"), sourceId: "left" })
+        await numbers({ lastReadChapterNumber: 20 })
+        expect(await linkOf()).toBeUndefined()
+    })
+
+    it("brings it when AniList says the series is finished", async () => {
+        await db.chapters.put(chapter("t", 20))
+        await markCompletedFromAniList("t", 20, 500)
+        expect(await linkOf()).toBe(`${HOST}/night-walker/20`)
+    })
+
+    it("brings it from a backup of the old app", () => {
+        const l = `${HOST}/night-walker/18.2`
+        const mangas = [{ n: "Night Walker", u: `${HOST}/series/night-walker`, l, cn: { name: "Chapter 18.2" } }]
+        const { envelope } = migrateLegacyImport({ mangas })
+        expect((envelope as { data: { manga: LibraryManga[] } }).data.manga).toMatchObject([
+            { lastReadChapterNumber: 18.2, lastReadChapterUrl: l }
+        ])
     })
 })
 

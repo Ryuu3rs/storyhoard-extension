@@ -97,6 +97,30 @@ beforeEach(() => {
     })
 })
 
+describe("a title opened from the popup", { timeout: 30_000 }, () => {
+    const READ = "https://reader.example/chapter/demo/chapter-18.2"
+    const NEXT = "https://reader.example/chapter/demo/chapter-19"
+    it.each([
+        [
+            "the chapter the background found",
+            { ...ROW, lastReadChapterUrl: READ },
+            { ok: true, data: { url: NEXT } },
+            NEXT
+        ],
+        ["the read chapter when it found none", { ...ROW, lastReadChapterUrl: READ }, { ok: false }, READ],
+        ["the series when nothing else is known", ROW, { ok: false }, ROW.sourceUrl]
+    ])("goes to %s", async (_, row, found, url) => {
+        rows = [row]
+        const others = sendMessage.getMockImplementation()!
+        sendMessage.mockImplementation(async (request: { type: string }) =>
+            request.type === "chapter:resume" ? found : others(request)
+        )
+        const popup = await openPopup()
+        press(popup.target.querySelector<HTMLButtonElement>(".titles button.row")!)
+        await vi.waitFor(() => expect(created).toEqual([url]))
+    })
+})
+
 describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
     it("checks every title, shows how far it is, then what it found with the list read again", async () => {
         const popup = await openPopup()

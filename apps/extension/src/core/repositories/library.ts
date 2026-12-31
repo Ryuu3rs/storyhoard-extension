@@ -21,6 +21,7 @@ import {
     isOnAnotherSite,
     isTakenAway,
     moveLatest,
+    readLinkOf,
     takeListEnd
 } from "./titles"
 import { actedAt, actsIn, standingTimes, withTimes } from "./act-times"
@@ -1419,6 +1420,7 @@ export async function mergeImportedManga(
                         chapters,
                         patch.lastReadChapterNumber
                     )
+                    Object.assign(update, readLinkOf(byId.get(id)!, chapters, patch.lastReadChapterNumber))
                     const title = patch.latestChapterNumber !== undefined && (await db.manga.get(id))
                     if (title) Object.assign(update, applyNumber(title, patch.latestChapterNumber, chapters, now))
                 }

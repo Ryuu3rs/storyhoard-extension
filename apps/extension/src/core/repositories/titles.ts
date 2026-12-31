@@ -319,6 +319,24 @@ export function setStatus(status: LibraryManga["readingStatus"], at: number): Pa
     return { readingStatus: status, readingStatusUpdatedAt: at } as Partial<LibraryManga>
 }
 
+type ReadRow = Pick<ChapterRecord, "id" | "sortKey" | "url" | "sourceId">
+
+// Read up to this chapter. Its address goes along: another device gets it through the account, not the chapters.
+export const readUpTo = ({ id, sortKey, url }: Omit<ReadRow, "sourceId">) => ({
+    lastReadChapterId: id,
+    lastReadChapterNumber: sortKey,
+    lastReadChapterUrl: url
+})
+
+// The address of the stored chapter a read number means, on the site the title is on. Without one the number is written
+// alone, which takes away the address of the chapter before.
+export function readLinkOf(title: LibraryManga, stored: readonly ReadRow[], number: number): Partial<LibraryManga> {
+    const row = stored.find(
+        ({ sortKey, sourceId, url }) => sortKey === number && !isOnAnotherSite(title, { sourceId, url })
+    )
+    return row ? { lastReadChapterUrl: row.url } : {}
+}
+
 export type ReadChapter = { chapterId: string; number: number | undefined; url: string | undefined; at: number }
 
 // A chapter was read. The read position only moves forward: an earlier chapter leaves it as it is; otherwise
@@ -918,6 +936,8 @@ export async function setChapterNumbers(
                 const wanted = typed.lastReadChapterNumber
                 patch["lastReadChapterId"] = held.find(chapter => chapter.sortKey === wanted)?.id
             }
+            if (before && typeof typed.lastReadChapterNumber === "number")
+                Object.assign(patch, readLinkOf(before, held, typed.lastReadChapterNumber))
             // Advancing the read position (e.g. bulk "Mark caught up") behaves like reading: the read time moves, so
             // the inactivity auto-pause clock resets, and a paused or dropped status clears, as saveProgress does.
             const advancingRead =
@@ -1043,7 +1063,7 @@ export async function dropRemovedFromAniList(mangaId: string, at = Date.now(), a
 // read only ever rise, each to the total: a site is often ahead of AniList's count. A read already at or past the
 // total, or lowered on purpose after `entryAt`, keeps its whole group: AniList says the same on every pass, so a reset
 // is weighed against when it was said there. A read that rises takes the id of the stored chapter at its new number,
-// or none, and leaves its old link, so Resume never opens a chapter other than the one the number says. The read time
+// or none, and its link with it, so Resume never opens a chapter other than the one the number says. The read time
 // stays as it is (see the pinned case in title-fields.test.ts). A title that already is all this is not written.
 export async function markCompletedFromAniList(
     mangaId: string,
@@ -1074,7 +1094,7 @@ export async function markCompletedFromAniList(
             if (rises) {
                 patch.lastReadChapterNumber = total
                 patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === total)?.id
-                patch.lastReadChapterUrl = undefined
+                patch.lastReadChapterUrl = readLinkOf(current, stored, total).lastReadChapterUrl
             }
             await db.manga.update(mangaId, patch as Partial<LibraryManga>)
         })

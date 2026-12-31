@@ -97,11 +97,13 @@ import {
 import { isStillSample } from "../../core/sample-rows"
 import { WORK_SOURCE_ID, isWorkId, workRowId, workRowUrl } from "../../core/work-identity"
 import { isChapterLink } from "../../core/chapter-link"
+import { userSourcesReady } from "../../background/user-sources-ready"
 import {
     changeCategories,
     isOnAnotherSite,
     moveToManualSource,
     relinkTitle,
+    readUpTo,
     setCategories,
     setChapterNumbers,
     setManualTracking,
@@ -771,9 +773,7 @@ export async function switchSource(
             ...(recoveredReadChapter
                 ? {
                       lastReadChapterId: recoveredReadChapter.id,
-                      ...(Number.isFinite(recoveredReadChapter.sortKey)
-                          ? { lastReadChapterNumber: recoveredReadChapter.sortKey }
-                          : {})
+                      ...(Number.isFinite(recoveredReadChapter.sortKey) ? readUpTo(recoveredReadChapter) : {})
                   }
                 : {}),
             ...(clearDanglingReadId ? { lastReadChapterId: undefined } : {}),
@@ -801,6 +801,40 @@ export async function switchSource(
         throw new SourceError("invalid-input", "That title changed meanwhile, or its new source already has a title")
     }
     return { sourceId: request.sourceId, latest: latest?.sortKey ?? null }
+}
+
+// How long Resume waits for a list. The reader is looking at the button.
+const RESUME_LIST_MS = 5_000
+
+// A title that came through the account can have a read number and nothing that says where that chapter is: no list was
+// read here yet, and the number came without an address. Its list is read first then, or Resume could only open the
+// series page.
+async function listForResume(manga: LibraryManga): Promise<void> {
+    const { id, sourceId, sourceMangaId, lastReadChapterNumber: read, lastReadChapterUrl } = manga
+    if (read === undefined || isChapterLink(lastReadChapterUrl) || !sourceMangaId) return
+    if ((await db.chapters.where("mangaId").equals(id).count()) > 0) return
+    const listed = async () => {
+        await userSourcesReady()
+        if (!isReadSource(sourceId)) return
+        const { language } = await getSettings()
+        const reading = await startListReading(id)
+        const chapters = await listChaptersForSource(
+            manga,
+            sourceId,
+            sourceMangaId,
+            manga.mangaUrl ?? manga.sourceUrl,
+            { maxRetries: 0 },
+            language ? [language] : undefined
+        )
+        await putChapters(chapters, { reading, foldVisits: isProfileSource(sourceId) })
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>(resolve => (timer = setTimeout(resolve, RESUME_LIST_MS)))
+    // A list that comes too late is still kept for the next time.
+    await Promise.race([
+        listed().catch(error => diag.info("chapters", "no list for Resume", { mangaId: id, error: String(error) })),
+        late
+    ]).finally(() => clearTimeout(timer))
 }
 
 export const libraryHandlers: HandlerMap = {
@@ -1608,6 +1642,7 @@ export const libraryHandlers: HandlerMap = {
     "chapter:resume": async request => {
         const manga = await db.manga.get(request.mangaId)
         if (!manga) return { url: undefined }
+        await listForResume(manga)
         // The caller opens this url in a tab, and stored urls can come from an imported file,
         // so only web urls are ever handed back.
         const stored = (await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")).filter(c =>

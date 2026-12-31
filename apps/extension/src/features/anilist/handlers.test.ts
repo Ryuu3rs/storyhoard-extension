@@ -679,7 +679,7 @@ describe("runAniListSync bidirectional status sync", () => {
         sortKey: n
     })
 
-    it("pull-COMPLETED moves the read chapter id with the raised read number", async () => {
+    it("pull-COMPLETED moves the read chapter id and link with the raised read number", async () => {
         await db.chapters.bulkPut([chapterRow(40), chapterRow(50)])
         const after = await completeFromAniList(
             {
@@ -695,7 +695,7 @@ describe("runAniListSync bidirectional status sync", () => {
             number: after.lastReadChapterNumber,
             id: after.lastReadChapterId,
             url: after.lastReadChapterUrl ?? null
-        }).toEqual({ number: 50, id: "mc:chapter:50", url: null })
+        }).toEqual({ number: 50, id: "mc:chapter:50", url: chapterRow(50).url })
     })
 
     it("pull-COMPLETED drops a read chapter id no stored chapter of the new number has", async () => {
