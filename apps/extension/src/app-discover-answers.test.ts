@@ -229,8 +229,30 @@ describe("Refresh", () => {
         const page = await discover()
         await page.click("Refresh")
         for (let left = 90; left > 0 && !page.toast(); left--) await wait(1_000)
-        expect(page.toast()).toContain("Couldn't refresh right now - showing your last picks")
+        expect(page.toast()).toContain("Couldn't refresh right now.")
         expect(page.cards()).toHaveLength(12)
+    })
+
+    it("shows the picks worked out after an answer when AniList then refuses", async () => {
+        let stored = picks(3)
+        const page = await discover({
+            answers: {
+                "suggestions:get": async (request: { force?: boolean }) => {
+                    if (!request.force) return { ok: true, data: stored }
+                    const first = stored.length === 3
+                    stored = [pick(7), pick(8)]
+                    return first ? { ok: true, data: stored } : { ok: false, error: "AniList API 429" }
+                },
+                "discover:weeb": async () => ({ ok: true, data: { ...rails, rails: [] } })
+            }
+        })
+        page.answer("hide")
+        await wait(5_000)
+        expect(page.cards()).toEqual(["Pick 1", "Pick 2"])
+        await page.click("Refresh")
+        await wait(500)
+        expect(page.cards()).toEqual(["Pick 7", "Pick 8"])
+        expect(page.toast()).toContain("Couldn't refresh right now.")
     })
 
     it("says so when only weeb.ltd does not answer", async () => {

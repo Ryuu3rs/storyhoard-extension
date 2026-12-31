@@ -28,6 +28,8 @@ export type WeebDiscoverRail = {
     note: string | null
     genre: string | null
     items: WeebDiscoverItem[]
+    // Only on a copy kept from an earlier look: when weeb.ltd gave it.
+    fetchedAt?: number
 }
 
 export type WeebDiscover = {
@@ -258,11 +260,11 @@ export function visibleRails(rails: readonly WeebDiscoverRail[]): WeebDiscoverRa
     )
 }
 
-// A rail that got no answer keeps the copy in `older`, and the whole then counts as old as that copy.
+// A rail that got no answer keeps its copy in `older`.
 export async function loadWeebDiscover(
     deps: WeebDiscoverDeps,
     now: number,
-    older: WeebDiscover | null = null
+    older: readonly WeebDiscoverRail[] = []
 ): Promise<WeebDiscover> {
     const results = await Promise.all(MAIN_RAILS.map(rail => fetchDiscoverRail(deps, rail)))
     const answered = results.some(r => r.ok)
@@ -277,12 +279,12 @@ export async function loadWeebDiscover(
             !loaded.some(({ rail }) => rail === id)
         )
     })
-    const kept = older?.rails.filter(({ rail }) => refused.includes(rail)) ?? []
+    const kept = older.filter(({ rail }) => refused.includes(rail))
     const rails = [...loaded, ...kept].sort((a, b) => MAIN_RAILS.indexOf(a.rail) - MAIN_RAILS.indexOf(b.rail))
     return {
         rails: visibleRails(rails),
         source: answered ? "discover" : "picks",
-        fetchedAt: older && kept.length > 0 ? older.fetchedAt : now,
+        fetchedAt: now,
         ...(refused.length > 0 ? { failed: true } : {})
     }
 }
@@ -303,7 +305,8 @@ function storedEntry(raw: unknown): CacheEntry | null {
             rail && typeof rail === "object" && RAIL_IDS.has((rail as WeebDiscoverRail).rail)
                 ? parseDiscoverRail(rail, (rail as WeebDiscoverRail).rail)
                 : null
-        return parsed ? [parsed] : []
+        const { fetchedAt } = (rail ?? {}) as Partial<WeebDiscoverRail>
+        return parsed ? [{ ...parsed, ...(typeof fetchedAt === "number" ? { fetchedAt } : {}) }] : []
     })
     return {
         value: { rails, source: v.source, fetchedAt: v.fetchedAt, ...(v.failed === true ? { failed: true } : {}) },
@@ -336,15 +339,17 @@ export function createWeebDiscoverSource(deps: WeebDiscoverDeps & { now: () => n
             wait = Math.max(wait, Math.min(seconds * 1000, LONGEST_WAIT_MS))
             return res
         }
-        const older = previous && now - previous.value.fetchedAt < STALE_LIMIT_MS ? previous.value : null
+        const older = (previous?.value.rails ?? [])
+            .map(rail => ({ ...rail, fetchedAt: rail.fetchedAt ?? previous!.value.fetchedAt }))
+            .filter(({ fetchedAt }) => now >= fetchedAt && now - fetchedAt < STALE_LIMIT_MS)
         const loaded = await loadWeebDiscover({ ...deps, fetch: ask }, now, older)
         const failed = loaded.failed || loaded.source === "none"
-        const value = older && older.rails.length > 0 && loaded.rails.length === 0 ? older : loaded
+        const stale = previous !== null && older.length > 0 && loaded.rails.length === 0
+        const value = stale ? { ...previous.value, rails: older } : loaded
         const { failed: _before, ...rails } = value
         const entry: CacheEntry = {
             value: failed ? { ...rails, failed } : rails,
-            checkedAt:
-                value.rails.length > 0 && (failed || value === older) ? now - DISCOVER_TTL_MS + DISCOVER_RETRY_MS : now,
+            checkedAt: value.rails.length > 0 && (failed || stale) ? now - DISCOVER_TTL_MS + DISCOVER_RETRY_MS : now,
             nextAt: deps.now() + wait
         }
         memory = entry

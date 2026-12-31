@@ -62,30 +62,31 @@ class SuggestionsStore {
         this.#loads += 1
         this.loading = true
         try {
-            const fetched = await sendRuntimeMessage<Suggestion[]>({
-                type: "suggestions:get",
-                ...(force ? { force: true } : {})
-            })
-            // Keep just-added titles out even if the (stale-while-revalidate) cache still carries them.
-            this.list = uniqueBy(fetched, s => s.anilistId).filter(s => !this.quickAddedIds.has(s.anilistId))
+            this.list = await this.#fetch(force)
             this.failed = false
         } catch {
             // A failed refresh (AniList unreachable / rate-limited) must NOT blank the page - keep whatever
             // we already have. A manual Refresh gets a toast so the user knows it didn't take.
             this.failed = true
-            if (force) this.couldNotRefresh()
+            if (force) {
+                // What was worked out after the last answer is stored, but the page does not have it yet.
+                const stored = await this.#fetch(false).catch(() => [])
+                if (stored.length > 0) this.list = stored
+                this.showToast("Couldn't refresh right now.")
+            }
         } finally {
             this.loading = false
             this.asked = true
         }
     }
 
-    couldNotRefresh(): void {
-        this.showToast(
-            this.list.length > 0
-                ? "Couldn't refresh right now - showing your last picks"
-                : "Couldn't refresh right now. Try again later."
-        )
+    async #fetch(force: boolean): Promise<Suggestion[]> {
+        const fetched = await sendRuntimeMessage<Suggestion[]>({
+            type: "suggestions:get",
+            ...(force ? { force: true } : {})
+        })
+        // Keep just-added titles out even if the (stale-while-revalidate) cache still carries them.
+        return uniqueBy(fetched, s => s.anilistId).filter(s => !this.quickAddedIds.has(s.anilistId))
     }
 
     async loadNextInSeries(): Promise<void> {

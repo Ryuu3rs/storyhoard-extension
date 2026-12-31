@@ -379,6 +379,42 @@ describe("createWeebDiscoverSource", () => {
             expect(back.failed).toBeUndefined()
         })
 
+        it("does not cost the other lists their own day", async () => {
+            const { state, source, advance } = four()
+            await source.get()
+            Object.assign(state, { round: 2, down: "seasonal" })
+            advance(20 * 60 * 60_000)
+            await source.get()
+            state.down = "trending seasonal staff community"
+            advance(10 * 60 * 60_000)
+            const loaded = await source.get()
+            expect(titles(loaded)).toEqual(["trending 2", "staff 2", "community 2"])
+            expect(loaded.failed).toBe(true)
+        })
+
+        it("knows the age of a kept copy after a restart", async () => {
+            const { state, source, advance, saved } = four()
+            await source.get()
+            Object.assign(state, { round: 2, down: "seasonal" })
+            advance(20 * 60 * 60_000)
+            await source.get()
+            const later = setup({ trending: () => json({}, 429) }, saved())
+            later.advance(30 * 60 * 60_000)
+            expect(titles(await later.source.get())).toEqual(["trending 2", "staff 2", "community 2"])
+        })
+
+        it.each(["seasonal", "trending seasonal staff community"])(
+            "keeps no copy from the future after the clock was set back (%s)",
+            async down => {
+                const { state, source, advance } = four()
+                await source.get()
+                Object.assign(state, { round: 2, down })
+                advance(-60_000)
+                const loaded = await source.get()
+                expect(titles(loaded)).toEqual(down === "seasonal" ? ["trending 2", "staff 2", "community 2"] : [])
+            }
+        )
+
         it("lets go of the last copy after a day", async () => {
             const { state, source, advance } = four()
             await source.get()
