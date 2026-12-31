@@ -555,7 +555,12 @@ describe("a title removed here, with its AniList entry", { timeout: 60_000 }, ()
         for (const n of [1, 2, 3, 4, 5]) await remove(worker, n)
         for (let looks = 0; looks < 6; looks++) await quiet()
         expect([...list.keys()]).toEqual([...failing, 6])
-        for (let i = 0; i < 2; i++) await accountAlarm(worker)
+        for (let i = 0; i < 2; i++) {
+            await accountAlarm(worker)
+            // On a slow computer three failing titles take longer than the alarm waits for, and a round begins only once
+            // the one before it is over.
+            await quiet()
+        }
         expect(aniList.requests.filter(isFailing)).toHaveLength(asked)
     })
 
