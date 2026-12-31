@@ -1,6 +1,7 @@
-// Stands in for "fake-indexeddb/auto" in tests (see vitest.config.ts). Same behaviour, without two scans that
-// made large test libraries slow: each update or delete walked every row of every index, and each transaction
-// walked every transaction the database had ever run.
+// Stands in for "fake-indexeddb/auto" in tests (see vitest.config.ts). Same behaviour, without what made large test
+// libraries slow: each update or delete walked every row of every index, each transaction walked every transaction the
+// database had ever run, and each row read went through Node's structuredClone. What is written still does, so a value
+// the real database refuses is refused here too.
 import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
 
@@ -9,6 +10,7 @@ const load = path => import(/* @vite-ignore */ new URL(path, auto).href)
 
 const { default: RecordStore } = await load("../build/esm/lib/RecordStore.js")
 const { default: Database } = await load("../build/esm/lib/Database.js")
+const { default: ObjectStore } = await load("../build/esm/lib/ObjectStore.js")
 
 const MARK = Symbol.for("amr:fast-fake-indexeddb")
 
@@ -20,6 +22,22 @@ function idOf(key) {
     if (!Array.isArray(key)) return null
     const parts = key.map(idOf)
     return parts.includes(null) ? null : `a${JSON.stringify(parts)}`
+}
+
+// A copy of a stored value. Plain rows are copied by hand, anything else the way the database does.
+function copyOf(value) {
+    if (typeof value !== "object" || value === null) return value
+    if (Array.isArray(value)) {
+        if (Object.keys(value).length !== value.length) return structuredClone(value)
+        return value.map(copyOf)
+    }
+    if (Object.getPrototypeOf(value) !== Object.prototype) return structuredClone(value)
+    const copy = {}
+    for (const key of Object.keys(value)) {
+        if (key === "__proto__") return structuredClone(value)
+        copy[key] = copyOf(value[key])
+    }
+    return copy
 }
 
 class RowsByValue {
@@ -81,6 +99,18 @@ if (!RecordStore[MARK]) {
     RecordStore.prototype.clear = function () {
         this.rowsByValue = undefined
         return original.clear.call(this)
+    }
+
+    ObjectStore.prototype.getValue = function (key) {
+        return copyOf(this.records.get(key)?.value)
+    }
+    ObjectStore.prototype.getAllValues = function (range, count, direction) {
+        const values = []
+        for (const record of this.records.values(range, direction)) {
+            values.push(copyOf(record.value))
+            if (values.length >= (count || Infinity)) break
+        }
+        return values
     }
 
     // Finished transactions are never looked at again, except upgrades, which connections search for.

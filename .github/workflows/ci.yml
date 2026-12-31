@@ -48,7 +48,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                part: [1 of 4, 2 of 4, 3 of 4, 4 of 4, other packages]
+                part: [1 of 7, 2 of 7, 3 of 7, 4 of 7, 5 of 7, 6 of 7, 7 of 7, other packages]
 
         steps:
             - name: Checkout
@@ -239,10 +239,11 @@ jobs:
             fail-fast: false
             matrix:
                 include:
-                    - { label: chromium 1 of 4, id: chromium-1, browser: chromium, run: test:chromium -- --shard=1/4 }
-                    - { label: chromium 2 of 4, id: chromium-2, browser: chromium, run: test:chromium -- --shard=2/4 }
-                    - { label: chromium 3 of 4, id: chromium-3, browser: chromium, run: test:chromium -- --shard=3/4 }
-                    - { label: chromium 4 of 4, id: chromium-4, browser: chromium, run: test:chromium -- --shard=4/4 }
+                    - { label: chromium 1 of 5, id: chromium-1, browser: chromium, run: test:chromium -- --shard=1/5 }
+                    - { label: chromium 2 of 5, id: chromium-2, browser: chromium, run: test:chromium -- --shard=2/5 }
+                    - { label: chromium 3 of 5, id: chromium-3, browser: chromium, run: test:chromium -- --shard=3/5 }
+                    - { label: chromium 4 of 5, id: chromium-4, browser: chromium, run: test:chromium -- --shard=4/5 }
+                    - { label: chromium 5 of 5, id: chromium-5, browser: chromium, run: test:chromium -- --shard=5/5 }
                     - { label: firefox, id: firefox, browser: firefox, run: test:firefox }
         env:
             AMR_EXPECT_BUILD: neutral
