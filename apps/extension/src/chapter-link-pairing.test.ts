@@ -305,7 +305,7 @@ describe("a read number that is not from reading", () => {
     })
 
     describe("with two chapters of that number", () => {
-        const [first, second] = ["es", "en"].map(language => ({
+        const [first, second] = ["en", "es"].map(language => ({
             ...chapter("t", 20, `${HOST}/${language}/night-walker/20`),
             ...{ id: `t:${language}:20`, language }
         }))

@@ -124,6 +124,13 @@ describe("Resume of a title that came through the account", { timeout: 60_000 },
             expect(asked).toEqual([SERIES])
         })
 
+        it("asks once for them when the site refuses, too", async () => {
+            const { id, site, asked, worker } = await numberOnly(4)
+            site.isLimited = true
+            await Promise.all([1, 2, 3, 4, 5].map(() => resume(worker, id)))
+            expect(asked).toEqual([SERIES])
+        })
+
         it("does not ask again for some minutes when the list could not be read", async () => {
             const { id, site, asked, worker } = await numberOnly(4)
             site.isDown = true
