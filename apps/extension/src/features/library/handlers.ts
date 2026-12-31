@@ -26,9 +26,10 @@ import {
     startListReading,
     titleAtAddress
 } from "../../core/repositories/chapters"
-import { humanizeSlug, seriesMatchers } from "../../core/chapter-urls"
+import { humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
+import { isPageItLeft } from "../../core/repositories/former-ids"
 import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
 import { cacheCover, readCoverLookups } from "../../core/repositories/covers"
@@ -846,11 +847,15 @@ async function readListForResume(manga: LibraryManga, sourceMangaId: string): Pr
 
 // A title that came through the account can have a read number and nothing that says where that chapter is: no list was
 // read here yet, and the number came without an address. Its list is read first then, or Resume could only open the
-// series page. A list that comes too late is still kept for the next time.
+// series page. The same when it was joined with another copy, and all that is stored are chapters below that number that
+// were opened here or have that copy's address. A list that comes too late is still kept for the next time.
 async function listForResume(manga: LibraryManga): Promise<void> {
     const { id, sourceMangaId, lastReadChapterNumber: read, lastReadChapterUrl } = manga
     if (read === undefined || isChapterLink(lastReadChapterUrl) || !sourceMangaId) return
-    if ((await db.chapters.where("mangaId").equals(id).count()) > 0) return
+    const stored = await db.chapters.where("mangaId").equals(id).toArray()
+    const left = new Set(stored.filter(row => isPageItLeft(manga, row)))
+    if (stored.length > 0 && left.size === 0) return
+    if (stored.some(row => row.sortKey >= read || !(left.has(row) || isVisitRow(row.id)))) return
     let list = resumeLists.get(id)
     if (!list) {
         list = readListForResume(manga, sourceMangaId)
@@ -1686,6 +1691,7 @@ export const libraryHandlers: HandlerMap = {
         // edited by hand before the row followed it, or a higher number pulled from another device); then
         // the row with the read number, then the read number's own link, which a pull brings with it.
         const byId = chapters.find(c => c.id === manga.lastReadChapterId)
+        const isHere = (chapter: ChapterRecord | undefined) => chapter && !isPageItLeft(manga, chapter)
         const readRow = byId && (!hasRead || byId.sortKey === read) ? byId : numbered.find(c => c.sortKey === read)
         if (readRow) return { url: readRow.url }
         const link = hasRead && isChapterLink(manga.lastReadChapterUrl) ? manga.lastReadChapterUrl : undefined
@@ -1693,17 +1699,17 @@ export const libraryHandlers: HandlerMap = {
             const sourceId = findSource(new URL(link))?.manifest.id ?? ""
             if (!isOnAnotherSite(manga, { sourceId, url: link, isSource: isReadSource })) return { url: link }
         }
-        if (byId) return { url: byId.url }
+        if (byId && isHere(byId)) return { url: byId.url }
         if (hasRead) {
             const { language } = await getSettings()
             const reached = chaptersForLanguage(numbered, language)
-                .filter(c => c.sortKey <= read)
+                .filter(c => c.sortKey <= read && isHere(c))
                 .at(-1)
             if (reached) return { url: reached.url }
         }
         if (link !== undefined) return { url: link }
         const first = (numbered.length > 0 ? numbered : chapters)[0]
-        const url = first?.url ?? manga.sourceUrl
+        const url = isHere(first) ? first!.url : manga.sourceUrl
         return { url: isHttpUrl(url) ? url : undefined }
     },
 

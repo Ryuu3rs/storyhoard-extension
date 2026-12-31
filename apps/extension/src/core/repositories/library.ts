@@ -840,6 +840,7 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                     }
                     // One the reader moved to another site by hand keeps that site's numbering, which says nothing here.
                     const sameSite = isSameSeries && from.sourceId === fromSourceId
+                    const listed = await chaptersOfTitles([fromId, toId])
                     if (isSameSeries) await bringChapters(from, toId, sameSite ? to.sourceId : from.sourceId)
                     // The account names the address of `from` for the title: the other device followed the series there.
                     // A place picked here that the account has not heard of yet is newer than that.
@@ -852,7 +853,8 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
                         ...(await mergeMangaRecords(toId, [fromId], {
                             sameSite,
                             keepsAddress: !isAtFrom && isNumberedCopy(to.mangaUrl, from.mangaUrl),
-                            takesAddress: isAtFrom
+                            takesAddress: isAtFrom,
+                            listed
                         })),
                         ...values
                     }
@@ -888,13 +890,17 @@ export async function foldMovedTitle(fromId: string, toId: string, isSameSeries 
 // site that has since been followed): their numbering is identical, so positions are maxed as for a
 // same-source duplicate instead of being treated as foreign. `takesAddress` says the loser has the address its site gives
 // the series now, `keepsAddress` that the primary has it. `holds` picks the chapters of the losers' series from a primary that has those of another one too.
+// `listed` are the chapters of both as they were, when the caller has moved them already.
 type MergeOptions = {
     sameSite?: boolean
     placedAt?: number
     takesAddress?: boolean
     keepsAddress?: boolean | undefined
     holds?: (chapterUrl: string) => boolean
+    listed?: ChapterRecord[]
 }
+const chaptersOfTitles = (ids: string[]) => db.chapters.where("mangaId").anyOf(ids).toArray()
+
 export async function mergeMangaRecords(
     primaryId: string,
     loserIds: string[],
@@ -955,6 +961,7 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
             const isOnSite = ({ sourceId }: LibraryManga) => options.sameSite === true || sourceId === site
             loserRecords.sort((a, b) => Number(isOnSite(b)) - Number(isOnSite(a)))
             const copies = [primary, ...loserRecords]
+            const listed = options.listed ?? (await chaptersOfTitles(copies.map(({ id }) => id)))
 
             for (const loser of loserRecords) {
                 const loserId = loser.id
@@ -1068,19 +1075,33 @@ async function mergeRows(primaryId: string, loserIds: string[], options: MergeOp
 
             // The read address can be one of the site's that the title no longer has. It becomes the one of the chapter as
             // the title lists it, or none: other devices would open the old one and add the series again. One on
-            // another site stays, it can be the only one there is.
-            const { mangaUrl, lastReadChapterId, lastReadChapterNumber, lastReadChapterUrl } = merged
+            // another site stays, it can be the only one there is, and so does one that the copy the title is at lists
+            // itself, or that has the number a site puts behind the name since.
+            const { mangaUrl, lastReadChapterNumber, lastReadChapterUrl } = merged
+            const home = copies.find(copy => copy.mangaUrl === mangaUrl)
+            const own = new Set(listed.filter(({ mangaId }) => mangaId === home?.id).map(({ url }) => url))
             const isLeft = (url: string) =>
+                !own.has(url) &&
                 !startsWithUrlPrefix(url, mangaUrl ?? url) &&
-                copies.some(copy => isOnSite(copy) && copy.mangaUrl && startsWithUrlPrefix(url, copy.mangaUrl))
-            if (lastReadChapterUrl && isLeft(lastReadChapterUrl)) {
-                const read = survivingChapters.find(
-                    ({ id, sortKey, url }) =>
-                        id === lastReadChapterId && sortKey === lastReadChapterNumber && !isLeft(url)
+                copies.some(
+                    copy =>
+                        isOnSite(copy) &&
+                        copy.mangaUrl &&
+                        startsWithUrlPrefix(url, copy.mangaUrl) &&
+                        !isNumberedCopy(copy.mangaUrl, mangaUrl)
                 )
-                merged = { ...merged }
-                if (read) merged.lastReadChapterUrl = read.url
-                else delete merged.lastReadChapterUrl
+            if (lastReadChapterUrl && isLeft(lastReadChapterUrl)) {
+                const rows = survivingChapters.filter(
+                    row =>
+                        row.sortKey === lastReadChapterNumber &&
+                        holds(row.url) &&
+                        !isLeft(row.url) &&
+                        !isOnAnotherSite(merged, row)
+                )
+                // Two languages or two parts can have the number. Nothing says which of them was read then.
+                const read = new Set(rows.map(({ url }) => url)).size === 1 ? rows[0] : undefined
+                merged = { ...merged, ...(read && readUpTo(read)) }
+                if (!read) delete merged.lastReadChapterUrl
             }
 
             // Undoing the import that added this title brings back the ones merged into it, so it can go then.

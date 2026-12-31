@@ -38,11 +38,15 @@ function world(rules: 1 | 2 = 2) {
     account.rules = rules
     // The last chapter the site lists at each address.
     const last: Record<string, number> = { [OLD]: 38, [NEW]: 38, [ELSEWHERE]: 38, [FIRST]: 3 }
+    const site = { isLimited: false, hasNoLists: false }
+    const asked: string[] = []
     const web: Web = {
         page: url => {
+            asked.push(url)
+            if (site.isLimited) return { title: "", links: [], status: 429, headers: { "Retry-After": "3600" } }
             const [, series = "", chapter] = /^(.*\/manga\/[a-z0-9_-]+?)(?:\/chapter-(\d+))?$/.exec(url) ?? []
             const name = NAMES[series]
-            if (!name) return undefined
+            if (!name || (site.hasNoLists && !chapter)) return undefined
             if (chapter) {
                 return { title: `${name} Chapter ${chapter}`, links: [{ href: series, text: name }], reader: true }
             }
@@ -54,7 +58,7 @@ function world(rules: 1 | 2 = 2) {
         },
         api: (url, init) => accountAnswer(account, url, init)
     }
-    return { account, last, web }
+    return { account, asked, last, site, web }
 }
 
 const link = async (worker: WholeWorker) => {
@@ -176,6 +180,98 @@ describe("the read chapter of two copies that were merged", { timeout: 120_000 }
         worker = await startWorker(ENTRY, web, { ...merged, at: (await worker.save()).at })
         await worker.ask({ type: "account:sync" })
         expect(await gardens(worker)).toMatchObject([there])
+    })
+
+    // The second device has both titles through the account and their lists from an ordinary check. Nothing was read there.
+    it.each([1, 2] as const)("goes everywhere when a device that never read there says Yes, rules %d", async rules => {
+        const { web, account } = world(rules)
+        const { worker: first, kept, gone } = await firstDevice(web, 30, "opened")
+        const device = await first.save()
+        let worker = await startWorker(ENTRY, web, await newDevice(web, device.at))
+        await worker.check()
+        const lost = (await gardens(worker)).find(row => row.id === gone.id)!
+        expect(lost).toMatchObject({ lastReadChapterNumber: 30, lastReadChapterUrl: at(OLD, 30) })
+        expect(lost.lastReadChapterId).toBeUndefined()
+        await merge(worker, kept.id, gone.id, true)
+        await worker.ask({ type: "account:sync" })
+        const there = { mangaUrl: NEW, lastReadChapterNumber: 30, lastReadChapterUrl: at(NEW, 30) }
+        const [onB] = await gardens(worker)
+        expect(onB).toMatchObject(there)
+        expect(await chapterOf(worker, onB!.lastReadChapterId)).toMatchObject({ url: at(NEW, 30), sortKey: 30 })
+        expect(account.live().get(kept.id)).toMatchObject({
+            lastReadChapterNumber: 30,
+            lastReadChapterUrl: at(NEW, 30)
+        })
+        const second = await worker.save()
+        worker = await startWorker(ENTRY, web, { ...device, at: second.at })
+        await worker.ask({ type: "account:sync" })
+        expect(await gardens(worker)).toMatchObject([there])
+        worker = await startWorker(ENTRY, web, await newDevice(web, (await worker.save()).at))
+        expect(await gardens(worker)).toMatchObject([there])
+        const { url } = await worker.ask<{ url?: string }>({ type: "chapter:resume", mangaId: kept.id })
+        expect(url).toBe(at(NEW, 30))
+    })
+
+    // The second device opened one early chapter at the old address and never read a list.
+    async function onlyChapterTwo(rules: 1 | 2) {
+        const made = world(rules)
+        const { web } = made
+        const { worker: first, kept, gone } = await firstDevice(web, 30, "opened")
+        const device = await first.save()
+        let worker = await startWorker(ENTRY, web, await newDevice(web, device.at))
+        made.site.hasNoLists = true
+        await worker.visit(at(OLD, 2))
+        await merge(worker, kept.id, gone.id, true)
+        const [title] = await gardens(worker)
+        expect(title).toMatchObject({ mangaUrl: NEW, lastReadChapterNumber: 30 })
+        expect(title!.lastReadChapterUrl).toBeUndefined()
+        const saved = await worker.save()
+        expect(
+            rowsOf<{ mangaId: string; url: string }>(saved, "chapters")
+                .filter(row => row.mangaId === kept.id)
+                .map(row => row.url)
+        ).toEqual([at(OLD, 2)])
+        made.site.hasNoLists = false
+        worker = await startWorker(ENTRY, web, saved)
+        made.asked.length = 0
+        const resume = async () =>
+            (await worker.ask<{ url?: string }>({ type: "chapter:resume", mangaId: kept.id })).url
+        return { ...made, resume }
+    }
+
+    it.each([1, 2] as const)("reads the list when only an early chapter is stored, rules %d", async rules => {
+        const { resume, asked } = await onlyChapterTwo(rules)
+        expect([await resume(), await resume()]).toEqual([at(NEW, 31), at(NEW, 31)])
+        expect(asked).toEqual([NEW])
+    })
+
+    it.each([1, 2] as const)("opens the series page when that list cannot be read, rules %d", async rules => {
+        const { resume, asked, site } = await onlyChapterTwo(rules)
+        site.isLimited = true
+        expect([await resume(), await resume()]).toEqual([NEW, NEW])
+        expect(asked).toEqual([NEW])
+    })
+
+    it("asks for no list when the title was never joined, as before", async () => {
+        const { web, site, asked } = world()
+        let worker = await startWorker(ENTRY, web)
+        await worker.visit(at(OLD, 30))
+        await worker.add(at(OLD, 30))
+        await worker.check()
+        await link(worker)
+        worker = await startWorker(ENTRY, web, await newDevice(web, (await worker.save()).at))
+        site.hasNoLists = true
+        await worker.visit(at(OLD, 2))
+        const saved = await worker.save()
+        for (const row of rowsOf<Row>(saved, "manga")) delete row.lastReadChapterUrl
+        site.hasNoLists = false
+        worker = await startWorker(ENTRY, web, saved)
+        asked.length = 0
+        const [title] = await gardens(worker)
+        expect(title).toMatchObject({ lastReadChapterNumber: 30 })
+        const { url } = await worker.ask<{ url?: string }>({ type: "chapter:resume", mangaId: title!.id })
+        expect(url).toBe(at(OLD, 2))
+        expect(asked).toEqual([])
     })
 
     it.each([true, false])("sends no address when the new one does not list the chapter: yes %s", async isYes => {
