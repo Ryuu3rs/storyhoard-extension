@@ -44,8 +44,8 @@ export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked
     const { id } = source.manifest
     if (!isProfileSource(id)) return false
     const info = source.parseMangaUrl?.(url)
-    const elsewhere = info && (source as SiteAdapter).elsewhere?.(url)
     if (!info) return false
+    const elsewhere = (source as SiteAdapter).elsewhere?.(url)
     const isList = !asked && isTrackingOnlySource(id) && isPageOfList(info.sourceMangaId, url.pathname)
     if (!(isList || elsewhere || isNonReaderSeries(info.sourceMangaId, url.pathname))) return false
     const title = await titleAt(source, url.toString(), info)

@@ -3,6 +3,7 @@ import {
     hasTitlePadding,
     hintedSeriesTitle,
     isBehindSeries,
+    isNameOfSeries,
     isSeasonOfSeries,
     nameOfPiece,
     seriesSlugKey,
@@ -666,11 +667,13 @@ export function isPlaceholderTitle(title: string, sourceMangaId: string): boolea
 }
 
 // A name given on this device can equal the address too ("Lantern Keeper"), and is no placeholder.
-const isPlaceholderName = (title: LibraryManga, sourceMangaId: string): boolean =>
-    !isNameGivenHere(title) &&
-    (isPlaceholderTitle(title.title, sourceMangaId) ||
-        // Named after the first folder of its chapter addresses: "Novel".
-        (URL.canParse(title.sourceUrl) && title.title === humanizeSlug(deriveSlug(new URL(title.sourceUrl)) ?? "")))
+const isPlaceholderName = (row: LibraryManga, sourceMangaId: string): boolean =>
+    !isNameGivenHere(row) &&
+    (isPlaceholderTitle(row.title, sourceMangaId) ||
+        // Named after a folder of the site in front of its series: "Novel".
+        (!isNameOfSeries(row.title) &&
+            URL.canParse(row.sourceUrl) &&
+            row.title === humanizeSlug(deriveSlug(new URL(row.sourceUrl)) ?? "")))
 
 function decodedSlug(slug: string): string {
     try {

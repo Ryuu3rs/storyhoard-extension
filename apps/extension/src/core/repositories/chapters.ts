@@ -1961,9 +1961,7 @@ export async function trackExternalChapter(input: {
                 own ||
                 slug ||
                 "Untitled"
-            const mangaId = input.mangaInfo
-                ? `${input.sourceId}:manga:${input.mangaInfo.sourceMangaId}`
-                : `${input.sourceId}:manga:${slug}`
+            const mangaId = `${input.sourceId}:manga:${input.mangaInfo ? own : slug}`
             const mangaUrl = input.mangaInfo?.mangaUrl ?? deriveMangaUrl(u, slug)
             manga = {
                 id: mangaId,
