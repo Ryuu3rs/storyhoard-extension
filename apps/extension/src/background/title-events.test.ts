@@ -375,10 +375,10 @@ const singleTitleCases: TitleCase[] = [
         changes: true
     },
     {
-        name: "library:dismiss on a title already tracked by hand (moveToManualSource)",
+        name: "library:dismiss on a title already tracked by hand, which gets the later time (moveToManualSource)",
         seed: () => seedTitle(TITLE, { sourceId: "manual", manualTracking: true }),
         write: () => moveToManualSource(TITLE),
-        changes: false
+        changes: true
     },
     {
         name: "library:add (saveResolvedChapter, new title)",

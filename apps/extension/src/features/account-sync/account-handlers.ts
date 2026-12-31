@@ -104,13 +104,14 @@ import {
     unsentActs
 } from "./act-rules"
 import { accountAlarmName, configureAccountAlarm } from "../../background/alarms"
-import { userSourcesReady } from "../../background/user-sources-ready"
+import { userSourcesReady, userSourcesRegistered } from "../../background/user-sources-ready"
 import {
     followedSourceForDetected,
     isDetectedSourceId,
     isJoinedOnAccount,
     canHaveOlderName,
     isNamedAnew,
+    isReadSource,
     joinOlderNames,
     moveTitlesUnder,
     olderIdsOf
@@ -135,7 +136,14 @@ import {
     type SyncValues,
     type ValueHistory
 } from "./sync-merge"
-import { WORK_SOURCE_ID, hasNoSite, isWorkId, workIdOfRowId, workRowUrl } from "../../core/work-identity"
+import {
+    MANUAL_SOURCE_ID,
+    WORK_SOURCE_ID,
+    hasNoSite,
+    isWorkId,
+    workIdOfRowId,
+    workRowUrl
+} from "../../core/work-identity"
 
 const PUSH_BATCH = 400
 // An account that takes longer notes takes 8 MB at once.
@@ -859,7 +867,11 @@ async function createFromRemote(item: SyncItem, values: SyncValues): Promise<boo
     const rowWorkId = workIdOfRowId(item.clientId)
     const site =
         rowWorkId !== undefined && (!values.sourceId || !values.mangaUrl || hasNoSite({ sourceId: values.sourceId }))
-            ? { sourceId: WORK_SOURCE_ID, sourceUrl: workRowUrl(rowWorkId), manualTracking: true }
+            ? {
+                  sourceId: values.sourceId === MANUAL_SOURCE_ID ? MANUAL_SOURCE_ID : WORK_SOURCE_ID,
+                  sourceUrl: workRowUrl(rowWorkId),
+                  manualTracking: true
+              }
             : values.sourceId && values.mangaUrl
               ? {
                     sourceId: values.sourceId,
@@ -1046,6 +1058,11 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
     const apart = detectedAt >= 0 && held?.title === undefined
     const earlier = apart ? shownBefore[detectedAt] : undefined
     const known = earlier ? { ...earlier, notes: before ?? null, ...(held?.sent ? { sent: held.sent } : {}) } : held
+    // A site that is off, or could not be registered, is still one of this device's and can come back.
+    const isKeptByHand =
+        item.sourceId === MANUAL_SOURCE_ID &&
+        (await userSourcesRegistered()) &&
+        !(await db.archProfiles.get(present.sourceId))
     // Saved as the new shadow once merged; its address fields are set below.
     const saved = withEarlier({ ...values, notes: item.notes ?? null } as SyncShadow, stored)
     return mergeSyncedManga(
@@ -1087,12 +1104,18 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
                       : oneSite
                         ? !nowhere || undone
                         : !remoteIsNewer || undone
-            const takesSite = oneSite && nowhere && !!values.mangaUrl && !undone && !ADDRESS_FIELDS.some(isEdited)
-            // Whether a title is left out of the checks goes with the site it is on.
-            for (const field of isElsewhere ? SITE_FIELDS : ADDRESS_FIELDS) {
+            // Kept by hand on another device, a title whose source this one does not have either is so here too.
+            const isLetGo =
+                isKeptByHand && isElsewhere && !isReadSource(local.sourceId) && !ADDRESS_FIELDS.some(isEdited)
+            const takesSite =
+                isLetGo || (oneSite && nowhere && !!values.mangaUrl && !undone && !ADDRESS_FIELDS.some(isEdited))
+            // Whether a title is left out of the checks goes with the site it is on. Of one that ends kept by hand the
+            // reader's last act on either device decides it.
+            const isByHand = isLetGo || (local.sourceId === MANUAL_SOURCE_ID && isPicked === true)
+            for (const field of isElsewhere && !isByHand ? SITE_FIELDS : ADDRESS_FIELDS) {
                 delete changes[field]
                 if (same(mine[field], values[field])) continue
-                if (takesSite) {
+                if (takesSite && (!isLetGo || values[field])) {
                     Object.assign(changes, { [field]: values[field] ?? null })
                     continue
                 }
@@ -1129,7 +1152,7 @@ export async function applyRemoteItem(raw: SyncItem, tabs = tabListing(), heard?
             }
             // The account had this title before this device sent it, so undoing the import here does not take it from there.
             if (!stored && local.imported) patch["imported"] = touchedMark(local.imported)
-            if (takesSite) patch["sourceUrl"] = values.mangaUrl
+            if (takesSite && !isLetGo) patch["sourceUrl"] = values.mangaUrl
             if (Object.keys(changes).length > 0) patch["updatedAt"] = Math.max(local.updatedAt, item.clientUpdatedAt)
             return patch
         },

@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config"
+import { EvenParts } from "./apps/extension/test-support/even-parts"
 import { fastIndexedDb, HANG_LIMIT_MS, svelteModules } from "./apps/extension/vitest.config"
 
 export default defineConfig({
@@ -9,6 +10,7 @@ export default defineConfig({
         environment: "node",
         testTimeout: HANG_LIMIT_MS,
         hookTimeout: HANG_LIMIT_MS,
+        sequence: { sequencer: EvenParts },
         coverage: {
             provider: "v8",
             include: ["packages/*/src/**/*.ts", "apps/extension/src/**/*.ts"],
