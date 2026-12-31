@@ -17,6 +17,7 @@ import {
     draftProfileFromChapterPage,
     firstPagesOf,
     isInAnotherFile,
+    isNamedByTheWay,
     isWholeList,
     looksLikeChapterUrl,
     looksLikeReaderPage,
@@ -306,8 +307,9 @@ type TierDecision = { ok: true; tier: ListSource; report: ProbeReport } | { ok: 
 
 // Decide where this site's chapter list can be read from, by what the live check manages to read:
 //   * the plain background fetch lists chapters: "fetch". Links written unlike the site's own chapters, all in a page
-//     file, can be left over beside a list a script builds, and so can a few addresses that no link of the page has, so
-//     then the rendered page is taken if it lists more chapters and has some written like the site's own
+//     file, can be left over beside a list a script builds, and so can a few addresses that no link of the page has, or
+//     the first and the newest chapter on a button, so then the rendered page is taken if it lists more chapters and has
+//     some written like the site's own
 //   * the fetch comes back empty or refused but the page rendered in a background tab lists them
 //     (a JS/AJAX-built list, or a bot check that a real tab passes): "tab". So is a site whose fetched list ends before
 //     `known`, a chapter the title has, when the rendered page goes further
@@ -340,7 +342,9 @@ export async function probeListTier(
     const fetched = viaFetch.report?.ok ? viaFetch.report : undefined
     const endsEarly = known !== undefined && !!fetched?.chapters?.length && topOf(fetched) < known
     const isUnlinked = fetched?.isUnlinked === true
-    if (fetched && !inFiles(viaFetch) && !endsEarly && !isUnlinked) return { ok: true, tier: "fetch", report: fetched }
+    const isPart = isNamedByTheWay(fetched?.chapters ?? [])
+    if (fetched && !inFiles(viaFetch) && !endsEarly && !isUnlinked && !isPart)
+        return { ok: true, tier: "fetch", report: fetched }
     const viaTab =
         onVisit && (await onAndroid())
             ? { report: undefined, error: "not opened on Android" }
@@ -406,7 +410,7 @@ function seedListHoldsUp(
     identity: { sourceMangaId: string },
     chapters: readonly SourceChapter[] | undefined
 ): boolean {
-    if (!chapters || chapters.length < SEED_LIST_MIN_CHAPTERS) return false
+    if (!chapters || chapters.length < SEED_LIST_MIN_CHAPTERS || isNamedByTheWay(chapters)) return false
     const pathOf = (raw: string): string | undefined => parseUrl(raw)?.pathname.replace(/\/+$/, "")
     for (const chapter of chapters) {
         const parsed = parseUrl(chapter.url)

@@ -343,6 +343,46 @@ describe("listChaptersWithTabFallback standard (SW-fetch) path", () => {
         expect(chapters.map(c => c.sortKey).sort((a, b) => a - b)).toEqual([1, 2, 3])
     })
 
+    it.each([
+        [
+            "opens the page when the plain one names only a few chapters by the way",
+            [8, 18],
+            [7, 8, 9, 17, 18],
+            [7, 8, 9, 17, 18]
+        ],
+        ["keeps those when the opened page shows no list", [8, 18], [8, 18, 90], [8, 18]],
+        [
+            "keeps an unnumbered chapter of that list",
+            [8, 18],
+            [15, 16, 17, 18, 8, Infinity],
+            [8, 15, 16, 17, 18, Infinity]
+        ],
+        ["leaves a stray number of that list out", [8, 18], [15, 16, 17, 18, 8, 90210], [8, 15, 16, 17, 18]]
+    ])("%s", async (_, plain, rendered, stored) => {
+        await db.manga.put(manga)
+        const row = (n: number): ChapterRecord => ({
+            id: `${SOURCE_ID}:chapter:${SOURCE_MANGA_ID}:${n}`,
+            mangaId: MANGA_ID,
+            sourceId: SOURCE_ID,
+            title: `Ch.${n}`,
+            url: `https://${HOSTNAME}/title/slug/0-chapter-${n}`,
+            sortKey: n
+        })
+        listChaptersBySourceMock.mockResolvedValue(plain.map(row))
+        fetchChapterHtmlViaTabMock.mockResolvedValue("<html>rendered manga page</html>")
+        listChaptersFromSourceHtmlMock.mockResolvedValue(rendered.map(row))
+        const source = {
+            manifest: { id: SOURCE_ID },
+            getChapterListUrl: () => null,
+            chapterListViaMangaPageTab: true
+        } as unknown as Parameters<typeof listChaptersWithTabFallback>[0]
+        await listChaptersWithTabFallback(source, SOURCE_MANGA_ID, MANGA_URL, MANGA_ID)
+
+        expect(fetchChapterHtmlViaTabMock).toHaveBeenCalledOnce()
+        const chapters = await db.chapters.where("mangaId").equals(MANGA_ID).toArray()
+        expect(chapters.map(c => c.sortKey).sort((a, b) => (a < b ? -1 : 1))).toEqual(stored)
+    })
+
     it("still gives the tab its turn when the SW list was stopped by a challenge", async () => {
         await db.manga.put(manga)
         listChaptersBySourceMock.mockRejectedValue(new SourceChallengeError(`https://${HOSTNAME}`, 403))
