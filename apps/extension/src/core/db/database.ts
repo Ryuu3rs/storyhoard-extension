@@ -266,7 +266,7 @@ export type ArchProfileOrigin = "seed" | "user"
 // seed on the user's visit, kept apart from `profile` so that stays byte-equal to the committed seed and
 // the site's identity (id, domains, address patterns) never changes. Validated on every registration.
 // previousDerivedList / previousProfile: the list a heal on visit replaced, kept so a heal that goes bad soon
-// after can be undone. Beside `profile` because the engine's profile schema is strict. Untrusted on read like
+// after can be undone (null: the seed's own list, which is in its profile). Beside `profile` because the engine's profile schema is strict. Untrusted on read like
 // the rest of the row: a restore can write anything there.
 // learnedChapter: the profile's chapter address was learned from visited pages, not written by the user or the
 // seed. learnedChapters: every chapter address shape learned for the site, oldest first, the profile's own among

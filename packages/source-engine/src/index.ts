@@ -26,7 +26,7 @@ export {
     type ProfileParseResult
 } from "./profile-schema"
 export { addressNumberText } from "./address-number"
-export { isWholeList } from "./further-list"
+export { isNamedByTheWay, isWholeList } from "./further-list"
 export { interpolate, InterpolationError, type InterpolationScope } from "./interpolate"
 export { seriesNameFromSlug, seriesSlugKey, stripSlugHash } from "./slug"
 export { samplePathOf } from "./sample-path"

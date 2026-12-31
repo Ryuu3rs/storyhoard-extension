@@ -266,7 +266,7 @@ describe("injectChapterPrompt first-load resolution (cold-worker race)", () => {
 
     it("retries on a bounded backoff that stops once the list is in, not two fixed timers", () => {
         expect(source).toContain("const RESCAN_DELAYS = [")
-        expect(bodyOf("scanSettled")).toContain("return chapSel.options.length > 1")
+        expect(bodyOf("scanSettled")).toContain("return listedCount() > 1")
         // The title is saved before its list on a first visit, so knowing the title must not stop the scan.
         expect(bodyOf("scanSettled")).not.toContain("panelMangaId")
         // Hard cap: never schedules past the end of the backoff array.
