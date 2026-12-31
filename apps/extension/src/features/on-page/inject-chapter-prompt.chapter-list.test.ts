@@ -261,7 +261,8 @@ describe("a site that groups its chapters by volume, out of order", () => {
             .map(([volume, numbers]) => {
                 const options = numbers.map(n => {
                     const address = withAddress ? ` data-redirect="${ORIGIN}${inVolume(volume, n)}"` : ""
-                    return `<option class="short" value="chapter-${n}"${address}>${name(n)}</option>`
+                    const picked = inVolume(volume, n) === HERE ? " selected" : ""
+                    return `<option class="short" value="chapter-${n}"${address}${picked}>${name(n)}</option>`
                 })
                 return `<select class="selectpicker single-chapter-select">${options.join("")}</select>`
             })
@@ -365,6 +366,34 @@ describe("a site that groups its chapters by volume, out of order", () => {
         expect(await db.manga.get(TITLE)).toMatchObject({ lastReadChapterNumber: 11, latestChapterNumber: 18 })
     })
 
+    it.each([
+        ["its address", HERE],
+        ["the address it is stored under", inVolume(2, 11).slice(0, -1)]
+    ])("tells the panel which chapter of the list is open by %s", async (_, address) => {
+        await readTo11()
+        await db.chapters.bulkPut([
+            { ...row, title: name(11), url: ORIGIN + address, sortKey: 11 },
+            {
+                ...row,
+                id: `${SOURCE}:chapter:demo-title:12`,
+                title: name(12),
+                url: ORIGIN + inVolume(2, 12),
+                sortKey: 12
+            }
+        ])
+        const url = ORIGIN + HERE
+        const context = { sender: { tab: { url }, url } } as unknown as HandlerContext
+        const list = (await readerHandlers["work:chapter-list"]!(
+            { type: "work:chapter-list", url } as never,
+            context
+        )) as {
+            sortKey: number
+            isOpen?: boolean
+        }[]
+        expect(list.filter(({ isOpen }) => isOpen).map(({ sortKey }) => sortKey)).toEqual([11])
+        expect(list).toHaveLength(2)
+    })
+
     it("does not call the first chapter of a list the open one when the list lacks that", async () => {
         openPage(HERE, "", "Demo Title", "followed")
         const url = ORIGIN + inVolume(2, 8)
@@ -416,5 +445,200 @@ describe("a very long list", () => {
         const items = await send(2100)
         expect(items).toHaveLength(2000)
         expect(items.map(({ url }) => url)).toEqual(items.map((_, i) => ORIGIN + address(i + 1)))
+    })
+})
+
+const stepIsOff = (direction: 1 | -1) =>
+    [...panel!.querySelectorAll<HTMLButtonElement>("button.ico")].find(button =>
+        button.innerHTML.includes(direction === 1 ? "9 18 15 12 9 6" : "15 18 9 12 15 6")
+    )!.disabled
+const openWith = (path: string, words: string, to: string) =>
+    openPage(path, `<a href="${ORIGIN}${to}">${words}</a>`, "Demo Title", "followed")
+
+describe("the page's own next and previous link", () => {
+    it.each([
+        ["a volume that counts from 1 again", "/manga/demo/vol-1-chapter-10", "/manga/demo/vol-2-chapter-1"],
+        ["the same in folders", "/manga/demo/volume-1/chapter-10/", "/manga/demo/volume-2/chapter-1/"],
+        ["a season", "/manga/demo/season-1-episode-12/", "/manga/demo/season-2-episode-1/"],
+        ["a season in short", "/manga/demo/s1-ch-40", "/manga/demo/s2-ch-1"],
+        ["a side story", "/manga/demo/chapter-50", "/manga/demo/side-story-chapter-1"],
+        ["an extra", "/manga/demo/chapter-50", "/manga/demo/extra-ch-1"],
+        ["ids", "/chapter/88213", "/chapter/4410"],
+        ["short ids", "/chapter/5704", "/chapter/5612"],
+        ["ids behind a word", "/manga/demo/chapter-88213", "/manga/demo/chapter-4410"],
+        ["the next chapter", "/manga/demo/chapter-11/", "/manga/demo/chapter-12/"]
+    ])("is taken: %s", (_, from, to) => {
+        openWith(from, "Next", to)
+        expect(stepIsOff(1)).toBe(false)
+        restore()
+        openWith(to, "Previous", from)
+        expect(stepIsOff(-1)).toBe(false)
+    })
+
+    it.each([
+        ["/manga/demo/volume-2/chapter-12/", "/manga/demo/volume-2/chapter-7/"],
+        ["/manga/demo/chapter-12.html", "/manga/demo/chapter-7.html"],
+        ["/manga/demo/vol-2-chapter-12", "/manga/demo/vol-2-chapter-7"]
+    ])("is left when only the number differs and goes the other way: %s", (from, to) => {
+        openWith(from, "Next", to)
+        expect(stepIsOff(1)).toBe(true)
+        restore()
+        openWith(to, "Previous", from)
+        expect(stepIsOff(-1)).toBe(true)
+    })
+
+    it("gives way to a stored list that has that chapter as the next one", async () => {
+        const [from, to] = ["/manga/demo/chapter-12", "/manga/demo/chapter-7"]
+        openWith(from, "Next", to)
+        const answer = sendMessage.getMockImplementation()!
+        sendMessage.mockImplementation(async (message: Message) =>
+            message.type === "chapter:siblings"
+                ? { ok: true, data: { prevUrl: null, nextUrl: ORIGIN + to, mangaId: null } }
+                : answer(message)
+        )
+        expect(stepIsOff(1)).toBe(true)
+        await eventually(() => expect(stepIsOff(1)).toBe(false))
+    })
+})
+
+describe("the addresses in a menu of chapters", () => {
+    const menu = (value: string, more = "", picked = "") =>
+        `<select class="chapter-select">${picked && `<option value="${picked}" selected>Chapter 11</option>`}<option value="${value}" ${more}>Chapter 8</option></select>`
+    const firstSent = async (path: string, list: string) => {
+        openPage(path, list, "Demo Title", "followed")
+        await eventually(() => expect(sent.length).toBeGreaterThan(0))
+        return sent[0]!.find(({ text }) => text === "Chapter 8")!.url.replace(ORIGIN, "")
+    }
+
+    it.each([
+        ["a name", "/manga/demo/chapter-11", menu("chapter-8"), "/manga/demo/chapter-8"],
+        [
+            "a name with a file ending",
+            "/manga/demo/chapter-11.html",
+            menu("chapter-8.html"),
+            "/manga/demo/chapter-8.html"
+        ],
+        [
+            "one folder up",
+            "/manga/demo/chapter-11/",
+            menu("../chapter-8/", "", "../chapter-11/"),
+            "/manga/demo/chapter-8/"
+        ],
+        ["one folder up from a page", "/manga/demo/chapter-11/2", menu("../chapter-8/1"), "/manga/demo/chapter-8/1"],
+        ["this folder", "/manga/demo/chapter-11", menu("./chapter-8"), "/manga/demo/chapter-8"],
+        ["a query", "/read/?c=11", menu("?c=8", "", "?c=11"), "/read/?c=8"],
+        ["a file with a query", "/read/?c=11", menu("index.php?c=8"), "/read/index.php?c=8"],
+        [
+            "a name with a query",
+            "/manga/demo/chapter-11",
+            menu("chapter-8?style=list"),
+            "/manga/demo/chapter-8?style=list"
+        ],
+        [
+            "a whole address",
+            "/manga/demo/chapter-11/",
+            menu(`${ORIGIN}/manga/demo/chapter-8/`),
+            "/manga/demo/chapter-8/"
+        ],
+        [
+            "a path",
+            "/manga/demo/chapter-11",
+            menu("/manga/demo/chapter-8", 'data-url="/ajax/8"'),
+            "/manga/demo/chapter-8"
+        ],
+        [
+            "a name beside data",
+            "/manga/demo/chapter-11",
+            menu("chapter-8", 'data-url="/ajax/images/8"'),
+            "/manga/demo/chapter-8"
+        ],
+        [
+            "a name beside data of that name",
+            "/manga/demo/chapter-11",
+            menu("chapter-8", 'data-url="/ajax/chapter-8"'),
+            "/manga/demo/chapter-8"
+        ],
+        [
+            "a name without the open chapter picked",
+            "/manga/demo/chapter-11/",
+            menu("chapter-8"),
+            "/manga/demo/chapter-11/chapter-8"
+        ],
+        [
+            "a name on a page of the chapter",
+            "/manga/demo/chapter-11/p/2/",
+            menu("chapter-8", "", "chapter-11"),
+            "/manga/demo/chapter-11/p/2/chapter-8"
+        ],
+        ["a bare number", "/manga/demo/11/", menu("8", "", "11"), "/manga/demo/11/8"]
+    ])("are read as they are: %s", async (_, path, list, address) => {
+        expect(await firstSent(path, list)).toBe(address)
+    })
+
+    it.each([
+        ["the open chapter picked", "/manga/demo/chapter-11/", menu("chapter-8", "", "chapter-11")],
+        [
+            "the address beside it",
+            "/manga/demo/chapter-11/",
+            menu("chapter-8", 'data-redirect="/manga/demo/chapter-8/"')
+        ]
+    ])("stand beside the open chapter when the menu has names, with %s", async (_, path, list) => {
+        expect(await firstSent(path, list)).toBe("/manga/demo/chapter-8/")
+    })
+
+    it.each([
+        ["chapter 11", "/manga/demo/11/", ""],
+        ["chapter 1, with its first page picked", "/manga/demo/1/", " selected"]
+    ])("make no chapters of a menu of pages, on %s", async (_, path, picked) => {
+        const pages = Array.from(
+            { length: 20 },
+            (_, i) => `<option value="${i + 1}"${i ? "" : picked}>${i + 1}</option>`
+        )
+        openPage(path, `<select>${pages.join("")}</select>`, "Demo Title")
+        await eventually(() => expect(sent.length).toBeGreaterThan(0))
+        await answersDone()
+        expect(await stored()).toHaveLength(1)
+    })
+})
+
+describe("the dropdown of the panel", () => {
+    const openWithList = (data: unknown[]) => {
+        openPage("/manga/demo/chapter-11", "", "Demo Title", "followed")
+        const asked: string[] = []
+        const answer = sendMessage.getMockImplementation()!
+        sendMessage.mockImplementation(async (message: Message) => {
+            asked.push(message.type)
+            return message.type === "work:chapter-list" ? { ok: true, data } : answer(message)
+        })
+        return () => asked.filter(type => type === "work:chapter-list").length
+    }
+    const entry = (n: number, more = {}) => ({
+        url: `${ORIGIN}/manga/demo/chapter-${n}`,
+        title: `Chapter ${n}`,
+        sortKey: n,
+        ...more
+    })
+    const picked = () =>
+        [...panel!.querySelector<HTMLSelectElement>(".chapsel")!.options]
+            .filter(o => o.selected)
+            .map(o => o.textContent)
+
+    it("picks the chapter the background calls the open one when its address is another", async () => {
+        openWithList([entry(8), entry(11, { url: `${ORIGIN}/manga/demo/chapter-11-night`, isOpen: true }), entry(12)])
+        await eventually(() => expect(picked()).toEqual(["Chapter 11"]))
+    })
+
+    it("is asked for again while it has only one other chapter, and no more once it has a list", async () => {
+        const short = openWithList([entry(8)])
+        await vi.advanceTimersByTimeAsync(1500)
+        const before = short()
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect(short()).toBeGreaterThan(before)
+        restore()
+        const whole = openWithList([entry(8), entry(9)])
+        await vi.advanceTimersByTimeAsync(1500)
+        const asked = whole()
+        await vi.advanceTimersByTimeAsync(20_000)
+        expect(whole()).toBe(asked)
     })
 })

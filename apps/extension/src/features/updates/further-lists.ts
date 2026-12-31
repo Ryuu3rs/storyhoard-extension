@@ -6,7 +6,7 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { isReadOnSeries } from "../../core/repositories/chapters"
 import { isProfileSource, isTabListSource } from "../sources"
 import { listChaptersViaRenderedTab } from "./chapter-cache"
-import { lacksList, listedTo } from "./list-reach"
+import { lacksList, showsList, storedList, type Reach } from "./list-reach"
 import {
     changeState,
     hasRested,
@@ -45,8 +45,8 @@ export type FurtherLook = {
     // The furthest chapter the title has here, listed or read.
     known: number | undefined
     further: FurtherLists
-    // How far the list of a title that only an opened page shows is stored (see listedTo).
-    listedTo: number
+    // What is stored and known of the list of a title that only an opened page shows.
+    reach: Reach
     // Its last page brought nothing, so it waits longer than for its turn. One that was cut off says nothing of the title.
     hasMissed: boolean
     seen: boolean
@@ -104,14 +104,14 @@ export async function lookFurther(
     const state = await readState().catch((): Pick<State, "looks" | "short"> => ({ looks: {}, short: {} }))
     const short = state.short[link.sourceId] ?? {}
     const own = state.looks[keyOf(link)]
-    const { page, address, seen = false } = own ?? {}
+    const { page, address, seen = false, named: shown } = own ?? {}
     const site: ListAddresses = addresses.get(link.sourceId) ?? { failed: 0, ends: new Map() }
     addresses.set(link.sourceId, site)
     const isSilent = site.failed >= BAD_ANSWERS
     const isResting = address !== undefined && !isAskedFor && !hasRested(address)
     const look: FurtherLook = {
         known: known < 0 ? undefined : known,
-        listedTo: isTabListSource(link.sourceId) ? await listedTo(item.id, link.sourceId) : -1,
+        reach: { listed: isTabListSource(link.sourceId) ? await storedList(item.id, link.sourceId) : [], shown },
         further: {
             isShort: STEPS.some(step => short[step]),
             isPastData: short.address !== undefined,
@@ -139,7 +139,7 @@ export async function lookFurther(
 // Whether the chapters read so far leave something that only an opened page can show.
 export function wantsPage(link: SourceLinkRecord, look: FurtherLook | undefined, chapters: SourceChapter[]): boolean {
     if (!isTabListSource(link.sourceId) || look?.page) return false
-    if (chapters.length === 0 || lacksList(chapters, look?.listedTo ?? -1)) return true
+    if (chapters.length === 0 || lacksList(chapters, look?.reach)) return true
     const top = topOf(chapters, look)
     const links = look?.read?.links ?? -1
     const isPart = look?.further.isShort === true && links >= 0 && (top <= links || look.short.page !== undefined)
@@ -160,14 +160,14 @@ export async function listRenderedChapters(
     const sourceMangaId = seriesIdOf(link)
     if (!sourceMangaId) return chapters
     const above = topOf(chapters, look)
-    const isPart = lacksList(chapters, look?.listedTo ?? -1)
+    const named = lacksList(chapters, look?.reach) ? chapters : undefined
     const onOpened = () => {
         if (look) look.isOpened = true
     }
     const rendered = await listChaptersViaRenderedTab(item, source, sourceMangaId, link.url, {
         ...turn,
         above,
-        isPart,
+        named,
         onOpened
     }).catch(error => {
         // A page that stays on a bot check is the reader's to open only when there is no list at all.
@@ -175,8 +175,9 @@ export async function listRenderedChapters(
         return []
     })
     if (look && rendered && rendered.length > 0) look.page = "nothing"
-    const isWhole = isPart && topOf(rendered ?? [], look) === above && (rendered?.length ?? 0) > chapters.length
-    if (!rendered || (chapters.length > 0 && topOf(rendered, look) <= above && !isWhole)) return rendered && chapters
+    if (!rendered) return undefined
+    const isMore = named ? showsList(rendered, named) : chapters.length === 0 || topOf(rendered, look) > above
+    if (!isMore) return chapters
     if (look) look.page = "more"
     if (look?.read) Object.assign(look.read, { cheaper: above, goesOn: false })
     return rendered

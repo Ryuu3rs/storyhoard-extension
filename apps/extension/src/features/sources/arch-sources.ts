@@ -922,9 +922,7 @@ export async function saveHealedRecipe(
         row => {
             if (!unchanged(row)) return undefined
             if (target.kind === "seed") {
-                const { previousDerivedList: _older, ...rest } = row
-                const replaced = row.derivedList === undefined ? {} : { previousDerivedList: row.derivedList }
-                return { ...rest, origin: "seed", derivedList: routed, ...replaced }
+                return { ...row, origin: "seed", derivedList: routed, previousDerivedList: row.derivedList ?? null }
             }
             return { ...row, profile: next, previousProfile: row.profile }
         },
@@ -945,11 +943,12 @@ export async function rollBackHealedRecipe(id: string): Promise<boolean> {
             seed = undefined
             site = undefined
             if (rowOrigin(row) === "seed") {
-                const { previousDerivedList, ...rest } = row
+                const { previousDerivedList, derivedList: _healed, ...rest } = row
                 const base = previousDerivedList === undefined ? undefined : storedRowProfile(row)
-                if (!base || !withDerivedList(base, previousDerivedList)) return undefined
+                const isOwnList = previousDerivedList === null
+                if (!base || (isOwnList ? !base.list : !withDerivedList(base, previousDerivedList))) return undefined
                 seed = base
-                rewritten = { ...rest, origin: "seed", derivedList: previousDerivedList }
+                rewritten = { ...rest, origin: "seed", ...(isOwnList ? {} : { derivedList: previousDerivedList }) }
                 return rewritten
             }
             const { previousProfile, ...rest } = row

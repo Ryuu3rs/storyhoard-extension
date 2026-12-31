@@ -6,7 +6,7 @@ import {
     type SourceAdapter,
     type SourceChapter
 } from "@amr/source-sdk"
-import { isNamedByTheWay, isWholeList } from "@amr/source-engine"
+import { isWholeList } from "@amr/source-engine"
 import { traceGaveUp, traceLinks, traceStep, traceTab, traceTabFailure } from "../../core/check-trace"
 import { db, trackKeys, type LibraryManga } from "../../core/db/database"
 import {
@@ -27,9 +27,9 @@ import {
     listPageOf,
     tabOriginsForSource
 } from "../sources"
-import { lacksList, listedTo } from "./list-reach"
+import { lacksList, namesIn, showsList, storedList, withoutLoneNumber } from "./list-reach"
 import { notifyNewChapters } from "./notifications"
-import { takePage, titleKey, type PageTurn } from "./page-budget"
+import { readState, takePage, titleKey, type PageTurn } from "./page-budget"
 
 // Manga IDs currently having their chapter list refreshed, mapped to the in-flight
 // refresh promise - dedupes concurrent calls for the same manga (e.g. capturing
@@ -106,7 +106,7 @@ const isList = (chapters: SourceChapter[]): boolean => chapters.length > 3 || is
 // Read one title's chapter list by rendering its page in a background tab. Returns undefined when the title's turn has
 // not come, or the browser opened no tab, and nothing was done; otherwise the chapters the rendered page lists (empty
 // when the render or the parse found none). `above`: the highest chapter read without the page, so one that shows no more
-// counts as a miss. `isPart`: those were only named by the way, so a page that shows the list they are of counts too.
+// counts as a miss. `named`: those chapters, when they were only named by the way, so just a page that shows their list counts.
 // `onOpened`: the page came up, and it is no bot check.
 // Throws SourceChallengeError when the tab was still on a challenge page after waiting for it to clear,
 // because that needs the user, and an empty list would read as "the site changed".
@@ -117,12 +117,15 @@ export async function listChaptersViaRenderedTab(
     mangaUrl: string,
     {
         above = -1,
-        isPart = false,
+        named,
         onOpened,
         ...pageTurn
-    }: PageTurn & { above?: number; isPart?: boolean; onOpened?: () => void } = {}
+    }: Omit<PageTurn, "named"> & { above?: number; named?: SourceChapter[] | undefined; onOpened?: () => void } = {}
 ): Promise<SourceChapter[] | undefined> {
-    const came = await takePage(titleKey(source.manifest.id, sourceMangaId), pageTurn)
+    const came = await takePage(titleKey(source.manifest.id, sourceMangaId), {
+        ...pageTurn,
+        named: named && namesIn(named)
+    })
     if (!came) return void traceStep("no page opened for it this time")
     traceTab(listPageOf(source, sourceMangaId, mangaUrl))
     let html: string | undefined
@@ -131,10 +134,10 @@ export async function listChaptersViaRenderedTab(
         chapters = await listChaptersFromSourceHtml(manga, source.manifest.id, sourceMangaId, mangaUrl, page).catch(
             () => []
         )
+        if (named) chapters = withoutLoneNumber(chapters, named)
     }
     const topOf = () => latestNumberedChapter(chapters)?.sortKey ?? Infinity
-    const showsMore = () =>
-        chapters.length > 0 && (topOf() > above || (isPart && topOf() === above && !isNamedByTheWay(chapters)))
+    const showsMore = () => (named ? showsList(chapters, named) : chapters.length > 0 && topOf() > above)
     try {
         html = await renderListPage(source, sourceMangaId, mangaUrl, async page => {
             await read(page)
@@ -421,11 +424,14 @@ export async function listChaptersWithTabFallback(
     // Bot-walled manga page (e.g. Comix behind Cloudflare): the SW fetch 403s so the list
     // comes back empty. Tab-render the manga page with the user's real session and re-run
     // the adapter's own listChapters against that HTML, which the source parses normally.
-    const isPart =
-        !!source!.chapterListViaMangaPageTab &&
-        isNamedByTheWay(chapters) &&
-        lacksList(chapters, await listedTo(mangaId, source!.manifest.id))
-    if ((chapters.length === 0 || isPart) && source!.chapterListViaMangaPageTab && !(await onAndroid())) {
+    let named: SourceChapter[] | undefined
+    if (source!.chapterListViaMangaPageTab && lacksList(chapters)) {
+        const listed = await storedList(mangaId, source!.manifest.id)
+        const state = await readState().catch(() => undefined)
+        const shown = state?.looks[titleKey(source!.manifest.id, sourceMangaId)]?.named
+        if (lacksList(chapters, { listed, shown })) named = chapters
+    }
+    if ((chapters.length === 0 || named) && source!.chapterListViaMangaPageTab && !(await onAndroid())) {
         const manga = await db.manga.get(mangaId)
         const isFirstList = (await db.chapters.where("mangaId").equals(mangaId).count()) === 0
         // Still challenged, not loaded or not its turn: the list stays empty for a later visit.
@@ -433,10 +439,10 @@ export async function listChaptersWithTabFallback(
             manga &&
             (await listChaptersViaRenderedTab(manga, source!, sourceMangaId, mangaUrl, {
                 isFirstList,
-                isPart,
+                named,
                 above: latestNumberedChapter(chapters)?.sortKey ?? -1
             }).catch(() => []))
-        if (rendered && rendered.length > chapters.length) chapters = rendered
+        if (rendered && (!named || showsList(rendered, named))) chapters = rendered
     }
     if (chapters.length === 0) return 0
     // Like mineAndCacheEpisodesFromHtml, a no-op re-fetch reports nothing, so the reader's sibling reload cannot

@@ -430,7 +430,7 @@ describe("a seed with a list of its own, on a site that groups its chapters by v
         const row = await db.archProfiles.get(SEED_ID)
         expect(row?.profile).toEqual(seedWithList())
         expect(row?.derivedList).toMatchObject({ listSource: "tab" })
-        expect(row).not.toHaveProperty("previousDerivedList")
+        expect(row?.previousDerivedList).toBeNull()
 
         expect(await check()).toMatchObject({ checked: 1, emptyLists: {} })
         const right = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].map(n => [n, at(n > 12 ? 3 : 2, n)])
@@ -438,6 +438,33 @@ describe("a seed with a list of its own, on a site that groups its chapters by v
         expect((await db.chapters.get(id))?.title).not.toContain("Chapter 8")
         expect(await db.progress.get(id)).toMatchObject({ completed: true })
         expect(await db.manga.get(MANGA_ID)).toMatchObject({ lastReadChapterNumber: 11, latestChapterNumber: 18 })
+    })
+
+    it("gets its own list back when the repaired one goes bad soon", async () => {
+        await installRow({ id: SEED_ID, profile: seedWithList(), importedAt: 1, origin: "seed" })
+        await installTitle(SEED_ID, 11)
+        setHealth(SEED_ID, { state: "degraded" })
+        titlePage = page(BUTTONS)
+        fetchChapterHtmlViaTabMock.mockResolvedValue(page(BUTTONS + LIST))
+        tabs.get.mockResolvedValue({ id: 7, url: at(2, 11) })
+        captureTabSignalsMock.mockResolvedValue({ ...readerSignals, url: at(2, 11) })
+        await deriveSeedListOnVisit(7, at(2, 11))
+        expect(sourceRegistry.get(SEED_ID)?.chapterListViaMangaPageTab).toBe(true)
+
+        titlePage = EMPTY_PAGE
+        fetchChapterHtmlViaTabMock.mockResolvedValue(EMPTY_PAGE)
+        for (let i = 0; i < 3; i++) {
+            await check()
+            now += DAY
+        }
+
+        const row = await db.archProfiles.get(SEED_ID)
+        expect(row).toMatchObject({ origin: "seed", profile: seedWithList() })
+        expect(row).not.toHaveProperty("derivedList")
+        expect(row).not.toHaveProperty("previousDerivedList")
+        expect(healthOf(SEED_ID)?.heal).toMatchObject({ ok: true, rolledBack: true })
+        expect(sourceRegistry.get(SEED_ID)?.chapterListViaMangaPageTab).toBeFalsy()
+        expect(isTrackingOnlySource(SEED_ID)).toBe(false)
     })
 
     it("keeps its own list when the opened page shows no more than the buttons", async () => {
