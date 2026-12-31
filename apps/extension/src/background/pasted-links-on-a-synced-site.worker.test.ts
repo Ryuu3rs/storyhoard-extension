@@ -38,6 +38,7 @@ const NAMES: Record<string, string> = {
     "new-tale": "New Tale",
     "other-tale": "Other Tale",
     home: "Home",
+    daily: "Daily",
     action: "Action manga"
 }
 let isUp: boolean
@@ -121,13 +122,13 @@ describe("a chapter pasted on a site whose chapter links are not known yet", { t
         "/manga/new-tale/s2/chapter-5",
         "/manga/new-tale/part-2/chapter-5",
         "/manga/new-tale/arc-3/chapter-5",
-        "/manga/new-tale/special/chapter-5",
-        "/manga/new-tale/the-beginning/chapter-5",
-        "/manga/new-tale/2/chapter-5",
         "/manga/first-tale/season-2/chapter-5",
+        "/manga/first-tale/special/chapter-5",
+        "/manga/first-tale/the-beginning/chapter-5",
+        "/manga/first-tale/2/chapter-5",
         "/new-tale/season-2/chapter-5",
-        "/2026/12/new-tale-chapter-5",
-        "/2026/12/31/new-tale/chapter-5"
+        "/series/123/season-2/chapter-5",
+        "/2026/12/new-tale-chapter-5"
     ])("in a folder of one series is refused: %s", async path => {
         const worker = await synced()
         const [before, library] = [await profile(worker), await titles(worker)]
@@ -165,6 +166,30 @@ describe("a chapter pasted on a site whose chapter links are not known yet", { t
         expect(await readTo(next)).toEqual({ "First Tale": undefined, "New Tale": 6 })
     })
 
+    it.each([
+        ["Drama", "/drama/a1b2c3/chapter-", "Drama"],
+        ["Romance", "/romance/0f8fad5b-d9cb-469f-a165-70867728950e/chapter-", "Romance"],
+        ["Novel", "/novel/new-tale/chapter-", "New Tale"]
+    ])("the name %s is only traded for one that can be read, from %s", async (name, path, expected) => {
+        const worker = await synced()
+        await paste(worker, `${path}5`)
+        const device = await worker.save()
+        const row = rowsOf<LibraryManga>(device, "manga").find(({ id }) => !id.endsWith(":first-tale"))!
+        Object.assign(row, { title: name, normalizedTitle: name.toLowerCase() })
+        isUp = false
+        const next = await start(device)
+        await next.visit(`${SITE}${path}6`)
+        expect(await readTo(next)).toEqual({ "First Tale": undefined, [expected]: 6 })
+    })
+
+    it("is not named after a code or left with the name of a folder", async () => {
+        const worker = await synced()
+        isUp = false
+        await paste(worker, "/novel/0f8fad5b-d9cb-469f-a165-70867728950e/chapter-5")
+        await paste(worker, `/novel/${encodeURIComponent("桜の話")}/chapter-6`)
+        expect(await readTo(worker)).toEqual({ "First Tale": undefined, Novel: 5, 桜の話: 6 })
+    })
+
     it("teaches and adds nothing once the site's access is gone", async () => {
         const worker = await synced()
         await paste(worker, "/manga/new-tale/chapter-5")
@@ -200,6 +225,15 @@ describe("pages of a site whose chapters are bare numbers", { timeout: 60_000 },
         expect(await readTo(worker)).toEqual({ "First Tale": undefined, "New Tale": 5, "Other Tale": 3 })
     })
 
+    it("a series with the name of a list is added when its page names the chapter, or its address does", async () => {
+        const worker = await synced()
+        await paste(worker, "/manga/new-tale/5")
+        await worker.visit(`${SITE}/manga/daily/7`)
+        await paste(worker, "/manga/new-tale/chapter/6")
+        await worker.visit(`${SITE}/manga/home/chapter/7`)
+        expect(await readTo(worker)).toEqual({ "First Tale": undefined, "New Tale": 6, Daily: 7, Home: 7 })
+    })
+
     it("a series with the name of a list is read when it is in the library, or when the reader pastes it", async () => {
         const worker = await synced([titleAt("home")])
         await paste(worker, "/manga/new-tale/5")
@@ -213,14 +247,14 @@ describe("pages of a site whose chapters are bare numbers", { timeout: 60_000 },
 describe("what a check tells the popup", { timeout: 60_000 }, () => {
     const counts = async (worker: WholeWorker) => {
         const { status } = await worker.check()
-        const { checked, total } = (await worker.save()).storage["updateProgress"] as Record<string, number>
-        return { checked, total, trackingOnly: status["trackingOnly"], emptyLists: status["emptyLists"] }
+        const run = (await worker.save()).storage["updateProgress"] as Record<string, number>
+        const { checked, total, onVisit, cut } = run
+        return { checked, total, onVisit, cut, emptyLists: status["emptyLists"] }
     }
 
     it("counts a title of a site that is read on visits apart from those it could not check", async () => {
         const worker = await synced([], addHarbor)
-        const trackingOnly = { "reader-demo": 1 }
-        expect(await counts(worker)).toEqual({ checked: 1, total: 2, trackingOnly, emptyLists: {} })
+        expect(await counts(worker)).toEqual({ checked: 1, total: 2, onVisit: 1, cut: 0, emptyLists: {} })
     })
 
     it("names a list that came back empty", async () => {
@@ -228,6 +262,6 @@ describe("what a check tells the popup", { timeout: 60_000 }, () => {
         await addHarbor(worker)
         isEmpty = true
         const emptyLists = { "added.example": 1 }
-        expect(await counts(worker)).toEqual({ checked: 1, total: 1, trackingOnly: {}, emptyLists })
+        expect(await counts(worker)).toEqual({ checked: 1, total: 1, onVisit: 0, cut: 1, emptyLists })
     })
 })

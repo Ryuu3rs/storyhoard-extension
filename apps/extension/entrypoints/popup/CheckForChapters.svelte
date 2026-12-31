@@ -13,9 +13,10 @@
         at?: number
         // Titles whose list was read. Missing when the check broke off.
         checked?: number
-    }
-    type Status = Partial<Record<"trackingOnly" | "emptyLists" | "shortLists", Record<string, number>>> & {
-        updated?: number
+        // Of those, the lists that were empty or too short.
+        cut?: number
+        // Titles whose site is read when the reader opens it.
+        onVisit?: number
     }
 
     let isStarting = $state(false)
@@ -35,22 +36,17 @@
               : "Checking…"
     )
 
-    const sum = (counts: Record<string, number> = {}) => Object.values(counts).reduce((all, n) => all + n, 0)
     const titles = (n: number) => `${n} title${n === 1 ? "" : "s"}`
 
-    function showResult(ended: Progress, status: Status = {}) {
+    function showResult(ended: Progress, updated: number | undefined) {
         hasUnchecked = false
-        const { updated } = status
+        const { cut = 0, onVisit = 0 } = ended
         if (ended.checked === undefined || updated === undefined) {
             result = "The check stopped before it was done. Press the button to try again."
         } else if (ended.total === 0) {
             result = "None of your titles can be checked for new chapters."
         } else {
-            // Their sites are read when the reader opens them, so nothing failed.
-            const onVisit = sum(status.trackingOnly)
             const isUnread = ended.checked + onVisit < ended.total
-            // Lists that were empty or ended early say nothing of new chapters.
-            const cut = sum(status.emptyLists) + sum(status.shortLists)
             const read = ended.checked - cut
             hasUnchecked = isUnread || cut > 0
             result = [
@@ -59,7 +55,8 @@
                 cut > 0 && `The chapter list of ${titles(cut)} was empty or too short.`,
                 isUnread &&
                     (ended.checked > 0 ? "Some titles could not be checked." : "None of your titles could be checked."),
-                onVisit > 0 && `${titles(onVisit)} ${onVisit === 1 ? "updates" : "update"} when you open their site.`
+                onVisit > 0 &&
+                    `${titles(onVisit)} ${onVisit === 1 ? "updates" : "update"} when you open ${onVisit === 1 ? "its" : "their"} site.`
             ]
                 .filter(Boolean)
                 .join(" ")
@@ -76,7 +73,8 @@
             isStarting = false
             if (next?.running && !isOurs) clearResult()
             if (!next || next.running || !wasRunning) return
-            if (isOurs) showResult(next, changes["updateStatus"]?.newValue as Status | undefined)
+            if (isOurs)
+                showResult(next, (changes["updateStatus"]?.newValue as { updated?: number } | undefined)?.updated)
             isOurs = false
             onChecked()
         }

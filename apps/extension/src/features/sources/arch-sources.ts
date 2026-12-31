@@ -26,10 +26,11 @@ import {
     parseProfile,
     type CaptureSignals,
     type ListSource,
+    foldersOfSite,
     inFoldersOfSite,
     type SiteProfile
 } from "@amr/source-engine"
-import { db, type ArchProfileOrigin, type StoredArchProfile } from "../../core/db/database"
+import { db, type ArchProfileOrigin, type StoredArchProfile, type LibraryManga } from "../../core/db/database"
 import {
     deleteArchProfile,
     isSoundChapterShape,
@@ -777,30 +778,48 @@ const SIDE_AREA =
 
 const CHAPTER_FOLDER = new RegExp(`^(?:${CHAPTER_WORDS}|chapters|episodes)$`, "i")
 
-// What a series numbers or adds behind its name, which is no name of a series there.
-const PIECE = /^((arc|book|special|extra)s?[-_.]?)?\d*$/i
+const ARC = /^(arc|book)s?[-_.]?\d+$/i
+const DATE = /\/(19|20)\d\d\/(0?[1-9]|1[0-2])\//
 
-// Whether the name read from a chapter address is a folder of its site, or of one series there: "/chapter/it/chapter-5",
-// where the series "It" reads as a language, or the season, month, chapters or reviews of a series
-// ("/manga/lantern/season-2/chapter-3"). Learned from that, "season-2" would be one title for every series. Right in a
-// folder of the site ("/manga/chapter/chapter-5", "/library/reviews/chapter-3") it is a title.
-function isFolderOfSite(slug: string, pathname: string): boolean {
-    const folders = pathname.split("/").filter(Boolean)
+// Whether the name read from a chapter address is a folder of its site: "/chapter/it/chapter-5", where the series "It"
+// reads as a language, or the one a series keeps its chapters or reviews in ("/manga/lantern/reviews/chapter-3"). Right
+// in a folder of the site ("/manga/chapter/chapter-5", "/library/reviews/chapter-3") it is a title.
+function isFolderOfSite(slug: string, folders: readonly string[]): boolean {
+    const isChapterFolder = CHAPTER_FOLDER.test(slug)
+    if (!isChapterFolder && !SIDE_AREA.test(slug)) return false
     const at = folders.lastIndexOf(slug)
-    const before = folders.slice(0, at)
-    if (CHAPTER_FOLDER.test(slug) && (before.every(isLanguageFolder) || isBehindSeries(folders[at + 1] ?? "")))
-        return true
-    const front = before.findLast(folder => !isPieceOfSeries(folder))
-    if (!front || CHAPTER_FOLDER.test(front) || !isNameOfSeries(front)) return false
-    if (PIECE.test(slug) || isPieceOfSeries(slug) || !before.slice(0, before.indexOf(front)).every(isLanguageFolder))
-        return true
-    // "web-comics" is a folder of the site, and "new-tale" a series.
-    return /[-_\d]/.test(front) && !/manga|comic|toon|novel/i.test(front)
+    const front = folders[at - 1]
+    if (front === undefined || folders.slice(0, at).every(isLanguageFolder)) return isChapterFolder
+    if (isChapterFolder && isBehindSeries(folders[at + 1] ?? "")) return true
+    if (folders.slice(0, at - 1).every(isLanguageFolder)) return false
+    return isNameOfSeries(front) || /^\d+$/.test(front)
+}
+
+// Whether it is a season, an arc or a month, or any folder behind a series of the library: "season-2" would be one title
+// for every series. Another name there can be that of a series behind its publisher or number.
+function isPartOfSeries(slug: string, folders: readonly string[], site: SiteProfile, titles: LibraryManga[]): boolean {
+    const own = foldersOfSite(site) ?? []
+    const isInOwn = own.every((folder, i) => folder === folders[i])
+    const front = folders
+        .slice(isInOwn ? own.length : 0, folders.lastIndexOf(slug))
+        .filter(folder => isNameOfSeries(folder) && !CHAPTER_FOLDER.test(folder))
+    if (titles.some(title => front.includes(title.sourceMangaId!))) return true
+    if (/^\d+$/.test(slug) && DATE.test(`/${folders.join("/")}`)) return true
+    return front.length > 0 && (ARC.test(slug) || isPieceOfSeries(slug))
 }
 
 // "/manga/action/2" is the second page of a list as well as a chapter.
 export const isPageOfList = (slug: string, pathname: string): boolean =>
-    BARE_NUMBER.test(pathname) && (SIDE_AREA.test(slug) || !isPageOfOneSeries(slug, `https://a/a/${slug}`))
+    BARE_NUMBER.test(pathname) &&
+    !CHAPTER_FOLDER.test(pathname.split("/").filter(Boolean).at(-2)!) &&
+    (SIDE_AREA.test(slug) || !isPageOfOneSeries(slug, `https://a/a/${slug}`))
+
+// Whether the page of an address that ends in a bare number names that chapter. Another address says it itself.
+export function namesItsChapter(page: CaptureSignals, pathname: string): boolean {
+    const bare = BARE_NUMBER.exec(pathname)?.[1]
+    const named = [page.activeChapterText, page.docTitle, page.ogTitle].map(text => labelledChapter(text))
+    return !bare || named.find(number => number !== undefined) === Number(bare.replace(/[-_]/, "."))
+}
 
 // True when this address ends at the chapter and its series is shown to be one of the site: by a title in the library,
 // the reader who gave the address, or the links of its page.
@@ -821,14 +840,14 @@ async function isChapterOfSite(
         }
     }
     const slug = new RegExp(chapterMatch).exec(pathname)?.[1] ?? ""
-    if (isNonReaderSeries(slug, pathname) || isFolderOfSite(slug, pathname)) return false
-    if (pathname.split("/").some(folder => folder !== slug && SIDE_AREA.test(folder))) return false
+    const folders = pathname.split("/").filter(Boolean)
+    if (isNonReaderSeries(slug, pathname) || isFolderOfSite(slug, folders)) return false
+    if (isPartOfSeries(slug, folders, site, titles)) return false
+    if (folders.some(folder => folder !== slug && SIDE_AREA.test(folder))) return false
     if (isPageOfList(slug, pathname)) return false
-    const bare = BARE_NUMBER.exec(pathname)?.[1]
     if (asked) return true
     if (!page) return "page decides"
-    const named = [page.activeChapterText, page.docTitle, page.ogTitle].map(text => labelledChapter(text))
-    if (bare && named.find(number => number !== undefined) !== Number(bare.replace(/[-_]/, "."))) return false
+    if (!namesItsChapter(page, pathname)) return false
     return page.links.some(({ href }) => {
         const to = URL.canParse(href, page.url) ? new URL(href, page.url) : undefined
         return (

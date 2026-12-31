@@ -229,7 +229,9 @@
         ),
         ...Object.entries(status.emptyLists ?? {})
             .filter(([id]) => !allGroups.broken.some(row => row.sourceId === id))
-            .map(([id, n]) => `${sourceName(id)}: the chapter list of ${plural(n, "title")} was empty this time.`),
+            .map(
+                ([id, n]) => `${sourceName(id)}: the chapter list of ${plural(n, "title")} was empty at its last check.`
+            ),
         ...Object.entries(status.trackingOnly ?? {}).map(
             ([id, n]) =>
                 `${sourceName(id)}: ${plural(n, "title")} ${n === 1 ? "updates" : "update"} when you open the site.` +

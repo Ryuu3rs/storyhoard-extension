@@ -70,12 +70,12 @@ async function openPopup() {
 }
 
 const running = (done: number, total: number) => ({ running: true, done, total, startedAt: Date.now(), at: Date.now() })
-const ended = (total: number, checked?: number) => ({
+const ended = (total: number, checked?: number, counts: { onVisit?: number; cut?: number } = {}) => ({
     running: false,
     done: total,
     total,
     startedAt: Date.now(),
-    ...(checked === undefined ? {} : { checked })
+    ...(checked === undefined ? {} : { checked, onVisit: 0, cut: 0, ...counts })
 })
 const count = (type: string) => sendMessage.mock.calls.filter(([request]) => request.type === type).length
 
@@ -145,22 +145,24 @@ describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
         [ended(4, 4), { updated: 0 }, "No new chapters."],
         [ended(0, 0), { updated: 0 }, "None of your titles can be checked for new chapters."],
         [ended(4, 0), { updated: 0 }, "None of your titles could be checked."],
+        [ended(5, 2, { onVisit: 3 }), { updated: 0 }, "No new chapters. 3 titles update when you open their site."],
+        [ended(1, 0, { onVisit: 1 }), { updated: 0 }, "1 title updates when you open its site."],
         [
-            ended(5, 2),
-            { updated: 0, trackingOnly: { a: 2, b: 1 } },
-            "No new chapters. 3 titles update when you open their site."
+            ended(5, 3, { onVisit: 1 }),
+            { updated: 1 },
+            "New chapters in 1 title. Some titles could not be checked. 1 title updates when you open its site."
         ],
-        [ended(1, 0), { updated: 0, trackingOnly: { a: 1 } }, "1 title updates when you open their site."],
+        [ended(1, 1, { cut: 1 }), { updated: 0 }, "The chapter list of 1 title was empty or too short."],
         [
-            ended(5, 3),
-            { updated: 1, trackingOnly: { a: 1 } },
-            "New chapters in 1 title. Some titles could not be checked. 1 title updates when you open their site."
-        ],
-        [ended(1, 1), { updated: 0, emptyLists: { a: 1 } }, "The chapter list of 1 title was empty or too short."],
-        [
-            ended(5, 5),
-            { updated: 0, emptyLists: { a: 1 }, shortLists: { b: 1 } },
+            ended(5, 5, { cut: 2 }),
+            { updated: 0 },
             "No new chapters in 3 titles. The chapter list of 2 titles was empty or too short."
+        ],
+        // What the status keeps of a check before this one.
+        [
+            ended(8, 7),
+            { updated: 0, emptyLists: { a: 2 }, shortLists: { b: 1 }, trackingOnly: { c: 1 } },
+            "No new chapters. Some titles could not be checked."
         ],
         [ended(4), undefined, "The check stopped before it was done. Press the button to try again."]
     ])("says what came of it: %j %j", async (progress, updateStatus, text) => {
@@ -173,7 +175,7 @@ describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
     it("offers no details when the rest of the titles only update on a visit", async () => {
         const popup = await openPopup()
         await popup.click()
-        await popup.write({ updateProgress: ended(4, 3), updateStatus: { updated: 0, trackingOnly: { reader: 1 } } })
+        await popup.write({ updateProgress: ended(4, 3, { onVisit: 1 }), updateStatus: { updated: 0 } })
         expect(popup.target.textContent).not.toContain("See details")
     })
 

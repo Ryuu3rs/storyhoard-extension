@@ -499,7 +499,7 @@ describe("a check that left nothing to fix", () => {
     it.each([
         [{ trackingOnly: { [SITE]: 1 } }, "Source 1: 1 title updates when you open the site."],
         [{ trackingOnly: { [SITE]: 3 } }, "Source 1: 3 titles update when you open the site."],
-        [{ emptyLists: { [SITE]: 1 } }, "Source 1: the chapter list of 1 title was empty this time."]
+        [{ emptyLists: { [SITE]: 1 } }, "Source 1: the chapter list of 1 title was empty at its last check."]
     ])("shows at once what the popup spoke of: %j", async (part, line) => {
         const page = await openFixIt({ ...clean, ...part })
         expect(page.text()).toContain(line)

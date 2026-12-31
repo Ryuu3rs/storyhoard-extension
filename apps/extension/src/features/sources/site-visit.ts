@@ -17,6 +17,7 @@ import {
     isPageOfList,
     isProfileSource,
     isTrackingOnlySource,
+    namesItsChapter,
     sourceAddressFor
 } from "./arch-sources"
 import { detectedPageFor } from "./detected-site"
@@ -34,11 +35,14 @@ const pathOf = (address: string): string => new URL(address).pathname.replace(/\
 const seriesPathOf = (address: string): string =>
     pathOf(address).replace(/\/([^/]+)$/, (last, folder) => (isLanguageFolder(folder) ? "" : last))
 
+const canBeList = (id: string, slug: string, { pathname }: URL): boolean =>
+    isTrackingOnlySource(id) && isPageOfList(slug, pathname)
+
 // Whether this chapter address of a site the user added is of no series the site is followed for: a post in a news, blog
 // or forum area at the root of the site, which has the address of a chapter when the site keeps its series at the root
 // too, or a series in other folders than the site was added from when it is not sure to be one. A series the library
 // holds is never refused, but one name in two folders is two series, and the id belongs to the one the library has.
-// On a site that is only read on visits a page of a list can have the address of a chapter too.
+// On a site that is only read on visits a page of a list can have the address of a chapter too, so the page is asked.
 // `asked`: the reader gave this address themselves, so it is a chapter in whatever folder it is.
 export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked = false): Promise<boolean> {
     const { id } = source.manifest
@@ -46,10 +50,10 @@ export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked
     const info = source.parseMangaUrl?.(url)
     if (!info) return false
     const elsewhere = (source as SiteAdapter).elsewhere?.(url)
-    const isList = !asked && isTrackingOnlySource(id) && isPageOfList(info.sourceMangaId, url.pathname)
+    const isList = !asked && canBeList(id, info.sourceMangaId, url)
     if (!(isList || elsewhere || isNonReaderSeries(info.sourceMangaId, url.pathname))) return false
     const title = await titleAt(source, url.toString(), info)
-    if (!title) return isList || (elsewhere !== "sure" && !(elsewhere && asked) && !linkedSeries.has(info.mangaUrl))
+    if (!title) return !linkedSeries.has(info.mangaUrl) && (isList || (elsewhere !== "sure" && !(elsewhere && asked)))
     if (!elsewhere || !title.mangaUrl || seriesPathOf(title.mangaUrl) === seriesPathOf(info.mangaUrl)) return false
     if (source.parseMangaUrl!(new URL(title.mangaUrl))?.mangaUrl === info.mangaUrl) return false
     const listed = await db.chapters.where("url").equals(url.toString()).toArray()
@@ -59,10 +63,13 @@ export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked
 // Whether the page of a chapter in other folders shows which of them is its series: it links to the page of the series.
 // Asked for an address that is refused until then. A page of a chapter links to that chapter, which is no series.
 export async function linksToItsSeries(source: SourceAdapter, url: URL, tabId: number): Promise<boolean> {
-    const title = source.parseMangaUrl?.(url)?.mangaUrl
-    if (!title || (source as SiteAdapter).elsewhere?.(url) !== "unsure") return false
+    const info = source.parseMangaUrl?.(url)
+    const title = info?.mangaUrl
+    const isList = info && canBeList(source.manifest.id, info.sourceMangaId, url)
+    if (!title || (!isList && (source as SiteAdapter).elsewhere?.(url) !== "unsure")) return false
     const page = await captureTabSignals(tabId)
     if (!page || pathOf(sourceAddressFor(page.url)) !== pathOf(url.toString())) return false
+    if (isList && !namesItsChapter(page, url.pathname)) return false
     // Of two numbers the first is the chapter, as this site reads it, unless the page says otherwise. Read as the name of
     // the series it needs the page to say so.
     const later = showsLaterPage(page)
