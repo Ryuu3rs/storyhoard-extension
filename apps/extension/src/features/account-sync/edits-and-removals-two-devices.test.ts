@@ -255,13 +255,10 @@ describe("two devices, shuffled orders", () => {
             expect(account.rows.get("p")).toMatchObject({ lastReadChapterNumber: 3 })
             for (const device of [a, b]) {
                 expect(device.manga.map(m => m.id).sort(), device.name).toEqual(["p", "x"])
-                expect(
-                    device.manga.find(m => m.id === "p"),
-                    device.name
-                ).toMatchObject({
-                    lastReadChapterNumber: 3,
-                    lastReadChapterUrl: chapterUrl("l", 3)
-                })
+                // Nothing lists the chapter at the address of "p", and the one of "l" is gone with it.
+                const kept = device.manga.find(m => m.id === "p")
+                expect(kept, device.name).toMatchObject({ lastReadChapterNumber: 3 })
+                expect(kept!.lastReadChapterUrl, device.name).toBeUndefined()
                 await settled(device)
             }
         }
