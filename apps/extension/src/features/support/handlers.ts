@@ -73,7 +73,8 @@ export const supportHandlers: HandlerMap = {
                 .map(row => row.sortKey)
             if (numbers.length === 0) continue
             const [first, last] = [numbers.reduce((a, b) => Math.min(a, b)), numbers.reduce((a, b) => Math.max(a, b))]
-            stored[id] = { count: numbers.length, first, last }
+            const below = numbers.reduce((a, b) => (b < last ? Math.max(a, b) : a), -Infinity)
+            stored[id] = { count: numbers.length, first, last, ...(below > -Infinity ? { below } : {}) }
         }
         const rules = (await db.archProfiles.toArray()).map(row => [
             row.id,

@@ -10,6 +10,8 @@ export type CheckedTitle = {
     count?: number
     first?: number
     last?: number
+    // The chapter next below the last.
+    below?: number
 }
 export type CheckedSite = { at: number; mangaId: string; steps: string[]; seconds: number; why?: string }
 
@@ -94,9 +96,13 @@ export function traceList(chapters: readonly { sortKey: number }[]): void {
     running.count = chapters.length
     delete running.first
     delete running.last
+    delete running.below
     if (numbers.length === 0) return
     running.first = numbers.reduce((a, b) => Math.min(a, b))
-    running.last = numbers.reduce((a, b) => Math.max(a, b))
+    const last = numbers.reduce((a, b) => Math.max(a, b))
+    running.last = last
+    const below = numbers.reduce((a, b) => (b < last ? Math.max(a, b) : a), -Infinity)
+    if (below > -Infinity) running.below = below
 }
 
 export function traceGaveUp(cause: string): void {
@@ -111,7 +117,7 @@ export const endTraceRun = (): void => tellEnd?.()
 // Closes the trace of the title and answers why its check gave up, if it did.
 export function endTrace(): string | undefined {
     if (!running) return undefined
-    const { mangaId, sourceId, began, steps, count, first, last, why } = running
+    const { mangaId, sourceId, began, steps, count, first, last, below, why } = running
     running = undefined
     tellEnd?.(mangaId)
     const at = Date.now()
@@ -121,7 +127,9 @@ export function endTrace(): string | undefined {
         at,
         ...(why ? { why } : {}),
         ...(count !== undefined && !why ? { listAt: at, count } : {}),
-        ...(first !== undefined && last !== undefined && !why ? { first, last } : {})
+        ...(first !== undefined && last !== undefined && !why
+            ? { first, last, ...(below === undefined ? {} : { below }) }
+            : {})
     }
     // A title that only waits for its turn says nothing of the site. The one its site gave up on says more than the next
     // one that went well. An empty list is no reason to give up on a site, but worth telling.

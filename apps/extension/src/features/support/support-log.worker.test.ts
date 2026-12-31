@@ -105,6 +105,23 @@ async function guarded(looksAt: (name: string) => Look[], change?: (device: Save
     }
     worker = await startWorker(load, web, device, answersPages)
 }
+
+it("tells the chapter below the last one of a stored list that no check has read", { timeout: 60_000 }, async () => {
+    worker = await startWorker(load, { page: url => series("lantern", 116)[url] }, undefined, answersPages)
+    await worker.visit(chapter("lantern", 5))
+    await worker.add(chapter("lantern", 5))
+    await worker.check()
+    const device = await worker.save()
+    delete device.storage["supportCheckedTitles"]
+    const chapters = store(device, "chapters").rows as { url: string; sortKey: number }[]
+    chapters.find(({ sortKey }) => sortKey === 116)!.sortKey = 5368
+    const [row] = store(device, "manga").rows as LibraryManga[]
+    row!.latestChapterNumber = 5368
+    worker = await startWorker(load, { page: () => undefined }, device, answersPages)
+    const { stored } = (await worker.ask({ type: "support:rows" })) as { stored: Record<string, object> }
+    expect(stored[row!.id]).toEqual({ count: 116, first: 1, last: 5368, below: 115 })
+})
+
 type Rows = { waits: Record<string, string>; rests: Record<string, string> }
 const rows = async () => (await worker.ask({ type: "support:rows" })) as Rows
 

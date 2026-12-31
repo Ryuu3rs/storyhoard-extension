@@ -1025,13 +1025,13 @@
         if (openingReader) return
         openingReader = true
         // chapter:resume picks the next unread chapter, else the last-read one, else the first.
-        // Fall back to sourceUrl if the resolver can't find a chapter.
-        let target: string | undefined = manga.sourceUrl
+        // Without an answer the row's own link of the read chapter is next, then sourceUrl.
+        let target: string | undefined = manga.lastReadChapterUrl ?? manga.sourceUrl
         try {
             const resumed = await sendRuntimeMessage<{ url?: string }>({ type: "chapter:resume", mangaId: manga.id })
             if (resumed?.url) target = resumed.url
         } catch {
-            // ignore - fall back to sourceUrl
+            // keep the address the row has
         } finally {
             openingReader = false
         }

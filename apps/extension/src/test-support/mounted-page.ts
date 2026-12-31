@@ -36,10 +36,11 @@ export function stubDocument(): void {
 // linkedom calls Svelte's one shared listener with the element as its own, which Svelte ignores, so the handler it
 // keeps on the element is called instead.
 export function press(element: HTMLElement, event = "click"): void {
-    const kept = Object.getOwnPropertySymbols(element).map(
-        key => (element as unknown as Record<symbol, Record<string, (e: unknown) => void> | undefined>)[key]?.[event]
-    )
-    const handler = kept.find(found => found !== undefined)
+    // The other symbols on it are linkedom's, and lead to elements beside it that have a click() of their own.
+    const events = Object.getOwnPropertySymbols(element).find(({ description }) => description === "events")
+    const handler =
+        events &&
+        (element as unknown as Record<symbol, Record<string, (e: unknown) => void> | undefined>)[events]?.[event]
     if (!handler) throw new Error(`the element has no ${event} handler`)
     handler.call(element, { currentTarget: element, target: element })
 }

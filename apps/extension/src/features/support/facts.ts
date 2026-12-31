@@ -8,7 +8,7 @@ export type SupportRows = {
     // The stored chapter each title has as its latest.
     latest: Record<string, { url: string; sourceId: string; number: number; visit: boolean }>
     // What is stored of a site's list, for titles whose list no check of this version has read yet.
-    stored: Record<string, { count: number; first: number; last: number }>
+    stored: Record<string, { count: number; first: number; last: number; below?: number }>
     // When the rules of a site that is no built-in one were made, and whether the reader added it.
     rules: Record<string, { at: number; added: boolean }>
     // Titles that want a page in a background tab: the pages of their site or of the day are used up, or others go first.
