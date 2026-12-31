@@ -12,7 +12,13 @@ import type { SourceAdapter } from "@amr/source-sdk"
 import { sourceRegistry } from "@amr/sources"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { db } from "../../core/db/database"
-import { captureTabSignals, isProfileSource, sourceAddressFor } from "./arch-sources"
+import {
+    captureTabSignals,
+    isPageOfList,
+    isProfileSource,
+    isTrackingOnlySource,
+    sourceAddressFor
+} from "./arch-sources"
 import { detectedPageFor } from "./detected-site"
 import { findSource } from "./sources"
 import { titleAt } from "./title-on-site"
@@ -32,15 +38,18 @@ const seriesPathOf = (address: string): string =>
 // or forum area at the root of the site, which has the address of a chapter when the site keeps its series at the root
 // too, or a series in other folders than the site was added from when it is not sure to be one. A series the library
 // holds is never refused, but one name in two folders is two series, and the id belongs to the one the library has.
+// On a site that is only read on visits a page of a list can have the address of a chapter too.
 // `asked`: the reader gave this address themselves, so it is a chapter in whatever folder it is.
 export async function isPostOutsideSeries(source: SourceAdapter, url: URL, asked = false): Promise<boolean> {
     const { id } = source.manifest
     if (!isProfileSource(id)) return false
     const info = source.parseMangaUrl?.(url)
     const elsewhere = info && (source as SiteAdapter).elsewhere?.(url)
-    if (!info || !(elsewhere || isNonReaderSeries(info.sourceMangaId, url.pathname))) return false
+    if (!info) return false
+    const isList = !asked && isTrackingOnlySource(id) && isPageOfList(info.sourceMangaId, url.pathname)
+    if (!(isList || elsewhere || isNonReaderSeries(info.sourceMangaId, url.pathname))) return false
     const title = await titleAt(source, url.toString(), info)
-    if (!title) return elsewhere !== "sure" && !(elsewhere && asked) && !linkedSeries.has(info.mangaUrl)
+    if (!title) return isList || (elsewhere !== "sure" && !(elsewhere && asked) && !linkedSeries.has(info.mangaUrl))
     if (!elsewhere || !title.mangaUrl || seriesPathOf(title.mangaUrl) === seriesPathOf(info.mangaUrl)) return false
     if (source.parseMangaUrl!(new URL(title.mangaUrl))?.mangaUrl === info.mangaUrl) return false
     const listed = await db.chapters.where("url").equals(url.toString()).toArray()

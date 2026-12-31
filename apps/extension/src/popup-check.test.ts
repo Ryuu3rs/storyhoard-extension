@@ -145,12 +145,36 @@ describe("the popup's check for new chapters", { timeout: 30_000 }, () => {
         [ended(4, 4), { updated: 0 }, "No new chapters."],
         [ended(0, 0), { updated: 0 }, "None of your titles can be checked for new chapters."],
         [ended(4, 0), { updated: 0 }, "None of your titles could be checked."],
+        [
+            ended(5, 2),
+            { updated: 0, trackingOnly: { a: 2, b: 1 } },
+            "No new chapters. 3 titles update when you open their site."
+        ],
+        [ended(1, 0), { updated: 0, trackingOnly: { a: 1 } }, "1 title updates when you open their site."],
+        [
+            ended(5, 3),
+            { updated: 1, trackingOnly: { a: 1 } },
+            "New chapters in 1 title. Some titles could not be checked. 1 title updates when you open their site."
+        ],
+        [ended(1, 1), { updated: 0, emptyLists: { a: 1 } }, "The chapter list of 1 title was empty or too short."],
+        [
+            ended(5, 5),
+            { updated: 0, emptyLists: { a: 1 }, shortLists: { b: 1 } },
+            "No new chapters in 3 titles. The chapter list of 2 titles was empty or too short."
+        ],
         [ended(4), undefined, "The check stopped before it was done. Press the button to try again."]
     ])("says what came of it: %j %j", async (progress, updateStatus, text) => {
         const popup = await openPopup()
         await popup.click()
         await popup.write({ updateProgress: progress, ...(updateStatus ? { updateStatus } : {}) })
         expect(popup.result()).toBe(text)
+    })
+
+    it("offers no details when the rest of the titles only update on a visit", async () => {
+        const popup = await openPopup()
+        await popup.click()
+        await popup.write({ updateProgress: ended(4, 3), updateStatus: { updated: 0, trackingOnly: { reader: 1 } } })
+        expect(popup.target.textContent).not.toContain("See details")
     })
 
     it("says when some titles could not be checked, and leads to where they are named", async () => {

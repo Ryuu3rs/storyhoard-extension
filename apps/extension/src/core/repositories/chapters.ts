@@ -1952,10 +1952,13 @@ export async function trackExternalChapter(input: {
             }
         }
         if (!manga) {
+            const own = input.mangaInfo?.sourceMangaId ?? ""
+            // The source knows which folder of the address names the series. An id that is only a code does not.
+            const isOwnName = /^\D+$|[-_]/.test(own) && u.pathname.includes(`/${own}/`)
             const title =
-                sanitizePageText(humanizeSlug(placeholderSlug(u, slug))) ||
-                sanitizePageText(humanizeSlug(input.mangaInfo?.sourceMangaId ?? "")) ||
-                input.mangaInfo?.sourceMangaId ||
+                sanitizePageText(humanizeSlug(isOwnName ? own : placeholderSlug(u, slug))) ||
+                sanitizePageText(humanizeSlug(own)) ||
+                own ||
                 slug ||
                 "Untitled"
             const mangaId = input.mangaInfo

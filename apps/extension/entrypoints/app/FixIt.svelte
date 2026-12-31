@@ -227,9 +227,12 @@
         ...Object.entries(status.skippedSources ?? {}).map(
             ([id, n]) => `${sourceName(id)}: ${n} title${n === 1 ? "" : "s"} skipped, the site blocks automated checks.`
         ),
+        ...Object.entries(status.emptyLists ?? {})
+            .filter(([id]) => !allGroups.broken.some(row => row.sourceId === id))
+            .map(([id, n]) => `${sourceName(id)}: the chapter list of ${plural(n, "title")} was empty this time.`),
         ...Object.entries(status.trackingOnly ?? {}).map(
             ([id, n]) =>
-                `${sourceName(id)}: ${n} title${n === 1 ? "" : "s"} update when you open the site.` +
+                `${sourceName(id)}: ${plural(n, "title")} ${n === 1 ? "updates" : "update"} when you open the site.` +
                 (listTries.has(id) ? ` Last try to read its chapter list: ${listTries.get(id)}` : "")
         )
     ])
@@ -638,7 +641,7 @@
 
     {#if !collapsed}
         {#if nothingToFix}
-            <p class="muted">Nothing needs fixing. Every title checked fine.</p>
+            <p class="muted">Nothing needs fixing.{notices.length === 0 ? " Every title checked fine." : ""}</p>
         {:else}
             <div class="fixit-chips">
                 {#if groups.sites.length > 0}<button
@@ -1019,7 +1022,7 @@
         {/if}
 
         {#if notices.length > 0}
-            <details class="fixit-details">
+            <details class="fixit-details" open={nothingToFix}>
                 <summary>Good to know ({notices.length})</summary>
                 {#each notices as notice}<p class="muted fixit-note">{notice}</p>{/each}
             </details>

@@ -479,7 +479,12 @@ describe("the first chapter of a title that is not in the library", () => {
         ["/manga/chapter/chapter-5", "chapter"],
         ["/chapter/the-last-chapter/chapter-5", "the-last-chapter"],
         ["/chapter/new-tale/en/chapter-5", "new-tale"],
-        ["/chapter/peer-reviews/chapter-5", "peer-reviews"]
+        ["/chapter/peer-reviews/chapter-5", "peer-reviews"],
+        ["/web-comics/new-tale/chapter-5", "new-tale"],
+        ["/library/new-tale/chapter-5", "new-tale"],
+        ["/comics/en/123/chapter-5", "123"],
+        ["/chapter/123/chapter-5", "123"],
+        ["/manga/new-tale/volume-2/chapter-5", "new-tale"]
     ])("a pasted %s is added as %s", async (path, name) => {
         await turnedOn()
         expect(await paste(`https://${C_HOST}${path}`)).toMatchObject({ tracked: true })

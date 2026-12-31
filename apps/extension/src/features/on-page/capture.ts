@@ -52,6 +52,7 @@ import {
 } from "../../core/repositories/chapters"
 import {
     chapterUrlWithoutPage,
+    deriveSlug,
     EXTERNAL_CHAPTER_TITLE,
     humanizeSlug,
     isSiteWideUrl,
@@ -666,7 +667,10 @@ export function isPlaceholderTitle(title: string, sourceMangaId: string): boolea
 
 // A name given on this device can equal the address too ("Lantern Keeper"), and is no placeholder.
 const isPlaceholderName = (title: LibraryManga, sourceMangaId: string): boolean =>
-    !isNameGivenHere(title) && isPlaceholderTitle(title.title, sourceMangaId)
+    !isNameGivenHere(title) &&
+    (isPlaceholderTitle(title.title, sourceMangaId) ||
+        // Named after the first folder of its chapter addresses: "Novel".
+        (URL.canParse(title.sourceUrl) && title.title === humanizeSlug(deriveSlug(new URL(title.sourceUrl)) ?? "")))
 
 function decodedSlug(slug: string): string {
     try {
