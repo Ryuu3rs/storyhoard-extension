@@ -277,7 +277,7 @@ async function loadCommunityRecs(): Promise<CommunityRec[] | undefined> {
 }
 
 // How asking AniList went: `failed` is why a request got no answer.
-type Asked = { failed?: unknown; answered?: boolean }
+type Asked = { failed?: unknown }
 
 async function computeSuggestions(asked: Asked): Promise<Suggestion[]> {
     const library = await db.manga.toArray()
@@ -306,7 +306,6 @@ async function computeSuggestions(asked: Asked): Promise<Suggestion[]> {
             }
             const recs = await fetchRecs(anilistId).catch((error: unknown) => void (asked.failed = error))
             if (!recs) continue
-            asked.answered = true
             recCache[anilistId] = { recs, fetchedAt: now }
             cacheDirty = true
             if (recs.length > 0) anilistRecs.set(anilistId, recs)
@@ -369,7 +368,6 @@ async function genreFill(
                 (error: unknown) => void (asked.failed = error)
             )
             if (!candidates) continue
-            asked.answered = true
             entry = { candidates, fetchedAt: now }
             cache[key] = entry
             cacheDirty = true
@@ -465,7 +463,9 @@ export const suggestionsHandlers: HandlerMap = {
                 return await present(cache.suggestions)
             }
             const { suggestions, asked } = await inflightCompute
-            if (request.force && asked.failed && !asked.answered) throw asked.failed
+            const before = new Set(cache?.suggestions.map(({ anilistId }) => anilistId))
+            if (request.force && asked.failed && suggestions.every(({ anilistId }) => before.has(anilistId)))
+                throw asked.failed
             return await present(suggestions)
         } catch (error) {
             console.warn("[StoryHoard] Suggestions computation failed", error)

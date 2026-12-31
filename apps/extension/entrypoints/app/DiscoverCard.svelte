@@ -1,5 +1,6 @@
 <script module lang="ts">
-    export const DOUBLE_CLICK_MS = 500
+    // Counted from when the answer is in, so a little more than the 300 ms between two clicks of a slow double click.
+    export const DOUBLE_CLICK_MS = 350
     const SAME_SPOT_PX = 24
     let last = { at: 0, x: 0, y: 0 }
     // The next card moves in under the pointer, so a second click on that spot was meant for the card that just left. A
@@ -43,13 +44,13 @@
 
     let broken = $state(false)
     let busy = $state(false)
-    async function answer(event: MouseEvent, send: () => Promise<unknown>) {
+    async function answer(event: MouseEvent, send: () => Promise<boolean>) {
         if (busy || isSecondClick(event)) return
         busy = true
         const button = event.currentTarget as HTMLElement
         const refocus = focusAfterRemoval(button, `[data-answer="${button.dataset.answer}"]`)
-        await send()
-        if (event.detail > 0) last = { at: Date.now(), x: event.clientX, y: event.clientY }
+        const done = await send()
+        if (done && event.detail > 0) last = { at: Date.now(), x: event.clientX, y: event.clientY }
         busy = false
         await refocus()
     }

@@ -328,6 +328,17 @@
         ]
     }
 
+    // What was left undone, in the bar with those titles still selected. A bar that is not on the screen cannot tell.
+    function leftUndone(left: (id: string) => boolean, done: string, failed = 0) {
+        const say = (rest: string) => (failed > 0 ? `${done} ${failed} failed${rest}` : done)
+        if (libraryPage.selectMode && !hiddenOpen) {
+            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(left))
+            libraryPage.bulkMessage = say(" - still selected, try again.")
+            if (nav.section === "Library") return
+        }
+        suggestionsStore.showToast(say(". Try again."))
+    }
+
     // Each id is removed independently - a mid-loop failure (SW restart, transient
     // error, one bad id) must not leave the local library out of sync with what was
     // actually deleted. Only the ids that actually succeeded are dropped from
@@ -349,8 +360,7 @@
         const removedIds = new Set(succeeded)
         libraryStore.rows = libraryStore.rows.filter(m => !removedIds.has(m.id))
         if (failed.length > 0) {
-            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !removedIds.has(id)))
-            libraryPage.bulkMessage = `Removed ${removedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
+            leftUndone(id => !removedIds.has(id), `Removed ${removedIds.size} of ${ids.length}.`, failed.length)
         } else {
             libraryPage.clearSelection()
         }
@@ -382,8 +392,7 @@
         const done = new Set(succeeded)
         libraryStore.rows = libraryStore.rows.map(x => (done.has(x.id) ? withTags(x, { add: tags }) : x))
         if (failed.length > 0) {
-            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
-            libraryPage.bulkMessage = `Tagged ${done.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
+            leftUndone(id => !done.has(id), `Tagged ${done.size} of ${ids.length}.`, failed.length)
         } else {
             bulkCategory = ""
             libraryPage.clearSelection()
@@ -410,8 +419,7 @@
         const updatedIds = new Set(succeeded)
         libraryStore.rows = libraryStore.rows.map(m => (updatedIds.has(m.id) ? { ...m, manualTracking: on } : m))
         if (failed.length > 0) {
-            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !updatedIds.has(id)))
-            libraryPage.bulkMessage = `Updated ${updatedIds.size} of ${ids.length}. ${failed.length} failed - still selected, try again.`
+            leftUndone(id => !updatedIds.has(id), `Updated ${updatedIds.size} of ${ids.length}.`, failed.length)
         } else {
             libraryPage.clearSelection()
         }
@@ -440,8 +448,7 @@
         libraryStore.rows = libraryStore.rows.map(m => (marked.has(m.id) ? { ...m, ...marked.get(m.id) } : m))
         if (failed.length > 0) {
             const done = new Set(succeeded)
-            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
-            libraryPage.bulkMessage = `Marked ${marked.size} caught up. ${failed.length} failed - still selected, try again.`
+            leftUndone(id => !done.has(id), `Marked ${marked.size} caught up.`, failed.length)
         } else {
             libraryPage.clearSelection()
         }
@@ -475,11 +482,9 @@
             return { ...rest, ...picked, onHold: choice === "on-hold" }
         })
         if (failed.length > 0) {
-            libraryPage.selectedIds = new Set([...libraryPage.selectedIds].filter(id => !done.has(id)))
-            libraryPage.bulkMessage = `Updated ${done.size}. ${failed.length} failed - still selected, try again.`
+            leftUndone(id => !done.has(id), `Updated ${done.size}.`, failed.length)
         } else if (skipped > 0) {
-            libraryPage.selectedIds = new Set(selected.filter(id => started.has(id)))
-            libraryPage.bulkMessage = `Updated ${done.size}. ${skipped} already started, left unchanged.`
+            leftUndone(id => started.has(id), `Updated ${done.size}. ${skipped} already started, left unchanged.`)
         } else {
             libraryPage.clearSelection()
         }
@@ -1037,6 +1042,7 @@
 
     function startSelecting() {
         hiddenOpen = false
+        libraryPage.bulkMessage = ""
         libraryPage.selectMode = true
         toolsOpen = false
     }

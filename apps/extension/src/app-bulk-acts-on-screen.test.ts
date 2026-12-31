@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { LibraryManga } from "./core/db/database"
-import { openApp, titleRow, wait } from "./test-support/mounted-app"
+import { opened, openApp, titleRow, wait } from "./test-support/mounted-app"
 import { press } from "./test-support/mounted-page"
 
 // What is done to all selected titles reaches only titles on the screen: not the ones the "Not interested" list stands
@@ -17,8 +17,8 @@ const row = (name: string) =>
         categories: ["keep"]
     })
 
-async function open() {
-    const page = await openApp({ rows: [row("a"), row("b"), row("c")] })
+async function open(answers: NonNullable<Parameters<typeof openApp>[0]>["answers"] = {}) {
+    const page = await openApp({ rows: [row("a"), row("b"), row("c")], answers })
     await browser.storage.local.set({ hiddenSuggestions: [{ anilistId: 900, title: "Sent Away" }] })
     const { libraryPage } = await import("./ui/stores/library-page.svelte")
     const tools = () => press(page.target.querySelector<HTMLElement>('[aria-label="Library tools"]')!)
@@ -157,6 +157,67 @@ describe.each(Object.entries(acts))("%s for all selected titles", (_name, { act,
         await act(page)
         expect(await reached(page)).toEqual(["a", "b"])
     })
+})
+
+describe("a removal that fails", () => {
+    const slowRefusal = async () => {
+        await wait(300)
+        return { ok: false, error: "down" }
+    }
+    const removeAll = async () => {
+        const page = await open({ "library:remove": slowRefusal })
+        await page.select()
+        await page.selectAll()
+        await acts.remove!.act(page)
+        return page
+    }
+    const toast = (page: Page) => page.target.querySelector(".sug-toast")?.textContent ?? ""
+
+    it("says so in the bar while that is there, until the next selection", async () => {
+        const page = await removeAll()
+        await wait(1_500)
+        expect(page.bar()?.textContent).toContain("3 failed - still selected, try again.")
+        expect(toast(page)).toBe("")
+        page.libraryPage.selectMode = false
+        await wait(0)
+        await page.select()
+        await wait(0)
+        expect(page.bar()?.textContent).not.toContain("failed")
+    })
+
+    it("says so in a toast when the Not interested list took the bar away", async () => {
+        const page = await removeAll()
+        await page.openSentAway()
+        await wait(1_500)
+        expect(toast(page)).toContain("Removed 0 of 3. 3 failed. Try again.")
+        expect(page.libraryPage.bulkMessage).toBe("")
+        expect(page.libraryPage.selectedIds.size).toBe(0)
+    })
+
+    it("says so in a toast on another page, and the titles are still selected in the Library", async () => {
+        const page = await removeAll()
+        await page.goTo("Activity")
+        await wait(1_500)
+        expect(toast(page)).toContain("3 failed")
+        await page.goTo("Library")
+        await wait(100)
+        expect(page.libraryPage.selectedIds.size).toBe(3)
+    })
+})
+
+it("Continue on Activity opens the title while Select titles is on in the Library", async () => {
+    const page = await open({
+        "chapter:resume": async () => ({ ok: true, data: { url: "https://reader.example/a/4" } })
+    })
+    await page.select()
+    await page.goTo("Activity")
+    await wait(500)
+    opened.length = 0
+    press(page.target.querySelector<HTMLElement>(".continue-btn")!)
+    await wait(200)
+    expect(opened).toEqual(["https://reader.example/a/4"])
+    expect(page.libraryPage.selectedIds.size).toBe(0)
+    expect(page.libraryPage.selectMode).toBe(true)
 })
 
 it("asks again when the list changes between Remove and Confirm", async () => {

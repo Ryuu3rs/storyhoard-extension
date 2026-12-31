@@ -98,6 +98,35 @@ describe("answers one after another", () => {
         expect(page.cards()[0]).toBe("Pick 2")
     })
 
+    it("a click on the same spot counts again after a moment", async () => {
+        const page = await discover()
+        page.answer("hide")
+        await wait(400)
+        page.answer("hide")
+        await wait(400)
+        expect(await page.hidden()).toEqual(["Pick 0", "Pick 1"])
+    })
+
+    it.each(["mixer", "spotlight"])("a click right after one that failed is not lost (%s)", async layout => {
+        let up = false
+        const page = await discover({
+            layout,
+            answers: {
+                "suggestions:hide": async (_request: unknown, real: () => Promise<unknown>) =>
+                    up ? real() : { ok: false, error: "down" }
+            }
+        })
+        const press = () =>
+            layout === "mixer" ? page.answer("hide") : void page.click("Not interested", ".pick-layout")
+        press()
+        await wait(50)
+        expect(page.toast()).not.toBe("")
+        up = true
+        press()
+        await wait(200)
+        expect(await page.hidden()).toHaveLength(1)
+    })
+
     it("quick clicks on other cards all count", async () => {
         const page = await discover()
         page.answer("hide")
@@ -216,7 +245,27 @@ describe("Refresh", () => {
         })
         await page.click("Refresh")
         await wait(500)
-        expect(page.toast()).toContain("Couldn't refresh right now")
+        expect(page.toast()).toContain("Some lists could not be refreshed.")
+        expect(page.toast()).not.toContain("last picks")
+    })
+
+    it.each(["suggestions:get", "discover:weeb"])("the button stays off until %s has ended too", async slow => {
+        let end = () => {}
+        const waits = new Promise<void>(resolve => (end = resolve))
+        const data = { "suggestions:get": picks(3), "discover:weeb": rails }
+        const answer = (type: keyof typeof data) => async (request: { force?: boolean }) => {
+            if (request.force && type === slow) await waits
+            return { ok: true, data: data[type] }
+        }
+        const page = await discover({
+            answers: { "suggestions:get": answer("suggestions:get"), "discover:weeb": answer("discover:weeb") }
+        })
+        await page.click("Refresh")
+        await wait(500)
+        expect((page.button("Refreshing…") as HTMLButtonElement).disabled).toBe(true)
+        end()
+        await wait(100)
+        expect((page.button("Refresh") as HTMLButtonElement).disabled).toBe(false)
     })
 
     it("says nothing when both answer, or when no new answer was needed", async () => {

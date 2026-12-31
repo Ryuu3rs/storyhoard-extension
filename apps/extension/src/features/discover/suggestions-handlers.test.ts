@@ -352,6 +352,23 @@ describe("suggestions:get - a Refresh", () => {
         expect((await getSuggestions()).map(s => s.anilistId)).toEqual([999])
     })
 
+    it("gives the new picks when only the last of six titles got no answer", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        const add = (n: number) =>
+            db.manga.put(ownedManga({ id: `m${n}`, title: `Owned ${n}`, anilistId: n, lastReadAt: 10 - n }))
+        for (let n = 1; n <= 5; n++) await add(n)
+        getRecommendations.mockImplementation(async id => [{ anilistId: 900 + id, title: `Pick ${id}` }])
+        browseByGenre.mockResolvedValue([])
+        expect(await getSuggestions(true)).toHaveLength(5)
+        await fakeBrowser.storage.local.set({ suggestions: { suggestions: [], updatedAt: Date.now() } })
+        await add(6)
+        getRecommendations.mockReset().mockRejectedValue(refused)
+        browseByGenre.mockRejectedValue(refused)
+        expect(await getSuggestions(true)).toHaveLength(5)
+        expect(getRecommendations.mock.calls).toEqual([[6]])
+        await expect(getSuggestions(true)).rejects.toThrow("429")
+    })
+
     it("does not fail when nothing had to be asked", async () => {
         await owned()
         getRecommendations.mockResolvedValueOnce([{ anilistId: 999, title: "Fresh Pick" }]).mockRejectedValue(refused)

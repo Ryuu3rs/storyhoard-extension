@@ -127,7 +127,7 @@ class SuggestionsStore {
     }
 
     // "Not interested": Discover never shows the title again, with an Undo for a wrong click.
-    async hide(title: CatalogTitle): Promise<void> {
+    async hide(title: CatalogTitle): Promise<boolean> {
         const ids = {
             ...(title.anilistId !== null ? { anilistId: title.anilistId } : {}),
             ...(title.workId !== null ? { workId: title.workId } : {})
@@ -155,8 +155,10 @@ class SuggestionsStore {
                         .catch((cause: unknown) => this.showToast(readableFailure("Couldn't undo", cause)))
                 }
             })
+            return true
         } catch (cause) {
             this.showToast(readableFailure("Couldn't hide", cause))
+            return false
         }
     }
 

@@ -74,7 +74,8 @@
     }
     async function refreshPicks() {
         await Promise.all([loadSuggestions(true), loadWeebDiscover(true)])
-        if (weebDiscover?.failed && !suggestionsStore.failed) suggestionsStore.couldNotRefresh()
+        if (weebDiscover?.failed && !suggestionsStore.failed)
+            suggestionsStore.showToast("Some lists could not be refreshed.")
     }
     const settings = $derived(settingsStore.value)
     const sourceName = sources.name
@@ -529,6 +530,7 @@
     // picks follow below them.
     let weebDiscover = $state<WeebDiscover | null>(null)
     let weebDiscoverLoading = $state(false)
+    const refreshing = $derived(suggestionsLoading || weebDiscoverLoading)
     async function loadWeebDiscover(force = false) {
         weebDiscoverLoading = true
         try {
@@ -1549,12 +1551,8 @@
             {/if}
             <div class="disc-empty-actions">
                 {#if !discoverColdStart}
-                    <button
-                        type="button"
-                        class="btn-sm"
-                        disabled={suggestionsLoading}
-                        onclick={() => void refreshPicks()}>
-                        {suggestionsLoading ? "Refreshing…" : "Refresh"}
+                    <button type="button" class="btn-sm" disabled={refreshing} onclick={() => void refreshPicks()}>
+                        {refreshing ? "Refreshing…" : "Refresh"}
                     </button>
                 {/if}
                 <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
@@ -1575,6 +1573,7 @@
             {ownedIndex}
             {genreBreakdown}
             focus={null}
+            {refreshing}
             onrefresh={refreshPicks}
             {coverHue}
             {coverMode}

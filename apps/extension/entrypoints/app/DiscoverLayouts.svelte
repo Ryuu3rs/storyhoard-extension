@@ -47,6 +47,7 @@
         coverHue,
         coverMode,
         onopen,
+        refreshing = false,
         onrefresh
     }: {
         rails: readonly WeebDiscoverRail[]
@@ -58,6 +59,7 @@
         coverHue: (title: string) => number
         coverMode: (src: string) => ReturnType<typeof coverCrossOrigin>
         onopen: (title: CatalogTitle, opener: string) => void
+        refreshing?: boolean
         onrefresh?: () => Promise<void>
     } = $props()
 
@@ -137,11 +139,11 @@
     // The buttons stay where they are while the next title moves in under them, so a double click must not answer that
     // one too.
     let answering = $state(false)
-    async function answerBest(send: () => Promise<unknown>) {
+    async function answerBest(send: () => Promise<boolean>) {
         if (answering) return
         answering = true
-        await send()
-        setTimeout(() => (answering = false), DOUBLE_CLICK_MS)
+        const done = await send()
+        setTimeout(() => (answering = false), done ? DOUBLE_CLICK_MS : 0)
     }
     const mixName = $derived(
         view.taste < 35 ? "Mostly what everyone reads" : view.taste > 75 ? "Mostly my taste" : "A bit of both"
@@ -205,11 +207,8 @@
                 aria-pressed={spread}
                 title="Reorder picks to break up runs of the same genre"
                 onclick={() => void updateSetting({ discoverDiversify: !spread })}>Mix it up</button>
-            <button
-                type="button"
-                class="btn-sm btn-outline"
-                disabled={suggestions.loading}
-                onclick={() => void onrefresh?.()}>{suggestions.loading ? "Refreshing…" : "Refresh"}</button>
+            <button type="button" class="btn-sm btn-outline" disabled={refreshing} onclick={() => void onrefresh?.()}
+                >{refreshing ? "Refreshing…" : "Refresh"}</button>
         </div>
     </div>
     <div class="layout-switch" role="group" aria-label="Discover layout">

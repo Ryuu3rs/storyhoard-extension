@@ -1014,7 +1014,7 @@
     function openSeriesPage(manga: LibraryManga, e?: MouseEvent) {
         // auxclick fires for right-click too - don't hijack the context menu.
         if (e?.button === 2) return
-        if (libraryPage.selectMode) {
+        if (libraryPage.selectMode && nav.section === "Library") {
             libraryPage.toggleSelect(manga.id)
             return
         }
@@ -1047,7 +1047,7 @@
     function read(manga: LibraryManga, event?: MouseEvent) {
         // auxclick fires for right-click too - don't hijack the context menu.
         if (event?.button === 2) return
-        if (libraryPage.selectMode) {
+        if (libraryPage.selectMode && nav.section === "Library") {
             libraryPage.toggleSelect(manga.id)
             return
         }
