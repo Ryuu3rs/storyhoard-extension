@@ -18,10 +18,13 @@ afterEach(() => vi.restoreAllMocks())
 
 function world() {
     const account = new FakeAccount()
-    const site = { isDown: false, hangs: false }
+    const site = { isDown: false, hangs: false, isLimited: false }
+    const asked: string[] = []
     const web: Web = {
         page: url => {
+            asked.push(url)
             if (site.isDown) return undefined
+            if (site.isLimited) return { title: "", links: [], status: 429, headers: { "Retry-After": "3600" } }
             if (url === SERIES)
                 return {
                     title: "Glass Tower",
@@ -40,7 +43,7 @@ function world() {
         hangs: url => site.hangs && url === SERIES,
         api: (url, init) => accountAnswer(account, url, init)
     }
-    return { web, site }
+    return { web, site, asked }
 }
 
 async function device(web: Web, time: number): Promise<WholeWorker> {
@@ -81,8 +84,8 @@ describe("Resume of a title that came through the account", { timeout: 60_000 },
 
     describe("with a read number that came without an address", () => {
         // 0.35.4 and older sent such a number for every title marked as read up to a chapter.
-        async function numberOnly(read: number) {
-            const { web, site } = world()
+        async function numberOnly(read: number, browserApis = {}) {
+            const { web, site, asked } = world()
             const id = await readOnTheFirst(web, read)
             const second = await device(web, NOW + 6 * HOUR)
             // The site is added there for another series.
@@ -91,7 +94,9 @@ describe("Resume of a title that came through the account", { timeout: 60_000 },
             const saved = await second.save()
             expect(rowsOf<{ mangaId: string }>(saved, "chapters").filter(row => row.mangaId === id)).toEqual([])
             for (const row of rowsOf<Row>(saved, "manga")) delete row.lastReadChapterUrl
-            return { id, site, worker: await startWorker(ENTRY, web, saved) }
+            const worker = await startWorker(ENTRY, web, saved, browserApis)
+            asked.length = 0
+            return { id, site, asked, worker }
         }
 
         it.each([
@@ -110,6 +115,54 @@ describe("Resume of a title that came through the account", { timeout: 60_000 },
             const { id, site, worker } = await numberOnly(18.2)
             site[how] = true
             expect(await resume(worker, id)).toBe(SERIES)
+        })
+
+        it("asks once for presses that come together", async () => {
+            const { id, asked, worker } = await numberOnly(4)
+            const opened = await Promise.all([1, 2, 3, 4, 5].map(() => resume(worker, id)))
+            expect(opened).toEqual(Array(5).fill(at(5)))
+            expect(asked).toEqual([SERIES])
+        })
+
+        it("does not ask again for some minutes when the list could not be read", async () => {
+            const { id, site, asked, worker } = await numberOnly(4)
+            site.isDown = true
+            await resume(worker, id)
+            site.isDown = false
+            expect(await resume(worker, id)).toBe(SERIES)
+            expect(asked).toEqual([SERIES])
+            for (let i = 0; i < 3; i++) await worker.visit("https://elsewhere.example/")
+            expect(await resume(worker, id)).toBe(at(5))
+        })
+
+        it("leaves a site alone that asked a check for a pause", async () => {
+            const { id, site, asked, worker } = await numberOnly(4)
+            site.isLimited = true
+            await worker.check()
+            expect(asked.length).toBeGreaterThan(0)
+            asked.length = 0
+            expect(await resume(worker, id)).toBe(SERIES)
+            expect(asked).toEqual([])
+        })
+
+        it("keeps the pause a site asks for on Resume, for the checks too", async () => {
+            const { id, site, asked, worker } = await numberOnly(4)
+            site.isLimited = true
+            await resume(worker, id)
+            expect(asked).toEqual([SERIES])
+            await worker.check(5)
+            expect(asked).toEqual([SERIES])
+        })
+
+        it("does not ask a site whose access was taken away", async () => {
+            let isGiven = true
+            const { id, asked, worker } = await numberOnly(4, {
+                "permissions.contains": async () => isGiven,
+                "permissions.getAll": async () => ({ origins: isGiven ? ["https://*/*"] : [] })
+            })
+            isGiven = false
+            expect(await resume(worker, id)).toBe(SERIES)
+            expect(asked).toEqual([])
         })
     })
 })

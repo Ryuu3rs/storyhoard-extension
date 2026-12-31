@@ -6,7 +6,7 @@ import { removeEverywhere } from "../account-sync"
 import { SITE_BASE } from "../../core/config"
 import { findWeebCover } from "../discover"
 import { sanitizePageText, sanitizeTextList } from "../../core/page-text"
-import { backfillMangaGenres, scheduleChapterListRefresh } from "../updates"
+import { askSite, backfillMangaGenres, scheduleChapterListRefresh, siteLimit } from "../updates"
 import { db, isHttpUrl, type LibraryManga } from "../../core/db/database"
 import {
     addImportedManga,
@@ -39,6 +39,7 @@ import {
     fetchChapterHtmlViaTab,
     findSource,
     isProfileSource,
+    lacksSiteAccess,
     listChaptersBySource,
     listChaptersForSource,
     listChaptersFromSourceHtml,
@@ -805,36 +806,63 @@ export async function switchSource(
 
 // How long Resume waits for a list. The reader is looking at the button.
 const RESUME_LIST_MS = 5_000
+// A list that could not be read is not asked for again sooner, however often the button is pressed. Kept in
+// storage.session: the worker stops long before.
+const RESUME_RETRY_MS = 10 * 60_000
+const RESUME_FAILED_KEY = "resumeListFailed"
+const resumeLists = new Map<string, Promise<void>>()
+
+async function failedLists(): Promise<Record<string, number>> {
+    const stored = await browser.storage.session.get(RESUME_FAILED_KEY)
+    const failed = Object.entries((stored[RESUME_FAILED_KEY] ?? {}) as Record<string, number>)
+    return Object.fromEntries(failed.filter(([, at]) => Math.abs(Date.now() - at) < RESUME_RETRY_MS))
+}
+
+async function readListForResume(manga: LibraryManga, sourceMangaId: string): Promise<void> {
+    const { id, sourceId } = manga
+    const mangaUrl = manga.mangaUrl ?? manga.sourceUrl
+    const site = { sourceId, mangaUrl }
+    await userSourcesReady()
+    if (!isReadSource(sourceId) || (await lacksSiteAccess(sourceId))) return
+    if ((await failedLists())[id] !== undefined || (await siteLimit(site))) return
+    const { language } = await getSettings()
+    const languages = language ? [language] : undefined
+    const reading = await startListReading(id)
+    const chapters = await askSite(
+        site,
+        check =>
+            listChaptersForSource(manga, sourceId, sourceMangaId, mangaUrl, { maxRetries: 0 }, languages, check).catch(
+                error => {
+                    diag.info("chapters", "Resume could not read the list", { mangaId: id, error: String(error) })
+                    return []
+                }
+            ),
+        true
+    )
+    if (chapters === "paused") return
+    if (chapters.length > 0) await putChapters(chapters, { reading, foldVisits: isProfileSource(sourceId) })
+    else await browser.storage.session.set({ [RESUME_FAILED_KEY]: { ...(await failedLists()), [id]: Date.now() } })
+}
 
 // A title that came through the account can have a read number and nothing that says where that chapter is: no list was
 // read here yet, and the number came without an address. Its list is read first then, or Resume could only open the
-// series page.
+// series page. A list that comes too late is still kept for the next time.
 async function listForResume(manga: LibraryManga): Promise<void> {
-    const { id, sourceId, sourceMangaId, lastReadChapterNumber: read, lastReadChapterUrl } = manga
+    const { id, sourceMangaId, lastReadChapterNumber: read, lastReadChapterUrl } = manga
     if (read === undefined || isChapterLink(lastReadChapterUrl) || !sourceMangaId) return
     if ((await db.chapters.where("mangaId").equals(id).count()) > 0) return
-    const listed = async () => {
-        await userSourcesReady()
-        if (!isReadSource(sourceId)) return
-        const { language } = await getSettings()
-        const reading = await startListReading(id)
-        const chapters = await listChaptersForSource(
-            manga,
-            sourceId,
-            sourceMangaId,
-            manga.mangaUrl ?? manga.sourceUrl,
-            { maxRetries: 0 },
-            language ? [language] : undefined
-        )
-        await putChapters(chapters, { reading, foldVisits: isProfileSource(sourceId) })
+    let list = resumeLists.get(id)
+    if (!list) {
+        list = readListForResume(manga, sourceMangaId)
+            .catch(error =>
+                diag.warn("chapters", "Resume went on without a list", { mangaId: id, error: String(error) })
+            )
+            .finally(() => resumeLists.delete(id))
+        resumeLists.set(id, list)
     }
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<void>(resolve => (timer = setTimeout(resolve, RESUME_LIST_MS)))
-    // A list that comes too late is still kept for the next time.
-    await Promise.race([
-        listed().catch(error => diag.info("chapters", "no list for Resume", { mangaId: id, error: String(error) })),
-        late
-    ]).finally(() => clearTimeout(timer))
+    await Promise.race([list, late]).finally(() => clearTimeout(timer))
 }
 
 export const libraryHandlers: HandlerMap = {

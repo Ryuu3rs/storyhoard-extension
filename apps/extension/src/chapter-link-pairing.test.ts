@@ -15,7 +15,7 @@ const fetchMock = vi.fn<typeof fetch>()
 vi.stubGlobal("fetch", fetchMock)
 
 const { db } = await import("./core/db/database")
-const { rekeyManga, mergeMangaRecords } = await import("./core/repositories/library")
+const { rekeyManga, mergeImportedManga, mergeMangaRecords } = await import("./core/repositories/library")
 const { saveResolvedChapter } = await import("./core/repositories/chapters")
 const { markCompletedFromAniList } = await import("./core/repositories/titles")
 const { saveProgress } = await import("./core/repositories/progress")
@@ -301,6 +301,56 @@ describe("a read number that is not from reading", () => {
     it("brings no link to a site the title was moved away from", async () => {
         await db.chapters.put({ ...chapter("t", 20, "https://left.example.invalid/night-walker/20"), sourceId: "left" })
         await numbers({ lastReadChapterNumber: 20 })
+        expect(await linkOf()).toBeUndefined()
+    })
+
+    describe("with two chapters of that number", () => {
+        const [first, second] = ["es", "en"].map(language => ({
+            ...chapter("t", 20, `${HOST}/${language}/night-walker/20`),
+            ...{ id: `t:${language}:20`, language }
+        }))
+        const read = async () => {
+            const { lastReadChapterId: id, lastReadChapterUrl: url } = (await db.manga.get("t"))!
+            return { id, url }
+        }
+        const secondRead = { id: second!.id, url: second!.url }
+        beforeEach(() => db.chapters.bulkPut([first!, second!]))
+
+        it("takes id and address of the one that was sent", async () => {
+            await numbers({ lastReadChapterNumber: 20, lastReadChapterId: second!.id, forwardOnly: true })
+            expect(await read()).toEqual(secondRead)
+            expect(toSyncItem((await db.manga.get("t"))!).lastReadChapterUrl).toBe(second!.url)
+        })
+
+        it.each([{ lastReadChapterId: second!.id }, { lastReadChapterUrl: second!.url }])(
+            "keeps the one that was read when the number stays: %j",
+            async known => {
+                await db.manga.put(title("t", { lastReadChapterNumber: 20, ...known }))
+                await numbers({ lastReadChapterNumber: 20 })
+                expect(await read()).toEqual(secondRead)
+            }
+        )
+
+        it("takes both from the site the title is on", async () => {
+            const left = { ...first!, sourceId: "left", url: "https://left.example.invalid/night-walker/20" }
+            await db.chapters.put(left)
+            await numbers({ lastReadChapterNumber: 20 })
+            expect(await read()).toEqual(secondRead)
+            await db.manga.put(title("t", { lastReadChapterNumber: 2 }))
+            await markCompletedFromAniList("t", 20, 500)
+            expect(await read()).toEqual(secondRead)
+        })
+    })
+
+    it("brings it when a file says the title was read further", async () => {
+        const raise = (n: number) =>
+            mergeImportedManga([title("t", { lastReadChapterNumber: n })], { mergeMatches: true, raiseProgress: true })
+        await raise(18.2)
+        expect(await db.manga.get("t")).toMatchObject({
+            lastReadChapterId: "t:chapter:18.2",
+            lastReadChapterUrl: `${HOST}/night-walker/18.2`
+        })
+        await raise(19)
         expect(await linkOf()).toBeUndefined()
     })
 

@@ -335,13 +335,21 @@ export const readUpTo = ({ id, sortKey, url }: Omit<ReadRow, "sourceId">) => ({
     lastReadChapterUrl: url
 })
 
-// The address of the stored chapter a read number means, on the site the title is on. Without one the number is written
-// alone, which takes away the address of the chapter before.
-export function readLinkOf(title: LibraryManga, stored: readonly ReadRow[], number: number): Partial<LibraryManga> {
-    const row = stored.find(
-        ({ sortKey, sourceId, url }) => sortKey === number && !isOnAnotherSite(title, { sourceId, url })
+// The one stored chapter a read number means, for its id and its address together: the one `sent` with the number, the one
+// that was read when the number stays, or the first on the site the title is on. Two languages can have one number.
+export function chapterReadAs<T extends ReadRow>(
+    title: LibraryManga,
+    stored: readonly T[],
+    number: number,
+    sent?: string | null
+): T | undefined {
+    const rows = stored.filter(({ sortKey }) => sortKey === number)
+    const isRead = ({ id, url }: ReadRow) => id === title.lastReadChapterId || url === title.lastReadChapterUrl
+    return (
+        rows.find(({ id }) => id === sent) ??
+        (number === title.lastReadChapterNumber ? rows.find(isRead) : undefined) ??
+        rows.find(({ sourceId, url }) => !isOnAnotherSite(title, { sourceId, url }))
     )
-    return row ? { lastReadChapterUrl: row.url } : {}
 }
 
 export type ReadChapter = { chapterId: string; number: number | undefined; url: string | undefined; at: number }
@@ -976,16 +984,12 @@ export async function setChapterNumbers(
                     await endMarksBefore(mangaId, now)
                 }
             }
-            if (typed.lastReadChapterId !== undefined) {
-                patch["lastReadChapterId"] = typed.lastReadChapterId ?? undefined
-            } else if (typed.lastReadChapterNumber !== undefined) {
-                // A number typed by hand moves the read chapter with it: left on the old row, opening the title
-                // would keep resuming at the chapter the user just moved past.
-                const wanted = typed.lastReadChapterNumber
-                patch["lastReadChapterId"] = held.find(chapter => chapter.sortKey === wanted)?.id
-            }
-            if (before && typeof typed.lastReadChapterNumber === "number")
-                Object.assign(patch, readLinkOf(before, held, typed.lastReadChapterNumber))
+            const { lastReadChapterNumber: wanted, lastReadChapterId: sent } = typed
+            const row = before && typeof wanted === "number" && chapterReadAs(before, held, wanted, sent)
+            // A number typed by hand moves the read chapter with it: left on the old row, opening the title
+            // would keep resuming at the chapter the user just moved past.
+            if (row) Object.assign(patch, readUpTo(row))
+            else if (sent !== undefined || wanted !== undefined) patch["lastReadChapterId"] = sent ?? undefined
             // Advancing the read position (e.g. bulk "Mark caught up") behaves like reading: the read time moves, so
             // the inactivity auto-pause clock resets, and a paused or dropped status clears, as saveProgress does.
             const advancingRead =
@@ -1141,8 +1145,9 @@ export async function markCompletedFromAniList(
             }
             if (rises) {
                 patch.lastReadChapterNumber = total
-                patch.lastReadChapterId = stored.find(chapter => chapter.sortKey === total)?.id
-                patch.lastReadChapterUrl = readLinkOf(current, stored, total).lastReadChapterUrl
+                const row = chapterReadAs(current, stored, total)
+                patch.lastReadChapterId = row?.id
+                patch.lastReadChapterUrl = row?.url
             }
             await db.manga.update(mangaId, patch as Partial<LibraryManga>)
         })

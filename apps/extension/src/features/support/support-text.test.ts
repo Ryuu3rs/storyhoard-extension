@@ -553,6 +553,18 @@ describe("what the log of failed updates kept out before", () => {
         expect(text).toContain(`warn ${scope}: ${said}`)
     })
 
+    it("stays out of the line of a list that Resume could not read, which keeps its words", () => {
+        const moon = title("moon")
+        const detail = JSON.stringify({ mangaId: moon.id, error: "refused by https://hidden-mirror.example/x" })
+        const message = "Resume could not read the list"
+        const text = titleInfo(
+            facts({ library: [moon], logs: [{ ts: NOW, level: "info", scope: "chapters", message, detail }] }),
+            moon.id
+        )
+        expect(text).toContain(message)
+        expect(text).not.toContain("hidden-mirror")
+    })
+
     it("stays out beside an event too, whatever a detail holds", () => {
         const detail = JSON.stringify({ why: "refused by https://hidden-mirror.example/x" })
         const text = supportLog(facts({ logs: [{ ts: NOW, level: "warn", scope: "jobs", message: "failed", detail }] }))

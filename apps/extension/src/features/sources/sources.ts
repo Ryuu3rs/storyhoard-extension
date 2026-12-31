@@ -648,7 +648,8 @@ export async function listChaptersForSource(
     sourceMangaId: string,
     mangaUrl: string,
     overrides?: { timeoutMs?: number; maxRetries?: number },
-    languages?: string[]
+    languages?: string[],
+    check?: UpdateCheckRequest
 ) {
     const source = sourceRegistry.get(sourceId)
     if (!source) throw new Error("That source is not supported")
@@ -656,7 +657,7 @@ export async function listChaptersForSource(
     const wanted = await languagesToList(languages)
     const chapters = await source.listChapters(
         { manga: sourceManga, limit: 500, lastReadUrl: lastReadOf(manga), ...(wanted ? { languages: wanted } : {}) },
-        createSourceContext(source.manifest.id, source.manifest.requestRateLimit, overrides)
+        createSourceContext(source.manifest.id, source.manifest.requestRateLimit, overrides, check)
     )
     diag.info("chapters", `listed ${chapters.length} chapters for ${sourceId}`, { sourceMangaId })
     return chapters

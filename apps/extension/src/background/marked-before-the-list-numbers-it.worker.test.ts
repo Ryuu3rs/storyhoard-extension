@@ -8,7 +8,13 @@ import { quiet, rowsOf, startWorker, type SavedDevice, type Web, type WholeWorke
 const ENTRY = () => import("../../entrypoints/background")
 const NOW = Date.UTC(2026, 11, 1, 8)
 const DAY = 86_400_000
-type Title = { id: string; mangaUrl: string; lastReadChapterNumber?: number; lastReadChapterId?: string }
+type Title = {
+    id: string
+    mangaUrl: string
+    lastReadChapterNumber?: number
+    lastReadChapterId?: string
+    lastReadChapterUrl?: string
+}
 type Row = { id: string; mangaId: string; chapterId: string; url: string; sortKey: number; completed?: boolean }
 
 beforeEach(quiet)
@@ -101,6 +107,7 @@ it("puts right a title that has the chapter twice from an older version", async 
         for (const row of rowsOf<Row>(saved, store)) if (row.chapterId === listed.id) row.chapterId = twice.id
     delete title!.lastReadChapterNumber
     delete title!.lastReadChapterId
+    delete title!.lastReadChapterUrl
     expect(chaptersReadOf(saved, "garden")).toEqual({
         position: undefined,
         rows: NUMBERS.length + 1,
@@ -110,7 +117,10 @@ it("puts right a title that has the chapter twice from an older version", async 
     const later = await start(saved, NOW + 2 * DAY)
     await later.tell("runtime.onStartup")
     await later.check(5)
-    expect(chaptersReadOf(await later.save(), "garden")).toEqual(readTo(4))
+    const healed = await later.save()
+    expect(chaptersReadOf(healed, "garden")).toEqual(readTo(4))
+    const [read] = rowsOf<Title>(healed, "manga").filter(row => row.mangaUrl.endsWith("/garden"))
+    expect(read!.lastReadChapterUrl).toBe(at("garden", 4))
 })
 
 it("leaves a chapter the list does not have as it was", async () => {
