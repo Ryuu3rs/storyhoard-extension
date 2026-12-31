@@ -34,6 +34,8 @@ export type WeebDiscover = {
     rails: WeebDiscoverRail[]
     source: "discover" | "picks" | "none"
     fetchedAt: number
+    // weeb.ltd was asked just now and did not answer: the rails, if any, are older ones.
+    failed?: true
 }
 
 export type WeebRailResult =
@@ -315,7 +317,7 @@ export function createWeebDiscoverSource(deps: WeebDiscoverDeps & { now: () => n
         if (new TextEncoder().encode(JSON.stringify(entry)).length <= DISCOVER_CACHE_BUDGET) {
             await deps.store.write(entry).catch(() => undefined)
         }
-        return entry.value
+        return loaded.source === "none" ? { ...entry.value, failed: true } : entry.value
     }
 
     return {

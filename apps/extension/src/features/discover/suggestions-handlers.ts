@@ -1,4 +1,4 @@
-import { nameKey } from "../../core/name-key"
+import { heldNameKeys } from "../../core/name-key"
 import { db, type LibraryManga } from "../../core/db/database"
 import { anilistProvider, type RecCandidate } from "../metadata"
 import { ownsAnyName, scoreSuggestions, diversifyOrder, type CommunityRec, type Suggestion } from "./suggestions"
@@ -182,6 +182,12 @@ async function setSequelCache(cache: SequelCache): Promise<void> {
     }
 }
 
+function ownedIn(library: LibraryManga[]): (offered: RecCandidate) => boolean {
+    const ids = new Set(library.map(manga => manga.anilistId))
+    const names = new Set(library.flatMap(heldNameKeys))
+    return offered => ids.has(offered.anilistId) || ownsAnyName(names, offered)
+}
+
 // "Continue the series": for the titles the user has actually read, find their direct sequels
 // that aren't already owned. Returned as Suggestion-shaped rows so the Discover rail can reuse
 // the same card. Bounded + long-cached (see the constants above) so it's near-free once warm.
@@ -219,19 +225,13 @@ async function computeNextInSeries(): Promise<Suggestion[]> {
         }
     }
 
-    const ownedAnilistIds = new Set<number>()
-    const ownedTitles = new Set<string>()
-    for (const manga of library) {
-        if (typeof manga.anilistId === "number") ownedAnilistIds.add(manga.anilistId)
-        for (const name of [manga.title, ...(manga.altTitles ?? [])]) if (nameKey(name)) ownedTitles.add(nameKey(name))
-    }
+    const isOwned = ownedIn(library)
 
     const out: Suggestion[] = []
     const emitted = new Set<number>()
     for (const seed of readSeeds) {
         for (const sequel of cache[seed.anilistId as number]!.sequels) {
-            if (ownedAnilistIds.has(sequel.anilistId)) continue
-            if (ownsAnyName(ownedTitles, sequel)) continue
+            if (isOwned(sequel)) continue
             if (emitted.has(sequel.anilistId)) continue
             emitted.add(sequel.anilistId)
             out.push({
@@ -276,7 +276,10 @@ async function loadCommunityRecs(): Promise<CommunityRec[] | undefined> {
     return recs.map(rec => ({ title: rec.title, sourceId: rec.sourceId }))
 }
 
-async function computeSuggestions(): Promise<Suggestion[]> {
+// How asking AniList went: `failed` is why a request got no answer.
+type Asked = { failed?: unknown; answered?: boolean }
+
+async function computeSuggestions(asked: Asked): Promise<Suggestion[]> {
     const library = await db.manga.toArray()
     const seeds = selectSeedTitles(library)
     const now = Date.now()
@@ -286,7 +289,6 @@ async function computeSuggestions(): Promise<Suggestion[]> {
     }
     const hiddenIds = await getHiddenIds()
 
-    let noAnswer: unknown
     const anilistRecs = new Map<number, RecCandidate[]>()
     const fetchRecs = anilistProvider.getRecommendations?.bind(anilistProvider)
     if (fetchRecs) {
@@ -302,8 +304,9 @@ async function computeSuggestions(): Promise<Suggestion[]> {
                 if (cached.recs.length > 0) anilistRecs.set(anilistId, cached.recs)
                 continue
             }
-            const recs = await fetchRecs(anilistId).catch((error: unknown) => void (noAnswer = error))
+            const recs = await fetchRecs(anilistId).catch((error: unknown) => void (asked.failed = error))
             if (!recs) continue
+            asked.answered = true
             recCache[anilistId] = { recs, fetchedAt: now }
             cacheDirty = true
             if (recs.length > 0) anilistRecs.set(anilistId, recs)
@@ -321,9 +324,10 @@ async function computeSuggestions(): Promise<Suggestion[]> {
 
     // Backfill a thin pool with top-rated titles in the user's genres. Skipped entirely once
     // there are already enough real recommendations, so a rich library pays nothing for it.
-    const filled = visibleCount(scored, hiddenIds) < MIN_POOL ? await genreFill(library, scored, hiddenIds) : scored
+    const filled =
+        visibleCount(scored, hiddenIds) < MIN_POOL ? await genreFill(library, scored, hiddenIds, asked) : scored
     // Without an answer an empty list means nothing, so it is not kept.
-    if (filled.length === 0 && noAnswer) throw noAnswer
+    if (filled.length === 0 && asked.failed) throw asked.failed
 
     // Cap the surfaced list - a large library can aggregate 100+ candidates, which is slow
     // to render and more than anyone browses. The top slice by score is what matters.
@@ -339,23 +343,22 @@ const visibleCount = (list: readonly Suggestion[], hiddenIds: ReadonlySet<number
 // Append genre-fill candidates to a thin scored pool. Fill picks score below real
 // recommendations (a fixed base plus a small rating nudge) so they sit beneath anything the
 // co-recommendation engine surfaced, and are deduped against owned/already-scored.
-async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenIds: Set<number>): Promise<Suggestion[]> {
+async function genreFill(
+    library: LibraryManga[],
+    scored: Suggestion[],
+    hiddenIds: Set<number>,
+    asked: Asked
+): Promise<Suggestion[]> {
     const browse = anilistProvider.browseByGenre?.bind(anilistProvider)
     const genres = topGenres(library, GENRE_FILL_GENRES)
     if (!browse || genres.length === 0) return scored
 
-    const ownedAnilistIds = new Set<number>()
-    const ownedTitles = new Set<string>()
-    for (const manga of library) {
-        if (typeof manga.anilistId === "number") ownedAnilistIds.add(manga.anilistId)
-        for (const name of [manga.title, ...(manga.altTitles ?? [])]) if (nameKey(name)) ownedTitles.add(nameKey(name))
-    }
+    const isOwned = ownedIn(library)
     const present = new Set(scored.map(s => s.anilistId))
 
     const cache = await getGenreFillCache()
     const now = Date.now()
     let cacheDirty = false
-    let noAnswer: unknown
     const out = [...scored]
 
     for (const genre of genres) {
@@ -363,17 +366,17 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
         let entry = cache[key]
         if (!entry || now - entry.fetchedAt >= GENRE_FILL_TTL) {
             const candidates = await browse(genre, GENRE_FILL_PER_GENRE).catch(
-                (error: unknown) => void (noAnswer = error)
+                (error: unknown) => void (asked.failed = error)
             )
             if (!candidates) continue
+            asked.answered = true
             entry = { candidates, fetchedAt: now }
             cache[key] = entry
             cacheDirty = true
         }
         for (const candidate of entry.candidates) {
             if (present.has(candidate.anilistId)) continue
-            if (ownedAnilistIds.has(candidate.anilistId)) continue
-            if (ownsAnyName(ownedTitles, candidate)) continue
+            if (isOwned(candidate)) continue
             present.add(candidate.anilistId)
             out.push({
                 anilistId: candidate.anilistId,
@@ -396,28 +399,30 @@ async function genreFill(library: LibraryManga[], scored: Suggestion[], hiddenId
         if (visibleCount(out, hiddenIds) >= MAX_SUGGESTIONS) break
     }
     if (cacheDirty) await setGenreFillCache(cache)
-    if (out.length === 0 && noAnswer) throw noAnswer
     // Keep the whole pool ordered by score so fills interleave correctly beneath real recs.
     return out.sort((a, b) => b.score - a.score || a.anilistId - b.anilistId)
 }
 
 // Shared across concurrent suggestions:get calls so the AniList fan-out runs once, not
 // once per request (two popup/tab contexts or an alarm + a popup all hit the same SW).
-let inflightCompute: Promise<Suggestion[]> | null = null
+let inflightCompute: Promise<Computed> | null = null
 let inflightNext: Promise<Suggestion[]> | null = null
 
-async function computeAndCache(prevCache: SuggestionsCache | null): Promise<Suggestion[]> {
-    const suggestions = await computeSuggestions()
+type Computed = { suggestions: Suggestion[]; asked: Asked }
+
+async function computeAndCache(prevCache: SuggestionsCache | null): Promise<Computed> {
+    const asked: Asked = {}
+    const suggestions = await computeSuggestions(asked)
     // A recompute that yields nothing (AniList unreachable, no anilistId titles) must not
     // overwrite a good cache - fall back to it instead.
-    if (suggestions.length === 0 && prevCache) return prevCache.suggestions
+    if (suggestions.length === 0 && prevCache) return { suggestions: prevCache.suggestions, asked }
     try {
         await setSuggestionsCache({ suggestions, updatedAt: Date.now() })
     } catch (error) {
         // A persist failure (quota/IO) must not throw away a good in-hand result.
         console.warn("[StoryHoard] Suggestions cache write failed", error)
     }
-    return suggestions
+    return { suggestions, asked }
 }
 
 // Read-time view transform applied to every returned list, cached or freshly computed:
@@ -435,8 +440,6 @@ export const suggestionsHandlers: HandlerMap = {
     "suggestions:get": async request => {
         let cache: SuggestionsCache | null = null
         try {
-            // Inside the try so a cache-read failure degrades to [] like any other failure
-            // instead of rejecting (the never-throw contract this handler advertises).
             cache = await getSuggestionsCache()
             if (cache && Date.now() - cache.updatedAt < STALE_MS && !request.force) {
                 return await present(cache.suggestions)
@@ -461,10 +464,14 @@ export const suggestionsHandlers: HandlerMap = {
                 void inflightCompute.catch(() => {})
                 return await present(cache.suggestions)
             }
-            return await present(await inflightCompute)
+            const { suggestions, asked } = await inflightCompute
+            if (request.force && asked.failed && !asked.answered) throw asked.failed
+            return await present(suggestions)
         } catch (error) {
             console.warn("[StoryHoard] Suggestions computation failed", error)
-            return cache ? await present(cache.suggestions).catch(() => []) : []
+            // Without a list to fall back on, and on a Refresh, the page has to know, so it does not say there is nothing.
+            if (request.force || !cache) throw error
+            return present(cache.suggestions).catch(() => [])
         }
     },
     // "Not interested". The cached list keeps the title: every list leaves hidden titles out as it is read, so taking

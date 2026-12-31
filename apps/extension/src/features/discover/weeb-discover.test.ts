@@ -287,6 +287,20 @@ describe("createWeebDiscoverSource", () => {
     }
     const answers = { trending: () => json(railBody("trending", [item])) }
 
+    it("tells when weeb.ltd was asked and gave no answer, and not when a kept copy was enough", async () => {
+        let up = true
+        const { source, saved } = setup({
+            trending: () => (up ? json(railBody("trending", [item])) : json(null, 503))
+        })
+        expect((await source.get()).failed).toBeUndefined()
+        up = false
+        expect((await source.get()).failed).toBeUndefined()
+        const older = await source.get(true)
+        expect(older.failed).toBe(true)
+        expect(older.rails).toHaveLength(1)
+        expect(JSON.stringify(saved())).not.toContain("failed")
+    })
+
     it("asks weeb.ltd once per ten minutes and shares one load between callers", async () => {
         const { source, calls, advance } = setup(answers)
         const [a, b] = await Promise.all([source.get(), source.get()])

@@ -114,6 +114,22 @@ describe("Discover leaves out what the reader knows already", () => {
         expect(await picksShown([pick(1, offered)])).toEqual([])
     })
 
+    it("not another work that shares only a short other name", async () => {
+        await db.manga.add(held({ id: "a", title: "Silver Lake", anilistId: 20, altTitles: ["SL", "Gin no Mizuumi"] }))
+        const other = (id: number, name: string) => pick(id, "Salt Lighthouse", ["Salt Lighthouse", name])
+        expect(await picksShown([other(21, "SL")])).toEqual(["Salt Lighthouse"])
+        expect(await railShown(rail(21, "Salt Lighthouse", ["SL"]))).toEqual(["Salt Lighthouse"])
+        expect(await picksShown([other(21, "Gin no Mizuumi")])).toEqual([])
+        expect(await picksShown([pick(21, "SL")])).toEqual([])
+        await db.manga.update("a", { title: "SL" })
+        expect(await picksShown([other(21, "SL")])).toEqual([])
+    })
+
+    it("a short other name still counts when AniList does not tell the two apart", async () => {
+        await db.manga.add(held({ id: "a", title: "Silver Lake", altTitles: ["SL"] }))
+        expect(await picksShown([pick(21, "Salt Lighthouse", ["SL"])])).toEqual([])
+    })
+
     it("in the picks, a title held under one of its other names", async () => {
         await db.manga.add(held({ id: "a", title: "Tetsu no Niwa", altTitles: ["Iron Garden"] }))
         expect(await railShown(rail(1, "Iron Garden"))).toEqual([])

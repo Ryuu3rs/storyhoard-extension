@@ -1036,11 +1036,13 @@
     }
 
     function startSelecting() {
+        hiddenOpen = false
         libraryPage.selectMode = true
         toolsOpen = false
     }
 
-    const pagedLibrary = $derived(visibleLibrary.slice(0, libraryLimit))
+    // The titles on the screen: none while the "Not interested" list stands in for them.
+    const pagedLibrary = $derived(hiddenOpen ? [] : visibleLibrary.slice(0, libraryLimit))
 
     const allVisibleSelected = $derived(
         pagedLibrary.length > 0 && pagedLibrary.every(m => libraryPage.selectedIds.has(m.id))
@@ -1178,7 +1180,7 @@
     </div>
 {/if}
 <SameSeries pairs={sameSeries} {sourceName} onJoined={seriesJoined} />
-{#if libraryPage.selectMode}
+{#if libraryPage.selectMode && !hiddenOpen}
     <div class="lib-ctxbar" role="group" aria-label="Selected titles">
         <span class="lib-ctx-n" aria-live="polite">{libraryPage.selectedIds.size} selected</span>
         <button
@@ -1711,6 +1713,7 @@
                     role="menuitemradio"
                     aria-checked={hiddenOpen}
                     onclick={() => {
+                        libraryPage.clearSelection()
                         hiddenOpen = true
                         void loadHidden()
                         closeMoreMenu()

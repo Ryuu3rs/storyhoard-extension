@@ -68,10 +68,13 @@
     // Discover's picks come from the suggestions store, which the Library's "Next in your series" shares.
     const suggestions = $derived(suggestionsStore.list)
     const suggestionsLoading = $derived(suggestionsStore.loading)
-    const suggestionsFailed = $derived(suggestionsStore.failed)
     const visibleNextInSeries = $derived(suggestionsStore.visibleNextInSeries)
     function loadSuggestions(force: boolean) {
         return suggestionsStore.load(force)
+    }
+    async function refreshPicks() {
+        await Promise.all([loadSuggestions(true), loadWeebDiscover(true)])
+        if (weebDiscover?.failed && !suggestionsStore.failed) suggestionsStore.couldNotRefresh()
     }
     const settings = $derived(settingsStore.value)
     const sourceName = sources.name
@@ -526,10 +529,13 @@
     // picks follow below them.
     let weebDiscover = $state<WeebDiscover | null>(null)
     let weebDiscoverLoading = $state(false)
-    async function loadWeebDiscover() {
+    async function loadWeebDiscover(force = false) {
         weebDiscoverLoading = true
         try {
-            weebDiscover = await sendRuntimeMessage<WeebDiscover>({ type: "discover:weeb" })
+            weebDiscover = await sendRuntimeMessage<WeebDiscover>({
+                type: "discover:weeb",
+                ...(force ? { force } : {})
+            })
         } catch {
             // weeb.ltd unreachable: Discover simply shows no weeb.ltd rails this visit.
         } finally {
@@ -664,6 +670,13 @@
         void loadSuggestions(false)
         void suggestionsStore.loadNextInSeries()
         void loadCommunityReads()
+        void loadWeebDiscover()
+    })
+
+    let undoneSeen = suggestionsStore.undone
+    $effect(() => {
+        if (suggestionsStore.undone === undoneSeen) return
+        undoneSeen = suggestionsStore.undone
         void loadWeebDiscover()
     })
 
@@ -818,7 +831,15 @@
     }
 
     const discoverColdStart = $derived(libraryLoaded && isColdStartLibrary(library.length))
-    const hasPicks = $derived(libraryLoaded && suggestions.length > 0)
+    // The layouts also stay when there is nothing new to pick, or AniList gave no answer. Not for a library that is too
+    // small or not matched on AniList yet: that one is told what helps.
+    const hasPicks = $derived(
+        libraryLoaded &&
+            (suggestions.length > 0 ||
+                (suggestionsStore.asked &&
+                    !discoverColdStart &&
+                    (suggestionsStore.failed || library.some(entry => entry.anilistId !== undefined))))
+    )
     const waitingForPicks = $derived(suggestionsLoading && suggestions.length === 0 && !waitedForPicks)
     const weebRails = $derived(weebDiscover ? withoutOwned(weebDiscover.rails, ownedIndex) : [])
     // Adds the title on show with no site yet, as Plan to read (the same quick-add Discover suggestions use).
@@ -1487,71 +1508,65 @@
             {coverHue}
             {coverMode}
             onopen={openPick} />
-    {:else if !libraryLoaded || (suggestionsLoading && suggestions.length === 0)}
+    {:else if !libraryLoaded || (suggestionsLoading && !hasPicks)}
         <p class="muted">Finding titles you might like…</p>
-    {:else if suggestions.length === 0}
-        {#if suggestionsFailed && library.length > 0}
-            <p class="muted">Couldn't reach AniList for recommendations right now. Try Refresh again later.</p>
-        {:else}
-            <div class="disc-empty">
-                {#if !account.linked}
-                    <div class="disc-signup">
-                        <p class="disc-signup-title">Never lose your library</p>
-                        <p class="muted">
-                            A free weeb.ltd account syncs your list across devices and keeps an automatic cloud backup,
-                            so a reinstall or new browser never loses your progress.
-                        </p>
-                        <button type="button" onclick={startSignIn}>Create a free account</button>
-                    </div>
-                {/if}
-                {#if discoverColdStart && weebRails.length > 0}
-                    <h2>Bring a list you already have</h2>
+    {:else if !hasPicks}
+        <div class="disc-empty">
+            {#if !account.linked}
+                <div class="disc-signup">
+                    <p class="disc-signup-title">Never lose your library</p>
                     <p class="muted">
-                        Recommendations grow from what you read. Import your list, or add a few titles from above.
+                        A free weeb.ltd account syncs your list across devices and keeps an automatic cloud backup, so a
+                        reinstall or new browser never loses your progress.
                     </p>
-                {:else if !discoverColdStart}
-                    <h2>No picks for you yet</h2>
-                    <p class="muted">
-                        Discover picks from your titles once they are matched on AniList. That happens in the
-                        background; connecting your AniList list matches them faster.
-                    </p>
-                {:else}
-                    <h2>Start your library</h2>
-                    <p class="muted">
-                        Recommendations grow from what you read. Add one of these editor picks to get going, or bring a
-                        list you already have.
-                    </p>
-                    <div class="disc-picks">
-                        {#each EDITOR_PICKS as pick}
-                            <button type="button" class="disc-pick" onclick={() => searchSourcesFor(pick)}>
-                                {pick}
-                            </button>
-                        {/each}
-                    </div>
-                {/if}
-                <div class="disc-empty-actions">
-                    {#if !discoverColdStart}
-                        <button
-                            type="button"
-                            class="btn-sm"
-                            disabled={suggestionsLoading}
-                            onclick={() => void loadSuggestions(true)}>
-                            {suggestionsLoading ? "Refreshing…" : "Refresh"}
-                        </button>
-                    {/if}
-                    <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
-                        Import a backup (JSON)
-                    </button>
-                    <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
-                        Connect an AniList list
-                    </button>
-                    <button type="button" class="btn-sm" onclick={() => (nav.section = "Sources")}>
-                        Browse sources
-                    </button>
+                    <button type="button" onclick={startSignIn}>Create a free account</button>
                 </div>
-                <p class="muted disc-empty-hint">Or look up any title in the search box above.</p>
+            {/if}
+            {#if discoverColdStart && weebRails.length > 0}
+                <h2>Bring a list you already have</h2>
+                <p class="muted">
+                    Recommendations grow from what you read. Import your list, or add a few titles from above.
+                </p>
+            {:else if !discoverColdStart}
+                <h2>No picks for you yet</h2>
+                <p class="muted">
+                    Discover picks from your titles once they are matched on AniList. That happens in the background;
+                    connecting your AniList list matches them faster.
+                </p>
+            {:else}
+                <h2>Start your library</h2>
+                <p class="muted">
+                    Recommendations grow from what you read. Add one of these editor picks to get going, or bring a list
+                    you already have.
+                </p>
+                <div class="disc-picks">
+                    {#each EDITOR_PICKS as pick}
+                        <button type="button" class="disc-pick" onclick={() => searchSourcesFor(pick)}>
+                            {pick}
+                        </button>
+                    {/each}
+                </div>
+            {/if}
+            <div class="disc-empty-actions">
+                {#if !discoverColdStart}
+                    <button
+                        type="button"
+                        class="btn-sm"
+                        disabled={suggestionsLoading}
+                        onclick={() => void refreshPicks()}>
+                        {suggestionsLoading ? "Refreshing…" : "Refresh"}
+                    </button>
+                {/if}
+                <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
+                    Import a backup (JSON)
+                </button>
+                <button type="button" class="btn-sm" onclick={() => (nav.section = "Data")}>
+                    Connect an AniList list
+                </button>
+                <button type="button" class="btn-sm" onclick={() => (nav.section = "Sources")}> Browse sources </button>
             </div>
-        {/if}
+            <p class="muted disc-empty-hint">Or look up any title in the search box above.</p>
+        </div>
     {:else}
         <DiscoverLayouts
             rails={weebDiscover?.rails ?? []}
@@ -1560,6 +1575,7 @@
             {ownedIndex}
             {genreBreakdown}
             focus={null}
+            onrefresh={refreshPicks}
             {coverHue}
             {coverMode}
             onopen={openPick} />
