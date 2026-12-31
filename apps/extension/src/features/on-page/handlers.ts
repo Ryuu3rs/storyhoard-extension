@@ -670,7 +670,17 @@ export const readerHandlers: HandlerMap = {
         if (urlFromOtherSite(ctx, request.url)) return []
         const { url, forPage } = await onSiteAddress(request.url)
         const list = await chapterListForUrl(url)
-        return url === request.url ? list : list.map(chapter => ({ ...chapter, url: forPage(chapter.url) }))
+        const here = await storedChapterAt(url)
+        return list.map(chapter => {
+            const isOpen =
+                here !== undefined &&
+                (chapter.url === here.url || (Number.isFinite(here.sortKey) && chapter.sortKey === here.sortKey))
+            return {
+                ...chapter,
+                ...(url === request.url ? {} : { url: forPage(chapter.url) }),
+                ...(isOpen ? { isOpen } : {})
+            }
+        })
     },
 
     // The mode the on-site panel belongs in for a page it navigated to without a reload: official and

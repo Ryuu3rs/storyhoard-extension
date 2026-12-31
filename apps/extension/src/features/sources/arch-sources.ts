@@ -858,7 +858,8 @@ export async function saveReprobedSite(site: SiteProfile, tier: "fetch" | "tab")
 }
 
 // A site whose chapter list is read in the background but has stopped working, as the update checks measured it.
-// A seed carries its list beside the committed seed; a site the user added carries it in its own profile.
+// A seed carries its list in the committed seed, or beside it once it was worked out; a site the user added carries it in
+// its own profile.
 export type HealTarget = { kind: "seed" | "user"; profile: SiteProfile; row: StoredArchProfile }
 
 export async function findHealableSource(url: URL): Promise<HealTarget | undefined> {
@@ -872,7 +873,7 @@ export async function findHealableSource(url: URL): Promise<HealTarget | undefin
         const profile = row ? storedRowProfile(row) : undefined
         if (!row || !profile) continue
         if (rowOrigin(row) === "seed") {
-            if (row.derivedList === undefined || profile.list) continue
+            if (row.derivedList === undefined && !profile.list) continue
             return { kind: "seed", profile, row }
         }
         if (!profile.list || profile.listSource === "on-visit") continue
@@ -921,7 +922,9 @@ export async function saveHealedRecipe(
         row => {
             if (!unchanged(row)) return undefined
             if (target.kind === "seed") {
-                return { ...row, origin: "seed", derivedList: routed, previousDerivedList: row.derivedList }
+                const { previousDerivedList: _older, ...rest } = row
+                const replaced = row.derivedList === undefined ? {} : { previousDerivedList: row.derivedList }
+                return { ...rest, origin: "seed", derivedList: routed, ...replaced }
             }
             return { ...row, profile: next, previousProfile: row.profile }
         },

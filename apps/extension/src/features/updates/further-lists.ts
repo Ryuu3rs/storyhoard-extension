@@ -6,6 +6,7 @@ import { db, type LibraryManga } from "../../core/db/database"
 import { isReadOnSeries } from "../../core/repositories/chapters"
 import { isProfileSource, isTabListSource } from "../sources"
 import { listChaptersViaRenderedTab } from "./chapter-cache"
+import { lacksList, listedTo } from "./list-reach"
 import {
     changeState,
     hasRested,
@@ -44,6 +45,8 @@ export type FurtherLook = {
     // The furthest chapter the title has here, listed or read.
     known: number | undefined
     further: FurtherLists
+    // How far the list of a title that only an opened page shows is stored (see listedTo).
+    listedTo: number
     // Its last page brought nothing, so it waits longer than for its turn. One that was cut off says nothing of the title.
     hasMissed: boolean
     seen: boolean
@@ -107,6 +110,7 @@ export async function lookFurther(
     const isResting = address !== undefined && !isAskedFor && !hasRested(address)
     const look: FurtherLook = {
         known: known < 0 ? undefined : known,
+        listedTo: isTabListSource(link.sourceId) ? await listedTo(item.id, link.sourceId) : -1,
         further: {
             isShort: STEPS.some(step => short[step]),
             isPastData: short.address !== undefined,
@@ -134,7 +138,7 @@ export async function lookFurther(
 // Whether the chapters read so far leave something that only an opened page can show.
 export function wantsPage(link: SourceLinkRecord, look: FurtherLook | undefined, chapters: SourceChapter[]): boolean {
     if (!isTabListSource(link.sourceId) || look?.page) return false
-    if (chapters.length === 0) return true
+    if (chapters.length === 0 || lacksList(chapters, look?.listedTo ?? -1)) return true
     const top = topOf(chapters)
     const links = look?.read?.links ?? -1
     const isPart = look?.further.isShort === true && links >= 0 && (top <= links || look.short.page !== undefined)
@@ -155,12 +159,14 @@ export async function listRenderedChapters(
     const sourceMangaId = seriesIdOf(link)
     if (!sourceMangaId) return chapters
     const above = topOf(chapters)
+    const isPart = lacksList(chapters, look?.listedTo ?? -1)
     const onOpened = () => {
         if (look) look.isOpened = true
     }
     const rendered = await listChaptersViaRenderedTab(item, source, sourceMangaId, link.url, {
         ...turn,
         above,
+        isPart,
         onOpened
     }).catch(error => {
         // A page that stays on a bot check is the reader's to open only when there is no list at all.
@@ -168,7 +174,8 @@ export async function listRenderedChapters(
         return []
     })
     if (look && rendered && rendered.length > 0) look.page = "nothing"
-    if (!rendered || (chapters.length > 0 && topOf(rendered) <= above)) return rendered && chapters
+    const isWhole = isPart && topOf(rendered ?? []) === above && (rendered?.length ?? 0) > chapters.length
+    if (!rendered || (chapters.length > 0 && topOf(rendered) <= above && !isWhole)) return rendered && chapters
     if (look) look.page = "more"
     if (look?.read) Object.assign(look.read, { cheaper: above, goesOn: false })
     return rendered

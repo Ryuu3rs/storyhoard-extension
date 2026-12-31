@@ -69,6 +69,16 @@ export function isWholeList(list: readonly { sortKey: number }[]): boolean {
     )
 }
 
+// Whether a page's links to chapters are only a few named by the way, with chapters missing between them: the first and the
+// newest on a button.
+export function isNamedByTheWay(list: readonly { sortKey: number }[]): boolean {
+    const numbers = list
+        .map(({ sortKey }) => sortKey)
+        .filter(Number.isFinite)
+        .sort((a, b) => a - b)
+    return numbers.length <= 3 && numbers.some((number, i) => i > 0 && number - numbers[i - 1]! > 1)
+}
+
 export function highestOf(list: readonly { sortKey: number }[]): number {
     return list.reduce((top, { sortKey }) => (Number.isFinite(sortKey) && sortKey > top ? sortKey : top), -1)
 }

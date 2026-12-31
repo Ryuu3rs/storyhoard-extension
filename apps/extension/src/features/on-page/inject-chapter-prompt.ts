@@ -837,9 +837,15 @@ export function injectChapterPrompt(
         ext.runtime
             .sendMessage({ type: "work:chapter-list", url: chapterUrl })
             .then((resp: any) => {
-                const list = resp?.ok ? (resp.data as Array<{ url: string; title: string; sortKey: number }>) : null
+                type Listed = { url: string; title: string; sortKey: number; isOpen?: boolean }
+                const list = resp?.ok ? (resp.data as Listed[]) : null
                 if (!Array.isArray(list) || list.length === 0) return
                 chapSel.innerHTML = ""
+                const open = list.find(c => c.url === chapterUrl) ?? list.find(c => c.isOpen)
+                if (!open) {
+                    chapSel.appendChild(curOpt)
+                    curOpt.selected = true
+                }
                 for (const c of list) {
                     const o = document.createElement("option")
                     o.value = c.url
@@ -848,7 +854,7 @@ export function injectChapterPrompt(
                     const hasNumber = typeof c.sortKey === "number" && Number.isFinite(c.sortKey)
                     o.textContent =
                         c.title && c.title !== "N/A" ? c.title : hasNumber ? "Chapter " + c.sortKey : "Extra"
-                    if (c.url === chapterUrl) o.selected = true
+                    if (c === open) o.selected = true
                     chapSel.appendChild(o)
                 }
                 applyCurrentChapterLabel()
@@ -1291,6 +1297,17 @@ export function injectChapterPrompt(
         return direction === 1 ? here < page && page < list : list < page && page < here
     }
 
+    // A site that lists its chapters out of order links "next" to the chapter that stands beside this one in its list,
+    // which can be an earlier one. Another folder can count its chapters from 1 again, so only the same one tells.
+    function goesBackwards(pageUrl: string, direction: 1 | -1): boolean {
+        const [folder, folderOfLink] = [chapterUrl, pageUrl].map(url =>
+            url.replace(/[?#].*/, "").replace(/\/[^/]*\/?$/, "")
+        )
+        const here = chapterNumberInUrl(chapterUrl)
+        const page = chapterNumberInUrl(pageUrl)
+        return folder === folderOfLink && here !== null && page !== null && (page - here) * direction < 0
+    }
+
     ;(function seedNavFromDom() {
         try {
             const cu = new URL(chapterUrl)
@@ -1389,7 +1406,7 @@ export function injectChapterPrompt(
                 const wantsNext = !pageNextUrl && NEXT.test(label)
                 if (!wantsPrev && !wantsNext) continue
                 const target = usable(a)
-                if (!target) continue
+                if (!target || goesBackwards(target, wantsPrev ? -1 : 1)) continue
                 if (wantsPrev) pagePrevUrl = target
                 else if (wantsNext) pageNextUrl = target
                 if (pagePrevUrl && pageNextUrl) break
@@ -1444,11 +1461,11 @@ export function injectChapterPrompt(
             [...text.normalize("NFKC").matchAll(/(?<!\d[.,]?)0{0,3}(\d{1,6})[.,](\d\d?)(?![.,]?\d)/g)].some(
                 ([, whole, part]) => new RegExp(`(?<!\\d)0*${whole}[-_]${part}(?!\\d)`).test(url)
             )
-        const add = (raw: string | null, text: string | null) => {
+        const add = (raw: string | null, text: string | null, base = location.href) => {
             if (!raw) return
             let absolute: string
             try {
-                absolute = new URL(raw, location.href).toString()
+                absolute = new URL(raw, base).toString()
             } catch {
                 return
             }
@@ -1458,6 +1475,18 @@ export function injectChapterPrompt(
             // A picture or "Latest" can link to a chapter before the name that says it is a half does.
             if (first && item.text !== first.text && canNameHalf(item)) names.set(`${absolute} ${item.text}`, item)
         }
+        // Where a menu goes when a chapter is picked. Its value can be only the chapter's name in the address ("chapter-8"),
+        // with the address beside it. Without one the name stands in the folder this chapter is in, also where the address
+        // of this page ends in a slash.
+        const addOption = (option: HTMLOptionElement) => {
+            const named = ["data-redirect", "data-url", "data-href"]
+                .map(name => option.getAttribute(name))
+                .find(value => value && /^(?:https?:\/)?\//i.test(value))
+            const [, folder = "", slash = ""] = /^(.*?)(\/*)$/.exec(location.href.replace(/[?#].*/, "")) ?? []
+            if (/^(?:[a-z][a-z\d+.-]*:|[/?])/i.test(option.value)) add(option.value, option.textContent)
+            else if (named) add(named, option.textContent)
+            else add(option.value && option.value.replace(/\/*$/, slash), option.textContent, folder)
+        }
         const containers = renderedSelectors?.container
             ? query(document, renderedSelectors.container)
             : query(document, KNOWN_CONTAINERS)
@@ -1465,9 +1494,9 @@ export function injectChapterPrompt(
             if (container.closest("#" + HOST_ID)) continue
             const entries = renderedSelectors?.item
                 ? query(container, renderedSelectors.item)
-                : query(container, "a[href], option[value]")
+                : query(container, "a[href], option[value], option[data-redirect], option[data-url], option[data-href]")
             for (const entry of entries.slice(0, LIST_ITEM_CAP)) {
-                if (entry instanceof HTMLOptionElement) add(entry.value, entry.textContent)
+                if (entry instanceof HTMLOptionElement) addOption(entry)
                 else if (entry instanceof HTMLAnchorElement) add(entry.getAttribute("href"), entry.textContent)
                 else add(entry.querySelector("a[href]")?.getAttribute("href") ?? null, entry.textContent)
             }
