@@ -1,6 +1,6 @@
 import type { ChapterRecord } from "@amr/contracts"
 import { isPageOfOneSeries, nameOfPiece, withoutIssue, type SiteAdapter } from "@amr/source-engine"
-import { SourceError, UNNUMBERED_SORT_KEY, type SourceAdapter } from "@amr/source-sdk"
+import { SourceError, UNNUMBERED_SORT_KEY, latestNumberedChapter, type SourceAdapter } from "@amr/source-sdk"
 import { seriesMatchers } from "../../core/chapter-urls"
 import { isPublicCoverUrl } from "../../core/cover-url"
 import { db, type LibraryManga } from "../../core/db/database"
@@ -49,9 +49,7 @@ export async function addUnread(
         // representative (latest numbered chapter, else the first) only sets the manga's
         // latest-chapter fields - it writes NO progress row, so the title lands unread,
         // and latestChapterNumber is set from the max finite sortKey.
-        const numbered = chapters.filter(c => Number.isFinite(c.sortKey))
-        const representative =
-            numbered.length > 0 ? numbered.reduce((max, c) => (c.sortKey > max.sortKey ? c : max)) : chapters[0]!
+        const representative = latestNumberedChapter(chapters) ?? chapters[0]!
         await saveResolvedChapter({ manga, chapter: representative, sourceLink, chapters })
     } else {
         // No chapters resolved - still create the record (manga + link) unread. No DB

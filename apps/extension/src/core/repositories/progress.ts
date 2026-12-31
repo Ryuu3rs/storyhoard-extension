@@ -2,9 +2,10 @@ import type { ReadingProgress } from "@amr/contracts"
 import { trackTitles, trackKeys, type HistoryEvent, db } from "../db/database"
 import { afterCommit, type RecordChange } from "../events"
 import { actedAt } from "./act-times"
-import { recordRead } from "./titles"
+import { isStrayAmong, recordRead } from "./titles"
 import { isChapterLink } from "../chapter-link"
 import { readThrough } from "../chapter-number"
+import { isVisitRow } from "../chapter-urls"
 
 // `openedUrl`: the address the reader had open, when the chapter's row may hold another one for it.
 export async function saveProgress(progress: ReadingProgress, openedUrl?: string): Promise<void> {
@@ -51,16 +52,27 @@ async function saveProgressRows(
         const next = existing?.completed && !progress.completed ? { ...progress, completed: true } : progress
         await db.progress.put(next)
         const chapter = await db.chapters.get(progress.chapterId)
+        const rowsOfTitle = () => db.chapters.where("mangaId").equals(progress.mangaId).toArray()
+        // A stray number of the site's list is read as any other chapter, and says nothing of how far the title was read.
+        const { lastReadChapterNumber: read, latestChapterNumber: latest = Infinity } = mangaRecord
+        const isStray =
+            chapter !== undefined &&
+            Number.isFinite(chapter.sortKey) &&
+            chapter.sortKey > latest &&
+            !isVisitRow(chapter.id) &&
+            isStrayAmong(await rowsOfTitle(), chapter.id, read)
         const reportedNumber =
-            chapter && Number.isFinite(chapter.sortKey)
-                ? await readThrough({ url: openedUrl ?? chapter.url, sortKey: chapter.sortKey }, mangaRecord, () =>
-                      db.chapters.where("mangaId").equals(progress.mangaId).toArray()
+            chapter && Number.isFinite(chapter.sortKey) && !isStray
+                ? await readThrough(
+                      { url: openedUrl ?? chapter.url, sortKey: chapter.sortKey },
+                      mangaRecord,
+                      rowsOfTitle
                   )
                 : undefined
         // The furthest-read position only moves forward, and reading clears a paused or dropped status
         // (planning is a "not started" tag the derivation already ignores once a chapter is read).
         await db.manga.update(progress.mangaId, {
-            ...recordRead(mangaRecord, {
+            ...recordRead(isStray ? { ...mangaRecord, lastReadChapterNumber: read ?? 0 } : mangaRecord, {
                 chapterId: progress.chapterId,
                 number: reportedNumber,
                 url: isChapterLink(chapter?.url) ? chapter?.url : undefined,

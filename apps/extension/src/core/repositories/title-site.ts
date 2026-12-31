@@ -148,7 +148,7 @@ export function settledCopy(
     const { sourceId, sourceMangaId, url } = right
     const at = { ...title, sourceId, sourceMangaId, mangaUrl: url } as LibraryManga
     const listed = rows.filter(row => !isOnAnotherSite(at, row))
-    const latest = latestNumberedChapter(listed)
+    const latest = latestNumberedChapter(listed, title.lastReadChapterNumber)
     const stays = sourceId === title.sourceId
     const from = {
         ...at,

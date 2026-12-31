@@ -1,4 +1,5 @@
 import type { ReadingProgress } from "@amr/contracts"
+import { withoutStrayNumbers } from "@amr/source-sdk"
 import { db } from "../../core/db/database"
 import { recordAnalyticsEvent } from "../../core/repositories/analytics"
 import { putChapters, saveReaderResolvedChapter, startListReading } from "../../core/repositories/chapters"
@@ -134,13 +135,16 @@ export const readerPageHandlers: HandlerMap = {
         // multi-language source; chaptersForLanguage keeps untagged chapters and falls
         // back to the full list when nothing matches (see its doc in sources.ts).
         const { language } = await getSettings()
+        const readTo = (await db.manga.get(request.mangaId))?.lastReadChapterNumber
         const fromCache = async () => {
             const cached = await db.chapters.where("mangaId").equals(request.mangaId).sortBy("sortKey")
-            return chaptersForLanguage(dropMangahubInternalIds(cached), language).map(c => ({
-                url: c.url,
-                sortKey: c.sortKey,
-                title: c.title
-            }))
+            return chaptersForLanguage(dropMangahubInternalIds(withoutStrayNumbers(cached, readTo)), language).map(
+                c => ({
+                    url: c.url,
+                    sortKey: c.sortKey,
+                    title: c.title
+                })
+            )
         }
 
         const source = getSourceById(request.sourceId)
@@ -183,7 +187,7 @@ export const readerPageHandlers: HandlerMap = {
             // back to whatever's cached rather than showing a broken nav with 1-2 items.
             if (chapters.length <= 2) return await fromCache()
             await putChapters(chapters, { reading, foldVisits: isProfileSource(request.sourceId) })
-            return chaptersForLanguage(dropMangahubInternalIds(chapters), language)
+            return chaptersForLanguage(dropMangahubInternalIds(withoutStrayNumbers(chapters, readTo)), language)
                 .map(c => ({ url: c.url, sortKey: c.sortKey, title: c.title }))
                 .sort((a, b) => a.sortKey - b.sortKey)
         } catch {
