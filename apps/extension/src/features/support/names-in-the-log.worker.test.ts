@@ -30,7 +30,7 @@ describe("the names of the reader's accounts", { timeout: 60_000 }, () => {
                     ts: Date.now(),
                     level: "warn",
                     scope: "library",
-                    message: `refused for ${word}`,
+                    message: `refused for ${word}, line ${at}`,
                     detail: JSON.stringify({ mangaId })
                 }))
                 return { ok: true, data: { ...data, logs: [...(data["logs"] as object[]), ...said] } }
