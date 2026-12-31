@@ -29,7 +29,7 @@ import {
 import { humanizeSlug, isVisitRow, seriesMatchers } from "../../core/chapter-urls"
 import { createBackup } from "../../core/repositories/backups"
 import { forgetSyncShadows } from "../../core/repositories/shadows"
-import { isPageItLeft } from "../../core/repositories/former-ids"
+import { hasLeft, isPageItLeft } from "../../core/repositories/former-ids"
 import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
 import { cacheCover, readCoverLookups } from "../../core/repositories/covers"
@@ -1710,7 +1710,8 @@ export const libraryHandlers: HandlerMap = {
         if (link !== undefined) return { url: link }
         const first = (numbered.length > 0 ? numbered : chapters)[0]
         // The source address of a title can be a chapter. One that was joined opens its series page, not an early chapter.
-        const page = (manga.formerIds && manga.mangaUrl) || manga.sourceUrl
+        const hasMoved = manga.formerIds?.some(place => hasLeft(manga, place))
+        const page = (hasMoved && manga.mangaUrl) || manga.sourceUrl
         const url = isHere(first) ? first!.url : page
         return { url: isHttpUrl(url) ? url : undefined }
     },
