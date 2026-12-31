@@ -17,7 +17,7 @@ import {
     type TitleField
 } from "./title-fields"
 import { MAX_GAP } from "../chapter-urls"
-import { hasNoSite, workKeyOf } from "../work-identity"
+import { hasNoSite, MANUAL_SOURCE_ID, workKeyOf } from "../work-identity"
 import { joinedFormerIds, withFormerId } from "./former-ids"
 import { putVersions } from "./versions"
 
@@ -851,9 +851,9 @@ export async function setReadingStatus(
 // A title whose source could not be named (a broken import) is kept as one tracked by hand.
 export async function moveToManualSource(mangaId: string): Promise<void> {
     await writeTitle(mangaId, {
-        sourceId: "manual",
+        sourceId: MANUAL_SOURCE_ID,
         manualTracking: true,
-        ...actedAt(["source", "manualTracking"], undefined)
+        ...actedAt(["source", "manualTracking"], Date.now())
     })
 }
 

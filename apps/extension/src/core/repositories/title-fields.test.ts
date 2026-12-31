@@ -386,7 +386,7 @@ const INTENT_CASES: IntentCase[] = [
     {
         name: "moveToManualSource",
         write: id => intents.moveToManualSource(id),
-        changes: ["sourceId", "manualTracking"]
+        changes: ["sourceId", "manualTracking", "actedAt"]
     },
     {
         name: "setChapterNumbers moving the read forward",
