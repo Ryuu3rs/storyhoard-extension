@@ -506,7 +506,9 @@ export const readerHandlers: HandlerMap = {
         // Dedupe by chapter number so a leftover duplicate upload of the same number (legacy
         // data from before the adapter deduped) is never a prev/next target; the currently
         // open row always wins for its own number.
-        const byNumber = new Map<number, (typeof scoped)[number]>()
+        const byNumber = new Map<number, (typeof scoped)[number]>(
+            Number.isFinite(chRecord.sortKey) ? [[chRecord.sortKey, chRecord]] : []
+        )
         const unnumbered: typeof scoped = []
         for (const chapter of scoped) {
             if (!Number.isFinite(chapter.sortKey)) {

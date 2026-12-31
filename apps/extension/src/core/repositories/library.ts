@@ -15,6 +15,7 @@ import {
     applyLatest,
     applyNumber,
     compareListEnd,
+    dropStrayLatest,
     endAt,
     lastListEnd,
     followLatest,
@@ -1614,7 +1615,10 @@ export async function applyUpdateCheckResult(input: {
                 }
                 if (input.profileListed) await foldVisitRows(current, stored, chapters)
                 const latest = input.latest && underTheirHalves([input.latest], stored, input.chapters)[0]
-                const title = (await db.manga.get(input.mangaId)) ?? current
+                const found = (await db.manga.get(input.mangaId)) ?? current
+                const corrected = dropStrayLatest(found, chapters, held)
+                if (corrected) await db.manga.update(input.mangaId, corrected)
+                const title = { ...found, ...corrected }
                 const { latestChapterNumber: shown, latestChapterId: shownId } = title
                 const { under, still, from } = compareListEnd(title, latest, held)
                 const readRow = title.lastReadChapterId && (await db.chapters.get(title.lastReadChapterId))

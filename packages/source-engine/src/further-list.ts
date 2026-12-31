@@ -1,3 +1,5 @@
+import { latestNumberedChapter } from "@amr/source-sdk"
+
 // Where the rest of a chapter list is when a page links only a part of it: in the page's own data, or at one address the
 // page names. Both are read from text the site wrote, so every pass over it is linear and capped.
 
@@ -79,8 +81,8 @@ export function isNamedByTheWay(list: readonly { sortKey: number }[]): boolean {
     return numbers.length <= 3 && numbers.some((number, i) => i > 0 && number - numbers[i - 1]! > 1)
 }
 
-export function highestOf(list: readonly { sortKey: number }[]): number {
-    return list.reduce((top, { sortKey }) => (Number.isFinite(sortKey) && sortKey > top ? sortKey : top), -1)
+export function highestOf(list: readonly { sortKey: number }[], known?: number): number {
+    return latestNumberedChapter(list, known)?.sortKey ?? -1
 }
 
 // Without the chapters that lie further past everything known and listed than a list goes from one chapter to the next.

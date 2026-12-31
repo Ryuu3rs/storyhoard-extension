@@ -1,4 +1,4 @@
-import { SourceError } from "@amr/source-sdk"
+import { SourceError, latestNumberedChapter } from "@amr/source-sdk"
 import { db, isHttpUrl, trackKeys, type LibraryManga } from "../../core/db/database"
 import { deleteVersion } from "../../core/repositories/versions"
 import { markTouched } from "../../core/repositories/titles"
@@ -271,8 +271,7 @@ export async function previewChange(mangaId: string, input: PreviewInput): Promi
             candidate.mangaUrl,
             { timeoutMs: 10_000, maxRetries: 1 }
         )
-        const numbers = chapters.map(c => c.sortKey).filter(n => Number.isFinite(n))
-        const latest = numbers.length > 0 ? Math.max(...numbers) : null
+        const latest = latestNumberedChapter(chapters, manga.lastReadChapterNumber)?.sortKey ?? null
         const mapped = readNumber === null || readNumber <= 0 || matchReadChapterId(chapters, readNumber) !== undefined
         return {
             ...base,

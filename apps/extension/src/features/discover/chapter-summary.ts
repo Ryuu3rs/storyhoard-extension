@@ -1,4 +1,4 @@
-import { isNumberedChapter } from "@amr/source-sdk"
+import { isNumberedChapter, latestNumberedChapter } from "@amr/source-sdk"
 
 // How far a site has got with a title: how many chapters it lists, the newest chapter number and, when
 // the site dates its chapters, when the newest one went up. Several uploads of one chapter (languages,
@@ -17,7 +17,7 @@ export function summarizeChapters(
         }
     }
     const unnumbered = chapters.filter(chapter => !isNumberedChapter(chapter.sortKey)).length
-    const latest = numbers.size > 0 ? Math.max(...numbers) : undefined
+    const latest = latestNumberedChapter(chapters)?.sortKey
     return {
         count: numbers.size + unnumbered,
         ...(latest !== undefined ? { latest } : {}),

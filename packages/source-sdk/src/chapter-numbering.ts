@@ -347,6 +347,33 @@ export function assignListSortKeys<T>(
 export const isNumberedChapter = (sortKey: number | null | undefined): sortKey is number =>
     typeof sortKey === "number" && Number.isFinite(sortKey)
 
+// A list shorter than this can be one page of a longer one, with a link to the newest chapter beside it.
+const WHOLE_LIST_MIN = 101
+// How far a stray number is above the chapter below it: this many times that chapter and the length of the list, and
+// further than all but a few series ever get.
+const STRAY_TIMES = 10
+const STRAY_STEP = 2000
+const MAX_STRAYS = 3
+// Two numbers this close are chapters that follow each other.
+const NEAR = 10
+
+// The chapters without the few whose number is far above an otherwise ordinary list: the site wrote another number
+// into that address, and it says nothing of how far the series is. With two of them close together the site does count
+// that far, and so it does for a title that was read (`readTo`) past the rest of the list.
+export function withoutStrayNumbers<T extends { sortKey: number }>(chapters: readonly T[], readTo = -1): T[] {
+    const numbers = [...new Set(chapters.map(chapter => chapter.sortKey))]
+        .filter(isNumberedChapter)
+        .sort((a, b) => b - a)
+    let from = Infinity
+    for (let i = 0; i < MAX_STRAYS && numbers.length - i > WHOLE_LIST_MIN; i++) {
+        const [number, below] = [numbers[i]!, numbers[i + 1]!]
+        if (number - below <= NEAR) break
+        const isFar = number - below >= STRAY_STEP && number >= STRAY_TIMES * Math.max(below, numbers.length)
+        if (isFar && readTo <= below + NEAR) from = number
+    }
+    return chapters.filter(({ sortKey }) => sortKey < from || !isNumberedChapter(sortKey))
+}
+
 // Highest finite sortKey among `chapters`, ignoring unnumbered ones entirely - the
 // finite-filtering counterpart to a plain `Math.max(...chapters.map(c => c.sortKey))`
 // or a `reduce` keyed on `>`, either of which lets a single UNNUMBERED_SORT_KEY chapter
@@ -354,10 +381,18 @@ export const isNumberedChapter = (sortKey: number | null | undefined): sortKey i
 //
 // Returns undefined when nothing in `chapters` is numbered - a meaningful result, not
 // an error. Callers must SKIP the latest-chapter write they were about to make rather
-// than falling back to the first chapter or to the unnumbered one.
-export function latestNumberedChapter<T extends { sortKey: number }>(chapters: readonly T[]): T | undefined {
+// than falling back to the first chapter or to the unnumbered one. A stray number is none
+// (see withoutStrayNumbers, also for `readTo`). `beside`: chapters the site listed before, which tell a stray number from
+// the newest chapter of a series the site shows only the start and the end of.
+export function latestNumberedChapter<T extends { sortKey: number }>(
+    chapters: readonly T[],
+    readTo?: number,
+    beside: readonly T[] = []
+): T | undefined {
+    const kept = withoutStrayNumbers([...chapters, ...beside], readTo)
+    const isKept = beside.length > 0 && new Set(kept)
     let best: T | undefined
-    for (const chapter of chapters) {
+    for (const chapter of isKept ? chapters.filter(chapter => isKept.has(chapter)) : kept) {
         if (!isNumberedChapter(chapter.sortKey)) continue
         if (best === undefined || chapter.sortKey > best.sortKey) best = chapter
     }
