@@ -1,9 +1,10 @@
 // Stands in for "fake-indexeddb/auto" in tests (see vitest.config.ts). Same behaviour, without what made large test
 // libraries slow: each update or delete walked every row of every index, each transaction walked every transaction the
-// database had ever run, and each row read went through Node's structuredClone. What is written still does, so a value
-// the real database refuses is refused here too.
+// database had ever run, and every value went through Node's structuredClone, which is slow for small plain rows. A value
+// that is not plain still does, so what the real database refuses is refused here too.
 import { createRequire } from "node:module"
 import { pathToFileURL } from "node:url"
+import { types } from "node:util"
 
 const auto = pathToFileURL(createRequire(import.meta.url).resolve("fake-indexeddb/auto"))
 const load = path => import(/* @vite-ignore */ new URL(path, auto).href)
@@ -11,6 +12,7 @@ const load = path => import(/* @vite-ignore */ new URL(path, auto).href)
 const { default: RecordStore } = await load("../build/esm/lib/RecordStore.js")
 const { default: Database } = await load("../build/esm/lib/Database.js")
 const { default: ObjectStore } = await load("../build/esm/lib/ObjectStore.js")
+const { default: Index } = await load("../build/esm/lib/Index.js")
 
 const MARK = Symbol.for("amr:fast-fake-indexeddb")
 
@@ -38,6 +40,39 @@ function copyOf(value) {
         copy[key] = copyOf(value[key])
     }
     return copy
+}
+
+const NOT_PLAIN = Symbol("not plain")
+const DEEPEST = 40 // a value that contains itself has no end
+
+// The same for a value on its way in: unlike above it must not let anything through that cannot be stored.
+function plainCopy(value, depth) {
+    if (typeof value === "function" || typeof value === "symbol" || depth > DEEPEST) throw NOT_PLAIN
+    if (typeof value !== "object" || value === null) return value
+    // Such as Svelte's live objects, which the real database refuses.
+    if (types.isProxy(value)) throw NOT_PLAIN
+    if (Array.isArray(value)) {
+        if (Object.keys(value).length !== value.length) throw NOT_PLAIN
+        return value.map(entry => plainCopy(entry, depth + 1))
+    }
+    if (Object.getPrototypeOf(value) !== Object.prototype) throw NOT_PLAIN
+    const copy = {}
+    for (const key of Object.keys(value)) {
+        if (key === "__proto__") throw NOT_PLAIN
+        copy[key] = plainCopy(value[key], depth + 1)
+    }
+    return copy
+}
+
+// Noting where an error came from takes far longer than the rest of making it.
+function withoutTrace(make) {
+    const usual = Error.stackTraceLimit
+    Error.stackTraceLimit = 0
+    try {
+        return make()
+    } finally {
+        Error.stackTraceLimit = usual
+    }
 }
 
 class RowsByValue {
@@ -111,6 +146,28 @@ if (!RecordStore[MARK]) {
             if (values.length >= (count || Infinity)) break
         }
         return values
+    }
+
+    const clone = globalThis.structuredClone
+    globalThis.structuredClone = (value, options) => {
+        if (options) return clone(value, options)
+        try {
+            return plainCopy(value, 0)
+        } catch (error) {
+            if (error !== NOT_PLAIN) throw error
+            return clone(value)
+        }
+    }
+    // Each row without a value for an index makes an error inside, which nobody gets to see.
+    const { storeRecord } = Index.prototype
+    Index.prototype.storeRecord = function (record) {
+        return withoutTrace(() => storeRecord.call(this, record))
+    }
+    // The database library ends a signal after every write, and an end without a reason makes such an error too.
+    const { abort } = AbortController.prototype
+    AbortController.prototype.abort = function (reason) {
+        const usual = () => new DOMException("This operation was aborted", "AbortError")
+        return abort.call(this, reason === undefined ? withoutTrace(usual) : reason)
     }
 
     // Finished transactions are never looked at again, except upgrades, which connections search for.
