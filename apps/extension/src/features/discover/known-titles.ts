@@ -1,5 +1,5 @@
 import { db } from "../../core/db/database"
-import { nameKey } from "../../core/name-key"
+import { heldNameKeys, nameKey, offeredNameKeys } from "../../core/name-key"
 import { getHiddenTitles } from "./hidden-titles"
 import type { WeebDiscover } from "./weeb-discover"
 
@@ -29,7 +29,7 @@ export async function knownTitles(): Promise<(offered: Offered) => boolean> {
         if (entry.anilistId !== undefined) anilistIds.add(entry.anilistId)
         if (entry.workId !== undefined) workIds.add(entry.workId)
     }
-    for (const entry of library) for (const name of [entry.title, ...(entry.altTitles ?? [])]) names.add(nameKey(name))
+    for (const entry of library) for (const key of heldNameKeys(entry)) names.add(key)
     for (const entry of hidden) {
         for (const name of [entry.title, ...(entry.altTitles ?? [])]) {
             const key = name ? nameKey(name) : ""
@@ -45,10 +45,11 @@ export async function knownTitles(): Promise<(offered: Offered) => boolean> {
     return offered =>
         (typeof offered.anilistId === "number" && anilistIds.has(offered.anilistId)) ||
         (typeof offered.workId === "string" && workIds.has(offered.workId)) ||
-        [offered.title, ...(offered.altTitles ?? []), ...(offered.searchTitles ?? [])].some(name => {
-            const key = nameKey(name)
-            return names.has(key) || hiddenByName(key, offered.anilistId)
-        })
+        offeredNameKeys(
+            offered.title,
+            [...(offered.altTitles ?? []), ...(offered.searchTitles ?? [])],
+            offered.anilistId
+        ).some(key => names.has(key) || hiddenByName(key, offered.anilistId))
 }
 
 export async function withoutKnown(discover: WeebDiscover): Promise<WeebDiscover> {

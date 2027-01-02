@@ -187,7 +187,7 @@ describe("suggestions:get", () => {
         expect(degraded.map(s => s.anilistId)).toEqual([999])
     })
 
-    it("never throws when the library read fails, returning any cached list", async () => {
+    it("tells a Refresh that the library could not be read, and keeps the cached list", async () => {
         await db.manga.put(ownedManga({ id: "m1", title: "Owned One", anilistId: 100 }))
         getRecommendations.mockResolvedValueOnce([{ anilistId: 999, title: "Fresh Pick" }])
         await getSuggestions()
@@ -195,10 +195,9 @@ describe("suggestions:get", () => {
         vi.spyOn(console, "warn").mockImplementation(() => {})
         const toArray = vi.spyOn(db.manga, "toArray").mockRejectedValueOnce(new Error("db down"))
 
-        const result = await getSuggestions(true)
-
-        expect(result.map(s => s.anilistId)).toEqual([999])
+        await expect(getSuggestions(true)).rejects.toThrow("db down")
         toArray.mockRestore()
+        expect((await getSuggestions()).map(s => s.anilistId)).toEqual([999])
     })
 
     it("folds in community co-read picks when the profile is opted in", async () => {
@@ -244,11 +243,11 @@ describe("suggestions:get - bughunt regressions", () => {
         expect(getRecommendations).toHaveBeenCalledTimes(1)
     })
 
-    it("does not reject when the cache read throws (never-throw contract)", async () => {
+    it("says that it failed when it has no list to show, instead of an empty one", async () => {
         await db.manga.put(ownedManga({ id: "m1", title: "Owned One", anilistId: 100 }))
         vi.spyOn(console, "warn").mockImplementation(() => {})
         vi.spyOn(fakeBrowser.storage.local, "get").mockRejectedValueOnce(new Error("storage unavailable"))
-        await expect(getSuggestions()).resolves.toEqual([])
+        await expect(getSuggestions()).rejects.toThrow("storage unavailable")
     })
 
     it("returns freshly-computed suggestions even when the cache write fails", async () => {
@@ -338,6 +337,47 @@ describe("suggestions:get - genre fill", () => {
     })
 })
 
+describe("suggestions:get - a Refresh", () => {
+    const owned = () => db.manga.put(ownedManga({ id: "m1", title: "Owned One", anilistId: 100, genres: ["Action"] }))
+    const refused = new Error("AniList API 429")
+
+    it("fails only when nothing AniList was asked got an answer", async () => {
+        await owned()
+        await db.manga.put(ownedManga({ id: "m2", title: "Owned Two", anilistId: 200, lastReadAt: 9 }))
+        vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        browseByGenre.mockRejectedValue(refused)
+        getRecommendations.mockResolvedValueOnce([{ anilistId: 999, title: "Fresh Pick" }]).mockRejectedValue(refused)
+        expect((await getSuggestions(true)).map(s => s.anilistId)).toEqual([999])
+        await expect(getSuggestions(true)).rejects.toThrow("429")
+        expect((await getSuggestions()).map(s => s.anilistId)).toEqual([999])
+    })
+
+    it("gives the new picks when only the last of six titles got no answer", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        const add = (n: number) =>
+            db.manga.put(ownedManga({ id: `m${n}`, title: `Owned ${n}`, anilistId: n, lastReadAt: 10 - n }))
+        for (let n = 1; n <= 5; n++) await add(n)
+        getRecommendations.mockImplementation(async id => [{ anilistId: 900 + id, title: `Pick ${id}` }])
+        browseByGenre.mockResolvedValue([])
+        expect(await getSuggestions(true)).toHaveLength(5)
+        await fakeBrowser.storage.local.set({ suggestions: { suggestions: [], updatedAt: Date.now() } })
+        await add(6)
+        getRecommendations.mockReset().mockRejectedValue(refused)
+        browseByGenre.mockRejectedValue(refused)
+        expect(await getSuggestions(true)).toHaveLength(5)
+        expect(getRecommendations.mock.calls).toEqual([[6]])
+        await expect(getSuggestions(true)).rejects.toThrow("429")
+    })
+
+    it("does not fail when nothing had to be asked", async () => {
+        await owned()
+        getRecommendations.mockResolvedValueOnce([{ anilistId: 999, title: "Fresh Pick" }]).mockRejectedValue(refused)
+        browseByGenre.mockResolvedValueOnce([]).mockRejectedValue(refused)
+        await getSuggestions()
+        expect((await getSuggestions(true)).map(s => s.anilistId)).toEqual([999])
+    })
+})
+
 describe("suggestions:get - titles already in the library", () => {
     it("drops a cached pick the moment the title is added to the library, before any recompute", async () => {
         await db.manga.put(ownedManga({ id: "m1", title: "Owned One", anilistId: 100 }))
@@ -359,7 +399,7 @@ describe("suggestions:get - titles already in the library", () => {
         const refused = new Error("AniList API 429")
         getRecommendations.mockResolvedValueOnce([]).mockRejectedValue(refused)
         browseByGenre.mockRejectedValue(refused)
-        expect(await getSuggestions()).toEqual([])
+        await expect(getSuggestions()).rejects.toThrow("429")
 
         getRecommendations.mockReset().mockResolvedValue([{ anilistId: 999, title: "Fresh Pick" }])
         browseByGenre.mockReset().mockResolvedValue([])

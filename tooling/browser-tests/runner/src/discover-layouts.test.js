@@ -176,6 +176,31 @@ test("a double click in Spotlight answers one title, not the next one too", asyn
     }
 })
 
+test("a double click on a card answers that one only, and quick clicks on two cards answer both", async () => {
+    const { context, page } = await openDiscover({ width: 1440, height: 1000 })
+    try {
+        const row = page.locator(".pick-row").first()
+        const before = await titles(row)
+        const hidden = () =>
+            page.evaluate(async () =>
+                (await chrome.runtime.sendMessage({ type: "suggestions:hidden" })).data.map(entry => entry.title)
+            )
+        const spot = await row.locator('[data-answer="hide"]').first().boundingBox()
+        await page.mouse.dblclick(spot.x + 16, spot.y + 16, { delay: 100 })
+        await page.waitForTimeout(800)
+        expect(await hidden()).toEqual([before[0]])
+
+        const [first, second] = [0, 2].map(at =>
+            page.getByRole("button", { name: `Not interested in ${before[1 + at]}` })
+        )
+        const spots = [await second.boundingBox(), await first.boundingBox()]
+        for (const { x, y } of spots) await page.mouse.click(x + 16, y + 16)
+        await expect.poll(hidden).toEqual([before[1], before[3], before[0]])
+    } finally {
+        await context.close()
+    }
+})
+
 test("the keyboard goes on with the next card after an answer, and Back returns to the card that was opened", async () => {
     const { context, page } = await openDiscover({ width: 1440, height: 1000 })
     try {
