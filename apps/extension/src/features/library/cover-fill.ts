@@ -91,11 +91,13 @@ async function siteCoverImage(title: LibraryManga, coverUrl: string): Promise<Bl
     return blob
 }
 
-// `title` where the cover goes by that name and by the link the title has with it.
+// `title` where the cover goes by that name and by the link the title has with it. `nsfw`: an adult cover is only for a
+// title that is still marked so.
 export type CoverSnapshot = {
     coverUrl?: string | undefined
     sourceId: string
     cachedAt: number | undefined
+    nsfw: boolean | undefined
     title?: string
     anilistId?: number | undefined
 }
@@ -115,6 +117,7 @@ export async function writeCoverIfUnchanged(mangaId: string, seen: CoverSnapshot
             !row ||
             row.coverUrl !== seen.coverUrl ||
             row.sourceId !== seen.sourceId ||
+            row.nsfw !== seen.nsfw ||
             (seen.title !== undefined && (row.title !== seen.title || row.anilistId !== seen.anilistId)) ||
             cover?.cachedAt !== seen.cachedAt
         ) {
@@ -206,7 +209,8 @@ export async function takePageCover(mangaId: string, coverUrl: string): Promise<
     const title = await db.manga.get(mangaId)
     if (!title || !(await wantsPageCover(title)) || !(await mayBePageCover(title, coverUrl))) return false
     const held = title.coverUrl
-    const seen = { coverUrl: held, sourceId: title.sourceId, cachedAt: (await db.covers.get(mangaId))?.cachedAt }
+    const { sourceId, nsfw } = title
+    const seen = { coverUrl: held, sourceId, nsfw, cachedAt: (await db.covers.get(mangaId))?.cachedAt }
     if (held) {
         const image = await downloadCover(held)
         if (image) {

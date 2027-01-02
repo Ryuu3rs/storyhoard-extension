@@ -336,6 +336,26 @@ describe("the cover of an adult series", () => {
         await vi.waitFor(async () => expect((await db.manga.toArray())[0]?.metadataUpdatedAt).toBeDefined())
     }
 
+    const mark = async (mangaId: string, nsfw: boolean) =>
+        void (await libraryHandlers["library:nsfw"]!(
+            { type: "library:nsfw", mangaId, nsfw } as never,
+            { sender: {} } as never
+        ))
+
+    it.each([
+        ["a title without a cover", undefined],
+        ["the wrong cover of a title", coverOfEntry(2)]
+    ])("does not come to %s that is unmarked while a pass waits for the answer", async (_which, coverUrl) => {
+        const row = title("quiet-baker", { nsfw: true })
+        if (coverUrl) await hold(coverUrl, { nsfw: true })
+        else await db.manga.put(row)
+        net.entries = [entry(2, "Loud Butcher"), adult]
+        net.onAniList = () => mark(row.id, false)
+        await pass()
+        expect(net.aniListAsks.length).toBeGreaterThan(0)
+        expect((await db.manga.get(row.id))?.coverUrl).toBe(coverUrl)
+    })
+
     it("does not replace the cover of a title that is not marked adult", async () => {
         const id = await hold(coverOfEntry(2))
         net.entries = [entry(2, "Loud Butcher"), adult]
@@ -385,6 +405,116 @@ describe("the cover of an adult series", () => {
         await db.manga.update(row.id, { nsfw: true })
         await pass()
         expect(await shown(row.id)).toEqual(showing(coverOfEntry(1)))
+    })
+
+    describe("of a title without a cover", () => {
+        const asksOf = async (look: () => Promise<unknown>) => {
+            const before = net.aniListAsks.length
+            await look()
+            return net.aniListAsks.length - before
+        }
+        const coversOf = async (request: object) =>
+            await libraryHandlers["library:covers:backfill"]!(
+                { type: "library:covers:backfill", ...request } as never,
+                { sender: {} } as never
+            )
+        const wholePass = async () => {
+            while (((await coverPass()) as { updated: number; remaining: number }).remaining > 0);
+            await coverRecheckSettled()
+        }
+
+        it("is asked about once in three passes of a day, and again the next day", async () => {
+            const rows = Array.from({ length: 45 }, (_, i) => title(`t${i}`))
+            await db.manga.bulkPut(rows)
+            net.entries = [adult]
+            const counts = [await asksOf(wholePass)]
+            for (let i = 0; i < 2; i++) {
+                later(9 * HOUR)
+                counts.push(await asksOf(wholePass))
+            }
+            expect(counts).toEqual([45, 0, 0])
+            later(9 * HOUR)
+            expect(await asksOf(wholePass)).toBe(45)
+            expect((await db.manga.toArray()).filter(row => row.coverUrl)).toEqual([])
+        })
+
+        it("is not asked about again after a look at its link either", async () => {
+            await setAniListConfig({ token: "reader" })
+            await db.manga.put(title("quiet-baker", { anilistId: 1 }))
+            net.entries = [adult]
+            await pass()
+            expect(await asksOf(pass)).toBe(0)
+        })
+
+        it.each<[string, Partial<LibraryManga>]>([
+            ["renamed", { title: "Stone Garden", normalizedTitle: "stone garden" }],
+            ["linked to another series", { anilistId: 5 }]
+        ])("is asked about again once the title is %s", async (_what, change) => {
+            const row = title("quiet-baker")
+            await db.manga.put(row)
+            net.entries = [adult]
+            await pass()
+            await db.manga.update(row.id, change)
+            net.entries = [entry(5, change.title ?? NAME)]
+            expect(await asksOf(coverPass)).toBe(1)
+            expect(await shown(row.id)).toEqual(showing(coverOfEntry(5)))
+        })
+
+        it("comes as soon as the reader marks the title, without another pass", async () => {
+            const row = title("quiet-baker")
+            await db.manga.put(row)
+            net.entries = [adult]
+            await pass()
+            await mark(row.id, true)
+            await vi.waitFor(async () => expect(await shown(row.id)).toEqual(showing(coverOfEntry(1))))
+        })
+
+        it("does not come when the reader takes the mark back before the answer", async () => {
+            const row = title("quiet-baker")
+            await db.manga.put(row)
+            net.entries = [adult]
+            net.onAniList = () => mark(row.id, false)
+            await mark(row.id, true)
+            await vi.waitFor(async () =>
+                expect((await db.logs.toArray()).filter(({ scope }) => scope === "cover-backfill")).toHaveLength(1)
+            )
+            expect(await shown(row.id)).toEqual({ coverUrl: undefined, image: undefined })
+        })
+
+        it("is asked about again when the reader refreshes the covers, or that of the title", async () => {
+            const row = title("quiet-baker")
+            await db.manga.put(row)
+            net.entries = [adult]
+            await pass()
+            expect(await asksOf(() => coversOf({}))).toBe(1)
+            expect(await asksOf(() => coversOf({ mangaId: row.id }))).toBe(1)
+            expect(await asksOf(pass)).toBe(0)
+        })
+
+        it("is looked for at the next pass when the look after marking got no answer", async () => {
+            const row = title("quiet-baker")
+            await db.manga.put(row)
+            net.entries = [adult]
+            net.aniListStatus = 500
+            await mark(row.id, true)
+            await vi.waitFor(async () =>
+                expect((await db.logs.toArray()).filter(({ scope }) => scope === "cover-backfill")).toHaveLength(1)
+            )
+            net.aniListStatus = 200
+            await pass()
+            expect(await shown(row.id)).toEqual(showing(coverOfEntry(1)))
+        })
+
+        it("asks a site that wants to be left alone nothing when many titles are marked", async () => {
+            const rows = Array.from({ length: 30 }, (_, i) => title(`t${i}`))
+            await db.manga.bulkPut(rows)
+            net.siteStatus = 429
+            await coverPass()
+            const before = net.siteAsks
+            await Promise.all(rows.map(row => mark(row.id, true)))
+            await pass()
+            expect(net.siteAsks).toBe(before)
+        })
     })
 
     it("leaves a cover that several titles share as it is", async () => {
