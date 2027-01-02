@@ -177,7 +177,13 @@ type UpdateProgress = {
     at?: number
     // How many titles the check got a chapter list for, once it has finished. Missing for one that was stopped.
     checked?: number
+    // Of those, how many had a list that was empty or too short, and how many titles only update on a visit.
+    cut?: number
+    onVisit?: number
 }
+
+const sumOf = (...counts: Map<string, number>[]) =>
+    counts.flatMap(map => [...map.values()]).reduce((sum, n) => sum + n, 0)
 
 // Proactively clear a stale "running" progress record left by a check whose
 // service worker was killed mid-loop (browser closed, SW evicted, or - the case
@@ -1544,7 +1550,13 @@ async function runUpdateCheck(
                 done,
                 total,
                 startedAt,
-                ...(updateCheckAborted ? {} : { checked: readIds.size })
+                ...(updateCheckAborted
+                    ? {}
+                    : {
+                          checked: readIds.size,
+                          cut: sumOf(emptyListCounts, shortListCounts),
+                          onVisit: sumOf(trackingOnlyCounts)
+                      })
             } satisfies UpdateProgress
         }
         // Only a full, all-sources check represents the library-wide status the Updates

@@ -13,6 +13,10 @@
         at?: number
         // Titles whose list was read. Missing when the check broke off.
         checked?: number
+        // Of those, the lists that were empty or too short.
+        cut?: number
+        // Titles whose site is read when the reader opens it.
+        onVisit?: number
     }
 
     let isStarting = $state(false)
@@ -32,20 +36,30 @@
               : "Checking…"
     )
 
+    const titles = (n: number) => `${n} title${n === 1 ? "" : "s"}`
+
     function showResult(ended: Progress, updated: number | undefined) {
         hasUnchecked = false
+        const { cut = 0, onVisit = 0 } = ended
         if (ended.checked === undefined || updated === undefined) {
             result = "The check stopped before it was done. Press the button to try again."
         } else if (ended.total === 0) {
             result = "None of your titles can be checked for new chapters."
-        } else if (ended.checked === 0) {
-            hasUnchecked = true
-            result = "None of your titles could be checked."
         } else {
-            hasUnchecked = ended.checked < ended.total
-            const found =
-                updated > 0 ? `New chapters in ${updated} title${updated === 1 ? "" : "s"}.` : "No new chapters."
-            result = hasUnchecked ? `${found} Some titles could not be checked.` : found
+            const isUnread = ended.checked + onVisit < ended.total
+            const read = ended.checked - cut
+            hasUnchecked = isUnread || cut > 0
+            result = [
+                updated > 0 && `New chapters in ${titles(updated)}.`,
+                updated === 0 && read > 0 && (cut > 0 ? `No new chapters in ${titles(read)}.` : "No new chapters."),
+                cut > 0 && `The chapter list of ${titles(cut)} was empty or too short.`,
+                isUnread &&
+                    (ended.checked > 0 ? "Some titles could not be checked." : "None of your titles could be checked."),
+                onVisit > 0 &&
+                    `${titles(onVisit)} ${onVisit === 1 ? "updates" : "update"} when you open ${onVisit === 1 ? "its" : "their"} site.`
+            ]
+                .filter(Boolean)
+                .join(" ")
         }
     }
 

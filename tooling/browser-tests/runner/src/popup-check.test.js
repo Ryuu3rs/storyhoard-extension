@@ -1,12 +1,28 @@
 import { expect, test } from "@playwright/test"
 import { mkdirSync } from "node:fs"
 import path from "node:path"
+import { extensionDb } from "./extension-db.js"
 import { HOST, openLibrary, pasteChapter } from "./fixtures/synced-site.js"
 
 const SHOTS = process.env.POPUP_SHOTS
 
+// Of a site this device does not have.
+const NOT_CONNECTED = {
+    id: "gone-demo:manga:far-series",
+    title: "Far Series",
+    normalizedTitle: "far series",
+    authors: [],
+    status: "ongoing",
+    sourceId: "gone-demo",
+    sourceUrl: "https://gone-demo.net/series/far-series/chapter-1",
+    sourceMangaId: "far-series",
+    mangaUrl: "https://gone-demo.net/series/far-series",
+    addedAt: 1,
+    updatedAt: 1
+}
+
 test("the popup checks for new chapters and says what came of it", async () => {
-    test.setTimeout(90_000)
+    test.setTimeout(120_000)
     const { context, app, close } = await openLibrary()
     try {
         await pasteChapter(app, `https://${HOST}/chapter/demo-series_142/chapter-5`)
@@ -33,11 +49,21 @@ test("the popup checks for new chapters and says what came of it", async () => {
         await write({ ...run, running: false })
         await expect(button).toBeEnabled()
 
+        const result = popup.locator(".check [role=status]")
         await button.click()
 
-        await expect(popup.locator(".check [role=status]")).toHaveText(/could not be checked|could be checked/, {
-            timeout: 60_000
-        })
+        await expect(result).toHaveText("1 title updates when you open its site.", { timeout: 40_000 })
+        await expect(popup.getByRole("button", { name: "See details" })).toHaveCount(0)
+        await expect(button).toBeEnabled()
+        await shoot("on-visit")
+
+        await app.evaluate(extensionDb, { put: { manga: [NOT_CONNECTED] } })
+        await button.click()
+
+        await expect(result).toHaveText(
+            "None of your titles could be checked. 1 title updates when you open its site.",
+            { timeout: 40_000 }
+        )
         await expect(button).toBeEnabled()
         await expect(button).toHaveText("Check for new chapters")
         await shoot("after")

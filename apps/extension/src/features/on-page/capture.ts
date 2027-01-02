@@ -3,6 +3,7 @@ import {
     hasTitlePadding,
     hintedSeriesTitle,
     isBehindSeries,
+    isNameOfSeries,
     isSeasonOfSeries,
     nameOfPiece,
     seriesSlugKey,
@@ -52,8 +53,10 @@ import {
 } from "../../core/repositories/chapters"
 import {
     chapterUrlWithoutPage,
+    deriveSlug,
     EXTERNAL_CHAPTER_TITLE,
     humanizeSlug,
+    isNameOnly,
     isSiteWideUrl,
     seriesMatchers
 } from "../../core/chapter-urls"
@@ -339,10 +342,12 @@ async function doCaptureChapter(url: string, mayAdd: () => boolean) {
     // the same as the slug is kept as it is written ("Keeper of ABC").
     const profileSource = isProfileSource(source.manifest.id)
     const stored = profileSource ? await db.manga.get(resolved.manga.manga.id) : undefined
-    const needsMetadata = profileSource && (!stored || isPlaceholderName(stored, resolved.manga.sourceMangaId))
+    const isPlaceholder = !stored || isPlaceholderName(stored, resolved.manga.sourceMangaId)
+    const needsMetadata = profileSource && (isPlaceholder || isNamedAfterFolder(stored!))
     const keepStoredIdentity =
         !!stored &&
         (!needsMetadata ||
+            (!isPlaceholder && !isNameOnly(resolved.manga.sourceMangaId)) ||
             (/\p{Lu}/u.test(stored.title) && titleKey(stored.title) === titleKey(resolved.manga.manga.title)))
     const coverUrl = resolved.manga.manga.coverUrl
     const coverFresh = coverUrl ? await hasFreshCover(resolved.manga.manga.id, coverUrl) : false
@@ -665,8 +670,15 @@ export function isPlaceholderTitle(title: string, sourceMangaId: string): boolea
 }
 
 // A name given on this device can equal the address too ("Lantern Keeper"), and is no placeholder.
-const isPlaceholderName = (title: LibraryManga, sourceMangaId: string): boolean =>
-    !isNameGivenHere(title) && isPlaceholderTitle(title.title, sourceMangaId)
+const isPlaceholderName = (row: LibraryManga, sourceMangaId: string): boolean =>
+    !isNameGivenHere(row) && isPlaceholderTitle(row.title, sourceMangaId)
+
+// Named after a folder of the site in front of its series ("Novel"), unless that is its name.
+const isNamedAfterFolder = (row: LibraryManga): boolean =>
+    !isNameGivenHere(row) &&
+    !isNameOfSeries(row.title) &&
+    URL.canParse(row.sourceUrl) &&
+    row.title === humanizeSlug(deriveSlug(new URL(row.sourceUrl)) ?? "")
 
 function decodedSlug(slug: string): string {
     try {
@@ -707,6 +719,7 @@ export async function refreshExternalMangaMetadata(
         const storedIsPlaceholder =
             !stored ||
             isPlaceholderName(stored, mangaInfo.sourceMangaId) ||
+            isNamedAfterFolder(stored) ||
             (stored.title === addressName && !isNameGivenHere(stored))
         if (meta.title && !isSlugLikeTitle(meta.title) && storedIsPlaceholder) {
             details.name = { title: name, normalizedTitle: asKey(name) }

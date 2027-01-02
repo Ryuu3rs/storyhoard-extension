@@ -239,6 +239,9 @@ export function humanizeSlug(slug: string): string {
     return seriesNameFromSlug(slug.replace(/\.\d{4,}$/, ""))
 }
 
+// Whether this id of a series can stand as its name: "new-tale", not "a1b2c3".
+export const isNameOnly = (id: string): boolean => !OPAQUE_ID.test(id) && /^\D+$|\s/.test(humanizeSlug(id))
+
 // Query params that vary per-visit/per-session without identifying a distinct
 // chapter - excluded from the fallback chapter-key's stable-params string below so
 // e.g. two visits to the same chapter with different tracking params never get
