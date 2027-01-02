@@ -36,7 +36,7 @@ const keptFrom = (last: CoverAnswer | undefined): Pick<CoverAnswer, "took" | "sh
     ...(last?.goneOnce ? { goneOnce: last.goneOnce } : {})
 })
 
-const isRecent = (answer: Pick<CoverAnswer, "at" | "failed">, now: number) =>
+export const isRecent = (answer: Pick<CoverAnswer, "at" | "failed">, now: number) =>
     now >= answer.at && now - answer.at < (answer.failed ? COVER_RETRY_MS : COVER_ANSWER_MS)
 
 // A title whose source is not here, such as one pulled before its site was added: nothing was asked, so there is

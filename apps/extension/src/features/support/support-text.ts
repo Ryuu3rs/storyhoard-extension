@@ -308,6 +308,24 @@ function settingLines(facts: SupportFacts): string[] {
     ]
 }
 
+// Lines that say the same are one, the newest, with how many there are and since when: a title without a cover tells so at every look,
+// and would leave no room for what happened to the library. A site is paused until another time each time.
+// How a latest number went up and down is told by the order of its lines.
+function eventLines(logs: readonly LogEntry[], room: number, eventLine: (entry: LogEntry) => string): string[] {
+    const told = new Map<string, { line: string; times: number; since: string }>()
+    for (const entry of logs) {
+        const line = eventLine(entry)
+        const since = minute(entry.ts)
+        const isOwn = entry.message.startsWith("latest number jumped")
+        const said = isOwn ? `${told.size}` : line.slice(since.length).replace(/until: [\d-]{10} [\d:]{5}\)$/, "")
+        const { line: newest = line, times = 0 } = told.get(said) ?? {}
+        told.set(said, { line: newest, times: times + 1, since })
+    }
+    const lines = [...told.values()].slice(0, room)
+    if (lines.length === 0) return ["- none"]
+    return lines.map(({ line, times, since }) => `- ${line}${times > 1 ? ` x${times} since ${since}` : ""}`)
+}
+
 const andMore = (all: readonly unknown[], shown: number, what: string) =>
     all.length > shown ? [`- and ${all.length - shown} more ${what}`] : []
 
@@ -368,15 +386,14 @@ export function supportLog(facts: SupportFacts): string {
     ]
     const events = facts.logs.filter(({ level, scope }) => level !== "info" || EVENT_SCOPES.has(scope))
     const room = Math.max(MIN_EVENTS, MAX_LINES - head.length - body.length - 1)
-    const lines = events.slice(0, room).map(entry => `- ${eventLine(entry)}`)
-    return [...head, ...body, ...(lines.length > 0 ? lines : ["- none"])].join("\n")
+    return [...head, ...body, ...eventLines(events, room, eventLine)].join("\n")
 }
 
 export function titleInfo(facts: SupportFacts, id: string): string | undefined {
     const title = facts.library.find(row => row.id === id)
     if (!title) return undefined
     const { titleLines, siteLines, eventLine } = readerOf(facts)
-    const events = facts.logs.filter(({ detail }) => parsed(detail)["mangaId"] === id).slice(0, TITLE_EVENTS)
+    const events = facts.logs.filter(({ detail }) => parsed(detail)["mangaId"] === id)
     return [
         `StoryHoard title info (format ${VERSION})`,
         `made: ${minute(facts.at)} (all times UTC) | app: ${facts.app} | browser: ${facts.browser} | system: ${facts.system}`,
@@ -387,6 +404,6 @@ export function titleInfo(facts: SupportFacts, id: string): string | undefined {
         ...siteLines(title.sourceId),
         "",
         "its last events:",
-        ...(events.length > 0 ? events.map(entry => `- ${eventLine(entry)}`) : ["- none"])
+        ...eventLines(events, TITLE_EVENTS, eventLine)
     ].join("\n")
 }

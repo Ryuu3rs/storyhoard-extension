@@ -40,6 +40,7 @@ import {
     detectedSourceIdFor,
     sameHostSlug,
     normalizedSlugOf,
+    isNameOnly,
     OPAQUE_ID,
     isSiteWideUrl,
     startsWithUrlPrefix,
@@ -1952,15 +1953,16 @@ export async function trackExternalChapter(input: {
             }
         }
         if (!manga) {
+            const own = input.mangaInfo?.sourceMangaId ?? ""
+            // The source knows which folder of the address names the series.
+            const isOwnName = isNameOnly(own) && u.pathname.includes(`/${own}/`)
             const title =
-                sanitizePageText(humanizeSlug(placeholderSlug(u, slug))) ||
-                sanitizePageText(humanizeSlug(input.mangaInfo?.sourceMangaId ?? "")) ||
-                input.mangaInfo?.sourceMangaId ||
+                sanitizePageText(humanizeSlug(isOwnName ? own : placeholderSlug(u, slug))) ||
+                sanitizePageText(humanizeSlug(own)) ||
+                own ||
                 slug ||
                 "Untitled"
-            const mangaId = input.mangaInfo
-                ? `${input.sourceId}:manga:${input.mangaInfo.sourceMangaId}`
-                : `${input.sourceId}:manga:${slug}`
+            const mangaId = `${input.sourceId}:manga:${input.mangaInfo ? own : slug}`
             const mangaUrl = input.mangaInfo?.mangaUrl ?? deriveMangaUrl(u, slug)
             manga = {
                 id: mangaId,

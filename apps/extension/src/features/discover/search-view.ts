@@ -1,5 +1,5 @@
 import type { CatalogTitle } from "./catalog-search"
-import { longEnough, nameKey } from "../../core/name-key"
+import { heldNameKeys, longEnough, nameKey, offeredNameKeys } from "../../core/name-key"
 // eslint-disable-next-line no-restricted-imports -- pages load this module; the sources index would pull background code into them
 import { OFFICIAL_SITES_DEFAULT, isOfficialHost, type OfficialSite } from "../sources/official-sources"
 
@@ -78,16 +78,14 @@ export function indexLibrary<T extends IndexedEntry>(library: readonly T[]): Lib
     for (const entry of library) {
         if (entry.workId && !byWorkId.has(entry.workId)) byWorkId.set(entry.workId, entry)
         if (entry.anilistId !== undefined && !byAnilistId.has(entry.anilistId)) byAnilistId.set(entry.anilistId, entry)
-        for (const name of [entry.title, ...(entry.altTitles ?? [])]) {
-            const key = nameKey(name)
-            if (key && !byName.has(key)) byName.set(key, entry)
-        }
+        for (const key of heldNameKeys(entry)) if (!byName.has(key)) byName.set(key, entry)
     }
     return { byWorkId, byAnilistId, byName }
 }
 
 // The library entry for a catalog title: same Work id, same AniList id, or a whole name in common. Owning a title is an
-// exact match on a full name, so a short one ("86") counts here, unlike for a site's search hit.
+// exact match on a full name, so a short one ("86") counts here, unlike for a site's search hit. Only a short other name
+// that two titles with different AniList ids share does not.
 export function ownedEntry<T>(title: CatalogTitle, index: LibraryIndex<T>): T | undefined {
     if (title.workId !== null) {
         const hit = index.byWorkId.get(title.workId)
@@ -97,9 +95,8 @@ export function ownedEntry<T>(title: CatalogTitle, index: LibraryIndex<T>): T | 
         const hit = index.byAnilistId.get(title.anilistId)
         if (hit) return hit
     }
-    for (const name of [title.title, ...title.altTitles]) {
-        const key = nameKey(name)
-        const hit = key ? index.byName.get(key) : undefined
+    for (const key of offeredNameKeys(title.title, title.altTitles, title.anilistId)) {
+        const hit = index.byName.get(key)
         if (hit) return hit
     }
     return undefined

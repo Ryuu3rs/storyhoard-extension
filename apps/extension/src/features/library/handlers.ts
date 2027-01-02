@@ -32,7 +32,7 @@ import { forgetSyncShadows } from "../../core/repositories/shadows"
 import { hasLeft, isPageItLeft } from "../../core/repositories/former-ids"
 import { noteRemovedPlaces } from "../../core/repositories/removed-places"
 import { clearHistory } from "../../core/repositories/history"
-import { cacheCover, readCoverLookups } from "../../core/repositories/covers"
+import { cacheCover, readCoverLookups, readCoverRechecks } from "../../core/repositories/covers"
 import { getActivityCalendar, getLocalStats } from "../stats"
 import {
     chaptersForLanguage,
@@ -87,7 +87,7 @@ import {
     tookSiteCover,
     type CoverAsk
 } from "./cover-lookup"
-import { startCoverRecheck } from "./cover-recheck"
+import { isKnownAdult, noteAdultSeries, startCoverRecheck } from "./cover-recheck"
 import {
     holdersOfImage,
     includesAnotherWork,
@@ -427,6 +427,7 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
     // concurrently, while keeping each group's own titles strictly serial (the
     // only per-source politeness mechanism that currently exists).
     const batch = targets.slice(0, COVER_BACKFILL_BATCH)
+    const rechecks = await readCoverRechecks()
     const groups = Map.groupBy(batch, m => m.sourceId)
     const queue = [...groups.values()]
     let updated = 0
@@ -434,11 +435,12 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
         Array.from({ length: Math.min(4, queue.length) }, async () => {
             for (let group = queue.shift(); group; group = queue.shift()) {
                 for (const m of group) {
-                    coverBackfillAttempted.add(m.id)
+                    if (!targeted) coverBackfillAttempted.add(m.id)
                     try {
                         const isPlaceholder = placeholders.has(m.id)
                         const replaces = isPlaceholder || suspects.has(m.id)
-                        const seen = { coverUrl: m.coverUrl, sourceId: m.sourceId, cachedAt: cachedAt.get(m.id) }
+                        const { coverUrl, sourceId, nsfw } = m
+                        const seen = { coverUrl, sourceId, nsfw, cachedAt: cachedAt.get(m.id) }
                         const storedRemoteCover = !replaces && isRemote(m.coverUrl) ? m.coverUrl : undefined
                         const canReadStored = !storedRemoteCover || (await canReadCoverHost(storedRemoteCover))
 
@@ -547,13 +549,19 @@ async function runCoverBackfill(ask: CoverAsk, mangaId?: string): Promise<CoverB
                             }
                         }
                         if (!chosen) {
-                            const meta = await resolveMetadata(m, () => (unanswered = true)).catch(() => {
-                                unanswered = true
-                                return null
-                            })
+                            isAdult = ask === "cooldown" && isKnownAdult(m, rechecks[m.id]?.adult)
+                            const meta = isAdult
+                                ? null
+                                : await resolveMetadata(m, () => (unanswered = true)).catch(() => {
+                                      unanswered = true
+                                      return null
+                                  })
                             // weeb.ltd leaves out what its catalogs call adult, but one of them may not call this
                             // series so.
-                            isAdult = isAdultCoverFor(m, meta)
+                            if (isAdultCoverFor(m, meta)) {
+                                isAdult = true
+                                await noteAdultSeries(m)
+                            }
                             if (isAdult) unanswered = true
                             else await tryUrl(meta?.coverUrl, "catalog")
                         }
@@ -1603,8 +1611,10 @@ export const libraryHandlers: HandlerMap = {
     "library:switch": request => switchSource(request),
 
     "library:nsfw": async request => {
-        await storedTitle(request.mangaId)
-        await setNsfw(request.mangaId, request.nsfw)
+        const { id, coverUrl } = await storedTitle(request.mangaId)
+        await setNsfw(id, request.nsfw)
+        // It may have none only because its series is an adult one.
+        if (request.nsfw && !coverUrl) void runCoverBackfill("cooldown", id).catch(() => undefined)
         return null
     },
 

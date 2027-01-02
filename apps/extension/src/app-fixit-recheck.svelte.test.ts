@@ -488,3 +488,23 @@ describe("a site that asks every visitor for a browser check", { timeout: 30_000
         await page.close()
     })
 })
+
+describe("a check that left nothing to fix", () => {
+    const clean = { checked: 1, updated: 0, failed: 0, checkedAt: 1, shortLists: {} as never, listTitles: [] }
+
+    it("says that every title is fine only when all were read", async () => {
+        expect((await openFixIt(clean)).text()).toContain("Nothing needs fixing. Every title checked fine.")
+    })
+
+    it.each([
+        [{ trackingOnly: { [SITE]: 1 } }, "Source 1: 1 title updates when you open the site."],
+        [{ trackingOnly: { [SITE]: 3 } }, "Source 1: 3 titles update when you open the site."],
+        [{ emptyLists: { [SITE]: 1 } }, "Source 1: the chapter list of 1 title was empty at its last check."]
+    ])("shows at once what the popup spoke of: %j", async (part, line) => {
+        const page = await openFixIt({ ...clean, ...part })
+        expect(page.text()).toContain(line)
+        expect(page.text()).not.toContain("Every title checked fine")
+        const notes = [...document.querySelectorAll("details")].find(({ textContent }) => textContent?.includes(line))
+        expect(notes?.open).toBe(true)
+    })
+})

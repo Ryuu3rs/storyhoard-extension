@@ -16,7 +16,7 @@
     import { catalogKey, type CatalogTitle } from "../../src/features/discover/catalog-search"
     import type { coverCrossOrigin } from "../../src/features/library/cover-crossorigin"
     import { proxiedCoverUrl } from "../../src/features/library/cover-crossorigin"
-    import { effectiveReadingStatus } from "../../src/features/library/reading-status"
+    import { effectiveReadingStatus, neverRead } from "../../src/features/library/reading-status"
     import {
         DISCOVER_LAYOUTS,
         becauseRows,
@@ -35,7 +35,7 @@
     import { updateSetting } from "../../src/ui/save-setting"
     import { settingsStore } from "../../src/ui/stores/settings.svelte"
     import { suggestions } from "../../src/ui/stores/suggestions.svelte"
-    import DiscoverCard from "./DiscoverCard.svelte"
+    import DiscoverCard, { DOUBLE_CLICK_MS } from "./DiscoverCard.svelte"
 
     let {
         rails,
@@ -46,7 +46,9 @@
         focus,
         coverHue,
         coverMode,
-        onopen
+        onopen,
+        refreshing = false,
+        onrefresh
     }: {
         rails: readonly WeebDiscoverRail[]
         communityReads: readonly CommunityRead[]
@@ -57,6 +59,8 @@
         coverHue: (title: string) => number
         coverMode: (src: string) => ReturnType<typeof coverCrossOrigin>
         onopen: (title: CatalogTitle, opener: string) => void
+        refreshing?: boolean
+        onrefresh?: () => Promise<void>
     } = $props()
 
     const TOP = 10
@@ -115,6 +119,7 @@
     const byTitle = $derived(new Map(library.map(entry => [entry.title, entry])))
     function seedLabel(entry: LibraryManga | undefined): string {
         if (entry?.rating) return `You rated it ${entry.rating} of 5`
+        if (entry && neverRead(entry)) return "In your library"
         const finished = entry && effectiveReadingStatus(entry, { autoPauseDays: 0, now: Date.now() }) === "completed"
         return finished ? "You finished" : "You read"
     }
@@ -133,13 +138,12 @@
     }
     // The buttons stay where they are while the next title moves in under them, so a double click must not answer that
     // one too.
-    const DOUBLE_CLICK_MS = 500
     let answering = $state(false)
-    async function answerBest(send: () => Promise<unknown>) {
+    async function answerBest(send: () => Promise<boolean>) {
         if (answering) return
         answering = true
-        await send()
-        setTimeout(() => (answering = false), DOUBLE_CLICK_MS)
+        const done = await send()
+        setTimeout(() => (answering = false), done ? DOUBLE_CLICK_MS : 0)
     }
     const mixName = $derived(
         view.taste < 35 ? "Mostly what everyone reads" : view.taste > 75 ? "Mostly my taste" : "A bit of both"
@@ -203,11 +207,8 @@
                 aria-pressed={spread}
                 title="Reorder picks to break up runs of the same genre"
                 onclick={() => void updateSetting({ discoverDiversify: !spread })}>Mix it up</button>
-            <button
-                type="button"
-                class="btn-sm btn-outline"
-                disabled={suggestions.loading}
-                onclick={() => void suggestions.load(true)}>{suggestions.loading ? "Refreshing…" : "Refresh"}</button>
+            <button type="button" class="btn-sm btn-outline" disabled={refreshing} onclick={() => void onrefresh?.()}
+                >{refreshing ? "Refreshing…" : "Refresh"}</button>
         </div>
     </div>
     <div class="layout-switch" role="group" aria-label="Discover layout">
@@ -218,7 +219,11 @@
 
     <div class="pick-layout" data-layout={layout}>
         {#if spotlight.length === 0}
-            <p class="muted">You have answered every pick. Refresh looks for new ones.</p>
+            <p class="muted">
+                {suggestions.failed
+                    ? "Couldn't look for new picks right now. Try Refresh again later."
+                    : "No new picks right now. Refresh looks for more."}
+            </p>
         {:else if layout === "picks"}
             {@const best = still(top).slice(0, TOP)}
             {#if best.length > 0}

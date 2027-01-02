@@ -72,7 +72,25 @@ describe("suggestions store", () => {
         expect(suggestions.toast).toBe("")
 
         await suggestions.load(true)
-        expect(suggestions.toast).toBe("Couldn't refresh right now - showing your last picks")
+        expect(suggestions.toast).toBe("Couldn't refresh right now.")
+        expect(suggestions.list.map(s => s.anilistId)).toEqual([1])
+    })
+
+    it.each([
+        ["shows the picks stored since then", [pick(5), pick(6)], [5, 6]],
+        ["keeps the page when nothing is stored", [], [1]]
+    ])("a manual refresh that fails %s", async (_name, stored, shown) => {
+        const { suggestions } = await freshStore()
+        suggestions.list = [pick(1)]
+        sendRuntimeMessage.mockImplementation(async (message: { force?: boolean }) => {
+            if (message.force) throw new Error("AniList API 429")
+            return stored
+        })
+        await suggestions.load(true)
+        expect(suggestions.list.map(s => s.anilistId)).toEqual(shown)
+        expect(suggestions.toast).toBe("Couldn't refresh right now.")
+        expect(suggestions.failed).toBe(true)
+        expect(suggestions.loading).toBe(false)
     })
 
     it("keeps a quick-added title out of later loads and the next-in-series rail", async () => {

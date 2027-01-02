@@ -479,11 +479,65 @@ describe("the first chapter of a title that is not in the library", () => {
         ["/manga/chapter/chapter-5", "chapter"],
         ["/chapter/the-last-chapter/chapter-5", "the-last-chapter"],
         ["/chapter/new-tale/en/chapter-5", "new-tale"],
-        ["/chapter/peer-reviews/chapter-5", "peer-reviews"]
+        ["/chapter/peer-reviews/chapter-5", "peer-reviews"],
+        ["/web-comics/new-tale/chapter-5", "new-tale"],
+        ["/library/new-tale/chapter-5", "new-tale"],
+        ["/comics/en/123/chapter-5", "123"],
+        ["/chapter/123/chapter-5", "123"],
+        ["/manga/new-tale/volume-2/chapter-5", "new-tale"]
     ])("a pasted %s is added as %s", async (path, name) => {
         await turnedOn()
         expect(await paste(`https://${C_HOST}${path}`)).toMatchObject({ tracked: true })
         expect((await db.manga.toArray()).map(row => row.sourceMangaId)).toContain(name)
+    })
+
+    const ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    const FOLDERS = ["truyen-tranh", "lecture-en-ligne", "scan-vf", "baca-komik", "all-series", "r18"]
+    const IN_FRONT = ["series/123", "series/a1b2c3d4e5f6", "manga/2026", "2026", "manga/shonen-press"]
+    const ROWS = [
+        ...FOLDERS.flatMap(folder => ["new-tale", "86", "special"].map(name => [folder, folder, name])),
+        ...IN_FRONT.flatMap(folders =>
+            ["new-tale", "86", "special"].map(name => [
+                folders.replace(/^2026$/, "manga").split("/")[0]!,
+                folders,
+                name
+            ])
+        ),
+        ["manga", "manga/lantern-keeper", ID]
+    ]
+    const turnedOnIn = async (folder: string) => {
+        const row = seriesOnlyRow(C_ID, C_HOST)
+        const match = { manga: `^/${folder}/([^/]+)/?$` }
+        const series = { ...row.series, urlTemplate: `/${folder}/{slug}` }
+        await db.manga.put({
+            normalizedTitle: "x",
+            authors: [],
+            status: "unknown",
+            addedAt: 1,
+            id: "c1",
+            title: "c1",
+            sourceId: C_ID,
+            sourceMangaId: "demo-title",
+            sourceUrl: `https://${C_HOST}/${folder}/demo-title`,
+            mangaUrl: `https://${C_HOST}/${folder}/demo-title`,
+            updatedAt: 1
+        } as LibraryManga)
+        await putArchProfile(C_ID, { ...row, match, series } as SiteProfile, "seed")
+        await resyncStoredArchProfiles()
+    }
+
+    it.each(ROWS)("on a site with its series in /%s/ a pasted /%s/%s/chapter-5 is added", async (site, front, name) => {
+        await turnedOnIn(site!)
+        expect(await paste(`https://${C_HOST}/${front}/${name}/chapter-5`)).toMatchObject({ tracked: true })
+        expect(await db.manga.count()).toBe(2)
+    })
+
+    it.each(FOLDERS)("an opened chapter in /%s/ teaches the site its chapter links", async folder => {
+        await turnedOnIn(folder)
+        const url = `https://${C_HOST}/${folder}/new-tale/chapter-5`
+        showsReader(url, `/${folder}/new-tale`)
+        await complete(url)
+        expect(pageType(url)).toBe("chapter")
     })
 
     it("teaches nothing from an article without pages to read", async () => {

@@ -9,6 +9,9 @@ const READ_MS = 60
 
 const RELEARN_MS = 4000
 
+// The longest other name a message may carry.
+const MAX_NAME = 300
+
 type ToastAction = { label: string; run: () => void }
 
 // Discover's recommendations and the Library's "Next in your series", shared because a quick-add or a
@@ -20,6 +23,11 @@ class SuggestionsStore {
     list = $state<Suggestion[]>([])
     loading = $state(false)
     failed = $state(false)
+    // Whether the picks were asked for and that ended, with or without an answer.
+    asked = $state(false)
+    // Goes up when an Undo has to bring back a title that the lists were loaded without.
+    undone = $state(0)
+    #loads = 0
     // "Continue the series": sequels of read titles the user doesn't own.
     nextInSeries = $state<Suggestion[]>([])
     // Transient confirmation after a quick-add. An optional action renders as a button in the toast,
@@ -51,24 +59,34 @@ class SuggestionsStore {
     }
 
     async load(force: boolean): Promise<void> {
+        this.#loads += 1
         this.loading = true
-        this.failed = false
         try {
-            const fetched = await sendRuntimeMessage<Suggestion[]>({
-                type: "suggestions:get",
-                ...(force ? { force: true } : {})
-            })
-            // Keep just-added titles out even if the (stale-while-revalidate) cache still carries them.
-            this.list = uniqueBy(fetched, s => s.anilistId).filter(s => !this.quickAddedIds.has(s.anilistId))
+            this.list = await this.#picks(force)
             this.failed = false
         } catch {
             // A failed refresh (AniList unreachable / rate-limited) must NOT blank the page - keep whatever
             // we already have. A manual Refresh gets a toast so the user knows it didn't take.
             this.failed = true
-            if (force && this.list.length > 0) this.showToast("Couldn't refresh right now - showing your last picks")
+            if (force) {
+                // What was worked out after the last answer is stored, but the page does not have it yet.
+                const stored = await this.#picks(false).catch(() => [])
+                if (stored.length > 0) this.list = stored
+                this.showToast("Couldn't refresh right now.")
+            }
         } finally {
             this.loading = false
+            this.asked = true
         }
+    }
+
+    async #picks(force: boolean): Promise<Suggestion[]> {
+        const fetched = await sendRuntimeMessage<Suggestion[]>({
+            type: "suggestions:get",
+            ...(force ? { force: true } : {})
+        })
+        // Keep just-added titles out even if the (stale-while-revalidate) cache still carries them.
+        return uniqueBy(fetched, s => s.anilistId).filter(s => !this.quickAddedIds.has(s.anilistId))
     }
 
     async loadNextInSeries(): Promise<void> {
@@ -110,7 +128,7 @@ class SuggestionsStore {
     }
 
     // "Not interested": Discover never shows the title again, with an Undo for a wrong click.
-    async hide(title: CatalogTitle): Promise<void> {
+    async hide(title: CatalogTitle): Promise<boolean> {
         const ids = {
             ...(title.anilistId !== null ? { anilistId: title.anilistId } : {}),
             ...(title.workId !== null ? { workId: title.workId } : {})
@@ -120,22 +138,28 @@ class SuggestionsStore {
                 type: "suggestions:hide",
                 ...ids,
                 title: title.title,
-                ...(title.altTitles.length > 0 ? { altTitles: title.altTitles.slice(0, 8) } : {}),
+                altTitles: title.altTitles.filter(name => name.length <= MAX_NAME).slice(0, 8),
                 ...(title.cover ? { coverUrl: title.cover } : {})
             })
             this.#answered(title)
+            const loads = this.#loads
             this.showToast(`Hidden “${title.title}”`, {
                 label: "Undo",
                 run: () => {
                     void sendRuntimeMessage({ type: "suggestions:unhide", ...ids })
                         .then(() => {
                             this.forget(ids)
+                            if (this.#loads === loads) return
+                            this.undone += 1
+                            void this.load(false)
                         })
                         .catch((cause: unknown) => this.showToast(readableFailure("Couldn't undo", cause)))
                 }
             })
+            return true
         } catch (cause) {
             this.showToast(readableFailure("Couldn't hide", cause))
+            return false
         }
     }
 

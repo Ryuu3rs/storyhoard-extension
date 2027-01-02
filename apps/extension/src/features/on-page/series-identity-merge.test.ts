@@ -43,7 +43,7 @@ vi.mock("../sources/sources", () => ({
     resolveMangaMetadata: vi.fn(async () => undefined),
     resolveCoverFor: vi.fn(async () => undefined)
 }))
-vi.mock("../sources/arch-sources", () => ({ isProfileSource: () => true }))
+vi.mock("../sources/arch-sources", () => ({ isProfileSource: () => true, isTrackingOnlySource: () => false }))
 vi.mock("../../settings", () => ({ getSettings: async () => settings }))
 vi.mock("../updates/chapter-cache", () => ({ scheduleChapterListRefresh: vi.fn() }))
 vi.mock("../library/covers", () => ({ fetchCoverBlob: vi.fn() }))

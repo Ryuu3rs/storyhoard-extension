@@ -43,7 +43,15 @@ export function fastIndexedDb(): Plugin {
 // than vitest's 5 s; tests that limit speed measure processor time themselves.
 export const HANG_LIMIT_MS = 30_000
 
+// Tests make many short-lived rows. With more room for those, Node cleans up far less often.
+export const ROOM_FOR_NEW_VALUES = "--max-semi-space-size=64"
+
 export default defineConfig({
     plugins: [svelteModules(), fastIndexedDb()],
-    test: { testTimeout: HANG_LIMIT_MS, hookTimeout: HANG_LIMIT_MS, sequence: { sequencer: EvenParts } }
+    test: {
+        testTimeout: HANG_LIMIT_MS,
+        hookTimeout: HANG_LIMIT_MS,
+        execArgv: [ROOM_FOR_NEW_VALUES],
+        sequence: { sequencer: EvenParts }
+    }
 })

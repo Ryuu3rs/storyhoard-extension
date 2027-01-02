@@ -1,4 +1,4 @@
-import { nameKey } from "../../core/name-key"
+import { heldNameKeys, offeredNameKeys } from "../../core/name-key"
 import { normalizeTitle } from "@amr/normalize"
 import type { LibraryManga } from "../../core/db/database"
 import type { RecCandidate } from "../metadata"
@@ -95,9 +95,11 @@ function overlap(terms: string[] | undefined, profile: Map<string, number>, tota
 // them. A candidate is owned if any name AniList gives it is in the library.
 export function ownsAnyName(
     ownedTitles: ReadonlySet<string>,
-    candidate: { title: string; searchTitles?: readonly string[] | undefined }
+    candidate: { title: string; searchTitles?: readonly string[] | undefined; anilistId?: number | undefined }
 ): boolean {
-    return [candidate.title, ...(candidate.searchTitles ?? [])].some(name => ownedTitles.has(nameKey(name)))
+    return offeredNameKeys(candidate.title, candidate.searchTitles, candidate.anilistId).some(key =>
+        ownedTitles.has(key)
+    )
 }
 
 export function scoreSuggestions(input: SuggestionsInput): Suggestion[] {
@@ -119,7 +121,7 @@ export function scoreSuggestions(input: SuggestionsInput): Suggestion[] {
         // Always recompute the key rather than trusting the stored normalizedTitle: some
         // add/relink paths store it under a weaker rule (no whitespace-collapse/trim), so
         // an owned title could otherwise slip past this guard and be recommended back.
-        for (const name of [manga.title, ...(manga.altTitles ?? [])]) ownedTitles.add(nameKey(name))
+        for (const key of heldNameKeys(manga)) ownedTitles.add(key)
         for (const genre of manga.genres ?? []) {
             const key = genre.toLocaleLowerCase("en")
             genreProfile.set(key, (genreProfile.get(key) ?? 0) + 1)
@@ -131,8 +133,6 @@ export function scoreSuggestions(input: SuggestionsInput): Suggestion[] {
             authorTotal += 1
         }
     }
-
-    ownedTitles.delete("")
 
     const communityTitles = new Set((communityRecs ?? []).map(rec => normalizeTitle(rec.title)))
 

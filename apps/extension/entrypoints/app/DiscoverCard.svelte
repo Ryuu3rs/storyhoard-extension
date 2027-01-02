@@ -1,3 +1,16 @@
+<script module lang="ts">
+    // Counted from when the answer is in, so a little more than the 300 ms between two clicks of a slow double click.
+    export const DOUBLE_CLICK_MS = 350
+    const SAME_SPOT_PX = 24
+    let last = { at: 0, x: 0, y: 0 }
+    // The next card moves in under the pointer, so a second click on that spot was meant for the card that just left. A
+    // click elsewhere and the keyboard, which has no spot, answer at once.
+    const isSecondClick = ({ detail, clientX, clientY }: MouseEvent) =>
+        detail > 0 &&
+        Date.now() - last.at < DOUBLE_CLICK_MS &&
+        Math.hypot(clientX - last.x, clientY - last.y) < SAME_SPOT_PX
+</script>
+
 <script lang="ts">
     import { focusAfterRemoval } from "../../src/ui/focus-after-removal"
     import type { CatalogTitle } from "../../src/features/discover/catalog-search"
@@ -31,13 +44,19 @@
 
     let broken = $state(false)
     let busy = $state(false)
-    async function answer(button: HTMLElement, send: () => Promise<unknown>) {
-        if (busy) return
+    async function answer(event: MouseEvent, send: () => Promise<boolean>) {
+        if (busy || isSecondClick(event)) return
         busy = true
+        const button = event.currentTarget as HTMLElement
         const refocus = focusAfterRemoval(button, `[data-answer="${button.dataset.answer}"]`)
-        await send()
+        const done = await send()
+        if (done && event.detail > 0) last = { at: Date.now(), x: event.clientX, y: event.clientY }
         busy = false
         await refocus()
+    }
+    // The focus goes on to the next card, so Enter held down would answer one card after another.
+    function noRepeat(event: KeyboardEvent) {
+        if (event.repeat && event.key === "Enter") event.preventDefault()
     }
 </script>
 
@@ -75,7 +94,8 @@
             data-answer="read"
             title="Already read"
             aria-label={`Already read ${title.title}`}
-            onclick={e => void answer(e.currentTarget, () => suggestions.quickAdd(title, "read"))}
+            onkeydown={noRepeat}
+            onclick={e => void answer(e, () => suggestions.quickAdd(title, "read"))}
             ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></button>
         <button
             type="button"
@@ -83,7 +103,8 @@
             data-answer="hide"
             title="Not interested"
             aria-label={`Not interested in ${title.title}`}
-            onclick={e => void answer(e.currentTarget, () => suggestions.hide(title))}
+            onkeydown={noRepeat}
+            onclick={e => void answer(e, () => suggestions.hide(title))}
             ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
     </div>
 </article>

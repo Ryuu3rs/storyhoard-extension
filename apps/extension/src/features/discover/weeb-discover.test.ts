@@ -287,6 +287,147 @@ describe("createWeebDiscoverSource", () => {
     }
     const answers = { trending: () => json(railBody("trending", [item])) }
 
+    it("tells when weeb.ltd was asked and gave no answer, and not when a kept copy was enough", async () => {
+        let up = true
+        const { source, advance, saved } = setup({
+            trending: () => (up ? json(railBody("trending", [item])) : json(null, 503))
+        })
+        expect((await source.get()).failed).toBeUndefined()
+        up = false
+        expect((await source.get()).failed).toBeUndefined()
+        advance(DISCOVER_RETRY_MS)
+        const older = await source.get(true)
+        expect(older.failed).toBe(true)
+        expect(older.rails).toHaveLength(1)
+        expect((await setup({}, saved()).source.get(true)).failed).toBe(true)
+    })
+
+    it("a Refresh asks at most once a minute", async () => {
+        const { source, calls, advance, saved } = setup(answers)
+        await source.get(true)
+        for (let press = 0; press < 20; press++) {
+            advance(200)
+            await source.get(true)
+        }
+        expect(calls).toHaveLength(4)
+        const restarted = setup(answers, saved())
+        await restarted.source.get(true)
+        expect(restarted.calls).toHaveLength(0)
+        advance(DISCOVER_RETRY_MS)
+        await source.get(true)
+        expect(calls).toHaveLength(8)
+    })
+
+    it.each([
+        ["300", 300_000],
+        ["5", DISCOVER_RETRY_MS],
+        ["999999", 60 * 60_000],
+        ["soon", DISCOVER_RETRY_MS]
+    ])("a refusal with Retry-After %s is waited out, by a Refresh and by a visit", async (after, wait) => {
+        const { source, calls, advance } = setup({
+            trending: () => new Response("{}", { status: 429, headers: { "Retry-After": after } })
+        })
+        await source.get()
+        advance(wait - 1)
+        expect((await source.get(true)).failed).toBe(true)
+        await source.get()
+        expect(calls).toHaveLength(4)
+        advance(1)
+        await source.get(true)
+        expect(calls).toHaveLength(8)
+    })
+
+    it("does not wait after the clock was set back", async () => {
+        const { source, calls, advance } = setup(answers)
+        await source.get()
+        advance(-30 * 60_000)
+        await source.get(true)
+        expect(calls).toHaveLength(8)
+    })
+
+    describe("one list that fails while the others answer", () => {
+        const named = (title: string, anilistId: number) => ({ ...item, title, anilistId, workId: null })
+        const titles = ({ rails }: { rails: WeebDiscoverRail[] }) => rails.map(rail => rail.items[0]!.title)
+        const four = () => {
+            const state = { round: 1, down: "", status: 503 }
+            const answer = (rail: string, id: number) => () =>
+                state.down.includes(rail)
+                    ? json({}, state.status)
+                    : json(railBody(rail, [named(`${rail} ${state.round}`, id + 10 * state.round)]))
+            const lists = {
+                trending: answer("trending", 1),
+                seasonal: answer("seasonal", 2),
+                staff: answer("staff", 3),
+                community: answer("community", 4)
+            }
+            return { state, ...setup(lists) }
+        }
+
+        it.each([503, 429])("keeps its last copy, in its own place, and says so (%i)", async status => {
+            const { state, source, advance, saved } = four()
+            await source.get()
+            Object.assign(state, { round: 2, down: "seasonal", status })
+            advance(DISCOVER_TTL_MS)
+            const loaded = await source.get()
+            expect(titles(loaded)).toEqual(["trending 2", "seasonal 1", "staff 2", "community 2"])
+            expect(loaded.failed).toBe(true)
+            expect(titles((saved() as { value: { rails: WeebDiscoverRail[] } }).value)).toEqual(titles(loaded))
+            Object.assign(state, { round: 3, down: "" })
+            advance(DISCOVER_RETRY_MS)
+            const back = await source.get()
+            expect(titles(back)).toEqual(["trending 3", "seasonal 3", "staff 3", "community 3"])
+            expect(back.failed).toBeUndefined()
+        })
+
+        it("does not cost the other lists their own day", async () => {
+            const { state, source, advance } = four()
+            await source.get()
+            Object.assign(state, { round: 2, down: "seasonal" })
+            advance(20 * 60 * 60_000)
+            await source.get()
+            state.down = "trending seasonal staff community"
+            advance(10 * 60 * 60_000)
+            const loaded = await source.get()
+            expect(titles(loaded)).toEqual(["trending 2", "staff 2", "community 2"])
+            expect(loaded.failed).toBe(true)
+        })
+
+        it("knows the age of a kept copy after a restart", async () => {
+            const { state, source, advance, saved } = four()
+            await source.get()
+            Object.assign(state, { round: 2, down: "seasonal" })
+            advance(20 * 60 * 60_000)
+            await source.get()
+            const later = setup({ trending: () => json({}, 429) }, saved())
+            later.advance(30 * 60 * 60_000)
+            expect(titles(await later.source.get())).toEqual(["trending 2", "staff 2", "community 2"])
+        })
+
+        it.each(["seasonal", "trending seasonal staff community"])(
+            "keeps no copy from the future after the clock was set back (%s)",
+            async down => {
+                const { state, source, advance } = four()
+                await source.get()
+                Object.assign(state, { round: 2, down })
+                advance(-60_000)
+                const loaded = await source.get()
+                expect(titles(loaded)).toEqual(down === "seasonal" ? ["trending 2", "staff 2", "community 2"] : [])
+            }
+        )
+
+        it("lets go of the last copy after a day", async () => {
+            const { state, source, advance } = four()
+            await source.get()
+            Object.assign(state, { round: 2, down: "seasonal" })
+            for (let hour = 0; hour < 23; hour++) {
+                advance(60 * 60_000)
+                expect(await source.get().then(titles)).toContain("seasonal 1")
+            }
+            advance(60 * 60_000)
+            expect(await source.get().then(titles)).toEqual(["trending 2", "staff 2", "community 2"])
+        })
+    })
+
     it("asks weeb.ltd once per ten minutes and shares one load between callers", async () => {
         const { source, calls, advance } = setup(answers)
         const [a, b] = await Promise.all([source.get(), source.get()])
