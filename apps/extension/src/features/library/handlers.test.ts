@@ -2764,6 +2764,32 @@ describe("chapter:adjacent ignores the unnumbered-chapter sentinel", () => {
     })
 })
 
+describe("chapter:resume of a title without chapters", () => {
+    it.each([
+        ["its source address when it never moved", "detected:old:manga:moon", "https://old.example/moon/ch-5"],
+        ["its series page when it was joined with another series", "old:manga:moon_1", "https://old.example/moon"]
+    ])("opens %s", async (_, place, url) => {
+        await db.manga.clear()
+        await db.chapters.clear()
+        await db.manga.put({
+            id: "old:manga:moon",
+            title: "Moon Garden",
+            normalizedTitle: "moon garden",
+            authors: [],
+            status: "ongoing",
+            sourceId: "old",
+            sourceMangaId: "moon",
+            sourceUrl: "https://old.example/moon/ch-5",
+            mangaUrl: "https://old.example/moon",
+            formerIds: [place],
+            addedAt: 1,
+            updatedAt: 1
+        } as LibraryManga)
+        const request = { type: "chapter:resume", mangaId: "old:manga:moon" } as never
+        expect(await libraryHandlers["chapter:resume"]!(request, ctx)).toEqual({ url })
+    })
+})
+
 describe("chapter:resume only hands back web urls", () => {
     it("never returns a script or data url from a stored chapter or sourceUrl", async () => {
         await db.manga.clear()

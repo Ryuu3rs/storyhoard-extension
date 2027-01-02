@@ -200,6 +200,12 @@ export function formerIdsFromAccount(
     return { ...noted(), accountPlace }
 }
 
+// Whether a page is one of a series the title was joined with or moved from, and not of the one it is at.
+export function isPageItLeft(title: Placed, page: { sourceId: string; url: string }): boolean {
+    const home = placeOf(title)
+    return !!home && !isPageOf(home, page) && !!title.formerIds?.some(place => isPageOf(place, page))
+}
+
 const placeOfChapter = (chapterId: string): string =>
     /^(.+?):ext:/.exec(chapterId)?.[1] ?? chapterId.replace(/^(.+?):chapter:(.+):[^:]+$/, "$1:manga:$2")
 
