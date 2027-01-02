@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.35.5](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.4...v0.35.5) (2027-01-02)
+
+
+### Features
+
+* **app:** show what changed in a version, by its number or after an update ([#363](https://github.com/Ryuu3rs/storyhoard-extension/issues/363)) ([ce97a46](https://github.com/Ryuu3rs/storyhoard-extension/commit/ce97a4614b831792369aa9ce506dcccd649a2b1b))
+* **discover:** four layouts over one list of picks, without the titles you know ([#365](https://github.com/Ryuu3rs/storyhoard-extension/issues/365)) ([50eda9d](https://github.com/Ryuu3rs/storyhoard-extension/commit/50eda9dda768bf1128a36d2d0c887416e5861be8))
+* **library:** ask whether two titles of one site are the same series ([#370](https://github.com/Ryuu3rs/storyhoard-extension/issues/370)) ([4c2cebe](https://github.com/Ryuu3rs/storyhoard-extension/commit/4c2cebe54a081602f0c84a1faafbbf0afb25d8fa))
+* **popup:** check for new chapters from the popup ([#371](https://github.com/Ryuu3rs/storyhoard-extension/issues/371)) ([f445069](https://github.com/Ryuu3rs/storyhoard-extension/commit/f4450690621522f6a6d0da20b3ffea59e4e18667))
+
+
+### Bug Fixes
+
+* **anilist:** adult covers, followed series left out of the import, and the cover after Undo ([#367](https://github.com/Ryuu3rs/storyhoard-extension/issues/367)) ([eb1a5a1](https://github.com/Ryuu3rs/storyhoard-extension/commit/eb1a5a18ddf2077f68598515f3bdba003a89bd32))
+* **anilist:** ask once a day about covers of adult series, and fold equal lines in the support log ([#380](https://github.com/Ryuu3rs/storyhoard-extension/issues/380)) ([f7da29e](https://github.com/Ryuu3rs/storyhoard-extension/commit/f7da29e4a4b41addd3c11c79c5af9e859a0dd62d))
+* **discover:** act only on titles on the screen, and answer one card per click ([#378](https://github.com/Ryuu3rs/storyhoard-extension/issues/378)) ([da05187](https://github.com/Ryuu3rs/storyhoard-extension/commit/da0518755d2db07a7ae04934176b8b35dcdfc1ff))
+* **library:** never take one stray number far above the list for the latest chapter ([#374](https://github.com/Ryuu3rs/storyhoard-extension/issues/374)) ([fe41ddd](https://github.com/Ryuu3rs/storyhoard-extension/commit/fe41ddd696b8a7a892b8975446df55b421bc844a))
+* **library:** open the read chapter on Resume when the title came through the account ([#375](https://github.com/Ryuu3rs/storyhoard-extension/issues/375)) ([95a3261](https://github.com/Ryuu3rs/storyhoard-extension/commit/95a326126e5486f2c6e83388b666d7a136fcc48d))
+* **library:** resume at the new address after two copies of a series are joined ([#381](https://github.com/Ryuu3rs/storyhoard-extension/issues/381)) ([264bdd6](https://github.com/Ryuu3rs/storyhoard-extension/commit/264bdd63cdbd6c49f7ec00e9c41f5530a59637a8))
+* **sources:** add a new title on a site whose chapter links are not known yet ([#366](https://github.com/Ryuu3rs/storyhoard-extension/issues/366)) ([8066c82](https://github.com/Ryuu3rs/storyhoard-extension/commit/8066c8262cd3b5de66ae03cd0d8aa34ff719bc20))
+* **sources:** keep pasted series apart and tell the truth about a check in the popup ([#379](https://github.com/Ryuu3rs/storyhoard-extension/issues/379)) ([ae61109](https://github.com/Ryuu3rs/storyhoard-extension/commit/ae611095e4b7e3862da393ef15d365aedcfbbfe6))
+* **sources:** read chapters that a site groups by volume ([#377](https://github.com/Ryuu3rs/storyhoard-extension/issues/377)) ([9b6ee38](https://github.com/Ryuu3rs/storyhoard-extension/commit/9b6ee381dd0f41fb50db959364edd3c6bdc000df))
+* **sources:** save a title under its own name when its chapter link is pasted ([#368](https://github.com/Ryuu3rs/storyhoard-extension/issues/368)) ([555c924](https://github.com/Ryuu3rs/storyhoard-extension/commit/555c924e14dbc4ecba6fdaa008552565b301a076))
+* **sync:** keep a title by hand on every device that does not know its site ([#372](https://github.com/Ryuu3rs/storyhoard-extension/issues/372)) ([a9b8387](https://github.com/Ryuu3rs/storyhoard-extension/commit/a9b8387223ef69becca66cf81abea06ea370c1ed))
+
 ## [0.35.4](https://github.com/Ryuu3rs/storyhoard-extension/compare/v0.35.3...v0.35.4) (2026-12-29)
 
 
